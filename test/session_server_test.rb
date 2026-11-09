@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "fixtures/fake_cdp"
 require_relative "fixtures/scripted_jev"
 
 # The interactive layer exists so an agent can notice it was wrong and course-correct. These tests
@@ -497,6 +498,40 @@ class SessionServerTest < Minitest::Test
     error = assert_raises(ArgumentError) { server.send(:start_session) }
 
     assert_match(/cannot attach/, error.message)
+  end
+
+  # The CDP backend drives a browser it did not start, so it has to be told where that browser
+  # listens before it can open anything.
+  def test_the_cdp_backend_is_refused_without_an_endpoint
+    server = Wrangle::SessionServer.new(@socket, { "backend" => "cdp", "url" => "https://fixture.test/" })
+
+    error = assert_raises(ArgumentError) { server.send(:start_session) }
+
+    assert_match(/needs an endpoint/, error.message)
+  end
+
+  # A CDP session owns the target it opened, and reports it as its window.
+  def test_the_cdp_backend_opens_a_target_and_reports_it_as_the_window
+    Dir.mktmpdir("wrangle-cdp-session") do |directory|
+      fake = FakeCdp.new(listen: File.join(directory, "cdp.sock"), page_reply: FakeCdp.observation).start
+      begin
+        server = Wrangle::SessionServer.new(
+          @socket, { "backend" => "cdp", "cdp" => fake.endpoint, "url" => "https://fixture.test/new" }, **timing
+        )
+        @thread = Thread.new { server.run }
+        @thread.abort_on_exception = false
+        sleep 0.02 until File.socket?(@socket)
+        client = Wrangle::SessionClient.new(@socket)
+
+        status = client.call("status").fetch("value")
+        assert_equal "cdp", status["backend"]
+        assert_equal "TARGET-NEW-1", status["window_id"]
+        assert status["owned"]
+        assert_equal "https://fixture.test/new", client.call("observe").dig("value", "url")
+      ensure
+        fake.stop
+      end
+    end
   end
 
   def test_the_backend_is_reported_as_the_one_that_was_asked_for

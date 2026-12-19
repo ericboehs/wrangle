@@ -162,7 +162,7 @@ export default function safari(pi: ExtensionAPI) {
       "Use safari when the user asks to use their browser or Safari, or a page needs their signed-in session. Prefer plain HTTP fetching for public static pages.",
       "Start with open (a new window Wrangle owns) or windows then attach (an existing signed-in window; attached windows are never navigated or closed by Wrangle).",
       "Act only on a ref from the latest observe or act output. Each act reports what changed and the fresh list; if it says the page moved or the ref is stale, observe again instead of retrying.",
-      "Use text to read content (the whole page, paged; pass match to search it, with context: 2 or so to bring the surrounding lines, since a matching line such as a date often sits apart from the title it belongs to). Use screenshot when labels are ambiguous or the page is visual.",
+      "Use text to read content (the whole page, paged; pass match to search it, with context: 2 or so to bring the surrounding lines, since a matching line such as a date often sits apart from the title it belongs to). Sites word dates many ways, so match them broadly, e.g. 'ago|last week|yesterday|today|on [A-Z]', rather than one word like 'ago'. Use screenshot when labels are ambiguous or the page is visual.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "Never type passwords or secrets. Stop and ask before anything consequential: sending, posting, purchasing, deleting, or changing settings.",
       "Always call close when finished. Closing an attached window leaves it open for the user.",

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- Observations reach into open shadow roots and same-origin frames, with geometry and hit-testing
+  mapped to the top viewport. Cross-origin frames are counted (`frames_skipped`) rather than
+  silently missing.
+- New observed action kinds: `key` (Enter in a single-line field, arrows in an open combobox, Escape
+  when a dialog or menu is open), `hover` (controls that declare `aria-haspopup`), and `dialog`
+  (allow the next confirm with one exact message). The model can only choose one that was offered;
+  none of them are offered to Jev.
+- Page dialogs never block the bridge: alerts are noted, confirms answer Cancel unless allowed, and
+  prompts answer null. Each is reported once in `observe`/`act` output, and a lent tab gets its own
+  dialogs back when the session closes.
+- `fill` on a contenteditable goes through `execCommand("insertText")`, so rich editors keep the text.
+- A window Wrangle opened follows `target=_blank` links in place instead of losing scope to a new tab.
+- `wrangle text` reads the whole page, paged with `--offset`/`--limit`; `--match` searches all of
+  it; `--viewport` keeps the old on-screen behaviour.
+- `wrangle screenshot [--output PATH]` saves a PNG of the scoped window (`screencapture -l` for Apple
+  Events, Safari's own tool for `--backend mcp`, `Page.captureScreenshot` for CDP).
+- `extensions/safari.ts`: a pi `safari` tool (open/attach/observe/act/text/screenshot/close) that
+  wraps the CLI, returns screenshots as images, and parks new windows on the second monitor.
+
 - `--backend cdp --cdp ENDPOINT` (or `WRANGLE_CDP`) drives an isolated Chromium over the Chrome
   DevTools Protocol: `windows --titles` lists page targets, `attach` takes one over by target id,
   `open` creates one this session owns, and `observe`/`act`/`text`/`run` work unchanged because the

@@ -99,14 +99,30 @@ page["actions"]
 #  {"id"=>"wait", "kind"=>"wait", "label"=>"Wait for the page to update"}]
 ```
 
-The five action kinds are `click`, `fill`, `select`, `scroll`, and `wait`. A `select` is expanded into
-one candidate per option, so choosing an option means choosing an action rather than supplying a
-string the page never offered.
+The action kinds are `click`, `fill`, `select`, `scroll`, `wait`, `key`, `hover`, and `dialog`. A
+`select` is expanded into one candidate per option, so choosing an option means choosing an action
+rather than supplying a string the page never offered. The same rule covers the rest: a `key` is
+offered only where a person would press it (Enter in a single-line field, arrows in an open
+combobox, Escape when a dialog or menu is open), a `hover` only on a control that declares a popup,
+and a `dialog` only after the page asked a confirm, naming that exact message.
+
+The walk enters open shadow roots and same-origin frames, and maps their geometry to the top
+viewport, so web components and embedded editors are observed like the rest of the page. A
+cross-origin frame cannot be read; the observation counts them in `frames_skipped`.
+
+Page dialogs never block. While a session holds a document, an alert is noted, a confirm is
+answered Cancel, and a prompt is answered with nothing; each lands in the observation's `dialogs`.
+Allowing a confirm arms one answer for one message, and the control that asked is pressed again.
+
+```ruby
+session.read(offset: 0, limit: 20_000)   # the whole page's text, a page at a time
+session.screenshot("/tmp/window.png")    # a PNG of exactly the scoped window
+```
 
 ## Acting
 
 ```ruby
-session.act(action, page)                    # click, select, scroll, wait
+session.act(action, page)                    # click, select, scroll, wait, key, hover, dialog
 session.act(action, page, text: "Lisbon")    # fill
 session.fresh?(page, action)                 # check without mutating
 ```
@@ -556,6 +572,11 @@ pi package add git:github.com/ericboehs/wrangle
 
 Or point any harness at `skills/wrangle/SKILL.md`.
 
+The package also ships `extensions/safari.ts`, a pi `safari` tool with typed actions (`windows`,
+`open`, `attach`, `observe`, `act`, `text`, `screenshot`, `close`). It runs the checkout's own
+`exe/wrangle` when loaded from one (or `$WRANGLE_BIN`, or `wrangle` on `PATH`), returns screenshots
+as images the model can see, and parks new windows on the left half of the second monitor.
+
 ## How it works
 
 One `osascript -l JavaScript` process stays alive for the session and speaks newline-delimited JSON
@@ -581,9 +602,13 @@ input, and a page that checks `event.isTrusted` will know the difference.
 
 - macOS and Safari only, except `--backend cdp`, which speaks to any Chromium's DevTools endpoint.
 - No navigation API — to visit a different URL, open another window.
-- No screenshots, no file uploads, no credential entry, no arbitrary JavaScript from the caller.
+- No file uploads, no credential entry, no arbitrary JavaScript from the caller.
+- Cross-origin frames and closed shadow roots cannot be observed.
+- Hover fires pointer events; a menu that opens only on CSS `:hover` will not open.
+- A popup opened with `window.open` still opens a new window, which ends the session.
 - Only one Safari process may be running.
-- Observed page text is capped at 6000 characters; fill text at 2000.
+- Observed (on-screen) page text is capped at 6000 characters, a whole-page read at 1,000,000
+  (paged); fill text at 2000.
 - Requires *Allow JavaScript from Apple Events*, which is a real privilege. Grant it deliberately.
 
 ## Development

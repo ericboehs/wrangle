@@ -29,6 +29,13 @@ const Parameters = Type.Object({
   match: Type.Optional(
     Type.String({ description: "observe/text: case-insensitive regex filter over action labels or text lines" })
   ),
+  context: Type.Optional(
+    Type.Integer({
+      minimum: 0,
+      maximum: 50,
+      description: "text: with match, also return this many lines before and after each match (like grep -C)",
+    })
+  ),
   all: Type.Optional(Type.Boolean({ description: "observe: list every action instead of the first 25" })),
   offset: Type.Optional(Type.Integer({ minimum: 0, description: "text: character offset for paging" })),
   limit: Type.Optional(Type.Integer({ minimum: 1, description: "text: characters per page (default 20000)" })),
@@ -54,6 +61,7 @@ type Params = {
   ref?: number;
   text?: string;
   match?: string;
+  context?: number;
   all?: boolean;
   offset?: number;
   limit?: number;
@@ -108,6 +116,7 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
     case "text": {
       const args = ["text", ...common];
       if (params.match) args.push("--match", params.match);
+      if (params.match && params.context !== undefined) args.push("--context", String(params.context));
       if (params.offset !== undefined) args.push("--offset", String(params.offset));
       if (params.limit !== undefined) args.push("--limit", String(params.limit));
       if (params.viewport) args.push("--viewport");
@@ -153,7 +162,7 @@ export default function safari(pi: ExtensionAPI) {
       "Use safari when the user asks to use their browser or Safari, or a page needs their signed-in session. Prefer plain HTTP fetching for public static pages.",
       "Start with open (a new window Wrangle owns) or windows then attach (an existing signed-in window; attached windows are never navigated or closed by Wrangle).",
       "Act only on a ref from the latest observe or act output. Each act reports what changed and the fresh list; if it says the page moved or the ref is stale, observe again instead of retrying.",
-      "Use text to read content (the whole page, paged; pass match to search it). Use screenshot when labels are ambiguous or the page is visual.",
+      "Use text to read content (the whole page, paged; pass match to search it, with context: 2 or so to bring the surrounding lines, since a matching line such as a date often sits apart from the title it belongs to). Use screenshot when labels are ambiguous or the page is visual.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "Never type passwords or secrets. Stop and ask before anything consequential: sending, posting, purchasing, deleting, or changing settings.",
       "Always call close when finished. Closing an attached window leaves it open for the user.",

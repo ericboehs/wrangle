@@ -15,7 +15,8 @@
 - `fill` on a contenteditable goes through `execCommand("insertText")`, so rich editors keep the text.
 - A window Wrangle opened follows `target=_blank` links in place instead of losing scope to a new tab.
 - `wrangle text` reads the whole page, paged with `--offset`/`--limit`; `--match` searches all of
-  it; `--viewport` keeps the old on-screen behaviour.
+  it, and `--context N` brings N lines around each match the way `grep -C` does; `--viewport` keeps
+  the old on-screen behaviour.
 - `wrangle screenshot [--output PATH]` saves a PNG of the scoped window (`screencapture -l` for Apple
   Events, Safari's own tool for `--backend mcp`, `Page.captureScreenshot` for CDP).
 - `extensions/safari.ts`: a pi `safari` tool (open/attach/observe/act/text/screenshot/close) that

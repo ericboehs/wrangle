@@ -70,6 +70,7 @@ module Wrangle
         wrangle continue <run_id>         continue authorized safe actions within budget
         wrangle act <ref> [--text STR]    do one Safari action, and report what changed
         wrangle text [--match RE]         print the whole page's text, through shadow DOM and frames
+                     [--context N]        with --match, N lines around each match (like grep -C)
                      [--offset N --limit N]
                                           page through a long page (default 20000 chars)
                      [--viewport]         only the text on screen, as observe sees it
@@ -176,6 +177,7 @@ module Wrangle
       parser.on("--offset N", Integer) { |v| options[:offset] = v }
       parser.on("--limit N", Integer) { |v| options[:limit] = v }
       parser.on("--viewport") { options[:viewport] = true }
+      parser.on("--context N", Integer) { |v| options[:context] = v }
     end
 
     def client(options) = SessionClient.new(SessionServer.socket_path(options[:session]))
@@ -809,7 +811,7 @@ module Wrangle
 
       value = reply["value"]
       body = value["text"].split("\n")
-      body = body.grep(Regexp.new(options[:match], Regexp::IGNORECASE)) if options[:match]
+      body = TextFilter.grep(body, options[:match], context: options[:context] || 0) if options[:match]
       puts body
       paged(value)
       OK

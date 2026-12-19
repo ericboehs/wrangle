@@ -93,6 +93,7 @@ To read page content rather than controls:
 wrangle text                       # the whole page, not just the screen (20000 chars a page)
 wrangle text --offset 20000        # the next page; the footer says where you are
 wrangle text --match '\$[0-9]'     # search the whole page, only matching lines
+wrangle text --match 'ago' --context 2   # each match with 2 lines either side, groups split by --
 wrangle text --viewport            # only what is on screen
 wrangle screenshot                 # PNG of the window; prints its path. Use when labels are vague.
 ```

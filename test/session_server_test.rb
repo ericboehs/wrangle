@@ -580,6 +580,31 @@ class SessionServerTest < Minitest::Test
     assert_includes client.call("text").dig("value", "text"), "slow down"
   end
 
+  # The viewport is what is on screen. A reader asking for the page wants all of it, and in pages.
+  def test_full_text_is_the_whole_page_with_where_this_part_sits
+    client = serving
+    client.call("observe")
+    value = client.call("text", full: true, offset: 0, limit: 30)["value"]
+
+    assert_equal 30, value["text"].length
+    assert_operator value["total"], :>, 30
+    assert_includes client.call("text", full: true, offset: 30)["value"]["text"], "Paragraph 50"
+  end
+
+  def test_a_screenshot_on_a_backend_without_one_is_refused_but_not_terminal
+    reply = serving.call("screenshot")
+    assert_equal "Unsupported", reply["class"]
+    refute reply["terminal"]
+  end
+
+  # A dialog is reported once, when it happens, rather than on every observation after it.
+  def test_dialogs_are_reported_when_they_appear_and_not_again
+    client = serving(dialogs: [{ "type" => "confirm", "message" => "Delete?", "answer" => "cancel", "at" => 1 }])
+
+    assert_equal "Delete?", client.call("observe").dig("value", "dialogs", 0, "message")
+    refute client.call("observe")["value"].key?("dialogs")
+  end
+
   def test_an_unknown_op_is_refused_rather_than_guessed
     reply = serving.call("teleport")
     assert_equal "ArgumentError", reply["class"]

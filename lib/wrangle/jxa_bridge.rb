@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "monitor"
 require "open3"
@@ -14,6 +15,7 @@ module Wrangle
   # 17 ms and does not care how much data it carries.
   class JxaBridge
     OSASCRIPT = ["/usr/bin/osascript", "-l", "JavaScript"].freeze
+    SCREENCAPTURE = "/usr/sbin/screencapture"
     SCRIPTS = File.expand_path("js", __dir__)
     MAX_LINE_BYTES = 4_000_000
     STDERR_LINES = 50
@@ -25,11 +27,12 @@ module Wrangle
     attr_reader :pid
 
     def initialize(command: OSASCRIPT, script: File.join(SCRIPTS, "bridge.js"),
-                   request_timeout: 30, startup_timeout: 20)
+                   request_timeout: 30, startup_timeout: 20, capture: SCREENCAPTURE)
       raise ArgumentError, "Bridge timeouts must be positive" unless [request_timeout, startup_timeout].min.positive?
 
       @command = command
       @script = script
+      @capture = capture
       @request_timeout = request_timeout
       @startup_timeout = startup_timeout
       @lock = Monitor.new # Monitor, not Mutex: start re-enters request.
@@ -110,6 +113,22 @@ module Wrangle
       raise ArgumentError, "A page request needs an operation" unless op.is_a?(String)
 
       JSON.generate(page_request)
+    end
+
+    # Capture the scoped window to a PNG. Safari's window id is the window server's own, so
+    # screencapture can take exactly that window and nothing around it, even when it is covered.
+    # The scope is checked first: a window the session no longer holds is not photographed.
+    def screenshot(scope, path)
+      facts = request("check", scope: scope)
+      FileUtils.mkdir_p(File.dirname(path))
+      FileUtils.rm_f(path)
+      captured = system(@capture, "-x", "-o", "-l#{facts.fetch("window_id")}", path,
+                        out: File::NULL, err: File::NULL)
+      unless captured && File.size?(path)
+        raise BridgeError, "screencapture could not capture the window; grant Screen Recording to this terminal"
+      end
+
+      { "path" => path, "window_id" => facts["window_id"] }
     end
 
     # Ask the bridge to exit, then make sure the process is gone.

@@ -68,6 +68,22 @@ class ActionSpaceTest < Minitest::Test
     refute_predicate space, :empty?
   end
 
+  # Keys, hovers, and dialog answers are for a reader choosing by ref. Jev is offered only the
+  # operations it was built to choose between, never one it would have to guess the meaning of.
+  def test_keys_hovers_and_dialog_answers_are_not_offered_to_the_decision_service
+    space = Wrangle::ActionSpace.new([
+                                       { "id" => "e4", "node" => 4, "kind" => "key", "key" => "Enter",
+                                         "label" => "Press Enter" },
+                                       { "id" => "e5", "node" => 5, "kind" => "hover", "label" => "Hover More" },
+                                       { "id" => "escape", "kind" => "key", "key" => "Escape",
+                                         "label" => "Press Escape" },
+                                       { "id" => "allow_confirm", "kind" => "dialog", "message" => "x",
+                                         "label" => "Allow" }
+                                     ])
+
+    assert_predicate space, :empty?
+  end
+
   def test_a_page_offering_nothing_at_all_is_empty
     assert_predicate Wrangle::ActionSpace.new([]), :empty?
   end

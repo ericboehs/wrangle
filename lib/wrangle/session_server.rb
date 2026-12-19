@@ -7,6 +7,7 @@ require "socket"
 require_relative "bridges"
 require_relative "run_loop"
 require_relative "safari"
+require_relative "session_report"
 require_relative "skill_run"
 require_relative "socket_watch"
 require_relative "timing"
@@ -21,6 +22,8 @@ module Wrangle
   # Everything it returns is shaped for a reader who has to decide what to do next: what changed, what
   # is now available, and — when something failed — whether the failure is worth retrying.
   class SessionServer
+    include SessionReport
+
     # Polling for a page to stop moving, which is the server's own business: the run loop asks it to
     # settle and says for how long, but never how.
     STEADY_POLL = 0.05
@@ -230,7 +233,8 @@ module Wrangle
       when "status" then status
       when "observe" then observe(request["settle"].to_f)
       when "act" then act(request)
-      when "text" then { "text" => fresh_text(request) }
+      when "text" then request["full"] ? read_text(request) : { "text" => fresh_text(request) }
+      when "screenshot" then screenshot(request)
       when "decide" then decide(request)
       when "run" then run_goal(request)
       when "close" then { "closing" => true }
@@ -271,6 +275,20 @@ module Wrangle
       settle = request["settle"].to_f
       @page = settle.positive? ? settled(settle, @page) : @session.observe
       @page["text"]
+    end
+
+    # The whole page, a page of it at a time. The viewport text an observation carries is what is on
+    # screen; this is what a reader would get by scrolling all the way down.
+    def read_text(request)
+      fresh_text(request) if request["settle"].to_f.positive?
+      @session.read(offset: Integer(request["offset"] || 0), limit: Integer(request["limit"] || Safari::READ_LIMIT))
+    end
+
+    def screenshot(request)
+      path = request["path"]
+      path = File.join(File.dirname(@socket_path.to_s), "shots", "#{Time.now.strftime("%Y%m%d-%H%M%S")}.png") if
+        path.nil? || path.to_s.empty?
+      @session.screenshot(path)
     end
 
     def observe(settle)
@@ -331,42 +349,6 @@ module Wrangle
       available[ref - 1]
     end
 
-    def describe(before, after)
-      {
-        "url" => after["url"], "title" => after["title"],
-        "fingerprint" => after["fingerprint"][0, 12],
-        "scroll" => after["scroll"], "text_chars" => after["text"].length,
-        "actions" => after["actions"].each_with_index.map { |action, index| compact(action, index) },
-        "changed" => change(before, after)
-      }
-    end
-
-    def compact(action, index)
-      {
-        "ref" => index + 1, "kind" => action["kind"], "role" => action["role"],
-        "label" => label(action), "value" => presence(action["value"])
-      }.compact
-    end
-
-    # The whole point of the interactive mode: after an action, say what actually moved. An agent that
-    # can see "nothing changed" can course-correct; one that only gets a page dump has to guess.
-    def change(before, after)
-      return nil unless before
-
-      old = before["actions"].map { |action| label(action) }
-      new = after["actions"].map { |action| label(action) }
-      {
-        "same_page" => before["fingerprint"] == after["fingerprint"],
-        "url_changed" => before["url"] != after["url"],
-        "text_delta" => after["text"].length - before["text"].length,
-        "scroll_delta" => after["scroll"]["y"] - before["scroll"]["y"],
-        "appeared" => (new - old).uniq.first(20),
-        "disappeared" => (old - new).uniq.first(20)
-      }
-    end
-
-    def label(action) = action["label"].to_s
-
     # --- deciding ----------------------------------------------------------------------------
 
     def decider(request)
@@ -417,8 +399,6 @@ module Wrangle
         "steps" => steps, "stopped" => steps.last&.fetch("operation", nil),
         "expected" => expect&.source, "proven" => proven }
     end
-
-    def presence(value) = value.nil? || value.to_s.empty? ? nil : value.to_s
 
     def now = @timing.now
     def pause(seconds) = @timing.sleep(seconds)

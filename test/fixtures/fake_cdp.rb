@@ -409,12 +409,20 @@ class FakeCdp
     elsif expression.include?("__wrangleSnapshot =")
       ["installed", nil]
     elsif expression.include?("__wrangleRun ?")
-      run_reply
+      expression.include?('"op":"read"') ? read_reply : run_reply
     elsif expression.include?("document.readyState")
       [@ready ? "https://fixture.test/ready" : nil, nil]
     else
       [nil, nil]
     end
+  end
+
+  # A whole-page read answers with the text the observation already carries, as one page of it.
+  def read_reply
+    state = JSON.parse(@page_reply)["state"] || {}
+    text = state["text"].to_s
+    [JSON.generate({ "status" => "ok", "url" => state["url"], "title" => state["title"], "offset" => 0,
+                     "total" => text.length, "text" => text }), nil]
   end
 
   def run_reply

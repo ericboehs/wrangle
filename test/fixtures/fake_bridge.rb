@@ -43,12 +43,13 @@ class Page
   # control whose node never reached the snapshot. Those are refused on the way out rather than
   # dispatched and hoped for, so a fake has to be able to offer them.
   class << self
-    attr_accessor :extra
+    attr_accessor :extra, :dialogs
   end
   self.extra = []
+  self.dialogs = nil
 
-  attr_accessor :epoch, :act
-  attr_reader :url
+  attr_accessor :epoch, :act, :released
+  attr_reader :url, :pressed
 
   PAGE_HEIGHT = 2400
 
@@ -60,7 +61,12 @@ class Page
     @revision = 0
     @filled = ""
     @act = nil
+    @pressed = []
+    @released = false
   end
+
+  # The whole page, for a reader paging through it: the viewport text and a long tail below it.
+  def full_text = "#{@text}\n#{(1..50).map { |n| "Paragraph #{n}" }.join("\n")}"
 
   def state
     {
@@ -69,7 +75,7 @@ class Page
       "marker" => "m-#{@revision}", "page_key" => PAGE_KEY,
       "guards" => { "1" => guard_for("g1-#{@revision}"), "2" => guard_for("g2"),
                     "3" => guard_for("g3-#{@revision}") }
-    }
+    }.merge(Page.dialogs ? { "dialogs" => Page.dialogs } : {})
   end
 
   # A settle watches the fingerprint, and the fingerprint is url, text, actions and scroll — not the
@@ -88,6 +94,9 @@ class Page
     when "select" then @text = "#{@text} [#{action["value"]}]"
     when "click" then @text = "1 places in #{@filled.empty? ? "nowhere" : @filled}"
     when "scroll" then @scroll = (@scroll + action["delta"]).clamp(0, PAGE_HEIGHT)
+    when "key" then @pressed << action["key"]
+                    @text = "#{@text} <#{action["key"]}>"
+    when "hover" then @text = "#{@text} (menu open)"
     end
     @revision += 1
   end
@@ -141,6 +150,7 @@ class FakeBridge
     when "bounds" then @safari.bounds_calls << request
                        { "bounds" => [-1920, 351, 1920, 1080] }
     when "eval" then evaluate(request)
+    when "check" then check(request)
     when "close" then close(request)
     else raise Refusal.new("bad_request", "Unknown op #{request["op"].inspect}")
     end
@@ -189,6 +199,10 @@ class FakeBridge
     end
 
     window.slice("window_id", "tab_index", "tabs", "url", "title")
+  end
+
+  def check(request)
+    scoped(request["scope"], verify: true).slice("window_id", "tab_index", "tabs", "url", "title")
   end
 
   def close(request)
@@ -295,8 +309,23 @@ class FakeBridge
     when "guard" then { "status" => "ok", "guard" => guard_reply(page, request["node"]) }
     when "probe" then { "status" => "ok", "act" => page.act }
     when "act" then act(page, request)
+    else reading(page, request)
+    end
+  end
+
+  def reading(page, request)
+    case request["op"]
+    when "read" then read(page, request)
+    when "release" then page.released = true
+                        { "status" => "ok" }
     else raise Refusal.new("bad_request", "Unknown page op #{request["op"].inspect}")
     end
+  end
+
+  def read(page, request)
+    text = page.full_text
+    { "status" => "ok", "url" => page.url, "title" => "Forma", "offset" => request["offset"],
+      "total" => text.length, "text" => text[request["offset"], request["limit"]] || "" }
   end
 
   def observed(page)
@@ -343,6 +372,7 @@ end
 
 config = ENV["FAKE_BRIDGE_CONFIG"] ? JSON.parse(File.read(ENV["FAKE_BRIDGE_CONFIG"])) : {}
 Page.extra = Array(config["extra_actions"])
+Page.dialogs = config["dialogs"]
 bridge = FakeBridge.new(config)
 $stdout.sync = true
 
@@ -355,6 +385,7 @@ $stdin.each_line do |line|
   if op == "__configure"
     config = request.fetch("config")
     Page.extra = Array(config["extra_actions"])
+    Page.dialogs = config["dialogs"]
     bridge = FakeBridge.new(config)
     puts JSON.generate({ "id" => request["id"], "ok" => true, "value" => { "configured" => true } })
     next

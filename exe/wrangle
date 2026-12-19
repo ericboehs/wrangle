@@ -69,7 +69,12 @@ module Wrangle
                                           revalidate and dispatch the proposal once
         wrangle continue <run_id>         continue authorized safe actions within budget
         wrangle act <ref> [--text STR]    do one Safari action, and report what changed
-        wrangle text [--match RE]         print the page text
+        wrangle text [--match RE]         print the whole page's text, through shadow DOM and frames
+                     [--offset N --limit N]
+                                          page through a long page (default 20000 chars)
+                     [--viewport]         only the text on screen, as observe sees it
+        wrangle screenshot [--output PATH]
+                                          save a PNG of the scoped Safari window
         wrangle status
         wrangle stop                     emergency-stop without application focus
         wrangle close                    release control; attached app windows stay open
@@ -99,6 +104,7 @@ module Wrangle
       when "continue" then continue_run(argv.first, options)
       when "act" then act(argv.first, options)
       when "text" then text(options)
+      when "screenshot" then screenshot(options)
       when "decide" then propose(argv, options, execute: false)
       when "run" then propose(argv, options, execute: true)
       when "status" then status(options)
@@ -167,6 +173,9 @@ module Wrangle
       parser.on("--expect RE") { |v| options[:expect] = v }
       parser.on("--suite PATH") { |v| options[:suite] = v }
       parser.on("--output PATH") { |v| options[:output] = v }
+      parser.on("--offset N", Integer) { |v| options[:offset] = v }
+      parser.on("--limit N", Integer) { |v| options[:limit] = v }
+      parser.on("--viewport") { options[:viewport] = true }
     end
 
     def client(options) = SessionClient.new(SessionServer.socket_path(options[:session]))
@@ -790,13 +799,39 @@ module Wrangle
     end
 
     def text(options)
-      reply = client(options).call("text")
+      # A filter is a search, and a search should cover the page rather than its first screenful.
+      limit = options[:limit] || (options[:match] ? 200_000 : nil)
+      params = options[:viewport] ? {} : { full: true, offset: options[:offset], limit: limit }.compact
+      params[:settle] = options[:settle] if options[:settle]
+      reply = client(options).call("text", **params)
       return emit(reply) if options[:json]
       return failed(reply, options) unless reply["ok"]
 
-      body = reply["value"]["text"].split("\n")
+      value = reply["value"]
+      body = value["text"].split("\n")
       body = body.grep(Regexp.new(options[:match], Regexp::IGNORECASE)) if options[:match]
       puts body
+      paged(value)
+      OK
+    end
+
+    # Say where this page of text sits in the whole, and how to read the next one.
+    def paged(value)
+      return unless value["total"].is_a?(Integer)
+
+      shown = value["offset"] + value["text"].length
+      return if value["offset"].zero? && shown >= value["total"]
+
+      more = shown < value["total"] ? "; next: --offset #{shown}" : ""
+      warn "-- chars #{value["offset"]}-#{shown} of #{value["total"]}#{more}"
+    end
+
+    def screenshot(options)
+      reply = client(options).call("screenshot", path: options[:output] && File.expand_path(options[:output]))
+      return emit(reply) if options[:json]
+      return failed(reply, options) unless reply["ok"]
+
+      puts reply["value"]["path"]
       OK
     end
 
@@ -904,7 +939,18 @@ module Wrangle
                   value["scroll"]["y"], value["scroll"]["height"], value["text_chars"],
                   value["actions"].size)
       changes(value["changed"])
+      notes(value)
       actions(value["actions"], options)
+    end
+
+    def notes(value)
+      Array(value["dialogs"]).each do |dialog|
+        answer = { "cancel" => "answered Cancel", "ok" => "answered OK", "shown" => "dismissed" }
+                 .fetch(dialog["answer"], dialog["answer"])
+        puts format("dialog  %s %s %s", dialog["type"], dialog["message"].to_s[0, 80].inspect, answer)
+      end
+      puts "note    #{value["frames_skipped"]} cross-origin frame(s) cannot be read" if value["frames_skipped"]
+      puts "note    #{value["omitted_actions"]} more actions were left out (cap 250)" if value["omitted_actions"]
     end
 
     def desktop_report(value, options)

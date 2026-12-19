@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "monitor"
 require "timeout"
@@ -28,7 +29,7 @@ module Wrangle
     MISSING = "__wrangle_runtime_missing__"
     # Ops that only read. A mutation is never re-dispatched, so only these may be retried after the
     # runtime is reinstalled.
-    READ_ONLY = %w[install observe marker guard probe].freeze
+    READ_ONLY = %w[install observe marker guard probe read].freeze
 
     def initialize(command: COMMAND, request_timeout: 30, startup_timeout: 25)
       @command = command
@@ -91,6 +92,20 @@ module Wrangle
       @lock.synchronize do
         start unless @started
         decode(dispatch(page_request, timeout))
+      end
+    end
+
+    # Safari's own screenshot tool saves a PNG of the automation tab and answers with its path.
+    def screenshot(_scope, path)
+      @lock.synchronize do
+        start unless @started
+        text = tool("screenshot", {}, nil)
+        source = text[%r{(/\S+\.png)\b}, 1]
+        raise BridgeError, "Safari's screenshot tool named no PNG" unless source && File.file?(source)
+
+        FileUtils.mkdir_p(File.dirname(path))
+        FileUtils.cp(source, path)
+        { "path" => path }
       end
     end
 

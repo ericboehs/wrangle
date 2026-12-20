@@ -1,0 +1,38 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-20T02:56:18Z",
+  "wrangle_revision": "84f237b",
+  "passed": 1,
+  "total": 2,
+  "results": [
+    {
+      "id": "safari-shipping",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/checkout with the expected fields",
+      "seconds": 28.6,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 8,
+      "actions": 3,
+      "detail": "answered \"done\"",
+      "video": "/Users/ericboehs/Code/github.com/ericboehs/wrangle-next/bench/results/videos/safari-shipping-20261219-204842.mp4"
+    },
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "missing [\"finder/final.txt\"], still there [\"finder/draft.txt\"]",
+      "seconds": 420.8,
+      "exit": 143,
+      "answer": "Now there are \"textfield:\" entries per row. Let's find the one for draft.txt.",
+      "tool_calls": 78,
+      "actions": 27,
+      "detail": "ad\":61565,\"cacheWrite\":1390,\"totalTokens\":62965,\"cost\":{\"input\":0.000004,\"output\":0.00008,\"cacheRead\":0.012313000000000001,\"cacheWrite\":0.00556,\"total\":0.017957,\"totalFromProvider\":false},\"cacheWrite1h\":1390},\"assistantMessageEvent\":{\"type\":\"thinking_start\",\"contentIndex\":0}}\n\n[timed out after 420s]",
+      "video": "/Users/ericboehs/Code/github.com/ericboehs/wrangle-next/bench/results/videos/finder-rename-20261219-204915.mp4"
+    }
+  ]
+}

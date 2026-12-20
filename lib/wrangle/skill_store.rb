@@ -64,7 +64,7 @@ module Wrangle
       return skip(path, "outside store") unless inside?(path)
       return skip(path, "too large") if File.size(path) > MAX_BYTES
 
-      skill = UiSkill.from_h(JSON.parse(File.read(path)))
+      skill = UiSkill.from_h(JSON.parse(File.read(path, encoding: "UTF-8")))
       return skip(path, "id mismatch") unless File.basename(path, ".json") == skill.id
 
       skill

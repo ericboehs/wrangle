@@ -1,0 +1,142 @@
+// A watcher's overlay: a transparent, click-through window above everything that draws a ripple
+// where Wrangle clicks or presses and a caption of the keys and text it types. Purely visual; it
+// never posts input. Events arrive one per line on a FIFO:
+//
+//   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
+//   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
+//
+//   overlay FIFO_PATH
+import Cocoa
+
+final class OverlayView: NSView {
+    struct Ripple { let point: CGPoint; let start: TimeInterval }
+    var ripples: [Ripple] = []
+    var caption: String?
+    var captionUntil: TimeInterval = 0
+    var timer: Timer?
+
+    static let rippleSeconds = 0.6
+    static let captionSeconds = 1.8
+    let font = NSFont.monospacedSystemFont(ofSize: 30, weight: .semibold)
+
+    override var isFlipped: Bool { true }  // top-left origin, the same as CGEvent and AX frames
+
+    func click(_ point: CGPoint) {
+        ripples.append(Ripple(point: point, start: ProcessInfo.processInfo.systemUptime))
+        animate()
+    }
+
+    func keys(_ text: String) {
+        caption = text.count > 60 ? String(text.prefix(57)) + "…" : text
+        captionUntil = ProcessInfo.processInfo.systemUptime + Self.captionSeconds
+        animate()
+    }
+
+    func animate() {
+        needsDisplay = true
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        ripples.removeAll { now - $0.start > Self.rippleSeconds }
+        if now > captionUntil { caption = nil }
+        needsDisplay = true
+        if ripples.isEmpty && caption == nil {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.clear.set()
+        dirtyRect.fill(using: .copy)
+        let now = ProcessInfo.processInfo.systemUptime
+        // Freefall's landing ripple, in blue: one thin ring that grows and fades, no fill.
+        let blue = NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1)
+        for ripple in ripples {
+            let t = min(max((now - ripple.start) / Self.rippleSeconds, 0), 1)
+            let radius = 13 * (0.4 + 1.2 * t)
+            let rect = NSRect(x: ripple.point.x - radius, y: ripple.point.y - radius, width: radius * 2, height: radius * 2)
+            let ring = NSBezierPath(ovalIn: rect)
+            blue.withAlphaComponent(0.7 * (1 - t)).setStroke()
+            ring.lineWidth = 2
+            ring.stroke()
+            // A small dot marks the exact point for the first instant.
+            if t < 0.3 {
+                blue.withAlphaComponent(0.9 * (1 - t / 0.3)).setFill()
+                NSBezierPath(ovalIn: NSRect(x: ripple.point.x - 3, y: ripple.point.y - 3, width: 6, height: 6)).fill()
+            }
+        }
+        if let caption {
+            let fade = min(max((captionUntil - now) / 0.3, 0), 1)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font, .foregroundColor: NSColor.white.withAlphaComponent(fade)
+            ]
+            let size = (caption as NSString).size(withAttributes: attributes)
+            let box = NSRect(x: (bounds.width - size.width) / 2 - 24, y: bounds.height - 150 - size.height,
+                             width: size.width + 48, height: size.height + 24)
+            NSColor(white: 0.08, alpha: 0.82 * fade).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 14, yRadius: 14).fill()
+            (caption as NSString).draw(at: NSPoint(x: box.minX + 24, y: box.minY + 12), withAttributes: attributes)
+        }
+    }
+
+    func handle(_ line: String) {
+        if ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_DEBUG"] == "1" {
+            FileHandle.standardError.write("overlay: \(line)\n".data(using: .utf8)!)
+        }
+        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+        guard let kind = parts.first else { return }
+        let rest = parts.count > 1 ? parts[1] : ""
+        switch kind {
+        case "click":
+            let numbers = rest.split(separator: " ").compactMap { Double($0) }
+            if numbers.count >= 2 { click(CGPoint(x: numbers[0], y: numbers[1])) }
+        case "keys":
+            keys(rest)
+        default:
+            break
+        }
+    }
+}
+
+let fifo = CommandLine.arguments.dropFirst().first ?? ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_FIFO"] ??
+    FileManager.default.temporaryDirectory.appendingPathComponent("wrangle-overlay.fifo").path
+guard mkfifo(fifo, 0o600) == 0 || errno == EEXIST else { exit(1) }
+let descriptor = open(fifo, O_RDWR | O_NONBLOCK | O_NOFOLLOW)
+var info = stat()
+guard descriptor >= 0, fstat(descriptor, &info) == 0, info.st_uid == getuid(),
+      info.st_mode & S_IFMT == S_IFIFO else { exit(1) }
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let screen = NSScreen.screens.first!
+let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+window.isOpaque = false
+window.backgroundColor = .clear
+window.ignoresMouseEvents = true
+window.level = .screenSaver
+window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+window.hasShadow = false
+let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
+window.contentView = view
+window.setFrame(screen.frame, display: true)
+window.orderFrontRegardless()
+
+// Keep both ends open so short-lived writers can come and go without an EOF loop.
+let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
+var pending = Data()
+source.setEventHandler {
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    let count = read(descriptor, &buffer, buffer.count)
+    guard count > 0 else { return }
+    pending.append(contentsOf: buffer.prefix(count))
+    while let end = pending.firstIndex(of: 10) {
+        view.handle(String(decoding: pending[..<end], as: UTF8.self))
+        pending.removeSubrange(...end)
+    }
+}
+source.resume()
+app.run()

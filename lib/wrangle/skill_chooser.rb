@@ -79,6 +79,10 @@ module Wrangle
     end
 
     def exact_pool(surface, goal)
+      digest = UiSkill.goal_digest(goal)
+      same_goal = surface.select { |skill| skill.goal_digest == digest }
+      return same_goal unless same_goal.empty?
+
       fingerprint = UiSkill.fingerprint(goal)
       exact = surface.select { |skill| skill.fingerprint == fingerprint }
       exact.empty? ? surface : exact

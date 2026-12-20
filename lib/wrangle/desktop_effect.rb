@@ -6,7 +6,7 @@ module Wrangle
   # may have changed at the same time. When the intended target cannot be identified or its required
   # state is outside partial coverage, the effect remains unverified.
   class DesktopEffect
-    OPERATIONS = %w[PRESS SET_TEXT CLEAR TOGGLE EXPAND COLLAPSE].freeze
+    OPERATIONS = %w[PRESS OPEN SELECT SET_TEXT CLEAR TOGGLE EXPAND COLLAPSE].freeze
     TOGGLE_ROLES = %w[checkbox switch radiobutton].freeze
 
     class << self
@@ -22,7 +22,8 @@ module Wrangle
         return "unverified" unless match == :found
 
         case operation
-        when "PRESS" then verify_press(candidate, target, before, after)
+        when "PRESS", "OPEN" then verify_press(candidate, target, before, after)
+        when "SELECT" then Array(target["states"]).include?("selected") ? "verified" : "unverified"
         when "SET_TEXT" then verify_set_text(candidate, target, proposal["text"], before, after)
         when "CLEAR" then verify_clear(candidate, target, before, after)
         when "TOGGLE" then verify_toggle(candidate, target, before, after)

@@ -31,7 +31,7 @@ module Wrangle
                                           read one exact Tart guest window without mutation
         wrangle displays [--driver macos] list displays in top-left window coordinates
         wrangle doctor                    check macOS driver capabilities and permissions
-        wrangle task --app APP --goal GOAL [--teach] [--no-skill]
+        wrangle task --app APP --goal GOAL [--teach] [--no-skill] [--vision] [--planner openai[:model]]
                                           complete one bounded native desktop task (Jev by default)
         wrangle approve --session S --proposal-id ID --scope-id ID --revision REV
                                           deliver the one parked consequential action, once
@@ -73,7 +73,19 @@ module Wrangle
                                           revalidate and dispatch the proposal once
         wrangle continue <run_id>         continue authorized safe actions within budget
         wrangle act <ref> [--text STR]    do one Safari action, and report what changed
-        wrangle text [--match RE]         print the page text
+        wrangle act <fill-ref> --select-range START:END
+                                          select text by Unicode code point (zero-based, end exclusive)
+        wrangle steps --batch JSON [--approve-op OP[:pattern]]
+                                          run a desktop step sequence (role + label per step), stopping
+                                          at the first step that does not match the window
+        wrangle text [--match RE]         print the whole page's text, through shadow DOM and frames
+                     [--context N]        with --match, N lines around each match (like grep -C)
+                     [--offset N --limit N]
+                                          page through a long page (default 20000 chars)
+                     [--viewport]         only the text on screen, as observe sees it
+        wrangle screenshot [--output PATH] [--plain]
+                                          save a PNG of the scoped window with each ref drawn on
+                                          its control (and the plain one), plus the fresh list
         wrangle status
         wrangle stop                     emergency-stop without application focus
         wrangle close                    release control; attached app windows stay open
@@ -87,14 +99,14 @@ module Wrangle
 
     module_function
 
-    # rubocop:disable-next Metrics/MethodLength
     def run(argv)
       command = argv.shift
       options = parse(argv)
       case command
       when "windows", "tart-observe", "displays" then public_send(command.tr("-", "_"), options)
-      when "doctor", "qualify", "task", "skills" then public_send(command, options)
+      when "doctor", "qualify", "task", "skills", "status", "stop", "close" then public_send(command, options)
       when "approve", "decline" then bound_approval(command, options)
+      when "steps" then run_steps(options)
       when "open" then start({ "url" => argv.first }, options)
       when "attach" then attach(argv.first, options)
       when "observe" then observe(options)
@@ -105,11 +117,9 @@ module Wrangle
       when "continue" then continue_run(argv.first, options)
       when "act" then act(argv.first, options)
       when "text" then text(options)
+      when "screenshot" then screenshot(options)
       when "decide" then propose(argv, options, execute: false)
       when "run" then propose(argv, options, execute: true)
-      when "status" then status(options)
-      when "stop" then stop(options)
-      when "close" then close(options)
       when "__serve" then serve(argv)
       when "__serve_macos" then serve_macos(argv)
       when "__task_park" then task_park(argv)
@@ -159,14 +169,25 @@ module Wrangle
       parser.on("--steady MS", Float) { |v| options[:steady] = v / 1000.0 }
       parser.on("--plan GOAL") { |v| (options[:plan] ||= []) << v }
       parser.on("--leg-steps N", Integer) { |v| options[:leg_steps] = v }
+      action_options(parser, options)
+      planning_options(parser, options)
+    end
+
+    def action_options(parser, options)
       parser.on("--text STR") { |v| options[:text] = v }
+      parser.on("--select-range START:END") { |v| options[:select_range] = v }
       parser.on("--operation OP") { |v| options[:operation] = v }
       parser.on("--approve") { options[:approve] = true }
       parser.on("--proposal-id ID") { |v| options[:proposal_id] = v }
       parser.on("--scope-id ID") { |v| options[:scope_id] = v }
       parser.on("--revision REV") { |v| options[:revision] = v }
+      parser.on("--batch JSON") { |v| options[:batch] = v }
+      parser.on("--approve-op OP[:pattern]") { |v| (options[:approve_ops] ||= []) << v }
       parser.on("--match RE") { |v| options[:match] = v }
       parser.on("--settle S", Float) { |v| options[:settle] = v }
+    end
+
+    def planning_options(parser, options)
       parser.on("--goal STR") { |v| options[:goal] = v }
       parser.on("--literal PAIR") { |v| (options[:literals] ||= {}).store(*v.split("=", 2)) }
       parser.on("--steps N", Integer) { |v| options[:steps] = v }
@@ -174,9 +195,19 @@ module Wrangle
       parser.on("--execute") { options[:execute] = true }
       parser.on("--teach") { options[:teach] = true }
       parser.on("--no-skill") { options[:no_skill] = true }
+      parser.on("--vision") { options[:vision] = true }
+      parser.on("--planner SPEC") { |v| options[:planner] = v }
+      parser.on("--allow RULE", "pre-approve a consequential action: OPERATION[:label pattern]") do |v|
+        (options[:allow] ||= []) << v
+      end
       parser.on("--expect RE") { |v| options[:expect] = v }
       parser.on("--suite PATH") { |v| options[:suite] = v }
       parser.on("--output PATH") { |v| options[:output] = v }
+      parser.on("--offset N", Integer) { |v| options[:offset] = v }
+      parser.on("--limit N", Integer) { |v| options[:limit] = v }
+      parser.on("--viewport") { options[:viewport] = true }
+      parser.on("--plain") { options[:plain] = true }
+      parser.on("--context N", Integer) { |v| options[:context] = v }
     end
 
     def client(options) = SessionClient.new(SessionServer.socket_path(options[:session]))
@@ -374,15 +405,7 @@ module Wrangle
       return warn("task needs --app APP and --goal GOAL") || USAGE if
         options[:app].to_s.strip.empty? || options[:goal].to_s.strip.empty?
 
-      reply = DesktopTaskHost.run(
-        { "app" => options[:app], "goal" => options[:goal], "literals" => options[:literals] || {},
-          "steps" => options[:steps] || DesktopTask::DEFAULT_STEPS,
-          "min_confidence" => options[:min_confidence] || 0.5,
-          "concurrency" => options[:cooperative] ? "cooperative" : "exclusive",
-          "provider_options" => task_provider_options(options),
-          "teach" => options[:teach] || false, "no_skill" => options[:no_skill] || false },
-        exe: __FILE__
-      )
+      reply = DesktopTaskHost.run(task_arguments(options), exe: __FILE__)
       return emit(reply) if options[:json]
       return failed(reply, options) unless reply["ok"]
 
@@ -396,6 +419,20 @@ module Wrangle
       OK
     rescue Wrangle::Error, ArgumentError => e
       task_failure(e, options)
+    end
+
+    def task_arguments(options)
+      { "app" => options[:app], "goal" => options[:goal], "literals" => options[:literals] || {},
+        "steps" => options[:steps] || DesktopTask::DEFAULT_STEPS,
+        "min_confidence" => options[:min_confidence] || 0.5,
+        "concurrency" => options[:cooperative] ? "cooperative" : "exclusive",
+        "provider_options" => task_provider_options(options) }.merge(task_flags(options))
+    end
+
+    def task_flags(options)
+      { "teach" => options[:teach] || false, "no_skill" => options[:no_skill] || false,
+        "vision" => options[:vision] || ENV["WRANGLE_DESKTOP_VISION"] == "1",
+        "planner" => options[:planner] || ENV.fetch("WRANGLE_DESKTOP_PLANNER", nil), "allow" => options[:allow] }
     end
 
     # The child half of `task`: owns the session, lease, and in-memory proposal.
@@ -549,8 +586,21 @@ module Wrangle
       end
       return pick_macos_window(helper, options[:app]) if options[:pick]
       raise ArgumentError, "macOS attach needs --app" unless options[:app]
+      return { "id" => identifier, "app_name" => options[:app] } unless identifier.to_s.empty?
 
-      { "id" => identifier, "app_name" => options[:app] }
+      sole_or_focused(helper.windows(app: options[:app]), options[:app])
+    end
+
+    # The same choice `wrangle task` makes: the app's only window, or its one focused window. Anything
+    # else is ambiguous, and goal text is never used to guess between windows.
+    def sole_or_focused(windows, app)
+      raise ScopeLost, "No visible #{app} window is available" if windows.empty?
+      return windows.first if windows.one?
+
+      focused = windows.select { |window| window["focused"] == true }
+      return focused.first if focused.one?
+
+      raise ScopeLost, "More than one #{app} window is visible and none is focused; pass a window id"
     end
 
     def pick_macos_window(helper, app)
@@ -575,10 +625,22 @@ module Wrangle
 
     DESKTOP_DRIVERS = %w[macos tart_guest].freeze
 
+    # Other schemes hand off to other apps (x-man-page: opens Terminal, file: and data: run local
+    # content), so a browser session opens web pages only.
+    def web_url?(url) = url.to_s.match?(%r{\A(?:https?://|about:blank\z)}i)
+
+    def start_refusal(target, desktop)
+      required = desktop ? target.values_at("window_id", "app") : [target.values.first]
+      return "open needs a url; attach needs a window id and --app for macOS" if required.any?(&:nil?)
+
+      url = target["url"]
+      "open takes an http(s) URL; #{url.to_s[/\A[^:]*/]}: is refused" if target.key?("url") && !web_url?(url)
+    end
+
     def start(target, options)
       desktop = DESKTOP_DRIVERS.include?(target["driver"])
-      required = desktop ? target.values_at("window_id", "app") : [target.values.first]
-      return warn("open needs a url; attach needs a window id and --app for macOS") || USAGE if required.any?(&:nil?)
+      refusal = start_refusal(target, desktop)
+      return warn(refusal) || USAGE if refusal
 
       socket = SessionServer.socket_path(options[:session])
       return warn("A session named #{options[:session].inspect} is already running.") || USAGE if
@@ -793,7 +855,20 @@ module Wrangle
     def act(ref, options)
       return warn("act needs an action number from the last observation") || USAGE unless ref&.match?(/\A\d+\z/)
 
-      request(options, "act", ref: Integer(ref), text: options[:text], settle: options[:settle] || 3.0)
+      request(options, "act", ref: Integer(ref), text: options[:text], select_range: options[:select_range],
+                              settle: options[:settle] || 3.0,
+                              operation: options[:operation], approve: options[:approve] || nil,
+                              approve_operations: options[:approve_ops])
+    end
+
+    # A whole sequence in one call: --batch '[{"operation":"SELECT","role":"image","label":"draft.txt"}, ...]'.
+    def run_steps(options)
+      list = JSON.parse(options[:batch].to_s)
+      return warn("steps needs --batch with a JSON list of steps") || USAGE unless list.is_a?(Array) && list.any?
+
+      request(options, "steps", steps: list, approve_operations: options[:approve_ops] || [])
+    rescue JSON::ParserError
+      warn("--batch must be JSON") || USAGE
     end
 
     def status(options)
@@ -837,13 +912,46 @@ module Wrangle
     end
 
     def text(options)
-      reply = client(options).call("text")
+      # A filter is a search, and a search should cover the page rather than its first screenful.
+      limit = options[:limit] || (options[:match] ? 200_000 : nil)
+      params = options[:viewport] ? {} : { full: true, offset: options[:offset], limit: limit }.compact
+      params[:settle] = options[:settle] if options[:settle]
+      reply = client(options).call("text", **params)
       return emit(reply) if options[:json]
       return failed(reply, options) unless reply["ok"]
 
-      body = reply["value"]["text"].split("\n")
-      body = body.grep(Regexp.new(options[:match], Regexp::IGNORECASE)) if options[:match]
+      value = reply["value"]
+      body = value["text"].split("\n")
+      body = TextFilter.grep(body, options[:match], context: options[:context] || 0) if options[:match]
       puts body
+      paged(value)
+      OK
+    end
+
+    # Say where this page of text sits in the whole, and how to read the next one.
+    def paged(value)
+      return unless value["total"].is_a?(Integer)
+
+      shown = value["offset"] + value["text"].length
+      return if value["offset"].zero? && shown >= value["total"]
+
+      more = shown < value["total"] ? "; next: --offset #{shown}" : ""
+      warn "-- chars #{value["offset"]}-#{shown} of #{value["total"]}#{more}"
+    end
+
+    def screenshot(options)
+      params = { path: options[:output] && File.expand_path(options[:output]) }
+      params[:annotate] = false if options[:plain]
+      reply = client(options).call("screenshot", **params)
+      return emit(reply) if options[:json]
+      return failed(reply, options) unless reply["ok"]
+
+      value = reply["value"]
+      puts "shot    #{value["path"]}"
+      return OK unless value["actions"] || value["candidates"]
+
+      puts "plain   #{value["raw_path"]}" if value["raw_path"]
+      report(value, options)
       OK
     end
 
@@ -943,18 +1051,51 @@ module Wrangle
     # --- output --------------------------------------------------------------------------------
 
     def report(value, options)
+      batch_lines(value) if value["steps"].is_a?(Array)
       return desktop_report(value, options) if value["schema"] == "wrangle.observation.v1"
+      return desktop_pause(value) if %w[approval_required stopped].include?(value["status"])
 
       puts "acted   #{value["kind"]} #{value["executed"].inspect}" if value["executed"]
+      puts "selected #{value["selected_range"]}" if value["selected_range"]
       puts "page    #{value["title"].to_s[0, 70].inspect}  <#{value["url"]}>"
       puts format("state   %s  scroll %d/%d  %d chars  %d actions", value["fingerprint"],
                   value["scroll"]["y"], value["scroll"]["height"], value["text_chars"],
                   value["actions"].size)
       changes(value["changed"])
+      notes(value)
       actions(value["actions"], options)
     end
 
+    def notes(value)
+      Array(value["dialogs"]).each do |dialog|
+        answer = { "cancel" => "answered Cancel", "ok" => "answered OK", "shown" => "dismissed" }
+                 .fetch(dialog["answer"], dialog["answer"])
+        puts format("dialog  %s %s %s", dialog["type"], dialog["message"].to_s[0, 80].inspect, answer)
+      end
+      puts "note    #{value["frames_skipped"]} cross-origin frame(s) cannot be read" if value["frames_skipped"]
+      puts "note    #{value["omitted_actions"]} more actions were left out (cap 250)" if value["omitted_actions"]
+    end
+
+    # A desktop step that did not end in a fresh look: it is waiting for approval, or the scope ended.
+    def batch_lines(value)
+      value["steps"].each do |step|
+        puts format("step %-2d %-11s %-28s %s", step["index"] + 1, step["operation"], step["label"].to_s[0, 28],
+                    step["status"])
+      end
+      return puts("batch   all #{value["steps"].length} steps done") if value["stopped_at"].nil?
+
+      puts "batch   stopped at step #{value["stopped_at"] + 1}: #{value["reason"]}"
+    end
+
+    def desktop_pause(value)
+      puts receipt_summary(value["receipt"]) if value["receipt"]
+      show_proposal(value["proposal"]) if value["proposal"]
+      puts value["message"] if value["message"]
+      value["status"] == "stopped" ? TERMINAL : OK
+    end
+
     def desktop_report(value, options)
+      puts receipt_summary(value["receipt"]) if value["receipt"]
       puts "window  #{value.dig("scope", "app")}"
       coverage = value["coverage"]
       if value["complete"]

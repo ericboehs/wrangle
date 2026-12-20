@@ -66,7 +66,7 @@ module Wrangle
     def self.validate_text!(operation, text)
       raise ArgumentError, "Text is valid only for SET_TEXT" if operation != "SET_TEXT" && !text.nil?
       return unless operation == "SET_TEXT"
-      return if text.is_a?(String) && !text.empty? && text.length <= MAX_TEXT && !text.include?("\0")
+      return if text.is_a?(String) && !text.empty? && text.length <= MAX_TEXT && !text.match?(/[\u0000-\u001f\u007f]/)
 
       raise ArgumentError, "SET_TEXT requires an exact non-empty string of at most #{MAX_TEXT} characters"
     end

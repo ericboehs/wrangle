@@ -2,8 +2,10 @@
 
 require "digest"
 
+require_relative "apple_decider"
 require_relative "decision_provider"
 require_relative "jev"
+require_relative "openai_decisions"
 require_relative "provider_qualification"
 
 module Wrangle
@@ -11,23 +13,47 @@ module Wrangle
   class ProviderFactory
     def self.build(options)
       name = options.fetch("provider")
-      model = name == "replay" ? replay_model(options) : jev_model(options)
+      model = model_for(name, options)
       transport = case name
                   when "replay" then replay(options)
                   when "jev" then jev(options, model)
+                  when "apple" then AppleChoiceTransport.new
+                  when "openai" then OpenAIDecisionsTransport.from_env(model:)
                   else raise ConfigurationError, "Unknown decision provider #{name.inspect}"
                   end
-      DecisionProvider.new(
-        transport:,
-        capabilities: {
-          protocol: DecisionProvider::PROTOCOL,
-          max_choices: Integer(options.fetch("provider_max_choices", 64)), confidence: true,
-          hierarchical: true, mutation_qualified: qualified?(options, name, model),
-          provider: name, model:, runtime: name == "replay" ? "ruby" : "remote",
-          transport: name == "replay" ? "replay" : jev_transport(options)
-        }
-      )
+      DecisionProvider.new(transport:, capabilities: capabilities(name, model, options))
     end
+
+    # Apple's on-device model answers with a choice but no probabilities, so it declares no
+    # calibrated confidence and runs locally.
+    def self.capabilities(name, model, options)
+      {
+        protocol: DecisionProvider::PROTOCOL,
+        max_choices: Integer(options.fetch("provider_max_choices", 64)), confidence: name != "apple",
+        hierarchical: true, mutation_qualified: qualified?(options, name, model),
+        provider: name, model:, runtime: { "replay" => "ruby", "apple" => "local" }.fetch(name, "remote"),
+        transport: { "replay" => "replay", "apple" => "local", "openai" => "https" }.fetch(name) do
+          jev_transport(options)
+        end
+      }
+    end
+    private_class_method :capabilities
+
+    def self.model_for(name, options)
+      case name
+      when "replay" then replay_model(options)
+      when "apple" then AppleChoiceTransport::MODEL
+      when "openai" then requested_model(options) || OpenAIDecisionsTransport::MODEL
+      else requested_model(options) || Jev::DEFAULT_MODEL
+      end
+    end
+    private_class_method :model_for
+
+    def self.requested_model(options)
+      requested = options["provider_model"].to_s
+      requested.empty? ? nil : requested
+    end
+    private_class_method :requested_model
 
     def self.qualification_endpoint(options)
       return nil unless options.fetch("provider") == "jev"
@@ -62,12 +88,6 @@ module Wrangle
       raise ConfigurationError, "Could not load replay provider trace: #{e.class}"
     end
     private_class_method :replay
-
-    def self.jev_model(options)
-      requested = options["provider_model"].to_s
-      requested.empty? ? Jev::DEFAULT_MODEL : requested
-    end
-    private_class_method :jev_model
 
     def self.jev(options, model)
       client = Jev.from_env(endpoint: options["provider_endpoint"], model:)

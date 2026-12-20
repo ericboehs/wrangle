@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "desktop_policy"
 require_relative "desktop_decider"
 require_relative "errors"
 
@@ -13,10 +14,12 @@ module Wrangle
       @provider = provider
     end
 
+    CONSEQUENTIAL_FLOOR = 0.8
+
     attr_reader :provider
 
-    def assess(goal:, literals:, observation:, history:, min_confidence:)
-      decider = DesktopDecider.new(goal:, literals:, provider:)
+    def assess(goal:, literals:, observation:, history:, min_confidence:, screen: nil)
+      decider = DesktopDecider.new(goal:, literals:, provider:, screen:)
       choice = nil
       DRILL_BUDGET.times do
         choice = decider.decide(observation, history:)
@@ -29,6 +32,9 @@ module Wrangle
       floor = Float(min_confidence)
       raise ArgumentError, "Minimum confidence must be between zero and one" unless floor.between?(0, 1)
 
+      # A fast decider's coin flip must not press Return or flip a toggle: those need a clear
+      # choice, or the step goes to the planner (or the user) instead.
+      floor = [floor, CONSEQUENTIAL_FLOOR].max if DesktopPolicy::CONSEQUENTIAL_OPERATIONS.include?(choice.operation)
       paused = "low_confidence" if choice.confidence < floor
       Assessment.new(choice:, observation:, paused:)
     end

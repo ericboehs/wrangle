@@ -1,0 +1,94 @@
+{
+  "runner": "hybrid-openai",
+  "model": "gpt-6-luna",
+  "at": "2026-12-20T04:24:19Z",
+  "wrangle_revision": "af50cb7",
+  "passed": 1,
+  "total": 7,
+  "results": [
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "visible at the end: false",
+      "seconds": 2.8,
+      "exit": 0,
+      "stopped": "terminal",
+      "actions": 1,
+      "detail": "terminal"
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "visible at the end: true",
+      "seconds": 7.1,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 1,
+      "detail": "done"
+    },
+    {
+      "id": "notes-create",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "osascript said \"0\"",
+      "seconds": 0.8,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 1,
+      "detail": "done"
+    },
+    {
+      "id": "settings-wifi",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "titles []",
+      "seconds": 0.2,
+      "exit": 3,
+      "stopped": "DriverRefusal",
+      "actions": 0,
+      "detail": "app_not_found: Application is not running"
+    },
+    {
+      "id": "settings-version",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "window not readable",
+      "seconds": 0.2,
+      "exit": 3,
+      "stopped": "DriverRefusal",
+      "actions": 0,
+      "detail": "app_not_found: Application is not running"
+    },
+    {
+      "id": "settings-displays",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "titles []",
+      "seconds": 0.2,
+      "exit": 3,
+      "stopped": "DriverRefusal",
+      "actions": 0,
+      "detail": "app_not_found: Application is not running"
+    },
+    {
+      "id": "settings-keyboard",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "titles []",
+      "seconds": 0.2,
+      "exit": 3,
+      "stopped": "DriverRefusal",
+      "actions": 0,
+      "detail": "app_not_found: Application is not running"
+    }
+  ]
+}

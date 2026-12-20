@@ -1,0 +1,49 @@
+{
+  "runner": "stepper",
+  "model": "openai-codex/gpt-6-luna:low:fast",
+  "at": "2026-12-20T14:42:46Z",
+  "wrangle_revision": "2b0ac3a",
+  "passed": 2,
+  "total": 3,
+  "results": [
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "missing [], still there []",
+      "seconds": 17.7,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 6,
+      "actions": 0,
+      "detail": "answered \"done\""
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "answered \"Trip ideas\"",
+      "seconds": 13.3,
+      "exit": 0,
+      "answer": "Trip ideas",
+      "tool_calls": 5,
+      "actions": 2,
+      "detail": "answered \"Trip ideas\""
+    },
+    {
+      "id": "settings-version",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "answered \"I couldn’t get to About, so I can’t determine the macOS version.\"",
+      "seconds": 41.2,
+      "exit": 0,
+      "answer": "I couldn’t get to About, so I can’t determine the macOS version.",
+      "tool_calls": 11,
+      "actions": 7,
+      "detail": "answered \"I couldn’t get to About, so I can’t determine the macOS vers\""
+    }
+  ]
+}

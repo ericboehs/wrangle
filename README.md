@@ -99,14 +99,30 @@ page["actions"]
 #  {"id"=>"wait", "kind"=>"wait", "label"=>"Wait for the page to update"}]
 ```
 
-The five action kinds are `click`, `fill`, `select`, `scroll`, and `wait`. A `select` is expanded into
-one candidate per option, so choosing an option means choosing an action rather than supplying a
-string the page never offered.
+The action kinds are `click`, `fill`, `select`, `scroll`, `wait`, `key`, `hover`, and `dialog`. A
+`select` is expanded into one candidate per option, so choosing an option means choosing an action
+rather than supplying a string the page never offered. The same rule covers the rest: a `key` is
+offered only where a person would press it (Enter in a single-line field, arrows in an open
+combobox, Escape when a dialog or menu is open), a `hover` only on a control that declares a popup,
+and a `dialog` only after the page asked a confirm, naming that exact message.
+
+The walk enters open shadow roots and same-origin frames, and maps their geometry to the top
+viewport, so web components and embedded editors are observed like the rest of the page. A
+cross-origin frame cannot be read; the observation counts them in `frames_skipped`.
+
+Page dialogs never block. While a session holds a document, an alert is noted, a confirm is
+answered Cancel, and a prompt is answered with nothing; each lands in the observation's `dialogs`.
+Allowing a confirm arms one answer for one message, and the control that asked is pressed again.
+
+```ruby
+session.read(offset: 0, limit: 20_000)   # the whole page's text, a page at a time
+session.screenshot("/tmp/window.png")    # a PNG of exactly the scoped window
+```
 
 ## Acting
 
 ```ruby
-session.act(action, page)                    # click, select, scroll, wait
+session.act(action, page)                    # click, select, scroll, wait, key, hover, dialog
 session.act(action, page, text: "Lisbon")    # fill
 session.fresh?(page, action)                 # check without mutating
 ```
@@ -359,7 +375,7 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 |---|---|
 | `open <url>` / `attach <id>` | start a session; `--display N`, `--side left`, `--session NAME` |
 | `observe` | look; `--match RE`, `--all`, `--settle S` |
-| `act <ref>` | one action; `--text STR`, `--settle S` |
+| `act <ref>` | one action; `--text STR` or `--select-range START:END`, `--settle S` |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
 | `status` / `close` | |
@@ -369,6 +385,15 @@ session. Add `--json` to any command for the raw reply.
 
 `--side left|right|top|bottom` parks the window on half a display, which is usually where you want
 an agent's browser: big enough to render a real page, out of the way of yours.
+
+On a Safari `fill` ref, `wrangle act 3 --select-range 1:4` selects `abc` in `🙂abc!` without
+replacing text. Offsets count Unicode code points from zero, end exclusive, in the input or
+textarea value or the concatenated text nodes of a contenteditable editor (no added line breaks).
+Empty or out-of-bounds ranges are refused. Check `selected_text` and `selected_length` (Unicode
+code points) against the intended span before formatting. For password inputs, only the length is
+returned alongside `selected_range`, never the text. Use the latest button ref for the next
+`wrangle act 7` (e.g. Bold). Wrangle skips focusing that button so its handlers can use the editor
+selection. In pi, pass `select_range: "1:4"` instead of `text`.
 
 ## Letting it decide
 
@@ -592,6 +617,22 @@ and the URL it was handed at is the only page it was given.
 
 ## Use it from an AI agent
 
+### Recommended: a planning agent plus the wrangler subagent
+
+The fastest setup measured is the driving agent planning and a fast **wrangler** subagent doing the
+GUI work with batch act (`steps`): one call carries a whole visible sequence (select, open, type,
+confirm). On 11 desktop tasks in a clean VM, run twice, wrangler on Baseten DeepSeek V4.1 Flash
+1214-Fast scored **21/22 with a 6.1s median per task**. Wrangle's own hybrid planner (`wrangle task
+--planner openai:...`) was as accurate (11/11) at about twice the time (11.2s), so it stays the
+choice for standalone `wrangle task` runs without an agent.
+
+[`agents/wrangler.md`](agents/wrangler.md) is the pi agent file. Copy it to `~/.pi/agent/agents/`
+and delegate with one concrete goal: the app or URL, what to do or find, and which consequential
+operations the user explicitly approved. Forward only approvals the user actually gave for those
+exact operations. Wrangler replies with one `ANSWER:` line.
+
+### The skill and the pi tools
+
 `skills/wrangle` is an [Agent Skill](https://agentskills.io) teaching the loop above, so an agent
 drives Safari with shell commands and never writes Ruby. For [pi](https://github.com/badlogic/pi):
 
@@ -600,6 +641,11 @@ pi package add git:github.com/ericboehs/wrangle
 ```
 
 Or point any harness at `skills/wrangle/SKILL.md`.
+
+The package also ships `extensions/safari.ts`, a pi `safari` tool with typed actions (`windows`,
+`open`, `attach`, `observe`, `act`, `text`, `screenshot`, `close`). It runs the checkout's own
+`exe/wrangle` when loaded from one (or `$WRANGLE_BIN`, or `wrangle` on `PATH`), returns screenshots
+as images the model can see, and parks new windows on the left half of the second monitor.
 
 ## How it works
 
@@ -626,9 +672,13 @@ input, and a page that checks `event.isTrusted` will know the difference.
 
 - macOS and Safari only, except `--backend cdp`, which speaks to any Chromium's DevTools endpoint.
 - No navigation API — to visit a different URL, open another window.
-- No screenshots, no file uploads, no credential entry, no arbitrary JavaScript from the caller.
+- No file uploads, no credential entry, no arbitrary JavaScript from the caller.
+- Cross-origin frames and closed shadow roots cannot be observed.
+- Hover fires pointer events; a menu that opens only on CSS `:hover` will not open.
+- A popup opened with `window.open` still opens a new window, which ends the session.
 - Only one Safari process may be running.
-- Observed page text is capped at 6000 characters; fill text at 2000.
+- Observed (on-screen) page text is capped at 6000 characters, a whole-page read at 1,000,000
+  (paged); fill text at 2000.
 - Requires *Allow JavaScript from Apple Events*, which is a real privilege. Grant it deliberately.
 
 ## Development
@@ -661,9 +711,10 @@ wrangle attach --vm VM --app APP          # read-only guest observe/drill/inspec
 ```
 
 Coverage is measured with Ruby's own `Coverage` module rather than a gem: adding a dependency to
-check that Wrangle has none would be a strange way to keep the claim. CI enforces a floor of 95% on
-branches as well as lines, because line coverage says very little about a codebase whose main job is
-refusing things — a guard runs on every happy path and never once refuses.
+check that Wrangle has none would be a strange way to keep the claim. CI enforces 90% of lines
+(`COVERAGE_FLOOR`) and 85% of branches (`COVERAGE_BRANCH_FLOOR`). Branches get a floor of their own
+because line coverage says very little about a codebase whose main job is refusing things — a guard
+runs on every happy path and never once refuses.
 
 ## License
 

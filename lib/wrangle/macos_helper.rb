@@ -4,6 +4,7 @@ require "json"
 require "open3"
 
 require_relative "errors"
+require_relative "swift_tool"
 
 module Wrangle
   # Audited macOS primitives for exact-window discovery, bounded AX observation, and dispatch.
@@ -16,7 +17,8 @@ module Wrangle
     COMMAND = ["/usr/bin/swift", SCRIPT].freeze
     PROTOCOL_MAJOR = 1
     DISPATCHES = %w[delivered not_delivered refused delivery_unknown].freeze
-    SAFE_ENV = %w[HOME PATH TMPDIR LANG LC_ALL LC_CTYPE].freeze
+    SAFE_ENV = %w[HOME PATH TMPDIR LANG LC_ALL LC_CTYPE WRANGLE_SHOW_POINTER WRANGLE_POINTER_MS WRANGLE_CLICK
+                  WRANGLE_OVERLAY_FIFO].freeze
     MAX_RESPONSE_BYTES = 8 * 1024 * 1024
     STDERR_BYTES = 32 * 1024
     DEFAULT_TIMEOUT = 30
@@ -84,12 +86,108 @@ module Wrangle
       end
     end
 
+    # Keeps one helper running (`helper --serve`) and sends it one JSON request per line, so a
+    # session starts the process once instead of on every look and action. Same filtered
+    # environment, same response limit, same deadline: a request that overruns it kills the helper,
+    # and the next request starts a fresh one, so a hung app can never wedge the session.
+    class ServerRunner
+      Status = Data.define(:exitstatus) do
+        def success? = true
+      end
+
+      def initialize(command:, environment:, timeout: DEFAULT_TIMEOUT)
+        @command = Array(command)
+        @environment = environment
+        @timeout = timeout
+        @lock = Mutex.new
+        raise ArgumentError, "macOS helper command cannot be empty" if @command.empty?
+        raise ArgumentError, "macOS helper timeout must be positive" unless @timeout.to_f.positive?
+      end
+
+      def call(request)
+        raise ArgumentError, "A served request must be one line" if request.include?("\n")
+
+        @lock.synchronize do
+          start unless alive?
+          @input.write("#{request}\n")
+          @input.flush
+          Runner::Result.new(stdout: read_line, stderr: "", status: Status.new(exitstatus: 0))
+        rescue Errno::EPIPE, IOError
+          stop
+          raise DriverError, "macOS helper exited mid-request"
+        end
+      end
+
+      def close = @lock.synchronize { stop }
+
+      def pid = @wait&.pid
+
+      private
+
+      def alive? = @wait&.alive?
+
+      def start
+        @input, @output, @error, @wait = Open3.popen3(@environment, *@command, "--serve",
+                                                      pgroup: true, unsetenv_others: true)
+        @error.close
+      rescue Errno::ENOENT
+        raise DriverUnavailable, "macOS helper is not installed or is not executable"
+      end
+
+      def read_line
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + @timeout
+        buffer = +""
+        until (newline = buffer.index("\n"))
+          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          unless remaining.positive? && @output.wait_readable(remaining)
+            stop
+            raise DriverTimeout, "macOS helper exceeded the #{@timeout}s deadline"
+          end
+          buffer << @output.readpartial(64 * 1024)
+          next unless buffer.bytesize > MAX_RESPONSE_BYTES
+
+          stop
+          raise DriverError, "macOS helper response exceeded #{MAX_RESPONSE_BYTES} bytes"
+        end
+        buffer[0, newline]
+      rescue EOFError
+        stop
+        raise DriverError, "macOS helper exited mid-request"
+      end
+
+      def stop
+        return unless @wait
+
+        [@input, @output].each { |io| io.close unless io.closed? }
+        begin
+          Process.kill("TERM", -@wait.pid)
+          Process.kill("KILL", -@wait.pid) unless @wait.join(0.25)
+        rescue Errno::ESRCH, Errno::EPERM
+          nil
+        end
+        @wait.join(1)
+        @wait = nil
+      end
+    end
+
     attr_reader :command
 
+    # With no command given, the shipped helper is compiled once (cached by the digest of its
+    # source) and kept running for the session. A command from the caller or WRANGLE_MACOS_HELPER is
+    # run once per request, exactly as given.
     def initialize(command: nil, timeout: DEFAULT_TIMEOUT, runner: nil, environment: ENV)
-      @command = Array(command || environment["WRANGLE_MACOS_HELPER"] || COMMAND)
-      @runner = runner || Runner.new(command: @command, environment: filtered_environment(environment), timeout:)
+      chosen = command || environment["WRANGLE_MACOS_HELPER"]
+      @command = Array(chosen || SwiftTool.command(SCRIPT))
+      safe = filtered_environment(environment)
+      @runner = runner ||
+                if chosen || environment["WRANGLE_MACOS_HELPER_ONESHOT"] == "1"
+                  Runner.new(command: @command, environment: safe, timeout:)
+                else
+                  ServerRunner.new(command: @command, environment: safe, timeout:)
+                end
     end
+
+    def close = @runner.respond_to?(:close) && @runner.close
 
     def ping = request("ping")
     def displays = request("displays").fetch("displays")

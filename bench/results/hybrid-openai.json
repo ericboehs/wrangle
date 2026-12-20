@@ -1,0 +1,106 @@
+{
+  "runner": "hybrid-openai",
+  "model": "gpt-6-luna",
+  "at": "2026-12-20T00:18:29Z",
+  "wrangle_revision": "c4d9e40",
+  "passed": 6,
+  "total": 8,
+  "results": [
+    {
+      "id": "finder-open-folder",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "titles [\"/Users/ericboehs/WrangleBench/finder/Reports\"]",
+      "seconds": 9.6,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 0,
+      "detail": "not_delivered"
+    },
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "missing [\"finder/final.txt\"], still there [\"finder/draft.txt\"]",
+      "seconds": 5.6,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 0,
+      "detail": "not_delivered"
+    },
+    {
+      "id": "finder-count",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "visible at the end: true",
+      "seconds": 5.2,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 0,
+      "detail": "done"
+    },
+    {
+      "id": "finder-list-view",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "osascript said \"icon view\"",
+      "seconds": 2.9,
+      "exit": 0,
+      "stopped": "approval_required",
+      "actions": 0,
+      "detail": "approval_required"
+    },
+    {
+      "id": "settings-wifi",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Wi‑Fi\"]",
+      "seconds": 11.3,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 4,
+      "detail": "done"
+    },
+    {
+      "id": "settings-version",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "visible at the end: true",
+      "seconds": 13.0,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 2,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "settings-displays",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Displays\"]",
+      "seconds": 6.3,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 1,
+      "detail": "done"
+    },
+    {
+      "id": "settings-keyboard",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Keyboard\"]",
+      "seconds": 6.6,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 1,
+      "detail": "not_delivered"
+    }
+  ]
+}

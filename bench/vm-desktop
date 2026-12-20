@@ -1,0 +1,33 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Makes the bench VM's desktop plain so recordings stay small and readable: a solid muted-blue
+# wallpaper and no desktop widgets. Run once per VM (it persists):
+#
+#   bench/vm-desktop [VM_NAME] [HEX_COLOUR]
+require "shellwords"
+require "zlib"
+
+vm = ARGV.fetch(0, "wrangle-bench")
+colour = ARGV.fetch(1, "3E5C76").delete_prefix("#")
+rgb = colour.scan(/../).map { _1.to_i(16) }
+abort "colour must be RRGGBB" unless rgb.length == 3
+
+# A small solid PNG; macOS scales it to fill the screen.
+def png(width, height, rgb)
+  chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [Zlib.crc32(type + data)].pack("N") }
+  rows = ([0] + (rgb * width)).pack("C*") * height
+  "\x89PNG\r\n\x1a\n".b + chunk.call("IHDR", [width, height, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
+    chunk.call("IDAT", Zlib::Deflate.deflate(rows)) + chunk.call("IEND", "")
+end
+
+path = "/Users/admin/Pictures/wrangle-bench-#{colour}.png"
+IO.popen(["tart", "exec", "-i", vm, "bash", "-c", "cat > #{path.shellescape}"], "wb") { _1.write(png(64, 40, rgb)) }
+script = <<~SH
+  osascript -e 'tell application "System Events" to tell every desktop to set picture to POSIX file "#{path}"'
+  defaults write com.apple.WindowManager StandardHideWidgets -int 1
+  defaults write com.apple.WindowManager StageManagerHideWidgets -int 1
+  defaults write com.apple.WindowManager EnableStandardClickToShowDesktop -int 0
+SH
+system("tart", "exec", vm, "bash", "-c", script, exception: true)
+puts "VM #{vm}: wallpaper ##{colour}, desktop widgets hidden"

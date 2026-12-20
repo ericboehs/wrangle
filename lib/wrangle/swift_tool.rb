@@ -1,0 +1,34 @@
+# frozen_string_literal: true
+
+require "digest"
+require "fileutils"
+require "open3"
+
+module Wrangle
+  # Runs one of Wrangle's small Swift programs. Each is compiled once and cached under the digest of
+  # its source, so an edit rebuilds it and nothing else does. Without swiftc it falls back to
+  # interpreting the script, which is slower but works.
+  module SwiftTool
+    SWIFTC = "/usr/bin/swiftc"
+    SWIFT = "/usr/bin/swift"
+
+    module_function
+
+    def command(source)
+      name = File.basename(source, ".swift")
+      binary = File.join(cache_dir, "#{name}-#{Digest::SHA256.file(source).hexdigest[0, 16]}")
+      return [binary] if File.executable?(binary)
+      return [SWIFT, source] unless File.executable?(SWIFTC)
+
+      FileUtils.mkdir_p(cache_dir)
+      staged = "#{binary}.#{Process.pid}"
+      _, status = Open3.capture2e(SWIFTC, "-O", source, "-o", staged)
+      return [SWIFT, source] unless status.success?
+
+      File.rename(staged, binary)
+      [binary]
+    end
+
+    def cache_dir = File.join(ENV["WRANGLE_HOME"] || File.join(Dir.home, ".wrangle"), "bin")
+  end
+end

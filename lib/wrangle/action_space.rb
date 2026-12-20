@@ -12,6 +12,7 @@ module Wrangle
   class ActionSpace
     OPERATIONS = { "click" => "CLICK", "fill" => "TYPE_TEXT", "select" => "SELECT" }.freeze
     FLAGS = %w[role checked selected expanded].freeze
+    CONTROLS = %w[wait scroll].freeze
 
     attr_reader :elements, :targets, :controls
 
@@ -26,8 +27,12 @@ module Wrangle
     # Waiting and scrolling are not aimed at an element, so they are offered as operations in their
     # own right. That is what lets the model say "this page is still loading" instead of the harness
     # sleeping a fixed interval on every single step.
+    #
+    # Keys, hovers, and dialog answers are for a reader choosing by ref. The decision service is
+    # offered the operations it was built for, and nothing it would have to guess the meaning of.
     def absorb(action)
       operation = OPERATIONS[action["kind"]]
+      return unless operation || CONTROLS.include?(action["kind"])
       return @controls[action["id"].upcase] = action unless operation
 
       index = index_for(action)

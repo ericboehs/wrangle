@@ -1,0 +1,23 @@
+{
+  "runner": "hybrid-openai",
+  "model": "gpt-6-luna",
+  "at": "2026-12-20T03:46:22Z",
+  "wrangle_revision": "aaeabbe",
+  "passed": 1,
+  "total": 1,
+  "results": [
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "missing [], still there []",
+      "seconds": 11.2,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 4,
+      "detail": "done",
+      "video": "/Users/ericboehs/Code/github.com/ericboehs/wrangle-next/bench/results/videos/finder-rename-20261219-214608.mp4"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Forma Store</title>
+<style>body{font:15px system-ui;margin:20px;max-width:760px} li{margin:10px 0} .price{font-weight:600}</style></head>
+<body>
+<h1>Forma Store</h1>
+<nav><a href="/contact.html">Contact</a> · <a href="/shipping.html">Checkout</a> · <a href="/drafts.html">Drafts</a></nav>
+<form action="/search" method="get" role="search">
+  <input name="q" aria-label="Search the store" placeholder="Search">
+  <button>Search</button>
+</form>
+<x-newsletter></x-newsletter>
+<h2>Products</h2>
+<ul id="products"></ul>
+<script>
+  const names = ['Oak Stool','Linen Throw','Clay Vase','Wool Rug','Steel Shelf','Cedar Box','Glass Jar','Cotton Towel',
+    'Pine Bench','Jute Basket','Felt Pouch','Iron Hook','Ash Tray','Birch Board','Silk Pillow','Teak Bowl',
+    'Copper Kettle','Marble Coaster','Rattan Chair','Bamboo Mat','Stone Mortar','Hemp Rope','Brass Lamp','Velvet Cushion'];
+  const ul = document.getElementById('products');
+  names.forEach((name, i) => {
+    const li = document.createElement('li');
+    const price = name === 'Brass Lamp' ? 48 : 12 + ((i * 7) % 40);
+    li.innerHTML = `<strong>${name}</strong> — <span class="price">$${price}</span>
+      <p>Handmade ${name.toLowerCase()} from small workshops. Ships in five to seven days.</p>`;
+    ul.appendChild(li);
+  });
+  customElements.define('x-newsletter', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<p>Get our letter: <input aria-label="Newsletter email" placeholder="you@example.com"> ' +
+        '<button>Subscribe</button></p><p id="said"></p>';
+      root.querySelector('button').addEventListener('click', async () => {
+        const email = root.querySelector('input').value;
+        await fetch('/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ email }) });
+        root.getElementById('said').textContent = 'Subscribed ' + email;
+      });
+    }
+  });
+</script>
+</body></html>

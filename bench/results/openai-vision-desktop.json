@@ -1,0 +1,142 @@
+{
+  "runner": "openai-vision",
+  "model": "gpt-6-luna",
+  "at": "2026-12-19T23:35:07Z",
+  "wrangle_revision": "cea7263",
+  "passed": 3,
+  "total": 11,
+  "results": [
+    {
+      "id": "finder-open-folder",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "titles [\"/Users/ericboehs/WrangleBench/finder\"]",
+      "seconds": 1.4,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "missing [\"finder/final.txt\"], still there [\"finder/draft.txt\"]",
+      "seconds": 1.9,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "finder-count",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "visible at the end: true",
+      "seconds": 1.4,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "finder-list-view",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "osascript said \"icon view\"",
+      "seconds": 1.3,
+      "exit": 0,
+      "stopped": "approval_required",
+      "actions": 0,
+      "detail": "approval_required"
+    },
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "visible at the end: false",
+      "seconds": 10.4,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "visible at the end: true",
+      "seconds": 11.0,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "notes-create",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "osascript said \"0\"",
+      "seconds": 10.8,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "settings-wifi",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "titles [\"Appearance\"]",
+      "seconds": 2.0,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "settings-version",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "visible at the end: false",
+      "seconds": 4.6,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 1,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "settings-displays",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "titles [\"Appearance\"]",
+      "seconds": 2.4,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 0,
+      "detail": "not_delivered"
+    },
+    {
+      "id": "settings-keyboard",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Keyboard\"]",
+      "seconds": 4.1,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 1,
+      "detail": "low_confidence"
+    }
+  ]
+}

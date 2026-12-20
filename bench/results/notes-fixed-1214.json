@@ -1,0 +1,49 @@
+{
+  "runner": "stepper",
+  "model": "baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast",
+  "at": "2026-12-20T06:48:23Z",
+  "wrangle_revision": "b45adce",
+  "passed": 3,
+  "total": 3,
+  "results": [
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "answered \"flour\"",
+      "seconds": 6.4,
+      "exit": 0,
+      "answer": "flour",
+      "tool_calls": 5,
+      "actions": 1,
+      "detail": "answered \"flour\""
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "answered \"Trip ideas\"",
+      "seconds": 5.5,
+      "exit": 0,
+      "answer": "Trip ideas",
+      "tool_calls": 5,
+      "actions": 1,
+      "detail": "answered \"Trip ideas\""
+    },
+    {
+      "id": "notes-create",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "osascript said \"1\"",
+      "seconds": 6.4,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 6,
+      "actions": 1,
+      "detail": "answered \"done\""
+    }
+  ]
+}

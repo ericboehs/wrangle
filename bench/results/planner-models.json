@@ -1,0 +1,51 @@
+[
+  {
+    "planner": "gpt-6-luna:low",
+    "correct": "4/4",
+    "median_s": 2.16,
+    "min_s": 1.18,
+    "sample": "SELECT:draft.txt > KEY_RETURN:icon view > SET_TEXT:In-place editor > KEY_RETURN:In-place editor"
+  },
+  {
+    "planner": "gpt-6-luna:low:fast",
+    "correct": "4/4",
+    "median_s": 2.11,
+    "min_s": 1.61,
+    "sample": "SELECT:draft.txt > KEY_RETURN:icon view > SET_TEXT:In-place editor > KEY_RETURN:In-place editor"
+  },
+  {
+    "planner": "gpt-6-luna:minimal:fast",
+    "correct": "0/4",
+    "median_s": 0.17,
+    "min_s": 0.1,
+    "sample": "HTTP 400: {\n  \"error\": {\n    \"code\": \"unsupported_value\",\n    \"message\": \"Unsupported value: 'minimal' is not supported with the '"
+  },
+  {
+    "planner": "gpt-6.1-terra:low",
+    "correct": "4/4",
+    "median_s": 2.52,
+    "min_s": 2.25,
+    "sample": "SELECT:draft.txt > KEY_RETURN:icon view > SET_TEXT:In-place editor > KEY_RETURN:In-place editor"
+  },
+  {
+    "planner": "gpt-6.1-terra:low:fast",
+    "correct": "4/4",
+    "median_s": 1.61,
+    "min_s": 1.33,
+    "sample": "SELECT:draft.txt > KEY_RETURN:icon view > SET_TEXT:In-place editor > KEY_RETURN:In-place editor"
+  },
+  {
+    "planner": "gpt-6.3-astra:low",
+    "correct": "4/4",
+    "median_s": 3.44,
+    "min_s": 2.64,
+    "sample": "SELECT:draft.txt > KEY_RETURN:icon view > SET_TEXT:In-place editor > KEY_RETURN:In-place editor"
+  },
+  {
+    "planner": "gpt-6.3-astra:low:fast",
+    "correct": "4/4",
+    "median_s": 1.99,
+    "min_s": 1.76,
+    "sample": "SELECT:draft.txt > KEY_RETURN:icon view > SET_TEXT:In-place editor > KEY_RETURN:In-place editor"
+  }
+]

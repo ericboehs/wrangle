@@ -1,0 +1,49 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-19T21:58:40Z",
+  "wrangle_revision": "85f3ccd",
+  "passed": 1,
+  "total": 3,
+  "results": [
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "answered \"Sidebar collapsed. Let me toggle it back on and check full list.\"",
+      "seconds": 433.5,
+      "exit": 143,
+      "answer": "Sidebar collapsed. Let me toggle it back on and check full list.",
+      "tool_calls": 28,
+      "actions": 7,
+      "detail": "7716978517,\"responseId\":\"msg_011CiBpeq1pvffcT1qhV77iY\",\"rawStopReason\":\"tool_use\",\"durationMs\":11486,\"thinkingLevel\":\"high\"}}\n{\"type\":\"tool_execution_start\",\"toolCallId\":\"toolu_01HwbRkMqYNwW7rs7nv2gt4U\",\"toolName\":\"desktop\",\"args\":{\"action\":\"act\",\"ref\":5,\"operation\":\"PRESS\"}}\n\n[timed out after 420s]"
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "answered \"Trip ideas\"",
+      "seconds": 43.8,
+      "exit": 0,
+      "answer": "Trip ideas",
+      "tool_calls": 4,
+      "actions": 0,
+      "detail": "answered \"Trip ideas\""
+    },
+    {
+      "id": "notes-create",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "osascript said \"0\"",
+      "seconds": 425.0,
+      "exit": 143,
+      "answer": "Now let's open the \"More\" menu to move this note to the Wrangle Bench folder.",
+      "tool_calls": 19,
+      "actions": 5,
+      "detail": "\":\"msg_011CiBqHRksnxYvGhySifS5K\",\"rawStopReason\":\"tool_use\",\"durationMs\":33232,\"thinkingLevel\":\"high\"}}\n{\"type\":\"tool_execution_start\",\"toolCallId\":\"toolu_01GQSUjhWjb31YdckByuAU3n\",\"toolName\":\"desktop\",\"args\":{\"action\":\"observe\",\"all\":true,\"match\":\"^Wrangle| Wrangle|folder\"}}\n\n[timed out after 420s]"
+    }
+  ]
+}

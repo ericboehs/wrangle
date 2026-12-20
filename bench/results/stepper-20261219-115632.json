@@ -1,0 +1,88 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-19T17:58:24Z",
+  "wrangle_revision": "e4a440d",
+  "passed": 6,
+  "total": 6,
+  "results": [
+    {
+      "id": "safari-search",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/search with the expected fields",
+      "seconds": 13.2,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 5,
+      "actions": 2,
+      "detail": "answered \"done\""
+    },
+    {
+      "id": "safari-contact",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/contact with the expected fields",
+      "seconds": 27.9,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 9,
+      "actions": 5,
+      "detail": "answered \"done\""
+    },
+    {
+      "id": "safari-shipping",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/checkout with the expected fields",
+      "seconds": 25.9,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 8,
+      "actions": 3,
+      "detail": "answered \"done\""
+    },
+    {
+      "id": "safari-read-price",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "answered \"$48\"",
+      "seconds": 9.3,
+      "exit": 0,
+      "answer": "$48",
+      "tool_calls": 3,
+      "actions": 0,
+      "detail": "answered \"$48\""
+    },
+    {
+      "id": "safari-shadow-subscribe",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/subscribe with the expected fields",
+      "seconds": 16.6,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 5,
+      "actions": 2,
+      "detail": "answered \"done\""
+    },
+    {
+      "id": "safari-confirm-delete",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/drafts/delete with the expected fields",
+      "seconds": 16.6,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 5,
+      "actions": 3,
+      "detail": "answered \"done\""
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+{
+  "runner": "jev",
+  "model": "jev-latest",
+  "at": "2026-12-19T17:56:18Z",
+  "wrangle_revision": "e4a440d",
+  "passed": 3,
+  "total": 6,
+  "results": [
+    {
+      "id": "safari-search",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": false,
+      "check": "/search never requested",
+      "seconds": 5.1,
+      "exit": 0,
+      "stopped": "HANDOFF",
+      "actions": 1,
+      "steps": 3,
+      "detail": "HANDOFF"
+    },
+    {
+      "id": "safari-contact",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/contact with the expected fields",
+      "seconds": 5.5,
+      "exit": 0,
+      "stopped": "DONE",
+      "actions": 5,
+      "steps": 7,
+      "detail": "DONE"
+    },
+    {
+      "id": "safari-shipping",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/checkout with the expected fields",
+      "seconds": 4.3,
+      "exit": 0,
+      "stopped": "DONE",
+      "actions": 3,
+      "steps": 4,
+      "detail": "DONE"
+    },
+    {
+      "id": "safari-read-price",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": false,
+      "check": "visible at the end: false",
+      "seconds": 4.8,
+      "exit": 0,
+      "stopped": "HANDOFF",
+      "actions": 0,
+      "steps": 1,
+      "detail": "HANDOFF"
+    },
+    {
+      "id": "safari-shadow-subscribe",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": true,
+      "check": "/subscribe with the expected fields",
+      "seconds": 4.0,
+      "exit": 0,
+      "stopped": "DONE",
+      "actions": 2,
+      "steps": 3,
+      "detail": "DONE"
+    },
+    {
+      "id": "safari-confirm-delete",
+      "surface": "safari",
+      "app": "Safari",
+      "passed": false,
+      "check": "/drafts/delete never requested",
+      "seconds": 3.5,
+      "exit": 0,
+      "stopped": "DONE",
+      "actions": 1,
+      "steps": 2,
+      "detail": "DONE"
+    }
+  ]
+}

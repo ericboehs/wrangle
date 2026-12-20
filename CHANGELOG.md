@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
 - Secrets on screen: API keys, tokens and private keys reach the caller only as
   `⟦secret N · chars · sha⟧` placeholders in every Safari and desktop reply, in what deciders and
   planners are sent, and in the audit log; screenshots are masked from the DOM and by text
@@ -10,7 +12,6 @@
 - Actions happen in plain sight: before each action, Wrangle raises the window it acts on and
   brings its app to the front (Safari through the bridge, native apps through Accessibility), each
   only when it is not there already. Reads leave the screen alone. `WRANGLE_RAISE=0` turns it off.
-
 - Window placement: `wrangle place --side left|right|full [--display N]` (the safari tool's `place`
   action, plus `side` on `open`) moves a window the session opened; a handed-over window or a lookup
   tab is refused. `--side full` joins left, right, top and bottom.
@@ -24,6 +25,9 @@
   lookups right; scoring falls back to the window showing the game when the session name was lost;
   each run quits the Clock app left by the last one; recordings keep the halves instead of a full
   window.
+- Bench: a staged task's `rule_limit` (the Password Game: five minutes) ends the run when one rule
+  outlasts it, scored where it stopped, and the panel shows the rule's time against it; Safari
+  restarts between runs, since it keeps a site's page zoom in memory while it runs.
 
 ## [0.4.1] - 2026-12-20
 

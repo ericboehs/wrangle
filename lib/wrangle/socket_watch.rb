@@ -14,12 +14,13 @@ module Wrangle
   class SocketWatch
     INTERVAL = 5.0
 
-    # Binds the socket, owner-only. The caller clears any stale file at the path first.
-    def initialize(path, interval: INTERVAL)
+    # Binds the socket, owner-only, unless the caller hands in a listener it already bound privately.
+    # The caller clears any stale file at the path first.
+    def initialize(path, interval: INTERVAL, server: nil)
       @path = path
       @interval = interval
-      @server = UNIXServer.new(path)
-      File.chmod(0o600, path)
+      @server = server || UNIXServer.new(path)
+      File.chmod(0o600, path) unless server
       @identity = identity
     end
 

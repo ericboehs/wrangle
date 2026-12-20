@@ -2,6 +2,50 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+- Desktop stepping for agents: `wrangle act REF` steps one observed action and looks again, with
+  numbered screenshots and a `text` op. Batch act (`wrangle steps --batch JSON --approve-op
+  OP[:pattern]`, the desktop tool's `steps`) runs a whole visible sequence in one call. It matches
+  each step by role and label, and stops at the first step that does not match, or before a
+  consequential or KEY step that follows an unverified one. A Finder rename takes about 4s.
+- Click mode (`WRANGLE_CLICK=1`) adds OPEN, SELECT, KEY_RETURN and KEY_ESCAPE. OPEN is consequential
+  unless the item is a plain folder. Approve rules are anchored, case-insensitive `OP:pattern`
+  matches, and typed text with control characters is refused (in Ruby and in the helper).
+- A snapshot from an explicit observe is reused for up to 1.5s (`WRANGLE_FRESH_REUSE_MS`) for
+  non-consequential acts, never right after a dispatch. The click hit-test runs again after the
+  pointer glide, so a popup that appeared meanwhile is not clicked.
+- The pointer overlay's FIFO lives in the per-user temp directory. It is opened with `O_NOFOLLOW`,
+  written only when it is a FIFO owned by this user, and shows only a character count, not the
+  typed text.
+- Deciders: Jev, OpenAI and Apple (on-device), with `--vision` showing the decider a numbered
+  screenshot. The hybrid planner (`wrangle task --planner openai:MODEL[:effort[:fast]]`) splits a
+  goal into legs, predicts steps for the fast decider, and rescues it when it stalls. `:fast` uses
+  OpenAI's priority tier.
+- Skills replay only for the exact same goal. `--allow OP[:pattern]` grants pre-approval for one
+  task. Taught skills keep verified actions, keys and navigation, and drop real retries and inverse
+  pairs (compared by full target identity).
+- Bound approval (#5): a consequential task action is parked in a live session bound to its proposal,
+  scope and revision. `wrangle approve` delivers it exactly once and `wrangle decline` spends it
+  without sending anything. The parked socket accepts nothing else, and every parked approval is
+  summarized.
+- Safari `act REF --select-range START:END` selects text in an input, textarea or contenteditable
+  (code-point offsets) and fires `selectionchange` so editors sync. The reply reports the selected
+  text, or only its length for passwords. `open` accepts only http(s) and `about:blank`.
+- Session servers exit once their socket file is deleted or taken over. `open` stops waiting as soon
+  as a server dies while starting. The bridge finds Safari through the process table when
+  LaunchServices loses it, and closes a window that a failed `open` created.
+- `agents/wrangler.md`: the recommended way for an agent to use Wrangle is to plan and hand GUI work
+  to a fast wrangler subagent. It runs Baseten DeepSeek V4.1 Flash 1214-Fast, falls back to
+  opencode-go and Fireworks, and takes a consequential action only with the user's stated approval.
+  On 11 desktop tasks it scored 21/22 over two runs, with a 6.1s median (the built-in planner: 11/11
+  at 11.2s).
+- `bench/`: a stepping benchmark over Safari and macOS tasks, Tart VM routing with a host-side
+  OpenAI relay (no key enters the VM), recordings, clean VM resets, a game-only Password Game runner,
+  and `MODEL:fast` for openai-codex runs.
+- CI tests Ruby 3.2, 3.4 and 4.0. The coverage floor is 90% of lines and 85% of branches
+  (`COVERAGE_BRANCH_FLOOR`).
+
 - Observations reach into open shadow roots and same-origin frames, with geometry and hit-testing
   mapped to the top viewport. Cross-origin frames are counted (`frames_skipped`) rather than
   silently missing.

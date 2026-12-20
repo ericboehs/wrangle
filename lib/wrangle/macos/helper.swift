@@ -425,6 +425,27 @@ func typedCaption(_ value: String, element: AXUIElement) -> String {
     return secure ? "typed \(value.count) chars" : "⌨ " + String(value.prefix(80))
 }
 
+// An action happens where the user can see it: the window is raised above its app's others and the
+// app brought in front of the rest, each only when needed (WRANGLE_RAISE=0 leaves both alone). A
+// courtesy: it never fails the action.
+func bringForward(_ window: AXUIElement, pid: pid_t) {
+    guard ProcessInfo.processInfo.environment["WRANGLE_RAISE"] != "0" else { return }
+    var main: CFTypeRef?
+    let isMain = AXUIElementCopyAttributeValue(window, kAXMainAttribute as CFString, &main) == .success &&
+        (main as? Bool) == true
+    if !isMain {
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+    }
+    // Through Accessibility rather than NSRunningApplication.activate(), which macOS ignores when a
+    // background process asks (cooperative activation).
+    if let app = NSRunningApplication(processIdentifier: pid), !app.isActive {
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString,
+                                     kCFBooleanTrue)
+        usleep(150_000)
+    }
+}
+
 func overlayClick(_ bounds: CGRect?) {
     guard let bounds, bounds.width > 0 else { return }
     overlaySignal("click \(Int(bounds.midX)) \(Int(bounds.midY))")
@@ -734,6 +755,7 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
     }
     let element = try resolvePath(root: window, path: path)
     try validateTarget(element, target: target)
+    bringForward(window, pid: pid)
     let role = normalizedRole(string(element, kAXRoleAttribute))
     let subrole = normalizedSubrole(string(element, kAXSubroleAttribute))
     let currentOperations = operationMap(element, role: role, subrole: subrole)

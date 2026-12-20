@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Actions happen in plain sight: before each action, Wrangle raises the window it acts on and
+  brings its app to the front (Safari through the bridge, native apps through Accessibility), each
+  only when it is not there already. Reads leave the screen alone. `WRANGLE_RAISE=0` turns it off.
+
 - Window placement: `wrangle place --side left|right|full [--display N]` (the safari tool's `place`
   action, plus `side` on `open`) moves a window the session opened; a handed-over window or a lookup
   tab is refused. `--side full` joins left, right, top and bottom.

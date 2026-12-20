@@ -146,6 +146,10 @@ module Wrangle
 
     def owned? = @owned
 
+    # Actions never happen in a window hidden behind others: each one raises its window and brings
+    # Safari forward first. WRANGLE_RAISE=0 leaves windows where they are.
+    def self.raise?(env = ENV) = env["WRANGLE_RAISE"] != "0"
+
     # Move the window this session opened. A window the user handed over stays where they put it,
     # and a lookup tab shares its window with the session that opened that window.
     def place(bounds)
@@ -320,7 +324,9 @@ module Wrangle
 
     def page_request(request, epoch: nil)
       # Binding a document or changing one is worth the extra Apple Events; a read is guarded by the epoch.
-      @bridge.evaluate(scope, request.merge("epoch" => epoch || @epoch),
+      # An action is delivered to a window the user can see: the bridge brings it forward first.
+      bound = request["op"] == "act" && Safari.raise? ? scope.merge("raise" => true) : scope
+      @bridge.evaluate(bound, request.merge("epoch" => epoch || @epoch),
                        verify: VERIFIED_OPS.include?(request["op"]))
     rescue BridgeCallError => e
       poison(ScopeLost.new(e.message)) if e.scope?

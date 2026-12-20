@@ -22,6 +22,20 @@ class SafariTest < Minitest::Test
     assert traced("close").first["owned"]
   end
 
+  # An action is never delivered to a window hidden behind others: its request asks the bridge to
+  # bring the window forward. Reads leave the screen alone, and WRANGLE_RAISE=0 turns it off.
+  def test_actions_bring_their_window_forward_and_reads_do_not
+    session = dedicated
+    page = session.observe
+    session.act(find(page, "Find stays"), page)
+    by_op = traced("eval").group_by { |r| JSON.parse(r["payload"])["op"] }
+
+    assert(by_op.fetch("act").all? { _1.dig("scope", "raise") == true })
+    assert(by_op.fetch("observe").none? { _1.dig("scope", "raise") })
+    refute Wrangle::Safari.raise?("WRANGLE_RAISE" => "0")
+    assert Wrangle::Safari.raise?({})
+  end
+
   def test_reads_are_cheap_but_binding_and_mutating_are_verified
     session = dedicated
     page = session.observe

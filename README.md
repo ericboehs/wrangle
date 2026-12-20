@@ -398,6 +398,11 @@ you handed over stays where you put it. The tools' habit for a task with lookups
 left and each lookup in its own window on the right, closed as soon as it has answered; separate
 windows keep a lookup's stray tab from ever touching the page the task depends on.
 
+Every action happens in plain sight: Wrangle first raises the window it is about to act on and
+brings its app to the front (only when it is not there already), so nothing is clicked or typed in a
+window hidden behind yours. Reading never moves anything. Set `WRANGLE_RAISE=0` to keep windows
+where they are.
+
 `wrangle screenshot --ref 4` returns a close-up of that control, and `--region 0.3,0.45,0.4,0.3` one
 of an area given as fractions of the window (left, top, width, height). Both are cut from the
 window at full resolution and enlarged to 1200 px on the long side, for fine print, a picture or a

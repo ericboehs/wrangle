@@ -145,6 +145,7 @@ module Wrangle
       parser.on("--session NAME") { |v| options[:session] = v }
       parser.on("--display N", Integer) { |v| options[:display] = v }
       parser.on("--side SIDE") { |v| options[:side] = v }
+      parser.on("--tab-of SESSION", "open: a new tab in the window that session opened") { |v| options[:tab_of] = v }
       parser.on("--backend NAME") { |v| options[:backend] = v }
       parser.on("--cdp ENDPOINT") { |v| options[:cdp] = v }
       parser.on("--driver NAME") { |v| options[:driver] = v }
@@ -650,6 +651,7 @@ module Wrangle
 
       problem = backend_problem(options)
       return warn(problem) || USAGE if problem
+      return start_tab(socket, target, options) if options[:tab_of]
 
       bounds = options[:side] && side_bounds(options[:display], options[:side])
       return USAGE if options[:side] && bounds.nil?
@@ -660,6 +662,29 @@ module Wrangle
                    "backend" => backend(options) }
       settings["cdp"] = cdp_endpoint(options) if backend(options) == "cdp"
       spawn_server(socket, target.merge(settings))
+      observe(options)
+    end
+
+    # A lookup tab beside another session's page: same window, so a person watching sees one browser
+    # switch tabs. Only a window Wrangle opened (or a tab it opened in one) takes it; a window the user
+    # handed over is theirs, and gains no tabs from Wrangle.
+    def start_tab(socket, target, options)
+      return warn("--tab-of opens a URL in a tab; it does not attach") || USAGE unless target.key?("url")
+      if options[:display] || options[:side] || backend(options) != "jxa"
+        return warn("--tab-of takes its window's place and backend; drop --display, --side and --backend") || USAGE
+      end
+
+      value = begin
+        reply = SessionClient.new(SessionServer.socket_path(options[:tab_of])).call("status")
+        reply["ok"] ? reply["value"] : nil
+      rescue Error, SystemCallError
+        nil
+      end
+      unless value && %w[dedicated tab].include?(value["mode"]) && value["window_id"].is_a?(Integer)
+        return warn("No session named #{options[:tab_of].inspect} owns a Safari window to open a tab in.") || USAGE
+      end
+
+      spawn_server(socket, target.merge("in_window" => value["window_id"], "backend" => "jxa"))
       observe(options)
     end
 

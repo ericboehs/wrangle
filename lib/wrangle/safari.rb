@@ -8,6 +8,8 @@ require_relative "jxa_bridge"
 require_relative "pointer"
 require_relative "observation"
 require_relative "safari_capture"
+require_relative "safari_opening"
+require_relative "tab_registry"
 require_relative "safari_validation"
 require_relative "timing"
 
@@ -20,6 +22,7 @@ module Wrangle
   class Safari
     include SafariCapture
     include SafariValidation
+    include SafariOpening
 
     MAX_TEXT = 2000
     SETTLE_SECONDS = 5
@@ -111,13 +114,17 @@ module Wrangle
       end
     end
 
-    def initialize(url: nil, window_id: nil, display: nil, bounds: nil, bridge: nil,
+    # in_window: open a tab in that window (one another Wrangle session opened) instead of a window of
+    # its own, for a lookup beside the page that session drives. The tab is this session's to close.
+    # rubocop:disable-next Metrics/ParameterLists
+    def initialize(url: nil, window_id: nil, display: nil, bounds: nil, bridge: nil, in_window: nil,
                    load_timeout: 15, restore_focus: true, allow_multiple_safari: false, timing: Timing)
       @attaching = !window_id.nil?
       @timing = timing
       @bridge = bridge || JxaBridge.new
       validate!(url, window_id, display, bounds)
-      @mode = @attaching ? "attach" : "dedicated"
+      validate_tab!(in_window, display, bounds) unless in_window.nil?
+      @mode = mode_for(in_window)
       @owned = !@attaching
       @closed = false
       @poisoned = nil
@@ -125,12 +132,7 @@ module Wrangle
 
       begin
         guard_single_safari(@bridge.start, allow_multiple_safari)
-        info = if @attaching
-                 attach_window(window_id, url, display, bounds)
-               else
-                 open_window(url, display, bounds,
-                             restore_focus, load_timeout)
-               end
+        info = open_scope(url, window_id, in_window, [display, bounds], restore_focus, load_timeout)
         @window_id = identifier(info["window_id"], "window_id")
         @tab_index = integer(info["tab_index"], "tab_index")
         @expected_url = info["url"] if info["url"].is_a?(String)
@@ -154,7 +156,7 @@ module Wrangle
         if result["status"] == "epoch_lost"
           # Our own window may navigate and be rebound. A handed-over tab may not: if the user went
           # somewhere else, the session is over.
-          unless @mode == "dedicated" || @expect_navigation
+          unless own_page? || @expect_navigation
             poison(ScopeLost.new("The handed-over Safari tab replaced its document"))
           end
           result = install
@@ -288,20 +290,6 @@ module Wrangle
                    "Quit the extra instances or pass allow_multiple_safari: true."
     end
 
-    def open_window(url, display, bounds, restore_focus, load_timeout)
-      # The reply can take the window wait and the page wait together. Giving up sooner abandons a
-      # window the bridge is about to hand back, and no session would ever own or close it.
-      @bridge.request("open", url: url, display: display, bounds: bounds, restore_focus: restore_focus,
-                              load_timeout: load_timeout,
-                              timeout: load_timeout + NEW_WINDOW_SECONDS + OPEN_SLACK_SECONDS)
-    end
-
-    def attach_window(window_id, url, display, bounds)
-      info = @bridge.request("attach", window_id: window_id, url: url)
-      @bridge.request("bounds", window_id: info["window_id"], display: display, bounds: bounds) if display || bounds
-      info
-    end
-
     def install
       epoch = SecureRandom.hex(8)
       result = page_request({ "op" => "install" }, epoch: epoch)
@@ -311,6 +299,8 @@ module Wrangle
 
     def scope
       built = { "window_id" => @window_id, "mode" => @mode, "tab_index" => @tab_index }
+      extra = extra_tabs
+      built["extra_tabs"] = extra if extra.positive?
       built["url"] = @expected_url if @mode == "attach" && !@expect_navigation && @expected_url
       built
     end
@@ -364,7 +354,7 @@ module Wrangle
       # A session that may have mutated the page cannot describe what it would be closing.
       if @owned && @window_id && !@poisoned.is_a?(DeliveryUnknown)
         begin
-          @bridge.request("close", window_id: @window_id, owned: true)
+          close_owned
         rescue BridgeCallError => e
           # The window is gone or no longer exclusively ours. Leaving it open is the right outcome.
           error = e unless e.scope?
@@ -372,6 +362,7 @@ module Wrangle
           error = e
         end
       end
+      forget_tab
       @bridge.close
       raise error if error && !suppress
     end
@@ -397,7 +388,7 @@ module Wrangle
       request = { "op" => "act", "action" => observed, "nonce" => nonce }
       request["text"] = text if observed["kind"] == "fill"
       # Only a window this session opened may follow a link in place rather than in a new tab.
-      request["same_tab"] = true if @mode == "dedicated"
+      request["same_tab"] = true if own_page?
       request
     end
 

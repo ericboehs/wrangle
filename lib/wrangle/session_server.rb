@@ -195,6 +195,11 @@ module Wrangle
                              bridge: Bridges.for(@options))
       end
 
+      if @options["in_window"]
+        return Safari.open(@options.fetch("url"), in_window: @options["in_window"], timing: @timing,
+                                                  bridge: Bridges.for(@options))
+      end
+
       Safari.open(@options.fetch("url"), display: @options["display"], bounds: @options["bounds"],
                                          timing: @timing, bridge: Bridges.for(@options))
     end

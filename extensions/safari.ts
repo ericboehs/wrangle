@@ -48,6 +48,12 @@ const Parameters = Type.Object({
     Type.Integer({ minimum: 0, description: "open: display index; defaults to the left half of the second monitor" })
   ),
   session: Type.Optional(Type.String({ description: "Session name, to run more than one window (default \"pi\")" })),
+  tab_of: Type.Optional(
+    Type.String({
+      description:
+        "open: open the URL in a new tab of the window that session opened (e.g. \"pi\"), for a lookup beside its page; close this session to close the tab",
+    })
+  ),
   backend: Type.Optional(
     StringEnum(["jxa", "mcp"] as const, {
       description: "open: jxa (default) drives your real Safari; mcp uses safaridriver's isolated automation tab",
@@ -82,6 +88,7 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       return ["windows", "--titles"];
     case "open": {
       if (!params.url) throw new Error("open needs a url");
+      if (params.tab_of) return ["open", params.url, "--tab-of", params.tab_of, ...common, ...(settle.length ? settle : ["--settle", "3"])];
       const backend = params.backend === "mcp" ? ["--backend", "mcp"] : [];
       return ["open", params.url, ...backend, ...placement, ...common, ...(settle.length ? settle : ["--settle", "3"])];
     }
@@ -121,8 +128,10 @@ export default function safari(pi: ExtensionAPI) {
   // A new window goes on the left half of the second monitor, out of the user's way. With no
   // second monitor the agent must ask rather than cover the screen the user is working on.
   async function placementFor(params: Params, command: string, prefix: string[], signal?: AbortSignal) {
-    if (params.action !== "open" || params.backend === "mcp") return [];
-    if (params.display !== undefined) return ["--display", String(params.display), "--side", "left"];
+    if (params.action !== "open" || params.backend === "mcp" || params.tab_of) return [];
+    // A recording (the VM bench) wants the window to fill the screen rather than park on half of it.
+    const side = process.env.WRANGLE_SAFARI_PLACEMENT === "full" ? [] : ["--side", "left"];
+    if (params.display !== undefined) return ["--display", String(params.display), ...side];
     const listed = await pi.exec(command, [...prefix, "displays", "--json"], { signal, timeout: 20_000 });
     let displays: Array<{ display: number }> = [];
     try {
@@ -130,7 +139,7 @@ export default function safari(pi: ExtensionAPI) {
     } catch {
       displays = [];
     }
-    if (displays.some((screen) => screen.display === 1)) return ["--display", "1", "--side", "left"];
+    if (displays.some((screen) => screen.display === 1)) return ["--display", "1", ...side];
     throw new Error(
       "There is no second monitor to park the window on. Ask the user whether to open it on the main display " +
         "(then pass display: 0)."
@@ -154,7 +163,7 @@ export default function safari(pi: ExtensionAPI) {
       "Use screenshot when labels are vague, icons have no text, or layout matters: every control is boxed and numbered with its ref, and the same list comes back as text.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "When something on the page is time-critical (a countdown, a timer, something spreading, burning or being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can: act straight from the latest list without reading or deliberating first. A field the page keeps rewriting still takes a fill.",
-      "When you are unsure of a fact the task needs, look it up instead of guessing: open a different session (its own window, e.g. a web search) and close it when done. Never navigate away from a page whose state the task depends on.",
+      "When you are unsure of a fact the task needs, look it up instead of guessing: open the search in a new tab beside your page (open with session \"lookup\" and tab_of set to your page's session), read what you need, then close the lookup session so the tab goes and your page is back in front. Acting on your page switches back to its tab by itself. Never navigate away from a page whose state the task depends on.",
       "To format text (bold, italic, a size or colour), use as few selections as you can: select a whole run and apply the format once when it may cover all of it, rather than one character at a time.",
       "Never type passwords or secrets. Stop and ask before anything consequential: sending, posting, purchasing, deleting, or changing settings.",
       "Always call close when finished. Closing an attached window leaves it open for the user.",

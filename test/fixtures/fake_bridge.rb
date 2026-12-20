@@ -152,6 +152,8 @@ class FakeBridge
     when "eval" then evaluate(request)
     when "check" then check(request)
     when "close" then close(request)
+    when "open_tab" then open_tab(request)
+    when "close_tab" then close_tab(request)
     else raise Refusal.new("bad_request", "Unknown op #{request["op"].inspect}")
     end
   end
@@ -201,6 +203,29 @@ class FakeBridge
     window.slice("window_id", "tab_index", "tabs", "url", "title")
   end
 
+  def open_tab(request)
+    window = @safari.windows[request["window_id"]]
+    raise Refusal.new("window_gone", "The scoped Safari window no longer exists") unless window
+
+    window["tabs"] += 1
+    window["tab_index"] = window["tabs"]
+    opened(window)
+  end
+
+  def close_tab(request)
+    scope = request["scope"]
+    unless request["owned"] == true && scope.is_a?(Hash) && scope["mode"] == "tab"
+      raise Refusal.new("bad_request", "Refusing to close a tab this bridge does not own")
+    end
+
+    window = scoped(scope, verify: false)
+    raise Refusal.new("scope_changed", "The tab is the last in its window; leaving it open") if window["tabs"] < 2
+
+    window["tabs"] -= 1
+    window["tab_index"] = 1
+    { "closed" => scope["tab_index"] }
+  end
+
   def check(request)
     scoped(request["scope"], verify: true).slice("window_id", "tab_index", "tabs", "url", "title")
   end
@@ -236,6 +261,30 @@ class FakeBridge
     { "result" => JSON.generate(page_request(window, JSON.parse(request["payload"]))) }
   end
 
+  # grow_tabs_after: a tab per check after N (the user taking the window); add_tab_after: one tab,
+  # opened in front, after N checks (a lookup tab).
+  def add_tabs(window)
+    grow = @config["grow_tabs_after"]
+    window["tabs"] += 1 if grow.is_a?(Integer) && @scope_checks > grow
+    return unless @config["add_tab_after"].is_a?(Integer) && @scope_checks == @config["add_tab_after"] + 1
+
+    window["tabs"] += 1
+    window["tab_index"] = window["tabs"]
+  end
+
+  # bridge.js's owned-window rule: Wrangle's own extra tabs are allowed, one more is the user's, and
+  # the session's tab is brought to the front when another Wrangle tab is current.
+  def owned_tab(window, scope)
+    if window["tabs"] > 1 + [scope["extra_tabs"].to_i, 0].max
+      raise Refusal.new("scope_changed", "The dedicated Safari window now holds #{window["tabs"]} tabs")
+    end
+    return window if window["tabs"] == 1 || window["tab_index"] == scope["tab_index"]
+    raise Refusal.new("scope_changed", "The session's tab is gone") if scope["tab_index"] > window["tabs"]
+
+    window["tab_index"] = scope["tab_index"]
+    window
+  end
+
   # Scope enforcement mirrors bridge.js: window, tab count or position, then expected URL.
   def scoped(scope, verify:)
     raise Refusal.new("bad_request", "A scope needs a window_id") unless scope.is_a?(Hash) &&
@@ -245,8 +294,9 @@ class FakeBridge
     raise Refusal.new("window_gone", "The scoped Safari window no longer answers") unless window
 
     @scope_checks += 1
-    grow = @config["grow_tabs_after"]
-    window["tabs"] += 1 if grow.is_a?(Integer) && @scope_checks > grow
+    add_tabs(window)
+
+    return owned_tab(window, scope) if %w[dedicated tab].include?(scope["mode"]) && scope["tab_index"].is_a?(Integer)
 
     if scope["mode"] == "dedicated" && window["tabs"] != 1
       raise Refusal.new("scope_changed", "The dedicated Safari window now holds #{window["tabs"]} tabs")

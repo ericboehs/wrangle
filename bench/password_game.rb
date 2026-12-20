@@ -11,7 +11,10 @@
 # chess, colour), asks the model for a password that satisfies every rule at once, sets it, and
 # repeats until the highest rule stops rising. The model runs on the host; no key enters the VM.
 #
-#   ruby bench/password_game.rb [--model gpt-6.3-astra] [--effort medium] [--minutes 15] [--stall N]
+#   ruby bench/password_game.rb [--model provider:model[:effort]] [--expert SPEC|none] [--expert-rules 16]
+#                               [--minutes 15] [--stall N] [--no-show]
+# The main model (default DeepSeek V4.1 Flash on Baseten) plays every round; the expert (default
+# gpt-6.3-astra at medium) is called only while one of --expert-rules is the first failing rule.
 # It keeps guessing until the time is up; --stall N also stops after N rounds with no new rule and
 # no new guess (off by default).
 require "date"
@@ -128,7 +131,9 @@ module PasswordGame
           'if (target) { target.scrollIntoView({block: "start"}); window.scrollBy(0, -10); }'
 
   def frame
-    guest("osascript", "-e", 'tell application "Safari" to set bounds of front window to {0, 25, 1920, 1200}')
+    # Fill the screen, whatever size the VM's display is (tart set --display).
+    fill = 'tell application "Safari" to set bounds of front window to {0, 25, item 3 of screen, item 4 of screen}'
+    guest("osascript", "-e", 'tell application "Finder" to set screen to bounds of window of desktop', "-e", fill)
     script = "tell application \"Safari\" to do JavaScript #{FRAME.to_json} in current tab of front window"
     guest("osascript", "-e", script)
     sleep 0.3
@@ -247,7 +252,7 @@ module PasswordGame
     "Answers the game already rejected (never reuse them; pick a different answer): #{listed}"
   end
 
-  def ask(model, effort, password, rules, facts, pngs, rejected: {})
+  def ask(model, password, rules, facts, pngs, rejected: {}, hints: {})
     prompt = <<~PROMPT
       You are playing The Password Game. Write ONE password that satisfies EVERY rule below at the
       same time (old rules still apply). Check digit sums, Roman numeral products, element
@@ -263,6 +268,7 @@ module PasswordGame
       Once Paul has hatched, keep between 4 and 8 caterpillars (🐛) in every password you write: he eats
       one about every 20 seconds and starves with none, and too many overfeed him.
       #{rejected_text(rejected)}
+      #{hints.map { |rule, answer| "A stronger model solved Rule #{rule}: use exactly #{answer.inspect}." }.join("\n")}
       When the rules require bold letters, set bold_letters to every letter that must be bold (for
       vowels the game also counts Y; letters it still wants bold are shown in red in the screenshot).
       The runner applies the formatting; leave bold_letters empty otherwise.
@@ -271,23 +277,75 @@ module PasswordGame
       Reply with JSON only: {"password": "...", "bold_letters": "", "answers": {"14": "..."},
       "notes": "one line on anything you could not satisfy"}
     PROMPT
-    body = {
-      "model" => model, "reasoning" => { "effort" => effort },
-      "input" => [{ "role" => "user", "content" => [
-        { "type" => "input_text", "text" => prompt },
-        *pngs.map { { "type" => "input_image", "image_url" => "data:image/png;base64,#{[_1].pack("m0")}" } }
-      ] }]
-    }
-    uri = URI("https://api.openai.com/v1/responses")
-    request = Net::HTTP::Post.new(uri, "Authorization" => "Bearer #{ENV.fetch("OPENAI_API_KEY")}",
+    json_reply(complete(model, prompt, pngs))
+  end
+
+  # A brief call to a stronger model for one hard rule (the chess puzzle by default), with just that
+  # rule, the page screenshot and the answers the game already rejected. Its answer becomes a hint.
+  def expert_answer(expert, rule, body, png, rejected)
+    prompt = <<~PROMPT
+      Solve one rule of The Password Game from the screenshot. Rule #{rule}: #{body}
+      For a chess puzzle: read every piece square by square, note whose move it is, and give the single
+      best move in standard algebraic notation (with + or # if it checks or mates).
+      #{"The game already rejected: #{rejected.join(", ")}. Give a different answer." unless rejected.empty?}
+      Reply with JSON only: {"answer": "..."}
+    PROMPT
+    json_reply(complete(expert, prompt, [png]))["answer"].to_s.strip
+  end
+
+  def json_reply(text) = JSON.parse(text[/\{.*\}/m])
+
+  # MODEL is provider:model[:effort]: openai (Responses API, host key) or baseten (chat completions).
+  def complete(spec, prompt, pngs)
+    provider, model, effort = spec.split(":", 3)
+    images = pngs.map { "data:image/png;base64,#{[_1].pack("m0")}" }
+    case provider
+    when "openai" then openai_text(model, effort || "medium", prompt, images)
+    when "baseten" then chat_text("https://inference.baseten.co/v1/chat/completions", "BASETEN_API_KEY",
+                                  model, prompt, images)
+    else raise ArgumentError, "unknown provider #{provider.inspect} (openai: or baseten:)"
+    end
+  end
+
+  def post_json(url, key, body)
+    uri = URI(url)
+    request = Net::HTTP::Post.new(uri, "Authorization" => "Bearer #{ENV.fetch(key)}",
                                        "Content-Type" => "application/json")
     request.body = body.to_json
     reply = Net::HTTP.start(uri.host, uri.port, use_ssl: true, read_timeout: 180) { _1.request(request) }
     raise "HTTP #{reply.code}" unless reply.is_a?(Net::HTTPSuccess)
 
-    text = JSON.parse(reply.body)["output"].flat_map { Array(_1["content"]) }
-                                           .filter_map { _1["text"] }.join
-    JSON.parse(text[/\{.*\}/m])
+    JSON.parse(reply.body)
+  end
+
+  def openai_text(model, effort, prompt, images)
+    content = [{ "type" => "input_text", "text" => prompt }] +
+              images.map { { "type" => "input_image", "image_url" => _1 } }
+    reply = post_json("https://api.openai.com/v1/responses", "OPENAI_API_KEY",
+                      { "model" => model, "reasoning" => { "effort" => effort },
+                        "input" => [{ "role" => "user", "content" => content }] })
+    reply["output"].flat_map { Array(_1["content"]) }.filter_map { _1["text"] }.join
+  end
+
+  def chat_text(url, key, model, prompt, images)
+    content = [{ "type" => "text", "text" => prompt }] +
+              images.map { { "type" => "image_url", "image_url" => { "url" => _1 } } }
+    reply = post_json(url, key, { "model" => model, "max_tokens" => 4000,
+                                  "messages" => [{ "role" => "user", "content" => content }] })
+    reply.dig("choices", 0, "message", "content").to_s
+  end
+
+  # Asks the expert only when one of its rules is the first failing one, so it costs a call or two.
+  def expert_hints(expert, expert_rules, seen, png, rejected)
+    first = failing_rules.first
+    return {} unless expert && expert_rules.include?(first)
+
+    body = seen.to_h[first]
+    answer = expert_answer(expert, first, body, png, rejected[first])
+    answer.empty? ? {} : { first => answer }
+  rescue StandardError => e
+    warn "expert: #{e.message[0, 120]}"
+    {}
   end
 
   # The page, plus the Street View from several headings when the first failing rule is the country.
@@ -326,7 +384,7 @@ module PasswordGame
     sleep 2
   end
 
-  def run(model:, effort:, minutes:, stall:, show: true)
+  def run(model:, expert:, expert_rules:, minutes:, stall:, show: true)
     start_overlay if show
     guest("osascript", "-e", 'tell application "Safari" to activate')
     wrangle("close", "--session", SESSION)
@@ -355,8 +413,9 @@ module PasswordGame
       seen = rules(text)
       started = Time.now
       shots = round_shots(seen)
+      hints = expert_hints(expert, expert_rules, seen, shots.first, rejected)
       answer = begin
-        ask(model, effort, password, seen, known, shots, rejected:)
+        ask(model, password, seen, known, shots, rejected:, hints:)
       rescue StandardError => e
         { "password" => password, "notes" => "model error: #{e.message[0, 160]}" }
       end
@@ -372,22 +431,30 @@ module PasswordGame
       best_this_game = [best_this_game, reached].max
       entry = { "round" => round, "rule" => reached, "best" => best, "seconds" => (Time.now - started).round(1),
                 "typed" => typed, "password" => password, "answers" => answer["answers"],
-                "views" => shots.size, "notes" => answer["notes"] }
+                "views" => shots.size, "expert" => hints, "notes" => answer["notes"] }
       File.open(log_path, "a") { _1.puts(entry.to_json) }
       puts format("round %<round>2d  rule %<rule>2d  best %<best>2d  %<seconds>5.1fs  %<notes>s",
                   round:, rule: reached, best:, seconds: entry["seconds"], notes: answer["notes"].to_s[0, 90])
     end
-    puts "best rule #{best} in #{round} rounds (#{model}:#{effort}); log #{log_path}"
+    puts "best rule #{best} in #{round} rounds (#{model}, expert #{expert || "none"}); log #{log_path}"
     best
   end
 end
 
 if $PROGRAM_NAME == __FILE__
-  options = { model: "gpt-6.3-astra", effort: "medium", minutes: 15, stall: nil, show: true }
+  options = { model: "baseten:deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast", expert: "openai:gpt-6.3-astra:medium",
+              expert_rules: [16], minutes: 15, stall: nil, show: true }
   OptionParser.new do |parser|
-    parser.on("--model M") { options[:model] = _1 }
-    parser.on("--effort E") { options[:effort] = _1 }
-    parser.on("--minutes N", Float) { options[:minutes] = _1 }
+    parser.on("--model SPEC", "provider:model[:effort], e.g. baseten:deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast") do |m|
+      options[:model] = m
+    end
+    parser.on("--expert SPEC", "stronger model for --expert-rules, or none") do |m|
+      options[:expert] = m == "none" ? nil : m
+    end
+    parser.on("--expert-rules LIST", "rule numbers the expert solves (default 16, the chess puzzle)") do |list|
+      options[:expert_rules] = list.split(",").map(&:to_i)
+    end
+    parser.on("--minutes N", Float) { |n| options[:minutes] = n }
     parser.on("--no-show", "no pointer glide, click ripples or key captions in the VM") { options[:show] = false }
     parser.on("--stall N", Integer, "also stop after N rounds with no new rule or guess (off by default)") do |n|
       options[:stall] = n

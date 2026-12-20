@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- Window placement: `wrangle place --side left|right|full [--display N]` (the safari tool's `place`
+  action, plus `side` on `open`) moves a window the session opened; a handed-over window or a lookup
+  tab is refused. `--side full` joins left, right, top and bottom.
+- Close-ups: `wrangle screenshot --ref N` or `--region L,T,W,H` (fractions of the window) returns a
+  sharp crop enlarged to 1200 px, so an agent can read fine print or a picture without changing
+  Safari's zoom.
+- Tool habits: the task page on the left and each lookup in its own window on the right, closed as
+  soon as it answers; close sub-task sessions straight away; never change browser settings to read
+  something; never drive Safari through the desktop tool.
+- Bench: the stepper opens on display 0 in the VM; the Password Game goal keeps the game left and
+  lookups right; scoring falls back to the window showing the game when the session name was lost;
+  each run quits the Clock app left by the last one; recordings keep the halves instead of a full
+  window.
+
 ## [0.4.1] - 2026-12-20
 
 - Lookup tabs: `wrangle open URL --tab-of SESSION` (the safari tool's `tab_of`) opens a tab in the

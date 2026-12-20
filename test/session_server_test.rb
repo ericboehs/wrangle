@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "zlib"
 require_relative "fixtures/fake_cdp"
 require_relative "fixtures/scripted_jev"
 
@@ -79,6 +80,16 @@ class SessionServerTest < Minitest::Test
 
     assert_equal taken + 1, reads
     assert_match(/1 places/, server.page["text"])
+  end
+
+  def test_place_moves_the_session_window_and_reports_where_it_went
+    client = serving
+
+    assert_equal [0, 25, 720, 975], client.call("place", bounds: [0, 25, 720, 975]).dig("value", "bounds")
+    refused = client.call("place", bounds: "left")
+
+    refute refused["ok"]
+    assert_match(/bounds must be/, refused["error"])
   end
 
   def test_status_describes_the_window_without_observing_it
@@ -652,6 +663,45 @@ class SessionServerTest < Minitest::Test
 
     viewport = server.send(:boxes, page, "viewport", [800, 600])
     assert_equal({ "ref" => 1, "x" => 10.0, "y" => 20.0, "w" => 100.0, "h" => 30.0 }, viewport.first)
+  end
+
+  # A close-up of one control or one area comes back at the picture's resolution, enlarged, and
+  # never by changing the page or the browser.
+  class ShotSession
+    def initialize(page) = @page = page
+    def observe = @page
+
+    def screenshot(path)
+      File.binwrite(path, SessionServerTest.png(400, 340))
+      { "path" => path, "frame" => "window" }
+    end
+  end
+
+  def self.png(width, height)
+    rows = ([0] + ([200, 40, 40] * width)).pack("C*") * height
+    chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [Zlib.crc32(type + data)].pack("N") }
+    "\x89PNG\r\n\x1a\n".b + chunk.call("IHDR", [width, height, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
+      chunk.call("IDAT", Zlib::Deflate.deflate(rows)) + chunk.call("IEND", "")
+  end
+
+  def test_zoom_cuts_out_one_control_or_area_and_enlarges_it
+    page = { "w" => 200, "h" => 150, "ow" => 200, "oh" => 170,
+             "actions" => [{ "node" => 1, "rect" => { "x" => 50, "y" => 40, "w" => 60, "h" => 20 } }] }
+    server = Wrangle::SessionServer.new(@socket, {}, session: ShotSession.new(page))
+    path = File.join(@tmpdir, "shot.png")
+
+    by_ref = server.send(:screenshot, { "path" => path, "ref" => 1 })
+
+    assert_equal File.join(@tmpdir, "shot-zoom.png"), by_ref["path"]
+    assert_equal({ "x" => 76, "y" => 96, "w" => 168, "h" => 88 }, by_ref["zoom"], "padded, in picture pixels")
+    assert_equal 1200, Wrangle::Annotator.png_size(by_ref["path"]).max
+
+    by_region = server.send(:screenshot, { "path" => path, "region" => "0.5,0.5,0.5,0.5" })
+
+    assert_equal({ "x" => 200, "y" => 170, "w" => 200, "h" => 170 }, by_region["zoom"])
+    assert_raises(ArgumentError) { server.send(:screenshot, { "path" => path, "ref" => 9 }) }
+    assert_raises(ArgumentError) { server.send(:screenshot, { "path" => path, "region" => "0.5,0.5,2,0.1" }) }
+    assert_raises(ArgumentError) { server.send(:screenshot, { "path" => path, "region" => "middle" }) }
   end
 
   def test_an_unknown_op_is_refused_rather_than_guessed

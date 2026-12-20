@@ -147,7 +147,7 @@ export default function desktop(pi: ExtensionAPI) {
       "revalidated, delivered once, and verified; consequential ones need the user's approval.",
     promptSnippet: "Step through a macOS app window: attach, observe, drill, act by ref, numbered screenshot",
     promptGuidelines: [
-      "Use desktop to work inside a native macOS app window step by step. For Safari pages use the safari tool instead.",
+      "Use desktop to work inside a native macOS app window step by step. Never use it on Safari: the safari tool opens, places (left, right, full) and closes its windows, and screenshot with ref or region gives a sharp close-up, so there is no need to reach for Safari's menus, tabs or zoom.",
       "When something in the window is time-critical (a countdown, a timer, something being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can.",
       "Attach first (action=windows to find the window id if the app has several), then observe. Act only on a ref from the latest observe, act, drill, or screenshot output.",
       "When you can see the whole sequence (select, then press Return, then type, then confirm), send it as one steps call instead of acting one step at a time. Name each control by the role and label shown; an in-place text editor (a rename box) appears as textfield \"In-place editor\". The reply says which step stopped, if any, and shows the window as it is now.",

@@ -31,6 +31,23 @@ module Wrangle
     end
 
     # Width and height of a PNG, read from its header.
+    # A close-up: `box` (picture pixels) cut out at the picture's own resolution, then enlarged so
+    # its long side is at least `long_side` pixels, small print and fine detail included.
+    def crop(input, output, box, size:, long_side: 1200)
+      box = clip(box, *size)
+      raise ArgumentError, "That area is outside the window" unless box
+
+      x, y, w, h = box.values_at("x", "y", "w", "h").map(&:round)
+      run_sips("-c", h.to_s, w.to_s, "--cropOffset", y.to_s, x.to_s, input, "--out", output)
+      run_sips("-Z", long_side.to_s, output, "--out", output) if [w, h].max < long_side
+      { "x" => x, "y" => y, "w" => w, "h" => h }
+    end
+
+    def run_sips(*)
+      _out, error, status = Open3.capture3("/usr/bin/sips", *)
+      raise BridgeError, "Could not crop the screenshot: #{error.strip}" unless status.success?
+    end
+
     def png_size(path)
       header = File.binread(path, 24)
       raise BridgeError, "The screenshot is not a PNG" unless header&.start_with?("\x89PNG".b)

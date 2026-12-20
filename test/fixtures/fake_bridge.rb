@@ -148,7 +148,7 @@ class FakeBridge
     when "open" then opened(@safari.add(request["url"]))
     when "attach" then attach(request)
     when "bounds" then @safari.bounds_calls << request
-                       { "bounds" => [-1920, 351, 1920, 1080] }
+                       { "bounds" => request["bounds"] || [-1920, 351, 1920, 1080] }
     when "eval" then evaluate(request)
     when "check" then check(request)
     when "close" then close(request)

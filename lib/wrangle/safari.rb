@@ -146,6 +146,19 @@ module Wrangle
 
     def owned? = @owned
 
+    # Move the window this session opened. A window the user handed over stays where they put it,
+    # and a lookup tab shares its window with the session that opened that window.
+    def place(bounds)
+      raise ArgumentError, "Only a window this session opened can be moved" unless @mode == "dedicated"
+      unless bounds.is_a?(Array) && bounds.length == 4 && bounds.all?(Numeric)
+        raise ArgumentError, "bounds must be [x, y, width, height]"
+      end
+
+      placed = @bridge.request("bounds", window_id: @window_id, bounds: bounds)
+      @bounds = placed["bounds"]
+      { "bounds" => @bounds }
+    end
+
     # Return one snapshot.js observation of the scoped tab.
     def observe
       ensure_open

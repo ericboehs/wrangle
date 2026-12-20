@@ -497,6 +497,20 @@ class SafariTest < Minitest::Test
     assert_equal 1, traced("bounds").length
   end
 
+  # `place` moves a window the session opened (the task page left, research right), and nothing else.
+  def test_place_moves_only_a_window_the_session_opened
+    windows = [{ url: FIXTURE_URL, window_id: 4242, tabs: 1 }]
+    own = track(Wrangle::Safari.new(url: FIXTURE_URL, bridge: bridge(windows:)))
+
+    assert_equal({ "bounds" => [800, 25, 800, 975] }, own.place([800, 25, 800, 975]))
+    assert_equal [800, 25, 800, 975], own.bounds
+    assert_raises(ArgumentError) { own.place([0, 0, 10]) }
+
+    handed = track(Wrangle::Safari.new(window_id: 4242, url: FIXTURE_URL, bridge: bridge(windows:)))
+    error = assert_raises(ArgumentError) { handed.place([0, 0, 800, 975]) }
+    assert_match(/Only a window this session opened/, error.message)
+  end
+
   # --- what the bridge hands back when a window opens --------------------------------------------
 
   # Every later scope check is against this id. Without one there is nothing to be scoped to, so the

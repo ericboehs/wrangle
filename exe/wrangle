@@ -48,7 +48,8 @@ module Wrangle
 
       Interactive session (survives between commands):
         wrangle open <url> [--display N]  open a window Wrangle owns
-                          [--side left]   park it on half a display
+                          [--side left]   park it on half a display (left, right, top,
+                                          bottom, or full)
                           [--backend mcp] drive safaridriver's own tab instead of Apple Events
                           [--backend cdp --cdp ENDPOINT]
                                           drive an isolated Chromium over the DevTools protocol
@@ -86,6 +87,12 @@ module Wrangle
         wrangle screenshot [--output PATH] [--plain]
                                           save a PNG of the scoped window with each ref drawn on
                                           its control (and the plain one), plus the fresh list
+                   [--ref N | --region L,T,W,H]
+                                          a sharp, enlarged close-up of one control, or of an area
+                                          given as fractions of the window (0.25,0.4,0.5,0.3)
+        wrangle place --side SIDE [--display N]
+                                          move the window this session opened (left, right, top,
+                                          bottom, full); a window you handed over is never moved
         wrangle status
         wrangle stop                     emergency-stop without application focus
         wrangle close                    release control; attached app windows stay open
@@ -104,7 +111,7 @@ module Wrangle
       options = parse(argv)
       case command
       when "windows", "tart-observe", "displays" then public_send(command.tr("-", "_"), options)
-      when "doctor", "qualify", "task", "skills", "status", "stop", "close" then public_send(command, options)
+      when "doctor", "qualify", "task", "skills", "status", "stop", "close", "place" then public_send(command, options)
       when "approve", "decline" then bound_approval(command, options)
       when "steps" then run_steps(options)
       when "open" then start({ "url" => argv.first }, options)
@@ -208,6 +215,8 @@ module Wrangle
       parser.on("--limit N", Integer) { |v| options[:limit] = v }
       parser.on("--viewport") { options[:viewport] = true }
       parser.on("--plain") { options[:plain] = true }
+      parser.on("--ref N", Integer) { |v| options[:ref] = v }
+      parser.on("--region L,T,W,H") { |v| options[:region] = v }
       parser.on("--context N", Integer) { |v| options[:context] = v }
     end
 
@@ -728,7 +737,7 @@ module Wrangle
     # Half a screen is the useful case: a window big enough to render a real page, parked where it is
     # not in the user's way. Resolved here rather than in the session so the geometry is visible in
     # the command that asked for it.
-    SIDES = %w[left right top bottom].freeze
+    SIDES = %w[left right top bottom full].freeze
 
     def side_bounds(index, side)
       return warn("Unknown --side #{side.inspect}. Choose #{SIDES.join(", ")}.") && nil unless SIDES.include?(side)
@@ -742,6 +751,7 @@ module Wrangle
       when "left" then [x, y, width / 2, height]
       when "right" then [x + (width / 2), y, width / 2, height]
       when "top" then [x, y, width, height / 2]
+      when "full" then [x, y, width, height]
       else [x, y + (height / 2), width, height / 2]
       end
     end
@@ -964,9 +974,27 @@ module Wrangle
       warn "-- chars #{value["offset"]}-#{shown} of #{value["total"]}#{more}"
     end
 
+    # Move the session's own window to a side of a display: the page a task depends on on the left,
+    # research in its own window on the right.
+    def place(options)
+      return warn("place needs --side (#{SIDES.join(", ")})") || USAGE unless options[:side]
+
+      bounds = side_bounds(options[:display], options[:side])
+      return USAGE unless bounds
+
+      reply = client(options).call("place", bounds: bounds)
+      return emit(reply) if options[:json]
+      return failed(reply, options) unless reply["ok"]
+
+      puts "placed  #{options[:side]}  #{reply["value"]["bounds"].map(&:round).join(" ")}"
+      OK
+    end
+
     def screenshot(options)
       params = { path: options[:output] && File.expand_path(options[:output]) }
       params[:annotate] = false if options[:plain]
+      params[:ref] = options[:ref] if options[:ref]
+      params[:region] = options[:region] if options[:region]
       reply = client(options).call("screenshot", **params)
       return emit(reply) if options[:json]
       return failed(reply, options) unless reply["ok"]

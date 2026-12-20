@@ -56,6 +56,18 @@ class CliTest < Minitest::Test
     assert_match(/Exit codes: 0 ok, 2 usage, 3 stale/, out)
   end
 
+  def test_place_needs_a_known_side
+    out, status = run_cli("place", "--session", "nobody")
+
+    assert_equal 2, status
+    assert_match(/place needs --side/, out)
+
+    out, status = run_cli("place", "--side", "diagonal", "--session", "nobody")
+
+    assert_equal 2, status
+    assert_match(/Unknown --side "diagonal"/, out)
+  end
+
   def test_an_unknown_command_says_so_and_exits_usage
     out, status = run_cli("teleport")
 

@@ -8,19 +8,39 @@ import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/w
 // tool instead of composing shell commands. Every call is one `wrangle` command against a session
 // that lives between calls; Wrangle keeps its own rules about what may be clicked and when.
 
-const ACTIONS = ["windows", "open", "attach", "observe", "act", "text", "screenshot", "close"] as const;
+const ACTIONS = ["windows", "open", "attach", "observe", "act", "text", "screenshot", "place", "close"] as const;
+const SIDES = ["left", "right", "full"] as const;
 
 const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
     description:
       "windows: list Safari windows. open: open a URL in a new window Wrangle owns. attach: take over an existing " +
       "(signed-in) window by window_id. observe: list the numbered actions on the page. act: do one action by ref. " +
-      "text: read the whole page's text. screenshot: see the window with each action's ref drawn on it. " +
-      "close: release the session.",
+      "text: read the whole page's text. screenshot: see the window with each action's ref drawn on it, or a " +
+      "sharp close-up of one control (ref) or area (region). place: move this session's window to the left or " +
+      "right half or the full display. close: release the session.",
   }),
   url: Type.Optional(Type.String({ description: "open: the URL to load" })),
   window_id: Type.Optional(Type.Integer({ description: "attach: a window_id from action=windows" })),
-  ref: Type.Optional(Type.Integer({ minimum: 1, description: "act: the action number from the latest observe or act output" })),
+  ref: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      description: "act: the action number from the latest observe or act output; screenshot: a close-up of that control",
+    })
+  ),
+  region: Type.Optional(
+    Type.String({
+      pattern: "^[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$",
+      description:
+        "screenshot: a sharp, enlarged close-up of an area given as fractions of the window: left,top,width,height " +
+        "(e.g. 0.3,0.45,0.4,0.3 for the middle), for small print, a picture or a puzzle",
+    })
+  ),
+  side: Type.Optional(
+    StringEnum(SIDES, {
+      description: "open/place: which part of the display the window takes: left half (default), right half, or full",
+    })
+  ),
   text: Type.Optional(
     Type.String({ minLength: 1, maxLength: 2000, description: "act: text to type, only for a fill action" })
   ),
@@ -78,6 +98,9 @@ type Params = {
   display?: number;
   session?: string;
   backend?: "jxa" | "mcp";
+  tab_of?: string;
+  region?: string;
+  side?: (typeof SIDES)[number];
 };
 
 function argumentsFor(params: Params, session: string, shot: string | null, placement: string[]): string[] {
@@ -117,8 +140,14 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.viewport) args.push("--viewport");
       return args;
     }
-    case "screenshot":
-      return ["screenshot", ...common, "--output", shot!];
+    case "screenshot": {
+      const args = ["screenshot", ...common, "--output", shot!];
+      if (params.ref !== undefined) args.push("--ref", String(params.ref));
+      else if (params.region) args.push("--region", params.region);
+      return args;
+    }
+    case "place":
+      return ["place", ...placement, ...common];
     case "close":
       return ["close", ...common];
   }
@@ -128,9 +157,12 @@ export default function safari(pi: ExtensionAPI) {
   // A new window goes on the left half of the second monitor, out of the user's way. With no
   // second monitor the agent must ask rather than cover the screen the user is working on.
   async function placementFor(params: Params, command: string, prefix: string[], signal?: AbortSignal) {
-    if (params.action !== "open" || params.backend === "mcp" || params.tab_of) return [];
-    // A recording (the VM bench) wants the window to fill the screen rather than park on half of it.
-    const side = process.env.WRANGLE_SAFARI_PLACEMENT === "full" ? [] : ["--side", "left"];
+    const opening = params.action === "open" && params.backend !== "mcp" && !params.tab_of;
+    if (!opening && params.action !== "place") return [];
+    // An explicit side wins; otherwise the left half, or the whole display for a recording (the VM
+    // bench sets WRANGLE_SAFARI_PLACEMENT=full).
+    const chosen = params.side ?? (process.env.WRANGLE_SAFARI_PLACEMENT === "full" ? "full" : "left");
+    const side = ["--side", chosen];
     if (params.display !== undefined) return ["--display", String(params.display), ...side];
     const listed = await pi.exec(command, [...prefix, "displays", "--json"], { signal, timeout: 20_000 });
     let displays: Array<{ display: number }> = [];
@@ -163,11 +195,13 @@ export default function safari(pi: ExtensionAPI) {
       "Use screenshot when labels are vague, icons have no text, or layout matters: every control is boxed and numbered with its ref, and the same list comes back as text.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "When something on the page is time-critical (a countdown, a timer, something spreading, burning or being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can: act straight from the latest list without reading or deliberating first. A field the page keeps rewriting still takes a fill.",
-      "When you are unsure of a fact the task needs, look it up instead of guessing: open the search in a new tab beside your page (open with session \"lookup\" and tab_of set to your page's session), read what you need, then close the lookup session so the tab goes and your page is back in front. Acting on your page switches back to its tab by itself. Never navigate away from a page whose state the task depends on.",
+      "When you are unsure of a fact the task needs, look it up instead of guessing, in its own window beside your page: keep the page the task depends on on the left (open it with side \"left\") and open the lookup with a separate session (e.g. \"lookup\") and side \"right\". Read what you need, then close the lookup session. Never navigate away from a page whose state the task depends on, and never open lookups in its window.",
+      "Close every session you opened for a sub-task (a lookup, a reference page) as soon as you have what you came for, so no windows or tabs pile up; leave the screen as tidy as you found it.",
+      "To look closer at something small (fine print, a picture, a puzzle, a map), take a screenshot with ref (one control) or region (an area, as fractions of the window): it comes back sharp and enlarged. Never change the browser's zoom or other settings to read something.",
       "Look back at your page after each lookup. If the task can no longer progress there (it ended, failed, or is waiting on nothing you can do), stop and report instead of searching on.",
       "To format text (bold, italic, a size or colour), use as few selections as you can: select a whole run and apply the format once when it may cover all of it, rather than one character at a time.",
       "Never type passwords or secrets. Stop and ask before anything consequential: sending, posting, purchasing, deleting, or changing settings.",
-      "Always call close when finished. Closing an attached window leaves it open for the user.",
+      "Always call close when finished with a session (except a pinned one the task says to keep). Closing an attached window leaves it open for the user.",
     ],
     parameters: Parameters,
     executionMode: "sequential",

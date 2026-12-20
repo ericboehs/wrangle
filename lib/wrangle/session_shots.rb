@@ -5,6 +5,8 @@ require_relative "annotator"
 module Wrangle
   # Screenshots of a Safari session, with each action's ref drawn on its control.
   module SessionShots
+    ZOOM_PADDING = 12 # CSS pixels around a control in a close-up, so its label and edges show
+
     private
 
     # A picture of the window. Unless asked for a plain one, it is taken right after a fresh look,
@@ -15,6 +17,7 @@ module Wrangle
       path = File.join(File.dirname(@socket_path.to_s), "shots", "#{Time.now.strftime("%Y%m%d-%H%M%S")}.png") if
         path.nil? || path.to_s.empty?
       return @session.screenshot(path) if request["annotate"] == false
+      return zoom(request, path) if request["ref"] || request["region"]
 
       before = @page
       @page = @session.observe
@@ -23,6 +26,40 @@ module Wrangle
       drawn = Annotator.annotate(path, annotated["path"], boxes(@page, shot["frame"], Annotator.png_size(path)),
                                  size: Annotator.png_size(path))
       annotated.merge("marked" => drawn).merge(describe(before, @page))
+    end
+
+    # A close-up of one control (by ref) or one area (fractions of the window: left, top, width,
+    # height), sharp and enlarged, for small print, a puzzle image or a map. Reading closer this way
+    # leaves the page and the browser's settings, zoom included, as they were.
+    def zoom(request, path)
+      @page ||= @session.observe
+      shot = @session.screenshot(path)
+      size = Annotator.png_size(path)
+      box = request["ref"] ? ref_box(Integer(request["ref"]), shot["frame"], size) : region_box(request["region"], size)
+      output = path.sub(/(\.png)?\z/, "-zoom.png")
+      area = Annotator.crop(path, output, box, size:)
+      shot.merge("path" => output, "raw_path" => path, "zoom" => area)
+    end
+
+    def ref_box(ref, frame, size)
+      action = @page["actions"][ref - 1] if ref.positive?
+      rect = action && action["rect"]
+      raise ArgumentError, "No ref #{ref} with a place on screen in the latest list; observe again" unless rect
+
+      scale, left, top = placement(@page, frame, size.first.to_f)
+      { "ref" => ref, "x" => (rect["x"] + left - ZOOM_PADDING) * scale, "y" => (rect["y"] + top - ZOOM_PADDING) * scale,
+        "w" => (rect["w"] + (2 * ZOOM_PADDING)) * scale, "h" => (rect["h"] + (2 * ZOOM_PADDING)) * scale }
+    end
+
+    def region_box(region, size)
+      parts = region.is_a?(Array) ? region : region.to_s.split(",")
+      left, top, width, height = parts.map { Float(_1, exception: false) }
+      fractions = [left, top, width, height]
+      unless parts.length == 4 && fractions.all? { _1&.between?(0, 1) } && width.positive? && height.positive?
+        raise ArgumentError, "region is left,top,width,height as fractions of the window, e.g. 0.25,0.4,0.5,0.3"
+      end
+
+      { "ref" => 0, "x" => left * size[0], "y" => top * size[1], "w" => width * size[0], "h" => height * size[1] }
     end
 
     # Each action's rectangle, from the page's CSS pixels to the screenshot's pixels. A window shot

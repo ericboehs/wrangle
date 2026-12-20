@@ -242,6 +242,7 @@ module Wrangle
       when "act" then act(request)
       when "text" then request["full"] ? read_text(request) : { "text" => fresh_text(request) }
       when "screenshot" then screenshot(request)
+      when "place" then @session.place(request["bounds"])
       when "decide" then decide(request)
       when "run" then run_goal(request)
       when "close" then { "closing" => true }

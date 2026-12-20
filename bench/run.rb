@@ -180,8 +180,11 @@ module Bench
   # finish the file, which then streams back to bench/results/videos/.
   # Safari reopens a Start Page window when it launches, which would sit beside the task's window for
   # the whole run (and the whole video). The task opens its own window, so every other one goes.
+  # Apps an earlier run opened as tools (the Clock stopwatch) go too, so each run starts from a clean
+  # screen and a stopwatch at zero.
   def clear_safari
-    guest("osascript -e 'tell application \"Safari\" to activate' -e 'delay 1' " \
+    guest("osascript -e 'tell application \"Clock\" to quit' " \
+          "-e 'tell application \"Safari\" to activate' -e 'delay 1' " \
           "-e 'tell application \"Safari\" to close every window'", timeout: 30)
   end
 
@@ -425,14 +428,32 @@ module Bench
   # The Password Game shows each rule as "Rule N" once every earlier rule is met, so the highest N on
   # the page is how far the run got. Read from the runner's own session, which it leaves open.
   def check_password_game(task, spec)
-    session = task.fetch("session", "pi")
-    out, code = wrangle("text", "--session", session)
-    wrangle("close", "--session", session)
-    return [false, "page not readable"] unless code.zero?
+    out = password_game_text(task.fetch("session", "pi"))
+    return [false, "page not readable"] unless out
 
     reached = out.scan(/\bRule (\d+)\b/).flatten.map(&:to_i).max.to_i
     @scores[task["id"]] = reached
     [reached >= spec.fetch("pass_rule", 10), "reached Rule #{reached}"]
+  end
+
+  # The runner's session if it still holds the game; otherwise the Safari window showing the game,
+  # taken over read-only (closing that session leaves the window open). A run that lost its session
+  # name to a tab mix-up has still played the game, and is scored on it.
+  def password_game_text(session)
+    out, code = wrangle("text", "--session", session)
+    wrangle("close", "--session", session)
+    return out if code.zero?
+
+    listed, code = wrangle("windows", "--titles", "--json")
+    window = code.zero? && JSON.parse(listed).find { _1["url"].to_s.include?("neal.fun/password-game") }
+    return unless window
+
+    wrangle("attach", window["window_id"].to_s, "--session", "score")
+    out, code = wrangle("text", "--session", "score")
+    wrangle("close", "--session", "score")
+    out if code.zero?
+  rescue JSON::ParserError
+    nil
   end
 
   def entries(log)
@@ -599,7 +620,8 @@ module Bench
   def stepper_prompt(task, site)
     url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
     where = if task["surface"] == "safari"
-              "Use the safari tool. Open #{url} (display 1) first."
+              # The VM has one display; on a Mac with two, the second keeps the task off the user's screen.
+              "Use the safari tool. Open #{url} (display #{vm ? 0 : 1}, side left) first."
             else
               "The #{task["app"]} window is already open and focused. Use the desktop tool: attach with " \
                 "app \"#{task["app"]}\" (no window_id) and step through it by ref. Attach and every act reply " \
@@ -660,7 +682,6 @@ module Bench
     model, fast_args, fast_env = fast_model(model)
     env = stepper_env(task, no_text).merge(fast_env)
     hud = record && vm ? stepper_hud(task, model) : nil
-    env = env.merge("WRANGLE_SAFARI_PLACEMENT" => "full") if hud
     out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "safari.ts"), "-e", File.join(ROOT, "extensions", "desktop.ts"),
                    *fast_args, "--tools", "safari,desktop", "--model", model, stepper_prompt(task, site),

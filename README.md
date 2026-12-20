@@ -384,13 +384,24 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 | `act <ref>` | one action; `--text STR` or `--select-range START:END`, `--settle S` |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
+| `screenshot` | the window with every ref drawn on its control; `--ref N` or `--region L,T,W,H` for a close-up |
+| `place` | move the session's own window; `--side left\|right\|full`, `--display N` |
 | `status` / `close` | |
 
 Exit codes: `0` ok, `2` usage, `3` stale (observe and retry), `4` the session is over, `5` no
 session. Add `--json` to any command for the raw reply.
 
-`--side left|right|top|bottom` parks the window on half a display, which is usually where you want
-an agent's browser: big enough to render a real page, out of the way of yours.
+`--side left|right|top|bottom|full` parks the window on half a display (or all of it), which is
+usually where you want an agent's browser: big enough to render a real page, out of the way of
+yours. `wrangle place --side right` moves a session's window later, but only one it opened: a window
+you handed over stays where you put it. The tools' habit for a task with lookups is the page on the
+left and each lookup in its own window on the right, closed as soon as it has answered; separate
+windows keep a lookup's stray tab from ever touching the page the task depends on.
+
+`wrangle screenshot --ref 4` returns a close-up of that control, and `--region 0.3,0.45,0.4,0.3` one
+of an area given as fractions of the window (left, top, width, height). Both are cut from the
+window at full resolution and enlarged to 1200 px on the long side, for fine print, a picture or a
+puzzle, without touching the browser's zoom.
 
 On a Safari `fill` ref, `wrangle act 3 --select-range 1:4` selects `abc` in `🙂abc!` without
 replacing text. Offsets count Unicode code points from zero, end exclusive, in the input or

@@ -4,6 +4,7 @@
 //
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
+//   scroll up|down     a small arrow badge beside the pointer while the page scrolls
 //   hud A || B || C    a panel in the top-right corner with these lines, kept until the next hud
 //                      line (an empty hud hides it); the first line is the title
 //
@@ -23,6 +24,9 @@ final class OverlayView: NSView {
     var timer: Timer?
     var cursor: CGPoint?
     var hud: [String] = []
+    var scrollDown = true
+    var scrollUntil: TimeInterval = 0
+    static let scrollSeconds = 0.9
     let hudFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
     let hudTitleFont = NSFont.systemFont(ofSize: 17, weight: .bold)
     var cursorTimer: Timer?
@@ -63,6 +67,30 @@ final class OverlayView: NSView {
                    fraction: 1, respectFlipped: true, hints: nil)
     }
 
+    func scrolled(down: Bool) {
+        scrollDown = down
+        scrollUntil = ProcessInfo.processInfo.systemUptime + Self.scrollSeconds
+        animate()
+    }
+
+    // A dark disc with a white chevron, just below and right of the pointer's tip.
+    func drawScrollBadge(near point: CGPoint, fade: CGFloat) {
+        let center = CGPoint(x: point.x + 30, y: point.y + 34)
+        let radius: CGFloat = 15
+        NSColor(white: 0.06, alpha: 0.85 * fade).setFill()
+        NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)).fill()
+        let chevron = NSBezierPath()
+        let flip: CGFloat = scrollDown ? 1 : -1  // the view is flipped: +y points down the screen
+        chevron.move(to: NSPoint(x: center.x - 6, y: center.y - 3 * flip))
+        chevron.line(to: NSPoint(x: center.x, y: center.y + 3 * flip))
+        chevron.line(to: NSPoint(x: center.x + 6, y: center.y - 3 * flip))
+        chevron.lineWidth = 2.5
+        chevron.lineCapStyle = .round
+        chevron.lineJoinStyle = .round
+        NSColor.white.withAlphaComponent(fade).setStroke()
+        chevron.stroke()
+    }
+
     func animate() {
         needsDisplay = true
         guard timer == nil else { return }
@@ -74,7 +102,7 @@ final class OverlayView: NSView {
         ripples.removeAll { now - $0.start > Self.rippleSeconds }
         if now > captionUntil { caption = nil }
         needsDisplay = true
-        if ripples.isEmpty && caption == nil {
+        if ripples.isEmpty && caption == nil && now > scrollUntil {
             timer?.invalidate()
             timer = nil
         }
@@ -113,6 +141,11 @@ final class OverlayView: NSView {
             (caption as NSString).draw(at: NSPoint(x: box.minX + 24, y: box.minY + 12), withAttributes: attributes)
         }
         drawHud()
+        if now < scrollUntil {
+            let fade = CGFloat(min(max((scrollUntil - now) / 0.3, 0), 1))
+            let anchor = cursor ?? CGEvent(source: nil)?.location ?? CGPoint(x: bounds.midX, y: bounds.midY)
+            drawScrollBadge(near: anchor, fade: fade)
+        }
         if let cursor { drawCursor(at: cursor) }
     }
 
@@ -153,6 +186,8 @@ final class OverlayView: NSView {
             if numbers.count >= 2 { click(CGPoint(x: numbers[0], y: numbers[1])) }
         case "keys":
             keys(rest)
+        case "scroll":
+            scrolled(down: rest != "up")
         case "hud":
             hud = rest.isEmpty ? [] : rest.components(separatedBy: " || ")
             needsDisplay = true

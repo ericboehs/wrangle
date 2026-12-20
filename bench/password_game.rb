@@ -53,16 +53,27 @@ module PasswordGame
   # Every scroll is smooth, so a person watching can follow it. Each returns how far it moves in
   # pixels, and the runner waits for it to settle only when it moved (screenshots and clicks need the
   # page still). WHERE is "center", or "top" for the element 10px below the top edge.
-  SMOOTH = "(function (el, where) { if (!el) return 0; var r = el.getBoundingClientRect(); " \
+  # Every scroll is smooth, so a person watching can follow it, and happens only when needed: if every
+  # element passed (one, or a list such as all failing rules) is already fully on screen, the page
+  # stays put. Otherwise the first one goes to WHERE ("center", or "top" for 10px below the top edge).
+  # Returns the signed distance moved in pixels.
+  SMOOTH = "(function (els, where) { els = [].concat(els).filter(Boolean); if (!els.length) return 0; " \
+           "if (els.every(function (e) { var b = e.getBoundingClientRect(); " \
+           "return b.top >= 0 && b.bottom <= innerHeight; })) return 0; " \
+           "var r = els[0].getBoundingClientRect(); " \
            "var y = where === 'center' ? r.top - (innerHeight - r.height) / 2 : r.top - 10; " \
            "var to = Math.max(0, Math.min(scrollY + y, document.documentElement.scrollHeight - innerHeight)); " \
-           "var moved = Math.abs(to - scrollY); window.scrollTo({top: to, behavior: 'smooth'}); " \
-           "return Math.round(moved); })"
+           "var delta = to - scrollY; window.scrollTo({top: to, behavior: 'smooth'}); return Math.round(delta); })"
   SETTLE = 0.7
 
+  # Waits for a scroll to settle (screenshots and clicks need the page still), and shows the overlay's
+  # up or down badge beside the pointer while it moves.
   def smooth_scroll(selector_js, where)
-    moved = js("#{SMOOTH}(#{selector_js}, #{where.to_json})").to_f
-    sleep SETTLE if moved > 3
+    delta = js("#{SMOOTH}(#{selector_js}, #{where.to_json})").to_f
+    return if delta.abs <= 3
+
+    overlay_line("scroll #{delta.positive? ? "down" : "up"}") if @show
+    sleep SETTLE
   end
 
   BOX = 'document.querySelector(".ProseMirror, [contenteditable]")'
@@ -138,7 +149,8 @@ module PasswordGame
 
   # The first failing rule (".rule-error", newest first) goes at the top of the window, at the page's
   # own zoom; a tall rule (the chessboard) may still run past the bottom edge.
-  FRAME = '(document.querySelector(".rule-error") || document.querySelector(".ProseMirror, [contenteditable]"))'
+  FRAME = '(function () { var e = Array.from(document.querySelectorAll(".rule-error")); ' \
+          'return e.length ? e : [document.querySelector(".ProseMirror, [contenteditable]")]; })()'
 
   def frame
     # Fill the screen, whatever size the VM's display is (tart set --display).
@@ -272,8 +284,9 @@ module PasswordGame
       #{rules.map { |n, body| "Rule #{n}: #{body}" }.join("\n")}
       The first image is the page; any further images are the Street View for the country rule,
       panned to different headings. Look for signs, scripts, plates, road markings and landmarks.
-      Once Paul has hatched, keep between 4 and 8 caterpillars (🐛) in every password you write: he eats
-      one about every 20 seconds and starves with none, and too many overfeed him.
+      Caterpillars (🐛) only matter after a rule says Paul has hatched: from then on keep between 4 and 8
+      in every password (he eats one about every 20 seconds and starves with none; too many overfeed
+      him). Before that rule appears, never put a caterpillar in the password.
       #{rejected_text(rejected)}
       #{hints.map { |rule, answer| "A stronger model solved Rule #{rule}: use exactly #{answer.inspect}." }.join("\n")}
       When the rules require bold letters, set bold_letters to every letter that must be bold (for
@@ -477,11 +490,23 @@ module PasswordGame
     bold.empty? ? nil : bold
   end
 
-  def run(model:, expert:, expert_rules:, minutes:, stall:, show: true, record: false, until_rule: nil)
-    recording = start_recording if record
-    start_overlay if show
-    guest("osascript", "-e", 'tell application "Safari" to activate')
+  # Before recording: the last run's session and every Safari window go, so the video starts on a
+  # clean desktop instead of the previous game.
+  def clean_slate
     wrangle("close", "--session", SESSION)
+    guest("osascript", "-e", 'tell application "Safari" to close every window')
+    sleep 1
+  end
+
+  def run(model:, expert:, expert_rules:, minutes:, stall:, show: true, record: false, until_rule: nil)
+    @show = show
+    start_overlay if show
+    clean_slate
+    recording = start_recording if record
+    state = { started: Time.now, model:, expert:, expert_rules:, round: 0, rule: 0, times: [], calls: 0,
+              expert_calls: 0, show: }
+    hud(state, "opening the game")
+    guest("osascript", "-e", 'tell application "Safari" to activate')
     wrangle("open", URL, "--session", SESSION)
     sleep 2
     log_path = File.join(ROOT, "bench", "results", "password-game-#{Time.now.strftime("%Y%m%d-%H%M%S")}.jsonl")
@@ -492,9 +517,6 @@ module PasswordGame
     known = facts
     rejected = Hash.new { |hash, key| hash[key] = [] }
     best_this_game = 0
-    state = { started: Time.now, model:, expert:, expert_rules:, round: 0, rule: 0, times: [], calls: 0,
-              expert_calls: 0, show: }
-    hud(state, "opening the game")
     ensure_drag_tool
     round = 0
     while keep_going?(deadline, stall, flat, until_rule, best)

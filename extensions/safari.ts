@@ -44,6 +44,9 @@ const Parameters = Type.Object({
   text: Type.Optional(
     Type.String({ minLength: 1, maxLength: 2000, description: "act: text to type, only for a fill action" })
   ),
+  direction: Type.Optional(
+    StringEnum(["left", "right", "up", "down"], { description: "act: drag direction (default left)" })
+  ),
   select_range: Type.Optional(
     Type.String({ pattern: "^[0-9]+:[0-9]+$", description: "act: select START:END on a fill ref instead of typing (zero-based Unicode code points, end exclusive)" })
   ),
@@ -90,6 +93,7 @@ type Params = {
   window_id?: number;
   ref?: number;
   text?: string;
+  direction?: string;
   select_range?: string;
   match?: string;
   context?: number;
@@ -131,6 +135,7 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.ref === undefined) throw new Error("act needs a ref from the latest observation");
       const args = ["act", String(params.ref), ...common, ...settle];
       if (params.text !== undefined) args.push("--text", params.text);
+      if (params.direction !== undefined) args.push("--direction", params.direction);
       if (params.select_range !== undefined) args.push("--select-range", params.select_range);
       return args;
     }
@@ -194,6 +199,7 @@ export default function safari(pi: ExtensionAPI) {
       "between calls.",
     promptSnippet: "Drive a real Safari window: open/attach, observe, act by ref, read text, screenshot",
     promptGuidelines: [
+      "For a map, a 360° photo or a street-level panorama, drag to look around (several directions) before deciding what it shows; a still frame shows one direction only.",
       "Use safari when the user asks to use their browser or Safari, or a page needs their signed-in session. Prefer plain HTTP fetching for public static pages.",
       "Start with open (a new window Wrangle owns) or windows then attach (an existing signed-in window; attached windows are never navigated or closed by Wrangle).",
       "Act only on a ref from the latest observe or act output. Each act reports what changed and the fresh list; if it says the page moved or the ref is stale, observe again instead of retrying.",

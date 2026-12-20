@@ -6,6 +6,8 @@
   Click ripples follow the glide without delaying actions or moving your cursor. Set
   `WRANGLE_SHOW_POINTER=0` to disable it or `WRANGLE_POINTER_WAIT=1` to wait for each glide.
   The overlay starts in the background and exits after 15 idle minutes by default.
+- Safari scrolls smoothly with the pointer enabled, shows an animated mouse and waits for scrolling to settle.
+- `WRANGLE_DRAG=1` enables real mouse drags on cross-origin frames and canvases with `act REF --direction left|right|up|down`. VM benchmarks opt in.
 
 ## [0.5.0] - 2026-12-20
 

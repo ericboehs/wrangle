@@ -76,13 +76,16 @@ module Wrangle
     def show_web(observed, text, env: ENV)
       return unless enabled?(env)
 
-      point = observed["node"].nil? ? nil : yield
+      kind = observed["kind"]
+      scroll = kind == "scroll"
+      point = yield(scroll ? "viewport" : "locate") if scroll || observed["node"]
       if point && point["status"] == "ok"
         glide(point["x"], point["y"], env:)
-        click(point["x"], point["y"], env:) if %w[click select fill].include?(observed["kind"])
+        signal(observed["delta"].positive? ? "scroll down" : "scroll up", env:) if scroll
+        click(point["x"], point["y"], env:) if %w[click select fill].include?(kind)
       end
-      keys(caption(text, secret: point.nil? || point["secret"] != false), env:) if observed["kind"] == "fill"
-      keys(key_name(observed["key"]), env:) if observed["kind"] == "key"
+      keys(caption(text, secret: point.nil? || point["secret"] != false), env:) if kind == "fill"
+      keys(key_name(observed["key"]), env:) if kind == "key"
     rescue StandardError
       nil
     end

@@ -6,7 +6,7 @@
 //   move X Y [MS]      the agent's own pointer glides there over MS (default 350); it fades out
 //                      after 5s without a move, and your real cursor never moves
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
-//   scroll up|down     a small arrow badge beside the pointer while the page scrolls
+//   scroll up|down     an animated mouse beside the pointer while the page scrolls
 //   hud A || B || C    a panel in the top-right corner with these lines, kept until the next hud
 //                      line (an empty hud hides it); the first line is the title, "## NAME" a
 //                      section, "label<TAB>value" an aligned row, "~ text" a dim footnote
@@ -43,7 +43,7 @@ final class OverlayView: NSView {
     var hud: [String] = []
     var scrollDown = true
     var scrollUntil: TimeInterval = 0
-    static let scrollSeconds = 0.9
+    static let scrollSeconds = 1.0
     let hudFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     let hudTitleFont = NSFont.systemFont(ofSize: 15, weight: .bold)
     var cursorTimer: Timer?
@@ -173,20 +173,47 @@ final class OverlayView: NSView {
         animate()
     }
 
-    // A dark disc with a white chevron, just below and right of the pointer's tip.
-    func drawScrollBadge(near point: CGPoint, fade: CGFloat) {
-        let center = CGPoint(x: point.x + 30, y: point.y + 34)
-        let radius: CGFloat = 15
-        NSColor(white: 0.06, alpha: 0.85 * fade).setFill()
-        NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)).fill()
+    func drawScrollMouse(near point: CGPoint, now: TimeInterval, fade: CGFloat) {
+        let x = point.x + 32, y = point.y + 36
+        let direction: CGFloat = scrollDown ? 1 : -1
+        let phase = CGFloat(((now - scrollUntil + Self.scrollSeconds) * 3).truncatingRemainder(dividingBy: 1))
+        let ink = NSColor(white: 0.12, alpha: fade)
+        let body = NSBezierPath(roundedRect: NSRect(x: x-10, y: y-15, width: 20, height: 30), xRadius: 10, yRadius: 10)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 4
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.4 * fade)
+        shadow.set()
+        NSColor.white.withAlphaComponent(fade).setFill()
+        body.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        ink.setStroke()
+        body.lineWidth = 1.6
+        body.stroke()
+        ink.setFill()
+        NSBezierPath(roundedRect: NSRect(x: x-3, y: y-11, width: 6, height: 11), xRadius: 3, yRadius: 3).fill()
+        NSColor.white.withAlphaComponent(fade).setFill()
+        NSBezierPath(ovalIn: NSRect(x: x-2, y: y-7.5 + direction * (phase-0.5) * 5, width: 4, height: 4)).fill()
+        for offset: CGFloat in [0, 7] {
+            let top = y + direction * (22 + offset + phase * 4)
+            let alpha = fade * (0.4 + 0.6 * sin(phase * .pi))
+            drawChevron(at: CGPoint(x: x, y: top), fade: alpha)
+        }
+    }
+
+    func drawChevron(at center: CGPoint, fade: CGFloat) {
         let chevron = NSBezierPath()
         let flip: CGFloat = scrollDown ? 1 : -1  // the view is flipped: +y points down the screen
         chevron.move(to: NSPoint(x: center.x - 6, y: center.y - 3 * flip))
         chevron.line(to: NSPoint(x: center.x, y: center.y + 3 * flip))
         chevron.line(to: NSPoint(x: center.x + 6, y: center.y - 3 * flip))
-        chevron.lineWidth = 2.5
+        chevron.lineWidth = 4
         chevron.lineCapStyle = .round
         chevron.lineJoinStyle = .round
+        NSColor.black.withAlphaComponent(fade).setStroke()
+        chevron.stroke()
+        chevron.lineWidth = 2
         NSColor.white.withAlphaComponent(fade).setStroke()
         chevron.stroke()
     }
@@ -246,7 +273,7 @@ final class OverlayView: NSView {
             let agentShown = agentOpacity(now) > 0.01
             let anchor = agentShown ? agentPosition(now) :
                 (cursor ?? CGEvent(source: nil).map { local($0.location) } ?? CGPoint(x: bounds.midX, y: bounds.midY))
-            drawScrollBadge(near: anchor, fade: fade)
+            drawScrollMouse(near: anchor, now: now, fade: fade)
         }
         if let cursor { drawCursor(at: cursor) }
         let opacity = agentOpacity(now)

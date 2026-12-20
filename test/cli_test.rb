@@ -56,6 +56,14 @@ class CliTest < Minitest::Test
     assert_match(/Exit codes: 0 ok, 2 usage, 3 stale/, out)
   end
 
+  def test_act_parses_drag_direction
+    out, status = run_cli("act", "1", "--direction", "diagonal")
+    assert_equal 2, status
+    assert_match(/--direction/, out)
+    out, = run_cli("act", "--direction", "left")
+    assert_match(/act needs an action number/, out)
+  end
+
   def test_place_needs_a_known_side
     out, status = run_cli("place", "--session", "nobody")
 

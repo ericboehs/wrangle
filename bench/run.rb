@@ -656,7 +656,7 @@ module Bench
 
   def stepper_env(task, no_text)
     env = no_text ? { "WRANGLE_DESKTOP_NO_TEXT" => "1" } : {}
-    env = env.merge("WRANGLE_BIN" => VM_WRANGLE, "WRANGLE_VM" => vm) if vm
+    env = env.merge("WRANGLE_BIN" => VM_WRANGLE, "WRANGLE_VM" => vm, "WRANGLE_DRAG" => "1") if vm
     env = env.merge("WRANGLE_PINNED_SESSIONS" => Array(task["pin"]).join(",")) if task["pin"]
     env = env.merge("WRANGLE_PREAPPROVE" => Array(task["allow"]).join(",")) if task["allow"]
     env.merge(task["env"] || {})

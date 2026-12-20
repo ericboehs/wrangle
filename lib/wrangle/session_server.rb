@@ -350,7 +350,7 @@ module Wrangle
       action = chosen(request["ref"])
       before = @page
       range = request["select_range"]
-      outcome = @session.act(action, @page, text: request["text"], select_range: range)
+      outcome = @session.act(action, @page, text: request["text"], select_range: range, direction: request["direction"])
       @acted += 1
       @page = settled(request.fetch("settle", 3).to_f, before, request["expect"])
       result = describe(before, @page).merge("executed" => label(action), "kind" => action["kind"])

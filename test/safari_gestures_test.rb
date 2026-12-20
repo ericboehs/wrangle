@@ -1,0 +1,52 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+# Serial: these tests vary process-wide pointer and drag settings.
+class SafariGesturesTest < Minitest::Test
+  include BridgeHelpers
+
+  def with_settings(settings)
+    original = settings.keys.to_h { |key| [key, ENV.fetch(key, nil)] }
+    ENV.update(settings)
+    yield
+  ensure
+    ENV.update(original)
+  end
+
+  def requests = traced("eval").map { JSON.parse(_1.fetch("payload")) }
+
+  def test_scroll_waits_for_two_matching_positions_only_with_pointer
+    session = dedicated
+    page = session.observe
+    session.act(find(page, "Scroll down"), page)
+    refute requests.last.key?("smooth")
+    assert_equal "act", requests.last["op"]
+    with_settings("WRANGLE_SHOW_POINTER" => "1", "WRANGLE_OVERLAY_FIFO" => "/dev/null") do
+      page = session.observe
+      session.act(find(page, "Scroll down"), page)
+      assert requests.reverse.find { _1["op"] == "act" }["smooth"]
+      assert_equal(%w[viewport act scroll_y scroll_y scroll_y scroll_y], requests.last(6).map { _1["op"] })
+    end
+  end
+
+  def test_drag_is_opt_in_and_uses_the_current_screen_rect
+    session = dedicated
+    refute(session.observe["actions"].any? { _1["kind"] == "drag" })
+    Dir.mktmpdir do |dir|
+      script = File.join(dir, "drag")
+      File.write(script, "#!/bin/sh\necho \"$@\" >> \"$0.log\"\n", mode: "w", perm: 0o700)
+      with_settings("WRANGLE_DRAG" => "1", "WRANGLE_DRAG_COMMAND" => script) do
+        page = session.observe
+        action = find(page, "Drag to look around in canvas")
+        [nil, "right", "up", "down"].each { |direction| session.act(action, page, direction:) }
+        assert_equal ["500 300 300 300", "500 300 700 300", "500 300 500 180", "500 300 500 420"],
+                     File.readlines("#{script}.log", chomp: true)
+        assert_raises(ArgumentError) { session.act(action, page, direction: "diagonal") }
+        ENV["WRANGLE_DRAG_COMMAND"] = "/usr/bin/false"
+        error = assert_raises(Wrangle::StalePage) { session.act(action, page) }
+        assert_match(/Something else is over the frame/, error.message)
+      end
+    end
+  end
+end

@@ -8,6 +8,7 @@ require_relative "jxa_bridge"
 require_relative "pointer"
 require_relative "observation"
 require_relative "safari_capture"
+require_relative "safari_gestures"
 require_relative "safari_opening"
 require_relative "tab_registry"
 require_relative "safari_validation"
@@ -21,6 +22,7 @@ module Wrangle
   # replacement, because the window this session was given is the only window it was given.
   class Safari
     include SafariCapture
+    include SafariGestures
     include SafariValidation
     include SafariOpening
 
@@ -30,7 +32,7 @@ module Wrangle
     # time to place it, hand focus back, and read where it landed. Both come on top of the page wait.
     NEW_WINDOW_SECONDS = 10
     OPEN_SLACK_SECONDS = 5
-    ACTION_KINDS = %w[click fill select scroll wait key hover dialog].freeze
+    ACTION_KINDS = %w[click fill select scroll wait key hover dialog drag].freeze
     # The keys a page may be offered. Each is something a person presses to submit, close, or move
     # through a list; none of them types text, and model output never names one that was not offered.
     KEYS = %w[Enter Escape ArrowDown ArrowUp].freeze
@@ -49,11 +51,11 @@ module Wrangle
     STATE_KEYS = %w[url title text actions scroll marker page_key guards].freeze
     # Kinds aimed at a particular element, and so checked against that element rather than the page.
     # Scrolling and waiting have no target, so only the page as a whole can speak for them.
-    GUARDED = %w[click select fill hover key].freeze
+    GUARDED = %w[click select fill hover key drag].freeze
     # Kinds that must name a node. A key may instead go to whatever already has the keyboard.
-    NEEDS_NODE = %w[click select fill hover].freeze
+    NEEDS_NODE = %w[click select fill hover drag].freeze
     # Kinds that cannot navigate, so the next observation may not re-pin the document.
-    STAYS = %w[scroll hover dialog].freeze
+    STAYS = %w[scroll hover dialog drag].freeze
     # The parts of a click's guard, outermost first, and what each one moving means. A decision is
     # rejected when any of them stops matching, and which one it was decides whether the run should
     # wait, look again, or give up.
@@ -253,11 +255,13 @@ module Wrangle
     end
 
     # Execute exactly one observed action in the scoped tab.
-    def act(action, page, text: nil, select_range: nil)
+    def act(action, page, text: nil, select_range: nil, direction: nil)
       ensure_open
       observed = Observation.require_observed(action, page)
       kind = observed["kind"]
       validate_action!(observed, kind, text, select_range)
+
+      raise ArgumentError, "--direction requires a drag" if direction && kind != "drag"
 
       refuse_stale(page, observed)
 
@@ -266,7 +270,7 @@ module Wrangle
         return { "executed" => observed["id"] }
       end
 
-      result = dispatch_action(observed, text, select_range)
+      result = dispatch_action(observed, text, select_range, direction)
 
       case result["status"]
       when "executed"
@@ -325,7 +329,9 @@ module Wrangle
     def page_request(request, epoch: nil)
       # Binding a document or changing one is worth the extra Apple Events; a read is guarded by the epoch.
       # An action is delivered to a window the user can see: the bridge brings it forward first.
-      bound = request["op"] == "act" && Safari.raise? ? scope.merge("raise" => true) : scope
+      request["allow_drag"] = true if ENV["WRANGLE_DRAG"] == "1" && %w[observe install marker].include?(request["op"])
+      input = request["op"] == "act" || request["drag"]
+      bound = input && Safari.raise? ? scope.merge("raise" => true) : scope
       @bridge.evaluate(bound, request.merge("epoch" => epoch || @epoch),
                        verify: VERIFIED_OPS.include?(request["op"]))
     rescue BridgeCallError => e
@@ -386,25 +392,17 @@ module Wrangle
       raise error if error && !suppress
     end
 
-    def dispatch_action(observed, text, select_range)
-      unless select_range
-        Pointer.show_web(observed, text) { page_request({ "op" => "locate", "node" => observed["node"] }) }
-      end
-      nonce = SecureRandom.hex(8)
-      request = act_request(observed, nonce, text)
-      request["range"] = select_range.split(":").map(&:to_i) if select_range
-
-      begin
-        page_request(request)
-      rescue ScopeLost, DeliveryUnknown
-        raise
-      rescue BridgeError => e
-        resolve_delivery(nonce, e)
-      end
+    def deliver(request, nonce)
+      page_request(request)
+    rescue ScopeLost, DeliveryUnknown
+      raise
+    rescue BridgeError => e
+      resolve_delivery(nonce, e)
     end
 
     def act_request(observed, nonce, text)
       request = { "op" => "act", "action" => observed, "nonce" => nonce }
+      request["smooth"] = true if observed["kind"] == "scroll" && Pointer.enabled?
       request["text"] = text if observed["kind"] == "fill"
       # Only a window this session opened may follow a link in place rather than in a new tab.
       request["same_tab"] = true if own_page?

@@ -354,7 +354,7 @@ class FakeBridge
     return { "status" => "loading" } if request["op"] == @config["loading_on"]
 
     case request["op"]
-    when "observe" then observed(page)
+    when "observe" then observed(page, allow_drag: request["allow_drag"])
     when "marker" then { "status" => "ok", "marker" => page.state["marker"] }
     when "guard" then { "status" => "ok", "guard" => guard_reply(page, request["node"]) }
     when "probe" then { "status" => "ok", "act" => page.act }
@@ -365,6 +365,8 @@ class FakeBridge
 
   def reading(page, request)
     case request["op"]
+    when "locate", "viewport" then { "status" => "ok", "x" => 500, "y" => 300, "w" => 600, "h" => 360 }
+    when "scroll_y" then { "status" => "ok", "y" => (@positions ||= [100, 250, 400]).shift || 400 }
     when "read" then read(page, request)
     when "release" then page.released = true
                         { "status" => "ok" }
@@ -378,7 +380,7 @@ class FakeBridge
       "total" => text.length, "text" => text[request["offset"], request["limit"]] || "" }
   end
 
-  def observed(page)
+  def observed(page, allow_drag: false)
     # A page that keeps changing for a few reads and then stops, which is what a settle is for: a
     # results list arriving, a price rendering, a banner pushing the page down.
     if @drifts.positive? && (@drifts -= 1) >= 0
@@ -387,6 +389,9 @@ class FakeBridge
     end
     # A snapshot missing a key the protocol promises is not an observation, however well it parses.
     state = @config["incomplete_state"] ? page.state.tap { _1.delete("actions") } : page.state
+    if allow_drag
+      state["actions"] << { "kind" => "drag", "id" => "pan", "node" => 2, "label" => "Drag to look around in canvas" }
+    end
     { "status" => "ok", "state" => state }
   end
 

@@ -102,7 +102,7 @@ page["actions"]
 #  {"id"=>"wait", "kind"=>"wait", "label"=>"Wait for the page to update"}]
 ```
 
-The action kinds are `click`, `fill`, `select`, `scroll`, `wait`, `key`, `hover`, and `dialog`. A
+The action kinds are `click`, `fill`, `select`, `scroll`, `wait`, `key`, `hover`, `dialog`, and opt-in `drag`. A
 `select` is expanded into one candidate per option, so choosing an option means choosing an action
 rather than supplying a string the page never offered. The same rule covers the rest: a `key` is
 offered only where a person would press it (Enter in a single-line field, arrows in an open
@@ -407,7 +407,7 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 |---|---|
 | `open <url>` / `attach <id>` | start a session; `--display N`, `--side left`, `--session NAME` |
 | `observe` | look; `--match RE`, `--all`, `--settle S` |
-| `act <ref>` | one action; `--text STR` or `--select-range START:END`, `--settle S` |
+| `act <ref>` | one action; `--text STR`, `--select-range START:END` or `--direction left|right|up|down`, `--settle S` |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
 | `screenshot` | the window with every ref drawn on its control; `--ref N` or `--region L,T,W,H` for a close-up |
@@ -433,6 +433,13 @@ where they are.
 of an area given as fractions of the window (left, top, width, height). Both are cut from the
 window at full resolution and enlarged to 1200 px on the long side, for fine print, a picture or a
 puzzle, without touching the browser's zoom.
+
+Start the Safari session with `WRANGLE_DRAG=1` to offer `drag` on visible cross-origin iframes
+and canvases at least 160 × 120 CSS pixels. `wrangle act 3 --direction right` drags from the
+centre by one third of the width (or height for up/down). The direction defaults to left;
+in Ruby use `session.act(action, page, direction: "right")`. This uses the **real mouse** even
+with the overlay disabled. It checks Safari is on top at the start and restores the cursor
+afterwards. Use a dedicated VM for unattended runs.
 
 On a Safari `fill` ref, `wrangle act 3 --select-range 1:4` selects `abc` in `🙂abc!` without
 replacing text. Offsets count Unicode code points from zero, end exclusive, in the input or
@@ -716,7 +723,9 @@ closed, for a page whose state the task would lose.
 Safari and local desktop sessions start a click-through overlay by default. Its blue arrow glides
 to each control without moving your cursor or delaying actions. The overlay starts in the background,
 so the first few actions may not appear while Swift compiles it. Each point comes from the chosen
-ref's own frame, never from a model.
+ref's own frame, never from a model. For Safari scrolls the arrow moves to the viewport centre,
+an animated mouse shows the direction and Wrangle waits for smooth scrolling to settle before
+observing again. Disabling the pointer keeps scrolling instant.
 
 | Setting | What it shows |
 |---|---|
@@ -730,7 +739,7 @@ ref's own frame, never from a model.
 
 The overlay reads lines from a FIFO in the per-user temp directory (opened `O_NOFOLLOW`, written
 only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes
-`scroll up|down` (a small badge beside the pointer) and `hud A || B || C` (a panel in the top-right
+`scroll up|down` (an animated wheel and chevrons beside the pointer) and `hud A || B || C` (a panel in the top-right
 corner that stays until the next `hud` line), which the bench uses for its on-screen stats.
 
 ## Benchmark

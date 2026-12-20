@@ -75,6 +75,7 @@ module Wrangle
         wrangle continue <run_id>         continue authorized safe actions within budget
         wrangle act <ref> [--text STR]    do one Safari action, and report what changed
         wrangle act <fill-ref> --select-range START:END
+        wrangle act <drag-ref> --direction left|right|up|down
                                           select text by Unicode code point (zero-based, end exclusive)
         wrangle steps --batch JSON [--approve-op OP[:pattern]]
                                           run a desktop step sequence (role + label per step), stopping
@@ -185,6 +186,7 @@ module Wrangle
 
     def action_options(parser, options)
       parser.on("--text STR") { |v| options[:text] = v }
+      parser.on("--direction DIRECTION") { |v| options[:direction] = v }
       parser.on("--select-range START:END") { |v| options[:select_range] = v }
       parser.on("--operation OP") { |v| options[:operation] = v }
       parser.on("--approve") { options[:approve] = true }
@@ -890,9 +892,13 @@ module Wrangle
     end
 
     def act(ref, options)
+      if options[:direction] && !%w[left right up down].include?(options[:direction])
+        return warn("Unknown --direction #{options[:direction].inspect}") || USAGE
+      end
       return warn("act needs an action number from the last observation") || USAGE unless ref&.match?(/\A\d+\z/)
 
       request(options, "act", ref: Integer(ref), text: options[:text], select_range: options[:select_range],
+                              direction: options[:direction],
                               settle: options[:settle] || 3.0,
                               operation: options[:operation], approve: options[:approve] || nil,
                               approve_operations: options[:approve_ops])

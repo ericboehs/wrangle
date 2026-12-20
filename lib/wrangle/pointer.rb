@@ -23,25 +23,31 @@ module Wrangle
 
     # The overlay (macos/overlay.swift) draws a ripple for a click and a caption for keys. Writing
     # never blocks: with no overlay reading, the open fails and the event is dropped.
-    def click(x, y, env: ENV) = signal("click #{x.round} #{y.round}", env:)
+    def click(x, y, env: ENV)
+      x.is_a?(Numeric) && y.is_a?(Numeric) && signal("click #{x.round} #{y.round}", env:)
+    end
 
     def keys(text, env: ENV) = signal("keys #{text.to_s.gsub(/[\r\n]+/, " ")[0, 80]}", env:)
 
     def key_name(key) = KEY_NAMES.fetch(key.to_s, key.to_s)
+
+    # What the overlay shows for typed text: the text itself, or only its length for a secret field
+    # (or one Wrangle could not locate). The FIFO is private to this user (see signal).
+    def caption(text, secret:)
+      secret ? "typed #{text.to_s.grapheme_clusters.size} chars" : "⌨ #{text}"
+    end
 
     # Before a Safari action: glide to the control (located by the block, read-only), ripple for a
     # click, caption typed text or a key. Best effort: the action never waits on or fails for it.
     def show_web(observed, text, env: ENV)
       return unless enabled?(env)
 
-      unless observed["node"].nil?
-        point = yield
-        if point["status"] == "ok"
-          glide(point["x"], point["y"], env:)
-          click(point["x"], point["y"], env:) if %w[click select fill].include?(observed["kind"])
-        end
+      point = observed["node"].nil? ? nil : yield
+      if point && point["status"] == "ok"
+        glide(point["x"], point["y"], env:)
+        click(point["x"], point["y"], env:) if %w[click select fill].include?(observed["kind"])
       end
-      keys("typed #{text.to_s.grapheme_clusters.size} chars", env:) if observed["kind"] == "fill"
+      keys(caption(text, secret: point.nil? || point["secret"] != false), env:) if observed["kind"] == "fill"
       keys(key_name(observed["key"]), env:) if observed["kind"] == "key"
     rescue StandardError
       nil

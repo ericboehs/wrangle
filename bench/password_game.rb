@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 # A game-only runner for The Password Game (neal.fun/password-game), VM only.
-# VM Safari needs 'Allow JavaScript from Apple Events'; zoom/scroll change via Apple Events JS outside Wrangle.
+# VM Safari needs 'Allow JavaScript from Apple Events'; the runner scrolls and reads the page through Apple
+# Events JS outside Wrangle, and never changes the page's zoom. Rule 14 (Street View) is panned with real
+# mouse drags from bench/drag.swift, compiled once inside the VM.
 #
 # Eric approved this runner, for this game only, in the Tart VM: a planner model writes the whole
 # password and Wrangle types it into the game's password box. It is not general planner-written text.
@@ -9,12 +11,15 @@
 # chess, colour), asks the model for a password that satisfies every rule at once, sets it, and
 # repeats until the highest rule stops rising. The model runs on the host; no key enters the VM.
 #
-#   ruby bench/password_game.rb [--model gpt-6.3-astra] [--effort medium] [--minutes 20] [--stall 5]
+#   ruby bench/password_game.rb [--model gpt-6.3-astra] [--effort medium] [--minutes 15] [--stall N]
+# It keeps guessing until the time is up; --stall N also stops after N rounds with no new rule and
+# no new guess (off by default).
 require "date"
 require "json"
 require "net/http"
 require "open3"
 require "optparse"
+require "shellwords"
 require "time"
 
 module PasswordGame
@@ -41,9 +46,7 @@ module PasswordGame
 
   # The game box is the only textbox the page offers; its ref can change as rules appear.
   # Observe lists only what is on screen, and the shot scrolled the failing rule to the top.
-  # The screenshot zoom (FRAME) breaks Wrangle's hit-test, so acting happens at the page's own zoom.
-  SHOW_BOX = 'document.documentElement.style.zoom = ""; ' \
-             'document.querySelector(".ProseMirror, [contenteditable]")?.scrollIntoView({block: "center"})'
+  SHOW_BOX = 'document.querySelector(".ProseMirror, [contenteditable]")?.scrollIntoView({block: "center"})'
 
   def show_box
     guest("osascript", "-e",
@@ -67,34 +70,39 @@ module PasswordGame
     list.find { _1["kind"] == "click" && _1["label"].to_s.match?(/\bbold\b/i) }&.fetch("ref")
   end
 
-  # Each vowel run: put the box back on screen, observe, select the run, click the game's Bold button.
-  # Rules reflow the page between steps, so every pair starts from a fresh observation.
-  # Character offsets (code points) of vowels in the box that are not inside <strong> or <b>.
-  PLAIN_VOWELS = "(function () { var box = document.querySelector('.ProseMirror, [contenteditable]'); " \
-                 "if (!box) return '[]'; var out = [], i = 0, w = document.createTreeWalker(box, 4); " \
-                 "for (var n = w.nextNode(); n; n = w.nextNode()) { var bold = n.parentElement.closest('strong, b'); " \
-                 "Array.from(n.data).forEach(function (c) { if (/[aeiou]/i.test(c) && !bold) out.push(i); i++; }); } " \
-                 "return JSON.stringify(out); })()"
-
-  def plain_vowels
-    out, = guest("osascript", "-e",
-                 "tell application \"Safari\" to do JavaScript #{PLAIN_VOWELS.to_json} in current tab of front window")
-    JSON.parse(out)
+  # Character offsets (code points) of the given letters in the box that are not inside <strong> or
+  # <b>. The game counts Y as a vowel, so the letters come from the model (default "aeiouy").
+  def plain_letters(letters)
+    script = "(function () { var box = document.querySelector('.ProseMirror, [contenteditable]'); " \
+             "if (!box) return '[]'; var out = [], i = 0, w = document.createTreeWalker(box, 4); " \
+             "var want = new RegExp('[#{letters}]', 'i'); " \
+             "for (var n = w.nextNode(); n; n = w.nextNode()) { var bold = n.parentElement.closest('strong, b'); " \
+             "Array.from(n.data).forEach(function (c) { if (want.test(c) && !bold) out.push(i); i++; }); } " \
+             "return JSON.stringify(out); })()"
+    JSON.parse(js(script))
   rescue JSON::ParserError
     []
   end
 
+  def box_text = js('document.querySelector(".ProseMirror, [contenteditable]")?.textContent || ""')
+
   def runs(offsets) = offsets.slice_when { |a, b| b != a + 1 }.map { [_1.first, _1.last + 1] }
 
-  def bold_vowels(password)
-    ranges = password.to_enum(:scan, /[aeiou]+/i).map { Regexp.last_match.offset(0) }
+  # Only letters the page shows as not bold get selected: clicking Bold on a run that is already
+  # bold would unbold it. Up to three passes, each from a fresh read of the box.
+  def bold_letters(letters)
+    letters = letters.to_s.downcase.delete("^a-z")
+    letters = "aeiouy" if letters.empty?
     3.times do
-      bold_ranges(ranges)
-      ranges = runs(plain_vowels)
+      ranges = runs(plain_letters(letters))
       break if ranges.empty?
+
+      bold_ranges(ranges)
     end
   end
 
+  # Each run: put the box back on screen, observe, select the run, click the game's Bold button.
+  # Rules reflow the page between steps, so every pair starts from a fresh observation.
   def bold_ranges(ranges)
     ranges.each do |from, to|
       show_box
@@ -110,11 +118,9 @@ module PasswordGame
     end
   end
 
-  # The page renders large, so the newest rules (just under the box, CAPTCHA included) fall below
-  # the fold. Widen the window, zoom the page out and put the box at the top before each shot.
-  # The first failing rule (".rule-error", newest first) goes at the top of the window, whole.
-  FRAME = 'document.documentElement.style.zoom = "0.5"; ' \
-          'var miss = document.querySelector(".rule-error"); ' \
+  # The first failing rule (".rule-error", newest first) goes at the top of the window, at the page's
+  # own zoom; a tall rule (the chessboard) may still run past the bottom edge.
+  FRAME = 'var miss = document.querySelector(".rule-error"); ' \
           'var box = document.querySelector(".ProseMirror, [contenteditable]"); ' \
           "var target = miss || box; " \
           'if (target) { target.scrollIntoView({block: "start"}); window.scrollBy(0, -10); }'
@@ -126,8 +132,77 @@ module PasswordGame
     sleep 0.3
   end
 
+  def js(source)
+    guest("osascript", "-e",
+          "tell application \"Safari\" to do JavaScript #{source.to_json} in current tab of front window")
+      .first.strip
+  end
+
+  # Numbers of the rules the game currently marks as failing.
+  FAILING = 'JSON.stringify(Array.from(document.querySelectorAll(".rule-error"))' \
+            '.map(e => parseInt((e.innerText.match(/Rule (\\d+)/) || [])[1])).filter(Boolean))'
+
+  def failing_rules
+    JSON.parse(js(FAILING))
+  rescue JSON::ParserError
+    []
+  end
+
+  # The Street View iframe, scrolled to the middle of the window, in screen points.
+  STREET = "(function () { var f = Array.from(document.querySelectorAll('iframe'))" \
+           ".find(x => /google\\.[^/]+\\/maps/.test(x.src)); if (!f) return 'null'; " \
+           "f.scrollIntoView({block: 'center'}); var r = f.getBoundingClientRect(); " \
+           "var top = window.screenY + (window.outerHeight - window.innerHeight); " \
+           "return JSON.stringify({x: window.screenX + r.left, y: top + r.top, w: r.width, h: r.height}); })()"
+
+  DRAG = "/tmp/pg-drag"
+  GUEST_LIB = "/Volumes/My Shared Files/wrangle/lib"
+  OVERLAY_PID = "/tmp/wrangle-overlay.pid"
+
+  # So a person watching the VM sees it work: Wrangle glides the pointer to each control, and the
+  # overlay draws a ripple for each click and a caption for the keys typed (secret fields show only
+  # a count). The drags move the real cursor. Same overlay as bench/run.rb --record.
+  def start_overlay
+    ENV["WRANGLE_VM_SHOW_POINTER"] = "1"
+    ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
+    launcher = "require 'wrangle/swift_tool'; " \
+               "exec(*Wrangle::SwiftTool.command(File.join(#{GUEST_LIB.dump}, 'wrangle/macos/overlay.swift')))"
+    guest("bash", "-c", "[ -f #{OVERLAY_PID} ] && kill -0 $(cat #{OVERLAY_PID}) 2>/dev/null && exit 0; " \
+                        "nohup #{ruby.shellescape} -I #{GUEST_LIB.shellescape} -e #{launcher.shellescape} " \
+                        ">/tmp/wrangle-overlay.log 2>&1 & echo $! > #{OVERLAY_PID}")
+  end
+
+  def ensure_drag_tool
+    return if guest("test", "-x", DRAG).last.zero?
+
+    guest("swiftc", "-O", File.join(File.dirname(GUEST_LIB), "bench", "drag.swift"), "-o", DRAG)
+  end
+
+  # Street View shows one direction at a time, so look around: drag the panorama a third of the view
+  # at a time with the real mouse and capture each heading.
+  def street_views(turns: 3)
+    box = JSON.parse(js(STREET))
+    return [] unless box
+
+    sleep 0.5
+    cx = box["x"] + (box["w"] / 2)
+    cy = box["y"] + (box["h"] / 2)
+    swing = box["w"] / 3
+    turns.times.map do
+      guest(DRAG, (cx + (swing / 2)).round.to_s, cy.round.to_s, (cx - (swing / 2)).round.to_s, cy.round.to_s, "24")
+      sleep 1.2
+      capture
+    end
+  rescue JSON::ParserError, TypeError
+    []
+  end
+
   def screenshot
     frame
+    capture
+  end
+
+  def capture
     guest("screencapture", "-x", "/tmp/pg-round.png")
     guest("sips", "-Z", "1600", "/tmp/pg-round.png", "--out", "/tmp/pg-round-s.png")
     png, = Open3.capture2("tart", "exec", VM, "cat", "/tmp/pg-round-s.png", binmode: true)
@@ -150,7 +225,27 @@ module PasswordGame
     %w[🌑 🌒 🌓 🌔 🌕 🌖 🌗 🌘][((age / 29.530588853 * 8) + 0.5).floor % 8]
   end
 
-  def ask(model, effort, password, rules, facts, png)
+  # Remembers each guess whose rule is still failing. True when one of them is new.
+  def new_rejection?(rejected, answers, failing)
+    return false unless answers.is_a?(Hash)
+
+    answers.select { |rule, value| failing.include?(rule.to_i) && !value.to_s.strip.empty? }.map do |rule, value|
+      guess = value.to_s.strip
+      next false if rejected[rule.to_i].any? { _1.casecmp?(guess) }
+
+      rejected[rule.to_i] << guess
+      true
+    end.any?
+  end
+
+  def rejected_text(rejected)
+    return "" if rejected.empty?
+
+    listed = rejected.map { |rule, answers| "Rule #{rule}: #{answers.join(", ")}" }.join("; ")
+    "Answers the game already rejected (never reuse them; pick a different answer): #{listed}"
+  end
+
+  def ask(model, effort, password, rules, facts, pngs, rejected: {})
     prompt = <<~PROMPT
       You are playing The Password Game. Write ONE password that satisfies EVERY rule below at the
       same time (old rules still apply). Check digit sums, Roman numeral products, element
@@ -161,14 +256,22 @@ module PasswordGame
       Current password: #{password.inspect}
       Rules:
       #{rules.map { |n, body| "Rule #{n}: #{body}" }.join("\n")}
-      Set bold_vowels to true when the rules require bold vowels. The runner applies the formatting.
-      Reply with JSON only: {"password": "...", "bold_vowels": false, "notes": "one line on anything you could not satisfy"}
+      The first image is the page; any further images are the Street View for the country rule,
+      panned to different headings. Look for signs, scripts, plates, road markings and landmarks.
+      #{rejected_text(rejected)}
+      When the rules require bold letters, set bold_letters to every letter that must be bold (for
+      vowels the game also counts Y; letters it still wants bold are shown in red in the screenshot).
+      The runner applies the formatting; leave bold_letters empty otherwise.
+      In answers, give your answer for each rule that is a guess (country, chess move, CAPTCHA, colour)
+      keyed by rule number, so a rejected guess is not repeated.
+      Reply with JSON only: {"password": "...", "bold_letters": "", "answers": {"14": "..."},
+      "notes": "one line on anything you could not satisfy"}
     PROMPT
     body = {
       "model" => model, "reasoning" => { "effort" => effort },
       "input" => [{ "role" => "user", "content" => [
         { "type" => "input_text", "text" => prompt },
-        { "type" => "input_image", "image_url" => "data:image/png;base64,#{[png].pack("m0")}" }
+        *pngs.map { { "type" => "input_image", "image_url" => "data:image/png;base64,#{[_1].pack("m0")}" } }
       ] }]
     }
     uri = URI("https://api.openai.com/v1/responses")
@@ -183,7 +286,31 @@ module PasswordGame
     JSON.parse(text[/\{.*\}/m])
   end
 
-  def run(model:, effort:, minutes:, stall:)
+  # The page, plus the Street View from several headings when the first failing rule is the country.
+  def round_shots(seen)
+    shots = [screenshot]
+    first = failing_rules.first
+    shots += street_views if seen.any? { |n, body| n == first && body.match?(/country/i) }
+    shots
+  end
+
+  # Types the password into the game's box, unless the box already holds it (re-typing would wipe the
+  # bold already applied), then bolds the letters asked for. The exit status of the act (0 if kept).
+  def enter(password, bold: nil)
+    show_box
+    typed = if box_text == password
+              0
+            else
+              ref = box_ref(actions("observe"))
+              ref && !password.empty? ? wrangle("act", ref.to_s, "--text", password, "--session", SESSION).last : nil
+            end
+    bold_letters(bold) if typed&.zero? && bold
+    sleep 1.5
+    typed
+  end
+
+  def run(model:, effort:, minutes:, stall:, show: true)
+    start_overlay if show
     guest("osascript", "-e", 'tell application "Safari" to activate')
     wrangle("close", "--session", SESSION)
     wrangle("open", URL, "--session", SESSION)
@@ -194,28 +321,32 @@ module PasswordGame
     best = 0
     flat = 0
     known = facts
+    rejected = Hash.new { |hash, key| hash[key] = [] }
+    ensure_drag_tool
     round = 0
-    while Time.now < deadline && flat < stall
+    while Time.now < deadline && (stall.nil? || flat < stall)
       round += 1
       text, = wrangle("text", "--session", SESSION)
       seen = rules(text)
       started = Time.now
+      shots = round_shots(seen)
       answer = begin
-        ask(model, effort, password, seen, known, screenshot)
+        ask(model, effort, password, seen, known, shots, rejected:)
       rescue StandardError => e
         { "password" => password, "notes" => "model error: #{e.message[0, 160]}" }
       end
       password = answer["password"].to_s.gsub(/[\u0000-\u001f\u007f]/, "")
-      show_box
-      ref = box_ref(actions("observe"))
-      typed = ref && !password.empty? ? wrangle("act", ref.to_s, "--text", password, "--session", SESSION).last : nil
-      bold_vowels(password) if typed&.zero? && answer["bold_vowels"] == true
-      sleep 1.5
+      bold = answer["bold_letters"].to_s.strip
+      bold = "aeiouy" if bold.empty? && answer["bold_vowels"] == true
+      typed = enter(password, bold: bold.empty? ? nil : bold)
       reached = rules(wrangle("text", "--session", SESSION).first).map(&:first).max.to_i
-      flat = reached > best ? 0 : flat + 1
+      fresh = new_rejection?(rejected, answer["answers"], failing_rules)
+      # A new guess at a rule that is still failing is progress by elimination, so it does not stall.
+      flat = reached > best || fresh ? 0 : flat + 1
       best = [best, reached].max
       entry = { "round" => round, "rule" => reached, "best" => best, "seconds" => (Time.now - started).round(1),
-                "typed" => typed, "password" => password, "notes" => answer["notes"] }
+                "typed" => typed, "password" => password, "answers" => answer["answers"],
+                "views" => shots.size, "notes" => answer["notes"] }
       File.open(log_path, "a") { _1.puts(entry.to_json) }
       puts format("round %<round>2d  rule %<rule>2d  best %<best>2d  %<seconds>5.1fs  %<notes>s",
                   round:, rule: reached, best:, seconds: entry["seconds"], notes: answer["notes"].to_s[0, 90])
@@ -226,12 +357,15 @@ module PasswordGame
 end
 
 if $PROGRAM_NAME == __FILE__
-  options = { model: "gpt-6.3-astra", effort: "medium", minutes: 20, stall: 5 }
+  options = { model: "gpt-6.3-astra", effort: "medium", minutes: 15, stall: nil, show: true }
   OptionParser.new do |parser|
     parser.on("--model M") { options[:model] = _1 }
     parser.on("--effort E") { options[:effort] = _1 }
     parser.on("--minutes N", Float) { options[:minutes] = _1 }
-    parser.on("--stall N", Integer, "stop after N rounds without a new rule") { options[:stall] = _1 }
+    parser.on("--no-show", "no pointer glide, click ripples or key captions in the VM") { options[:show] = false }
+    parser.on("--stall N", Integer, "also stop after N rounds with no new rule or guess (off by default)") do |n|
+      options[:stall] = n
+    end
   end.parse!
   PasswordGame.run(**options)
 end

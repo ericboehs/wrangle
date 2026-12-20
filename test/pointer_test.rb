@@ -49,6 +49,21 @@ class PointerWebTest < Minitest::Test
     end
   end
 
+  def test_fill_shows_the_typed_text_unless_the_field_is_secret
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "overlay")
+      File.mkfifo(path)
+      File.open(path, File::RDONLY | File::NONBLOCK) do |reader|
+        env = ON.merge("WRANGLE_OVERLAY_FIFO" => path)
+        located = ->(secret) { { "status" => "ok", "x" => nil, "y" => nil, "secret" => secret } }
+        Wrangle::Pointer.show_web({ "node" => 1, "kind" => "fill" }, "hello", env:) { located.call(false) }
+        assert_equal "keys ⌨ hello\n", reader.read_nonblock(128).force_encoding("UTF-8")
+        Wrangle::Pointer.show_web({ "node" => 1, "kind" => "fill" }, "hunter2", env:) { located.call(true) }
+        assert_equal "keys typed 7 chars\n", reader.read_nonblock(128)
+      end
+    end
+  end
+
   def test_key_names_read_like_keys
     assert_equal "⏎ Return", Wrangle::Pointer.key_name("Enter")
     assert_equal "F5", Wrangle::Pointer.key_name("F5")

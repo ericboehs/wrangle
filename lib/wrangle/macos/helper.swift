@@ -407,6 +407,17 @@ func overlaySignal(_ line: String) {
     _ = data.withUnsafeBufferPointer { write(descriptor, $0.baseAddress, $0.count) }
 }
 
+// The overlay caption for typed text: the text (first 80 characters), or only its length when the
+// field is a secure text field or is named like a password. The FIFO is private to this user.
+func typedCaption(_ value: String, element: AXUIElement) -> String {
+    let role = normalizedRole(string(element, kAXRoleAttribute))
+    let subrole = normalizedSubrole(string(element, kAXSubroleAttribute))
+    let name = elementName(element, role: role)
+    let secure = subrole == "securetextfield" ||
+        name.range(of: "password|passcode|security code", options: [.regularExpression, .caseInsensitive]) != nil
+    return secure ? "typed \(value.count) chars" : "⌨ " + String(value.prefix(80))
+}
+
 func overlayClick(_ bounds: CGRect?) {
     guard let bounds, bounds.width > 0 else { return }
     overlaySignal("click \(Int(bounds.midX)) \(Int(bounds.midY))")
@@ -734,7 +745,7 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
             throw HelperFailure.refused("bad_request", "Typing requires text without control characters", nil, nil)
         }
         showPointer(at: elementBounds(element))
-        overlaySignal("keys typed \(value.count) chars")
+        overlaySignal("keys " + typedCaption(value, element: element))
         typeText(value, pid: pid)
         return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_type"]
     }
@@ -746,7 +757,7 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
     }
     showPointer(at: elementBounds(element))
     if native == "AXSetValue" {
-        overlaySignal("keys " + (operation == "CLEAR" ? "⌫ clear" : "typed \(text?.count ?? 0) chars"))
+        overlaySignal("keys " + (operation == "CLEAR" ? "⌫ clear" : typedCaption(text ?? "", element: element)))
     } else {
         overlayClick(elementBounds(element))
     }

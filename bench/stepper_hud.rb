@@ -17,8 +17,9 @@ class StepperHud
                 "anthropic" => "Anthropic", "opencode-go" => "OpenCode Go", "fireworks-nexus" => "Fireworks",
                 "github-copilot" => "GitHub Copilot", "xai" => "xAI" }.freeze
 
-  def initialize(machine:, task:, model:, notes: [])
+  def initialize(machine:, task:, model:, notes: [], clock: nil)
     @vm = machine
+    @clock = clock
     @task = task
     @model = model
     @notes = notes
@@ -105,13 +106,22 @@ class StepperHud
       "model\t#{name}",
       "agent\tpi · safari + desktop tools",
       "## Run",
-      "rule\t#{@rule}",
+      "rule\t#{@rule}#{rule_time}",
       format("time\t%<m>d:%<s>02d", m: elapsed / 60, s: elapsed % 60),
       "calls\t#{@calls[:all]} · #{@calls[:shots]} shots · #{@calls[:lookups]} lookups",
       "## Now",
       @now.length > 90 ? "#{@now[0, 89]}…" : @now,
       *@notes.map { "~ #{_1}" }
     ]
+  end
+
+  # How long the current rule has taken, against its limit when the task sets one.
+  def rule_time
+    return "" unless @clock
+
+    spent = @clock.elapsed.round
+    shown = format("%<m>d:%<s>02d", m: spent / 60, s: spent % 60)
+    @clock.limit ? " · #{shown} of #{@clock.limit / 60}:00" : " · #{shown}"
   end
 
   # One guest write at a time, always the latest state, at most every half second; the clock line

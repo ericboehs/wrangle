@@ -15,6 +15,7 @@
 # counts when it is visible in the window at the end (the run surfaced it).
 
 require_relative "stepper_hud"
+require_relative "rule_clock"
 require "fileutils"
 require "json"
 require "open3"
@@ -37,7 +38,8 @@ module Bench
   module_function
 
   # on_line: called with each output line as it arrives (a live panel reading a JSON event stream).
-  def sh(*command, timeout: 120, env: {}, on_line: nil)
+  # `stop` is polled once a second; when it returns a reason the command is ended like a timeout.
+  def sh(*command, timeout: 120, env: {}, on_line: nil, stop: nil)
     out = +""
     status = nil
     Open3.popen2e(env, *command, pgroup: true) do |input, output, wait|
@@ -52,10 +54,15 @@ module Bench
           out << output.read.to_s
         end
       end
-      unless wait.join(timeout)
+      deadline = Time.now + timeout
+      until wait.join(1)
+        reason = Time.now >= deadline ? "timed out after #{timeout}s" : stop&.call
+        next unless reason
+
         Process.kill("TERM", -wait.pid)
         wait.join(2) || Process.kill("KILL", -wait.pid)
-        out << "\n[timed out after #{timeout}s]"
+        out << "\n[#{reason}]"
+        break
       end
       reader.join(2)
       status = wait.value
@@ -180,11 +187,12 @@ module Bench
   # finish the file, which then streams back to bench/results/videos/.
   # Safari reopens a Start Page window when it launches, which would sit beside the task's window for
   # the whole run (and the whole video). The task opens its own window, so every other one goes.
-  # Apps an earlier run opened as tools (the Clock stopwatch) go too, so each run starts from a clean
-  # screen and a stopwatch at zero.
+  # Apps an earlier run opened as tools (the Clock stopwatch) go too, and Safari itself restarts:
+  # it keeps a site's page zoom in memory for as long as it runs, so one run's zoom would carry into
+  # the next. Each run starts from a clean screen, 100% zoom and a stopwatch at zero.
   def clear_safari
-    guest("osascript -e 'tell application \"Clock\" to quit' " \
-          "-e 'tell application \"Safari\" to activate' -e 'delay 1' " \
+    guest("osascript -e 'tell application \"Clock\" to quit' -e 'tell application \"Safari\" to quit' " \
+          "-e 'delay 2' -e 'tell application \"Safari\" to activate' -e 'delay 1' " \
           "-e 'tell application \"Safari\" to close every window'", timeout: 30)
   end
 
@@ -672,8 +680,9 @@ module Bench
     [base, ["-e", CODEX_FAST_EXTENSION], { "PI_CODEX_FAST" => "1" }]
   end
 
-  def stepper_hud(task, model)
-    StepperHud.new(machine: vm, task: task.fetch("title", task["id"]), model:, notes: task["hud"] || [])
+  def stepper_hud(task, model, clock)
+    StepperHud.new(machine: vm, task: task.fetch("title", task["id"]), model:, notes: task["hud"] || [],
+                   clock:)
   end
 
   # A recorded VM run fills the screen and shows the live panel.
@@ -681,14 +690,26 @@ module Bench
     # --no-session: a benchmark task is not a conversation anyone will come back to.
     model, fast_args, fast_env = fast_model(model)
     env = stepper_env(task, no_text).merge(fast_env)
-    hud = record && vm ? stepper_hud(task, model) : nil
+    # A staged task (rule_limit) ends when one stage outlasts its limit, scored where it stopped.
+    clock = RuleClock.new(task["rule_limit"])
+    hud = record && vm ? stepper_hud(task, model, clock) : nil
+    stop = -> { "Rule #{clock.rule} passed its #{clock.limit}s limit" if clock.expired? }
     out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "safari.ts"), "-e", File.join(ROOT, "extensions", "desktop.ts"),
                    *fast_args, "--tools", "safari,desktop", "--model", model, stepper_prompt(task, site),
-                   timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:,
-                   on_line: hud && ->(line) { hud.line(line) })
-    hud&.finish(code.to_i.zero? ? "done" : "stopped (exit #{code})")
+                   timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:, stop:,
+                   on_line: lambda { |line|
+                     clock.line(line)
+                     hud&.line(line)
+                   })
+    hud&.finish(stepper_outcome(clock, code))
     [out, code]
+  end
+
+  def stepper_outcome(clock, code)
+    return "stopped: rule #{clock.rule} over #{clock.limit / 60} min" if clock.expired?
+
+    code.to_i.zero? ? "done" : "stopped (exit #{code})"
   end
 
   def run_stepper(task, site, model, no_text: false, record: false)

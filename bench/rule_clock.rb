@@ -1,0 +1,38 @@
+# frozen_string_literal: true
+
+require "json"
+
+# How long a staged task has sat on its current stage. The Password Game shows each rule as
+# "Rule N" once every earlier one is met, so the highest N in the agent's own tool results is the
+# rule it is working on; a task with `rule_limit` (seconds) ends when one rule outlasts it, and is
+# scored where it stopped. Reads pi's JSON event stream; never touches the page.
+class RuleClock
+  attr_reader :rule, :limit
+
+  def initialize(limit, clock: -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) })
+    @limit = limit
+    @clock = clock
+    @rule = 0
+    @since = clock.call
+  end
+
+  # One line of pi's --mode json output.
+  def line(text)
+    event = JSON.parse(text)
+    return unless event["type"] == "message_end" && event.dig("message", "role") != "assistant"
+
+    content = event.dig("message", "content")
+    text = content.is_a?(Array) ? content.filter_map { _1["text"] }.join(" ") : content.to_s
+    reached = text.scan(/\bRule (\d+)\b/).flatten.map(&:to_i).max.to_i
+    return unless reached > @rule
+
+    @rule = reached
+    @since = @clock.call
+  rescue JSON::ParserError
+    nil
+  end
+
+  def elapsed = @clock.call - @since
+
+  def expired? = !@limit.nil? && elapsed > @limit
+end

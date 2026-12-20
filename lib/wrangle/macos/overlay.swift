@@ -3,6 +3,8 @@
 // never posts input. Events arrive one per line on a FIFO:
 //
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
+//   move X Y [MS]      the agent's own pointer glides there over MS (default 350); it fades out
+//                      after 5s without a move, and your real cursor never moves
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
 //   scroll up|down     a small arrow badge beside the pointer while the page scrolls
 //   hud A || B || C    a panel in the top-right corner with these lines, kept until the next hud
@@ -31,6 +33,17 @@ final class OverlayView: NSView {
     let hudFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     let hudTitleFont = NSFont.systemFont(ofSize: 15, weight: .bold)
     var cursorTimer: Timer?
+
+    // The agent's own pointer: a blue Mac arrow with a blue light beneath it, drawn here so the
+    // user's cursor is never taken. It glides from where it was to each target and fades away
+    // after agentIdleSeconds without a move.
+    var agentFrom = CGPoint.zero
+    var agentTo: CGPoint?
+    var agentStart: TimeInterval = 0
+    var agentDuration: TimeInterval = 0.35
+    var agentLastMove: TimeInterval = -100
+    static let agentIdleSeconds = 5.0
+    static let agentFadeSeconds = 0.4
 
     static let rippleSeconds = 0.6
     static let captionSeconds = 1.8
@@ -68,6 +81,72 @@ final class OverlayView: NSView {
                    fraction: 1, respectFlipped: true, hints: nil)
     }
 
+    func moveAgent(to target: CGPoint, milliseconds: Double) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let visible = agentOpacity(now) > 0.01
+        // A hidden pointer reappears a short way up and left of the target rather than flying in
+        // from wherever it last vanished.
+        agentFrom = visible ? agentPosition(now) : CGPoint(x: target.x - 40, y: target.y - 28)
+        agentTo = target
+        agentStart = now
+        agentDuration = min(max(milliseconds, 0), 2000) / 1000
+        agentLastMove = now
+        animate()
+    }
+
+    func agentPosition(_ now: TimeInterval) -> CGPoint {
+        guard let to = agentTo else { return agentFrom }
+        let t = min(max((now - agentStart) / max(agentDuration, 0.001), 0), 1)
+        let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+        return CGPoint(x: agentFrom.x + (to.x - agentFrom.x) * eased, y: agentFrom.y + (to.y - agentFrom.y) * eased)
+    }
+
+    // Seconds idle are counted from when the glide ended, not when it began.
+    func agentOpacity(_ now: TimeInterval) -> CGFloat {
+        guard agentTo != nil else { return 0 }
+        let idle = now - (agentLastMove + agentDuration)
+        if idle < Self.agentIdleSeconds { return 1 }
+        return CGFloat(max(0, 1 - (idle - Self.agentIdleSeconds) / Self.agentFadeSeconds))
+    }
+
+    // The macOS arrow's proportions (tall, slim head, notched tail), tip at the point, filled system
+    // blue with a white rim, over a pooled blue under-glow and a small dark contact shadow.
+    func drawAgent(at tip: CGPoint, opacity: CGFloat) {
+        let scale: CGFloat = 1.25
+        let outline: [(CGFloat, CGFloat)] = [(0, 0), (0, 17.5), (4.1, 13.6), (6.9, 20.2), (10, 18.9), (7.3, 12.5), (13.1, 12.5)]
+        let arrow = NSBezierPath()
+        for (index, (x, y)) in outline.enumerated() {
+            let point = NSPoint(x: tip.x + x * scale, y: tip.y + y * scale)
+            index == 0 ? arrow.move(to: point) : arrow.line(to: point)
+        }
+        arrow.close()
+        arrow.lineJoinStyle = .round
+        let blue = NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1)
+        NSGraphicsContext.saveGraphicsState()
+        // Two glow passes, wide then tight, pooled a little below the arrow (the view is flipped,
+        // so a positive height in the shadow offset moves it up; negative moves it down).
+        for (blur, alpha, drop) in [(CGFloat(14), CGFloat(0.55), CGFloat(-7)), (CGFloat(6), CGFloat(0.85), CGFloat(-3))] {
+            let glow = NSShadow()
+            glow.shadowColor = blue.withAlphaComponent(alpha * opacity)
+            glow.shadowBlurRadius = blur
+            glow.shadowOffset = NSSize(width: 0, height: drop)
+            glow.set()
+            blue.withAlphaComponent(opacity).setFill()
+            arrow.fill()
+        }
+        let contact = NSShadow()
+        contact.shadowColor = NSColor.black.withAlphaComponent(0.35 * opacity)
+        contact.shadowBlurRadius = 1.5
+        contact.shadowOffset = NSSize(width: 0, height: -1)
+        contact.set()
+        blue.withAlphaComponent(opacity).setFill()
+        arrow.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.white.withAlphaComponent(opacity).setStroke()
+        arrow.lineWidth = 1.6
+        arrow.stroke()
+    }
+
     func scrolled(down: Bool) {
         scrollDown = down
         scrollUntil = ProcessInfo.processInfo.systemUptime + Self.scrollSeconds
@@ -103,7 +182,7 @@ final class OverlayView: NSView {
         ripples.removeAll { now - $0.start > Self.rippleSeconds }
         if now > captionUntil { caption = nil }
         needsDisplay = true
-        if ripples.isEmpty && caption == nil && now > scrollUntil {
+        if ripples.isEmpty && caption == nil && now > scrollUntil && agentOpacity(now) <= 0 {
             timer?.invalidate()
             timer = nil
         }
@@ -144,10 +223,14 @@ final class OverlayView: NSView {
         drawHud()
         if now < scrollUntil {
             let fade = CGFloat(min(max((scrollUntil - now) / 0.3, 0), 1))
-            let anchor = cursor ?? CGEvent(source: nil)?.location ?? CGPoint(x: bounds.midX, y: bounds.midY)
+            let agentShown = agentOpacity(now) > 0.01
+            let anchor = agentShown ? agentPosition(now) :
+                (cursor ?? CGEvent(source: nil)?.location ?? CGPoint(x: bounds.midX, y: bounds.midY))
             drawScrollBadge(near: anchor, fade: fade)
         }
         if let cursor { drawCursor(at: cursor) }
+        let opacity = agentOpacity(now)
+        if opacity > 0 { drawAgent(at: agentPosition(now), opacity: opacity) }
     }
 
     // At most hudWidth wide: long values wrap, so the panel grows taller rather than covering the page.
@@ -227,6 +310,9 @@ final class OverlayView: NSView {
         case "click":
             let numbers = rest.split(separator: " ").compactMap { Double($0) }
             if numbers.count >= 2 { click(CGPoint(x: numbers[0], y: numbers[1])) }
+        case "move":
+            let numbers = rest.split(separator: " ").compactMap { Double($0) }
+            if numbers.count >= 2 { moveAgent(to: CGPoint(x: numbers[0], y: numbers[1]), milliseconds: numbers.count > 2 ? numbers[2] : 350) }
         case "keys":
             keys(rest)
         case "scroll":

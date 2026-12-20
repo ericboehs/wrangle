@@ -49,6 +49,22 @@ class PointerWebTest < Minitest::Test
     end
   end
 
+  # The glide moves the overlay's own pointer and never the user's cursor, unless asked to warp.
+  def test_the_glide_moves_the_overlay_pointer_and_waits_for_it
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "overlay")
+      File.mkfifo(path)
+      File.open(path, File::RDONLY | File::NONBLOCK) do |reader|
+        env = ON.merge("WRANGLE_OVERLAY_FIFO" => path, "WRANGLE_POINTER_MS" => "40")
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        assert Wrangle::Pointer.glide(10.4, 20.6, env:)
+        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :>=, 0.035
+        assert_equal "move 10 21 40\n", reader.read_nonblock(128)
+      end
+    end
+  end
+
   def test_fill_shows_the_typed_text_unless_the_field_is_secret
     Dir.mktmpdir do |dir|
       path = File.join(dir, "overlay")

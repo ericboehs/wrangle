@@ -128,13 +128,20 @@ func size(_ value: CFTypeRef?) -> CGSize? {
     return AXValueGetValue(value as! AXValue, .cgSize, &result) ? result : nil
 }
 
-// A watcher's pointer glides to the control before the action (WRANGLE_SHOW_POINTER=1). Visual
-// only: the cursor is warped, no mouse event is posted, and the point is the target's own frame.
+// A watcher's pointer glides to the control before the action (WRANGLE_SHOW_POINTER=1): the
+// overlay's own pointer, or the real cursor warped with WRANGLE_POINTER_WARP=1. Visual only: no
+// mouse event is posted, and the point is the target's own frame.
 func showPointer(at bounds: CGRect?) {
     guard ProcessInfo.processInfo.environment["WRANGLE_SHOW_POINTER"] == "1", let bounds,
           bounds.width > 0, bounds.height > 0 else { return }
     let milliseconds = min(max(Double(ProcessInfo.processInfo.environment["WRANGLE_POINTER_MS"] ?? "") ?? 350, 0), 2000)
     let target = CGPoint(x: bounds.midX, y: bounds.midY)
+    // The overlay's own pointer, so the user's cursor never moves; WRANGLE_POINTER_WARP=1 warps it.
+    if ProcessInfo.processInfo.environment["WRANGLE_POINTER_WARP"] != "1" {
+        overlaySignal("move \(Int(target.x.rounded())) \(Int(target.y.rounded())) \(Int(milliseconds))")
+        usleep(useconds_t(milliseconds * 1000))
+        return
+    }
     let start = CGEvent(source: nil)?.location ?? target
     // Time-based: a warp can be slow (tens of ms in a VM), so frames are dropped rather than the
     // glide stretched; it always ends on time and on the target.

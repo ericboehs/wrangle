@@ -102,7 +102,7 @@ module Bench
           "#{"require 'wrangle/swift_tool'; Wrangle::SwiftTool.command(#{source})".shellescape}", timeout: 300)
     launcher = "require 'wrangle/swift_tool'; exec(*Wrangle::SwiftTool.command(#{source}))"
     guest("[ -f #{GUEST_OVERLAY_PID} ] && kill -0 $(cat #{GUEST_OVERLAY_PID}) 2>/dev/null && exit 0; " \
-          "WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
+          "nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
           ">/tmp/wrangle-overlay.log 2>&1 & echo $! > #{GUEST_OVERLAY_PID}", timeout: 180)
     # A stale FIFO outlives its overlay, so readiness is the process still running after it starts.
     _, code = guest("sleep 2; kill -0 $(cat #{GUEST_OVERLAY_PID}) 2>/dev/null", timeout: 30)
@@ -195,7 +195,8 @@ module Bench
     source = "/Volumes/My Shared Files/wrangle/bench/recorder.swift"
     launcher = "require 'wrangle/swift_tool'; " \
                "exec(*Wrangle::SwiftTool.command(#{source.dump}), #{"#{guest_file}.mp4".dump})"
-    guest("nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
+    # The overlay draws the agent's pointer, so the recording leaves out the (unmoving) system cursor.
+    guest("WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
           ">#{guest_file}.log 2>&1 </dev/null & echo $! > #{guest_file}.pid", timeout: 180)
     sleep 2
     { "name" => name, "guest" => guest_file }

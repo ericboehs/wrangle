@@ -200,7 +200,7 @@ module PasswordGame
     ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
     launcher = "require 'wrangle/swift_tool'; " \
                "exec(*Wrangle::SwiftTool.command(File.join(#{GUEST_LIB.dump}, 'wrangle/macos/overlay.swift')))"
-    start = "WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{GUEST_LIB.shellescape} -e #{launcher.shellescape}"
+    start = "nohup #{ruby.shellescape} -I #{GUEST_LIB.shellescape} -e #{launcher.shellescape}"
     guest("bash", "-c", "[ -f #{OVERLAY_PID} ] && kill -0 $(cat #{OVERLAY_PID}) 2>/dev/null && exit 0; " \
                         "#{start} >/tmp/wrangle-overlay.log 2>&1 & echo $! > #{OVERLAY_PID}")
   end

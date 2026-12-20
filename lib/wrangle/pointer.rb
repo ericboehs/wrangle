@@ -5,11 +5,12 @@ require "tmpdir"
 require_relative "swift_tool"
 
 module Wrangle
-  # Shows a person watching where Wrangle is about to act by gliding the visible pointer there first
-  # (WRANGLE_SHOW_POINTER=1; WRANGLE_POINTER_MS sets the glide, default 350). It is purely visual:
-  # the cursor is warped without posting mouse events, so nothing hovers or clicks, and the point
-  # always comes from the chosen ref's own frame, never from a model. Off by default, because on a
-  # Mac someone is using it would take their cursor; the VM bench turns it on.
+  # Shows a person watching where Wrangle is about to act by gliding a pointer there first
+  # (WRANGLE_SHOW_POINTER=1; WRANGLE_POINTER_MS sets the glide, default 350). The pointer is the
+  # overlay's own (a blue Mac arrow with a blue under-glow, hidden after 5s idle), so the user's
+  # cursor never moves; WRANGLE_POINTER_WARP=1 warps the real cursor instead, as before. Either way
+  # it is purely visual: no mouse event is posted, nothing hovers or clicks, and the point always
+  # comes from the chosen ref's own frame, never from a model.
   module Pointer
     SOURCE = File.expand_path("macos/pointer.swift", __dir__)
 
@@ -70,9 +71,17 @@ module Wrangle
 
     def milliseconds(env = ENV) = Integer(env.fetch("WRANGLE_POINTER_MS", "350"), exception: false) || 350
 
+    # The overlay animates its own pointer; the action waits out the glide so it lands after it.
+    def overlay_glide(x, y, env: ENV)
+      sent = signal("move #{x.round} #{y.round} #{milliseconds(env)}", env:)
+      sleep(milliseconds(env) / 1000.0) if sent
+      sent
+    end
+
     # Never fails the action it decorates: a pointer that cannot move is just not shown.
     def glide(x, y, env: ENV)
       return false unless enabled?(env) && x.is_a?(Numeric) && y.is_a?(Numeric)
+      return overlay_glide(x, y, env:) unless env["WRANGLE_POINTER_WARP"] == "1"
 
       _out, _err, status = Open3.capture3(*SwiftTool.command(SOURCE), x.round.to_s, y.round.to_s,
                                           milliseconds(env).to_s)

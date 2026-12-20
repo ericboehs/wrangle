@@ -36,7 +36,7 @@ module Bench
         end
       end
     end
-    declared = final.to_s.scan(/ASSISTED:\s*rules?\s*([\d,\s and]+)/i).flatten.join(" ").scan(/\d+/).map(&:to_i)
+    declared = final.to_s.scan(/ASSISTED:\s*rules?\s*((?:\d+|,|\s|and)+)/i).flatten.join(" ").scan(/\d+/).map(&:to_i)
     (looked + declared).reject(&:zero?).uniq.sort
   end
 

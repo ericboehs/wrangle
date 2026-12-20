@@ -27,9 +27,14 @@ module Wrangle
       # A close-up is cut from the masked picture, so it can never show what the full one hides.
       return zoom(request, path, shot).merge("masked" => masked) if request["ref"] || request["region"]
 
-      annotated = shot.merge("raw_path" => path, "path" => path.sub(/(\.png)?\z/, "-refs.png"), "masked" => masked)
-      drawn = Annotator.annotate(path, annotated["path"], boxes(@page, shot["frame"], Annotator.png_size(path)),
-                                 size: Annotator.png_size(path))
+      numbered(path, shot, before).merge("masked" => masked)
+    end
+
+    # The picture again with every action's ref drawn on its control, and the fresh list beside it.
+    def numbered(path, shot, before)
+      annotated = shot.merge("raw_path" => path, "path" => path.sub(/(\.png)?\z/, "-refs.png"))
+      size = Annotator.png_size(path)
+      drawn = Annotator.annotate(path, annotated["path"], boxes(@page, shot["frame"], size), size:)
       annotated.merge("marked" => drawn).merge(describe(before, @page))
     end
 

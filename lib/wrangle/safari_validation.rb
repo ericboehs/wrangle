@@ -23,6 +23,12 @@ module Wrangle
       raise ArgumentError, "bounds must be four integers: x, y, width, height"
     end
 
+    def validate_tab!(window_id, display, bounds)
+      raise ArgumentError, "A tab opens in an existing window, not beside one it attaches to" if @attaching
+      raise ArgumentError, "in_window must be the id of a Safari window" unless identifier?(window_id)
+      raise ArgumentError, "A tab takes its window's place; drop display and bounds" if display || bounds
+    end
+
     def validate_action!(observed, kind, text, select_range)
       raise ArgumentError, "Unsupported Safari action" unless Safari::ACTION_KINDS.include?(kind)
 

@@ -94,6 +94,8 @@ module Wrangle
                    [--ref N | --region L,T,W,H]
                                           a sharp, enlarged close-up of one control, or of an area
                                           given as fractions of the window (0.25,0.4,0.5,0.3)
+        wrangle color --ref N | --region L,T,W,H
+                                          local hex colors: a control's CSS and pixels, or an area's pixels
         wrangle place --side SIDE [--display N]
                                           move the window this session opened (left, right, top,
                                           bottom, full); a window you handed over is never moved
@@ -124,7 +126,7 @@ module Wrangle
     def dispatch(command, argv, options)
       case command
       when "windows", "tart-observe", "displays" then public_send(command.tr("-", "_"), options)
-      when "doctor", "qualify", "task", "skills", "status", "stop", "close", "text", "screenshot", "place"
+      when "doctor", "qualify", "task", "skills", "status", "stop", "close", "text", "screenshot", "color", "place"
         public_send(command, options)
       when "approve", "decline" then bound_approval(command, options)
       when "steps" then run_steps(options)
@@ -1019,6 +1021,24 @@ module Wrangle
       value = reply["value"]
       puts "copied  secret #{value["handle"]} (#{value["chars"]} chars, sha #{value["sha"]}); " \
            "the clipboard clears in #{value["clears_after"]}s"
+      OK
+    end
+
+    def color(options)
+      params = options.slice(:ref, :region).compact
+      return warn("color needs exactly one of --ref or --region") || USAGE unless params.size == 1
+
+      reply = client(options).call("color", **params)
+      return emit(reply) if options[:json]
+      return failed(reply, options) unless reply["ok"]
+
+      page, pixels = reply["value"].values_at("page", "pixels")
+      if page
+        fields = %w[background text border value].filter_map { |key| "#{key} #{page[key]["hex"]}" if page[key] }
+        puts "page    #{fields.join(" · ")}"
+      end
+      shares = pixels["dominant"].map { "#{_1["hex"]} #{(_1["share"] * 100).round}%" }
+      puts "pixels  #{shares.join(" · ")} (center #{pixels["center"]})"
       OK
     end
 

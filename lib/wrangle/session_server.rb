@@ -258,6 +258,7 @@ module Wrangle
       when "steps" then steps(request)
       when "text" then request["full"] ? read_text(request) : { "text" => fresh_text(request) }
       when "screenshot" then screenshot(request)
+      when "color" then color(request)
       when "place" then @session.place(request["bounds"])
       when "copy_secret" then copy_secret(request)
       when "decide" then decide(request)

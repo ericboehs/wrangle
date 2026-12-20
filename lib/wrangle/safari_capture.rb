@@ -25,6 +25,14 @@ module Wrangle
       result.slice("url", "title", "offset", "total", "text")
     end
 
+    def colors(node)
+      ensure_open
+      result = page_request({ "op" => "colors", "node" => node })
+      raise StalePage, "The control changed; observe again" unless result["status"] == "ok"
+
+      result.fetch("colors")
+    end
+
     # Where each of `values` is drawn on the page, in viewport CSS pixels ({index,x,y,w,h}).
     def secret_rects(values)
       ensure_open

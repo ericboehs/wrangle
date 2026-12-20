@@ -368,6 +368,9 @@ class FakeBridge
 
   def reading(page, request)
     case request["op"]
+    when "colors"
+      background = { "css" => "rgb(200, 40, 40)", "hex" => "#C82828", "alpha" => 1, "depth" => 0 }
+      { "status" => "ok", "colors" => { "background" => background } }
     when "locate", "viewport" then { "status" => "ok", "x" => 500, "y" => 300, "w" => 600, "h" => 360 }
     when "scroll_y" then { "status" => "ok", "y" => (@positions ||= [100, 250, 400]).shift || 400 }
     when "read" then read(page, request)

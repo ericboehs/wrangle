@@ -21,7 +21,8 @@ module Wrangle
       return [SWIFT, source] unless File.executable?(SWIFTC)
 
       FileUtils.mkdir_p(cache_dir)
-      staged = "#{binary}.#{Process.pid}"
+      # Parallel first calls must not rename another thread's in-progress build.
+      staged = "#{binary}.#{Process.pid}.#{Thread.current.object_id}"
       _, status = Open3.capture2e(SWIFTC, "-O", source, "-o", staged)
       return [SWIFT, source] unless status.success?
 

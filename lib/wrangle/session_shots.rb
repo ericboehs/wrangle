@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "tmpdir"
 require_relative "annotator"
 require_relative "secret_masking"
 
@@ -49,14 +50,31 @@ module Wrangle
       shot.merge("path" => output, "raw_path" => path, "zoom" => area)
     end
 
-    def ref_box(ref, frame, size)
+    def color(request)
+      ref = Integer(request["ref"]) if request["ref"]
+      region = request["region"]
+      raise ArgumentError, "color needs exactly one of --ref or --region" if ref.nil? == region.nil?
+
+      Dir.mktmpdir("wrangle-color") do |dir|
+        path = File.join(dir, "window.png")
+        shot = screenshot("path" => path, "annotate" => false)
+        size = Annotator.png_size(path)
+        box = ref ? ref_box(ref, shot["frame"], size, padding: 0) : region_box(region, size)
+        result = {}
+        result["page"] = @session.colors(@page["actions"][ref - 1].fetch("node")) if ref
+        result["pixels"] = Annotator.colors(path, box, size:)
+        result
+      end
+    end
+
+    def ref_box(ref, frame, size, padding: ZOOM_PADDING)
       action = @page["actions"][ref - 1] if ref.positive?
       rect = action && action["rect"]
       raise ArgumentError, "No ref #{ref} with a place on screen in the latest list; observe again" unless rect
 
       scale, left, top = placement(@page, frame, size.first.to_f)
-      { "ref" => ref, "x" => (rect["x"] + left - ZOOM_PADDING) * scale, "y" => (rect["y"] + top - ZOOM_PADDING) * scale,
-        "w" => (rect["w"] + (2 * ZOOM_PADDING)) * scale, "h" => (rect["h"] + (2 * ZOOM_PADDING)) * scale }
+      { "ref" => ref, "x" => (rect["x"] + left - padding) * scale, "y" => (rect["y"] + top - padding) * scale,
+        "w" => (rect["w"] + (2 * padding)) * scale, "h" => (rect["h"] + (2 * padding)) * scale }
     end
 
     def region_box(region, size)

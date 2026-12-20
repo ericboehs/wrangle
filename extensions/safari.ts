@@ -8,7 +8,7 @@ import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/w
 // tool instead of composing shell commands. Every call is one `wrangle` command against a session
 // that lives between calls; Wrangle keeps its own rules about what may be clicked and when.
 
-const ACTIONS = ["windows", "open", "attach", "observe", "act", "steps", "text", "screenshot", "place", "copy_secret", "close"] as const;
+const ACTIONS = ["windows", "open", "attach", "observe", "act", "steps", "text", "screenshot", "color", "place", "copy_secret", "close"] as const;
 const SIDES = ["left", "right", "full"] as const;
 
 const ScrollAmount = Type.Optional(Type.Number({
@@ -22,7 +22,9 @@ const Parameters = Type.Object({
       "(signed-in) window by window_id. observe: list the numbered actions on the page. act: do one action by ref. " +
       "steps: run several acts in one call (refs from the latest observation; each step is matched to the same control even if numbering shifts; stops at the first step that no longer fits). Add shot: true for a close-up after a step or \"window\" for the whole window; up to 8 shots come back as one contact sheet. " +
       "text: read the whole page's text. screenshot: see the window with each action's ref drawn on it, or a " +
-      "sharp close-up of one control (ref) or area (region). place: move this session's window to the left or " +
+      "sharp close-up of one control (ref) or area (region). " +
+      "color: the colors of one control (ref: page CSS colors plus the pixels on screen) or an area (region: pixels), as hex. " +
+      "place: move this session's window to the left or " +
       "right half or the full display. close: release the session.",
   }),
   url: Type.Optional(Type.String({ description: "open: the URL to load" })),
@@ -30,14 +32,14 @@ const Parameters = Type.Object({
   ref: Type.Optional(
     Type.Integer({
       minimum: 1,
-      description: "act: the action number from the latest observe or act output; screenshot: a close-up of that control",
+      description: "act: the action number from the latest observe or act output; screenshot: a close-up of that control; color: its CSS and pixel colors",
     })
   ),
   region: Type.Optional(
     Type.String({
       pattern: "^[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$",
       description:
-        "screenshot: a sharp, enlarged close-up of an area given as fractions of the window: left,top,width,height " +
+        "screenshot or color: an area given as fractions of the window: left,top,width,height " +
         "(e.g. 0.3,0.45,0.4,0.3 for the middle), for small print, a picture or a puzzle",
     })
   ),
@@ -170,6 +172,12 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.viewport) args.push("--viewport");
       return args;
     }
+    case "color": {
+      const args = ["color", ...common];
+      if (params.ref != null) args.push("--ref", String(params.ref));
+      if (params.region) args.push("--region", params.region);
+      return args;
+    }
     case "screenshot": {
       const args = ["screenshot", ...common, "--output", shot!];
       if (params.ref !== undefined) args.push("--ref", String(params.ref));
@@ -278,6 +286,7 @@ export default function safari(pi: ExtensionAPI) {
       "Act only on a ref from the latest observe or act output. Each act reports what changed and the fresh list; if it says the page moved or the ref is stale, observe again instead of retrying.",
       "Use text to read content (the whole page, paged; pass match to search it, with context: 2 or so to bring the surrounding lines, since a matching line such as a date often sits apart from the title it belongs to). Sites word dates many ways, so match them broadly, e.g. 'ago|last week|yesterday|today|on [A-Z]', rather than one word like 'ago'.",
       "After you edit something, check the result with text (with match for the part you care about) or the act reply's fresh list first; take a screenshot only when what you need to see is visual (layout, colours, pictures, formatting) or text did not answer it.",
+      "To read a color on the page (a swatch, a chart, a picture), use color instead of estimating it from a screenshot; never upload screenshots to websites.",
       "Use screenshot when labels are vague, icons have no text, or layout matters: every control is boxed and numbered with its ref, and the same list comes back as text.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "When something on the page is time-critical (a countdown, a timer, something spreading, burning or being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can: act straight from the latest list without reading or deliberating first. A field the page keeps rewriting still takes a fill.",

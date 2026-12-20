@@ -31,7 +31,18 @@ module Wrangle
       drawn.length
     end
 
-    # Width and height of a PNG, read from its header.
+    def colors(input, box, size:)
+      area = clip(box, *size, minimum: 1)
+      raise ArgumentError, "That area is outside the window" unless area
+
+      command = SwiftTool.command(File.expand_path("macos/colors.swift", __dir__))
+      args = area.values_at("x", "y", "w", "h").map { _1.round.to_s }
+      output, error, status = Open3.capture3(*command, input, *args)
+      raise BridgeError, "Could not sample screenshot colors: #{error.strip[0, 200]}" unless status.success?
+
+      JSON.parse(output)
+    end
+
     # A close-up: `box` (picture pixels) cut out at the picture's own resolution, then enlarged so
     # its long side is at least `long_side` pixels, small print and fine detail included.
     def crop(input, output, box, size:, long_side: 1200)
@@ -56,13 +67,13 @@ module Wrangle
       header[16, 8].unpack("NN")
     end
 
-    def clip(box, width, height)
+    def clip(box, width, height, minimum: 2)
       x, y, w, h = box.values_at("x", "y", "w", "h").map(&:to_f)
       x0 = x.clamp(0, width)
       y0 = y.clamp(0, height)
       x1 = (x + w).clamp(0, width)
       y1 = (y + h).clamp(0, height)
-      return nil if x1 - x0 < 2 || y1 - y0 < 2
+      return nil if x1 - x0 < minimum || y1 - y0 < minimum
 
       clipped = { "ref" => Integer(box["ref"]), "x" => x0, "y" => y0, "w" => x1 - x0, "h" => y1 - y0 }
       box["mask"] ? clipped.merge("mask" => true) : clipped

@@ -8,6 +8,8 @@
   still refused, and the overlay caption flattens them so they cannot start an overlay command.
 - Bench: Password Game scoring falls back to the game's window before closing the runner's session
   (closing it closed the window the fallback needed) and logs why the session was unreadable.
+- `wrangle color` and the Safari tool's `color` action read hex colors locally: computed CSS and
+  masked screenshot pixels for a ref, or just pixels for a window region.
 
 - Tool habit: after about five failed tries at one requirement, stop guessing and look up the
   general idea behind it.

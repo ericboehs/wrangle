@@ -412,6 +412,7 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 | `steps --batch JSON` | 1–32 acts using refs from the same observation; `--settle S` for the final act |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
+| `color` | `--ref N` for a control's CSS and screen colors, or `--region L,T,W,H` for screen colors alone |
 | `screenshot` | the window with every ref drawn on its control; `--ref N` or `--region L,T,W,H` for a close-up |
 | `place` | move the session's own window; `--side left\|right\|full`, `--display N` |
 | `status` / `close` | |
@@ -430,6 +431,13 @@ Every action happens in plain sight: Wrangle first raises the window it is about
 brings its app to the front (only when it is not there already), so nothing is clicked or typed in a
 window hidden behind yours. Reading never moves anything. Set `WRANGLE_RAISE=0` to keep windows
 where they are.
+
+`wrangle color --ref 4` reports the control's text, nearest nontransparent background, visible top
+border and color-input value as hex, alongside the pixels in its unpadded box. `wrangle color
+--region 0,0,0.5,0.5` samples just the top-left quarter of the window. Both show the center pixel
+and up to five dominant colors (nearby shades averaged, each covering at least 2% of the area).
+`--json` includes the original CSS, alpha and background depth (0 means the control itself).
+Sampling happens locally after secret masking; no screenshot is uploaded.
 
 `wrangle screenshot --ref 4` returns a close-up of that control, and `--region 0.3,0.45,0.4,0.3` one
 of an area given as fractions of the window (left, top, width, height). Both are cut from the
@@ -726,7 +734,7 @@ pi package add git:github.com/ericboehs/wrangle
 Or point any harness at `skills/wrangle/SKILL.md`.
 
 The package also ships `extensions/safari.ts`, a pi `safari` tool with typed actions (`windows`,
-`open`, `attach`, `observe`, `act`, `text`, `screenshot`, `close`). It runs the checkout's own
+`open`, `attach`, `observe`, `act`, `text`, `screenshot`, `color`, `close`). It runs the checkout's own
 `exe/wrangle` when loaded from one (or `$WRANGLE_BIN`, or `wrangle` on `PATH`), returns screenshots
 as images the model can see, and parks new windows on the left half of the second monitor.
 `extensions/desktop.ts` is the matching `desktop` tool for native app windows (`windows`, `attach`,

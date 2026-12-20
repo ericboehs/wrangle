@@ -789,10 +789,59 @@ class SessionServerTest < Minitest::Test
   end
 
   def self.png(width, height)
-    rows = ([0] + ([200, 40, 40] * width)).pack("C*") * height
+    split = height * 3 / 4
+    rows = ([0] + ([200, 40, 40] * width)).pack("C*") * split
+    rows << (([0] + ([20, 60, 220] * width)).pack("C*") * (height - split))
     chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [Zlib.crc32(type + data)].pack("N") }
     "\x89PNG\r\n\x1a\n".b + chunk.call("IHDR", [width, height, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
       chunk.call("IDAT", Zlib::Deflate.deflate(rows)) + chunk.call("IEND", "")
+  end
+
+  def color_client
+    session = dedicated
+    page = session.observe.merge("w" => 200, "h" => 150, "ow" => 200, "oh" => 170)
+    page["actions"].first["rect"] = { "x" => 50, "y" => 100, "w" => 60, "h" => 10 }
+    page["actions"][1].delete("rect")
+    session.define_singleton_method(:observe) { page }
+    session.define_singleton_method(:screenshot) { |path| ShotSession.new(page).screenshot(path) }
+    serving(session:)
+  end
+
+  def test_color_samples_the_unpadded_ref_and_reads_its_node
+    value = color_client.call("color", ref: 1).fetch("value")
+    assert_equal "#C82828", value.dig("page", "background", "hex")
+    assert_equal "#C82828", value.dig("pixels", "center")
+    assert_equal([0.75, 0.25], value.dig("pixels", "dominant").map { _1["share"] })
+    assert_equal(%w[#C82828 #143CDC], value.dig("pixels", "dominant").map { _1["hex"] })
+    assert(page_ops.any? { _1["op"] == "colors" && _1["node"] })
+  end
+
+  def test_color_region_and_errors
+    client = color_client
+    value = client.call("color", region: "0,0.8,1,0.2").fetch("value")
+    refute value.key?("page")
+    assert_equal "#143CDC", value.dig("pixels", "center")
+    [{}, { ref: 1, region: "0,0,1,1" }, { ref: 2 }, { ref: 99 }, { region: "bad" }].each do |params|
+      assert_equal "ArgumentError", client.call("color", **params)["class"]
+    end
+  end
+
+  def test_color_reads_the_masked_picture
+    server = Wrangle::SessionServer.new(@socket, {}, session: ShotSession.new({}))
+    server.define_singleton_method(:mask_secrets) do |path, _frame|
+      mask = { "ref" => 1, "mask" => true, "x" => 0, "y" => 0, "w" => 400, "h" => 340 }
+      Wrangle::Annotator.annotate(path, path, [mask], size: [400, 340])
+    end
+    value = server.send(:color, { "region" => "0.1,0.7,0.1,0.1" })
+    assert_equal "#000000", value.dig("pixels", "center")
+  end
+
+  def test_color_cli
+    color_client
+    exe = File.expand_path("../exe/wrangle", __dir__)
+    command = [RbConfig.ruby, exe, "color", "--session", "test", "--ref", "1"]
+    output = IO.popen([{ "WRANGLE_HOME" => @tmpdir }, *command], &:read)
+    assert_equal "page    background #C82828\npixels  #C82828 75% · #143CDC 25% (center #C82828)\n", output
   end
 
   def test_steps_limit_shots_before_delivery

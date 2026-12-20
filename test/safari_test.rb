@@ -153,12 +153,21 @@ class SafariTest < Minitest::Test
   end
 
   def test_a_stale_decision_is_refused_before_anything_is_dispatched
+    session = dedicated(guard_moved: "origin")
+    page = session.observe
+
+    assert_raises(Wrangle::StalePage) { session.act(find(page, "Destination"), page, text: "Porto") }
+    assert_equal(0, page_ops.count { |op| op["op"] == "act" })
+  end
+
+  # Filling a field again overwrites it, so its own new text does not make the old decision stale.
+  def test_filling_a_field_again_is_not_stale_because_of_its_own_text
     session = dedicated
     page = session.observe
     session.act(find(page, "Destination"), page, text: "Lisbon")
+    session.act(find(page, "Destination"), page, text: "Porto")
 
-    assert_raises(Wrangle::StalePage) { session.act(find(page, "Destination"), page, text: "Porto") }
-    assert_equal(1, page_ops.count { |op| op["op"] == "act" })
+    assert_equal(2, page_ops.count { |op| op["op"] == "act" })
   end
 
   def test_a_blocked_target_asks_for_a_new_observation
@@ -183,6 +192,32 @@ class SafariTest < Minitest::Test
 
       assert_equal "#{reason}. Observe again.", error.message
     end
+  end
+
+  # A fill overwrites the field, so the field's own text changing under it (a page that keeps
+  # rewriting it) is not staleness; the same element turning read-only, another field changing, or a
+  # different element under the ref still is.
+  def test_a_fill_ignores_the_targets_own_text_but_not_the_rest
+    session = dedicated
+    key = { "origin" => 1, "route" => "r", "view" => [0, 0], "form" => [[7, "old"], [8, "x"]] }
+    guard = { "self" => [7, "textbox", "old", "old", nil, nil, false], "scope" => "old text around" }
+    live_key = key.merge("form" => [[7, "new"], [8, "x"]])
+    live = { "self" => [7, "textbox", "new", "new", nil, nil, false], "scope" => "new text around" }
+    fill = lambda do |observed_pair, live_pair|
+      session.difference(*[live_pair, observed_pair].map { Wrangle::FillGuard.overwritten(_1) })
+    end
+
+    assert_nil fill.call([key, guard], [live_key, live])
+    assert_equal "A field elsewhere on the page changed", # what any other kind of act still sees
+                 session.difference([live_key, live], [key, guard])
+    assert_equal "A field elsewhere on the page changed",
+                 fill.call([key, guard], [live_key.merge("form" => [[7, "new"], [8, "y"]]), live])
+    other = live.merge("self" => [9, "textbox", "new", "new", nil, nil, false])
+
+    refute_nil fill.call([key, guard], [live_key, other]) # a different element under the ref
+    assert_equal "The target itself changed",
+                 fill.call([key, guard], [live_key, live.merge("self" => [7, "textbox", "new", "new", nil, nil, true])])
+    assert_equal ["not a hash", nil], Wrangle::FillGuard.overwritten(["not a hash", nil])
   end
 
   # The parts are reported outermost first. A replaced document explains every other difference, and

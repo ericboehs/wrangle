@@ -3,6 +3,7 @@
 require "securerandom"
 
 require_relative "errors"
+require_relative "fill_guard"
 require_relative "jxa_bridge"
 require_relative "pointer"
 require_relative "observation"
@@ -206,7 +207,10 @@ module Wrangle
       result = page_request({ "op" => "guard", "node" => node })
       return "The page is still loading" unless result["status"] == "ok"
 
-      difference(result["guard"], [page["page_key"], page["guards"][node.to_s]])
+      live = result["guard"]
+      observed = [page["page_key"], page["guards"][node.to_s]]
+      live, observed = [live, observed].map { FillGuard.overwritten(_1) } if action["kind"] == "fill"
+      difference(live, observed)
     end
 
     # Which part of the guard stopped matching. The parts are checked outermost first, because a

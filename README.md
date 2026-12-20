@@ -562,6 +562,34 @@ startup, so it only amortises past roughly 28 actions. It is also **experimental
 tab is backgrounded, and pages whose menus animate on `requestAnimationFrame` (Google's ticket-type
 selector, for one) never respond to a click that works fine under JXA.
 
+`--backend cdp --cdp ENDPOINT` (or `WRANGLE_CDP`) drives an isolated Chromium over the Chrome
+DevTools Protocol. `ENDPOINT` is a Unix socket — Botsun forwards a desktop VM's Chromium onto a
+`0600` socket, which is the case this exists for — or `host:port` for a Chromium started with
+`--remote-debugging-port`. Nothing of yours is touched: no Safari window, no profile, no tabs you
+have open. `--cdp` without `--backend cdp` is a usage error rather than a quietly ignored flag,
+because an endpoint is a promise about which browser is driven.
+
+A CDP "window" is a page target, so the operations are the ones a target has:
+
+```bash
+wrangle windows --titles --backend cdp --cdp /path/to.sock   # target ids, titles, URLs
+wrangle attach TARGET_ID --backend cdp --cdp /path/to.sock   # take one over, never closed
+wrangle open https://example.com --backend cdp --cdp /path/to.sock
+wrangle observe                                               # unchanged
+wrangle act 3 --text "Wrangle test"                           # unchanged
+wrangle text                                                  # unchanged
+wrangle close                                                 # only the target it opened
+```
+
+Placement flags are refused rather than ignored — a page target has no geometry to place, and
+`wrangle displays` is not available under this backend. The page protocol is otherwise identical:
+same `snapshot.js` and `page.js`, same request JSON, same document epoch, so `observe`, `act`,
+`text`, `run`, and stored skills all work as they do against Safari. An attached target whose page
+changed, or a target that vanished, ends the session exactly as a handed-over Safari window does.
+That check is strict on purpose: an attached target that navigates or refreshes itself — a redirect,
+a meta refresh — also loses its scope, because a target id is the only thing the endpoint can promise
+and the URL it was handed at is the only page it was given.
+
 ## Use it from an AI agent
 
 `skills/wrangle` is an [Agent Skill](https://agentskills.io) teaching the loop above, so an agent
@@ -596,7 +624,7 @@ input, and a page that checks `event.isTrusted` will know the difference.
 
 ## Limitations
 
-- macOS and Safari only.
+- macOS and Safari only, except `--backend cdp`, which speaks to any Chromium's DevTools endpoint.
 - No navigation API — to visit a different URL, open another window.
 - No screenshots, no file uploads, no credential entry, no arbitrary JavaScript from the caller.
 - Only one Safari process may be running.

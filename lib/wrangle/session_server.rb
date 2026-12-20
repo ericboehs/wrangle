@@ -4,9 +4,11 @@ require "fileutils"
 require "json"
 require "socket"
 
+require_relative "bridges"
 require_relative "run_loop"
 require_relative "safari"
 require_relative "skill_run"
+require_relative "socket_watch"
 require_relative "timing"
 
 module Wrangle
@@ -54,7 +56,8 @@ module Wrangle
       FileUtils.mkdir_p(File.dirname(@socket_path))
       FileUtils.rm_f(@socket_path)
       @session ||= start_session
-      serve(UNIXServer.new(@socket_path))
+      @watch = SocketWatch.new(@socket_path, interval: @options.fetch("socket_check", SocketWatch::INTERVAL))
+      serve
     ensure
       shutdown
     end
@@ -181,21 +184,18 @@ module Wrangle
     def mcp? = @options["backend"].to_s == "mcp"
 
     def start_session
+      raise ArgumentError, "The MCP backend cannot attach to an existing window" if mcp? && @options["window_id"]
       if @options["window_id"]
-        raise ArgumentError, "The MCP backend cannot attach to an existing window" if mcp?
-
-        Safari.attach(window_id: @options["window_id"], display: @options["display"], timing: @timing)
-      else
-        Safari.open(@options.fetch("url"),
-                    display: @options["display"], bounds: @options["bounds"], timing: @timing,
-                    **(mcp? ? { bridge: McpBridge.new } : {}))
+        return Safari.attach(window_id: @options["window_id"], display: @options["display"], timing: @timing,
+                             bridge: Bridges.for(@options))
       end
+
+      Safari.open(@options.fetch("url"), display: @options["display"], bounds: @options["bounds"],
+                                         timing: @timing, bridge: Bridges.for(@options))
     end
 
-    def serve(server)
-      File.chmod(0o600, @socket_path)
-      loop do
-        client = server.accept
+    def serve
+      while (client = @watch.accept)
         line = client.gets
         next client.close unless line
 
@@ -430,6 +430,7 @@ module Wrangle
         nil # A poisoned session refuses to close its window. That refusal is the correct outcome.
       end
       return unless @socket_path
+      return @watch.release if @watch
 
       FileUtils.rm_f(@socket_path)
       FileUtils.rm_f("#{@socket_path}.pid")
@@ -438,8 +439,27 @@ module Wrangle
 
   # Talks to a SessionServer over its socket. One request, one reply, one connection.
   class SessionClient
+    START_POLL = 0.1
+
     def initialize(socket_path)
       @socket_path = socket_path
+    end
+
+    # Wait for a server that was just spawned to start answering. A server binds its socket only once
+    # its window is open, so a slow start is not a failed one. A server that has exited never will
+    # answer, so it is reported the moment it is gone instead of at the deadline. `server` is the
+    # Process::Waiter that Process.detach returned for it.
+    def await_start(server, within:)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + within
+      until running?
+        raise SessionStartError, "The session exited before it started (#{ending(server.value)})" unless server.alive?
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          raise SessionStartError, "The session did not start within #{within} seconds, " \
+                                   "and its server (pid #{server.pid}) is still running"
+        end
+
+        sleep START_POLL
+      end
     end
 
     def running?
@@ -467,6 +487,12 @@ module Wrangle
       raise BridgeError, "No wrangle session at #{@socket_path}. Start one with `wrangle open <url>`."
     ensure
       socket&.close
+    end
+
+    private
+
+    def ending(status)
+      status.signaled? ? "killed by signal #{status.termsig}" : "exit status #{status.exitstatus}"
     end
   end
 end

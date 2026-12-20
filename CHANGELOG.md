@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+- `--backend cdp --cdp ENDPOINT` (or `WRANGLE_CDP`) drives an isolated Chromium over the Chrome
+  DevTools Protocol: `windows --titles` lists page targets, `attach` takes one over by target id,
+  `open` creates one this session owns, and `observe`/`act`/`text`/`run` work unchanged because the
+  page JavaScript, the request JSON, and the document epoch are the same. `ENDPOINT` is a Unix
+  socket or `host:port`. Placement flags and `displays` are refused: a page target has no geometry.
+- The CDP bridge is Ruby's standard library only — a small HTTP client, an RFC 6455 WebSocket client
+  (masked frames, fragmentation, ping/pong, a 32 MiB message cap), and the same rules the MCP bridge
+  keeps: reinstall the runtime for a read, never re-dispatch a mutation, and close only a target the
+  session opened. A target that vanished, or an attached one whose page changed, is a lost scope.
+- The CDP endpoint is not trusted: response heads, chunked bodies, WebSocket frames, and messages are
+  all capped, connects and writes end at the request deadline, a server frame that is masked or sets
+  a reserved bit is refused, and a connection left half-read by a timeout is never reused.
+
 ## [0.3.0] - 2026-10-02
 
 - UI skills: `wrangle run` and `wrangle task` apply a matching procedure from

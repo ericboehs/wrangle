@@ -17,6 +17,7 @@ require_relative "macos_driver"
 require_relative "provider_factory"
 require_relative "scope_registry"
 require_relative "session_server"
+require_relative "socket_watch"
 require_relative "tart_guest_driver"
 
 module Wrangle
@@ -60,7 +61,10 @@ module Wrangle
     def run
       FileUtils.rm_f(@socket_path)
       start_runtime(log_session: File.basename(@socket_path, ".sock"))
-      serve(bind_private_socket(@socket_path))
+      listener = bind_private_socket(@socket_path)
+      @watch = SocketWatch.new(@socket_path, interval: @options.fetch("socket_check", SocketWatch::INTERVAL),
+                                             server: listener)
+      serve(listener)
     ensure
       shutdown
     end
@@ -344,6 +348,7 @@ module Wrangle
       @lease = nil
       @driver&.close
       return unless @socket_path
+      return @watch.release if @watch
 
       FileUtils.rm_f(@socket_path)
       FileUtils.rm_f("#{@socket_path}.pid")

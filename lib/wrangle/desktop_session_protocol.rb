@@ -48,7 +48,10 @@ module Wrangle
       loop do
         break if deadline && !socket_ready?(server, deadline)
 
-        client = server.accept
+        # A watched socket stops serving once its file is deleted or taken over (see SocketWatch).
+        client = @watch && !deadline ? @watch.accept : server.accept
+        break unless client
+
         line = read_request_line(client, deadline)
         next client.close unless line
 

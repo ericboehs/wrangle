@@ -23,6 +23,8 @@ module Wrangle
 
       One-shot:
         wrangle windows [--titles]        list Safari windows
+                        [--backend cdp --cdp ENDPOINT]
+                                          list Chromium page targets instead
         wrangle windows --app APP         list scoped macOS window ids without titles
         wrangle windows --vm VM --app APP  list exact windows inside one running Tart guest
         wrangle tart-observe --vm VM --app APP
@@ -48,7 +50,12 @@ module Wrangle
         wrangle open <url> [--display N]  open a window Wrangle owns
                           [--side left]   park it on half a display
                           [--backend mcp] drive safaridriver's own tab instead of Apple Events
+                          [--backend cdp --cdp ENDPOINT]
+                                          drive an isolated Chromium over the DevTools protocol
+                                          (ENDPOINT is a Unix socket or host:port; or WRANGLE_CDP)
         wrangle attach <window_id>        take over a Safari window you already have open
+                          [--backend cdp --cdp ENDPOINT]
+                                          take over a Chromium target id from `wrangle windows`
         wrangle attach --app APP <w-id>   scope one macOS application window
         wrangle attach --vm VM --app APP [<w-id>]
                                           open a read-only exact guest-window session
@@ -129,6 +136,7 @@ module Wrangle
       parser.on("--display N", Integer) { |v| options[:display] = v }
       parser.on("--side SIDE") { |v| options[:side] = v }
       parser.on("--backend NAME") { |v| options[:backend] = v }
+      parser.on("--cdp ENDPOINT") { |v| options[:cdp] = v }
       parser.on("--driver NAME") { |v| options[:driver] = v }
       parser.on("--app APP") { |v| options[:app] = v }
       parser.on("--vm NAME") { |v| options[:vm] = v }
@@ -179,16 +187,38 @@ module Wrangle
       return tart_guest_windows(options) if options[:vm]
       return macos_windows(options) if options[:app]
 
+      problem = backend_problem(options)
+      return warn(problem) || USAGE if problem
+      return cdp_windows(options) if backend(options) == "cdp"
+
       listed = Wrangle::Safari.windows(titles: options[:titles])
       return emit(listed) if options[:json]
 
       listed.each do |window|
-        line = format("%8d  display %-4s %d tab%s", window["window_id"], window["display"] || "?",
+        line = format("%8s  display %-4s %d tab%s", window["window_id"], window["display"] || "?",
                       window["tabs"], window["tabs"] == 1 ? "" : "s")
         line += "  #{window["title"]}" if options[:titles]
         puts line
       end
       OK
+    end
+
+    # A CDP "window" is a page target, so there is no display to report and the target id is the
+    # handle to attach with.
+    def cdp_windows(options)
+      bridge = Wrangle::CdpBridge.new(endpoint: cdp_endpoint(options))
+      listed = Wrangle::Safari.windows(titles: options[:titles], bridge: bridge)
+      return emit(listed) if options[:json]
+
+      listed.each do |window|
+        plural = window["tabs"] == 1 ? "" : "s"
+        line = format("%-34s %d tab%s", window["window_id"], window["tabs"], plural)
+        line += "  #{window["title"]}  <#{window["url"]}>" if options[:titles]
+        puts line
+      end
+      OK
+    ensure
+      bridge&.close
     end
 
     def macos_windows(options)
@@ -266,6 +296,12 @@ module Wrangle
     end
 
     def displays(options)
+      problem = backend_problem(options)
+      return warn(problem) || USAGE if problem
+      if backend(options) == "cdp"
+        return warn("The CDP backend has no window geometry; drop --display and let Chromium place itself.") || USAGE
+      end
+
       listed = if options[:driver] == "macos"
                  Wrangle::MacOSHelper.new.displays.map { |display| display.fetch("bounds") }
                else
@@ -296,6 +332,33 @@ module Wrangle
       report["ready"] ? OK : UNAVAILABLE
     ensure
       driver&.close
+    end
+
+    BACKENDS = %w[jxa mcp cdp].freeze
+
+    def backend(options) = (options[:backend] || "jxa").to_s
+
+    # The endpoint, from the flag or the environment, and never from anywhere else.
+    def cdp_endpoint(options)
+      value = options[:cdp] || ENV.fetch("WRANGLE_CDP", nil)
+      value.to_s.strip.empty? ? nil : value.to_s.strip
+    end
+
+    # nil when the backend can be used, or the one line that says what is missing.
+    def backend_problem(options)
+      name = backend(options)
+      unless BACKENDS.include?(name)
+        return "Unknown backend #{name.inspect}. Choose jxa (Apple Events), mcp (safaridriver), " \
+               "or cdp (Chromium over the DevTools protocol)."
+      end
+      # An endpoint is a promise about which browser is driven, so it is never quietly ignored:
+      # without the backend it would drive the real Safari while the caller asked for something else.
+      if options[:cdp] && name != "cdp"
+        return "--cdp only applies to --backend cdp; add it, or drop --cdp to drive Safari."
+      end
+      return nil unless name == "cdp" && cdp_endpoint(options).nil?
+
+      "--backend cdp needs --cdp ENDPOINT (a Unix socket or host:port), or WRANGLE_CDP."
     end
 
     DEFAULT_TASK_PROVIDER = "jev"
@@ -453,7 +516,9 @@ module Wrangle
         chosen = choose_macos_window(identifier, options)
         start({ "driver" => "macos", "window_id" => chosen["id"], "app" => chosen["app_name"] }, options)
       else
-        start({ "window_id" => Integer(identifier, exception: false) }, options)
+        # A CDP target names itself with a hex string; an Apple Events window is an integer.
+        window_id = backend(options) == "cdp" ? identifier : Integer(identifier, exception: false)
+        start({ "window_id" => window_id }, options)
       end
     end
 
@@ -521,18 +586,18 @@ module Wrangle
 
       return spawn_desktop(socket, target, options) if desktop
 
-      backend = (options[:backend] || "jxa").to_s
-      unless %w[jxa mcp].include?(backend)
-        return warn("Unknown backend #{backend.inspect}. Choose jxa (Apple Events) or mcp (safaridriver).") || USAGE
-      end
+      problem = backend_problem(options)
+      return warn(problem) || USAGE if problem
 
       bounds = options[:side] && side_bounds(options[:display], options[:side])
       return USAGE if options[:side] && bounds.nil?
 
       # A display index and explicit bounds are mutually exclusive downstream, and --side has already
       # resolved the display into a rectangle, so send one or the other and never both.
-      spawn_server(socket, target.merge("display" => (bounds ? nil : options[:display]),
-                                        "bounds" => bounds, "backend" => backend))
+      settings = { "display" => (bounds ? nil : options[:display]), "bounds" => bounds,
+                   "backend" => backend(options) }
+      settings["cdp"] = cdp_endpoint(options) if backend(options) == "cdp"
+      spawn_server(socket, target.merge(settings))
       observe(options)
     end
 
@@ -541,7 +606,7 @@ module Wrangle
     ].freeze
 
     def spawn_desktop(socket, target, options)
-      if options[:backend] || options[:display] || options[:side]
+      if options[:backend] || options[:cdp] || options[:display] || options[:side]
         return warn("Desktop attachment does not accept Safari backend or window-placement options") || USAGE
       end
 
@@ -594,27 +659,29 @@ module Wrangle
       end
     end
 
+    # How long `open` and `attach` wait for a live server to start answering. A server binds its
+    # socket only once its window is open. The slowest start is the MCP backend's: a 25s handshake,
+    # an open that navigates and installs the page runtime, and a verified install that can run,
+    # reinstall, and run again at 30s apiece, about three minutes in all. JXA tops out near 100s and
+    # a desktop attach near 90s. A server that exits is reported at once, so this bounds only a live
+    # one that is stuck.
+    STARTUP_SECONDS = 240
+
     def spawn_server(socket, target)
       log = File.join(File.dirname(socket), "#{File.basename(socket, ".sock")}.log")
       FileUtils.mkdir_p(File.dirname(socket))
       command = DESKTOP_DRIVERS.include?(target["driver"]) ? "__serve_macos" : "__serve"
       pid = Process.spawn(RbConfig.ruby, __FILE__, command, socket, JSON.generate(target),
                           out: log, err: log, pgroup: true)
-      Process.detach(pid)
+      server = Process.detach(pid)
       File.write("#{socket}.pid", "#{pid}\n", mode: "w", perm: 0o600)
-      await(socket, log)
+      await(socket, log, server)
     end
 
-    def await(socket, log)
-      probe = SessionClient.new(socket)
-      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
-      until probe.running?
-        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
-          raise Wrangle::Error, "The session did not start. Last output:\n#{tail(log)}"
-        end
-
-        sleep 0.1
-      end
+    def await(socket, log, server)
+      SessionClient.new(socket).await_start(server, within: STARTUP_SECONDS)
+    rescue SessionStartError => e
+      raise SessionStartError, "#{e.message}. Last output:\n#{tail(log)}"
     end
 
     def tail(log) = File.exist?(log) ? File.readlines(log).last(12).join : "(no output)"
@@ -784,8 +851,11 @@ module Wrangle
     # caller says --execute, because a decision loop that acts by default is a decision loop that
     # surprises someone.
     def propose(argv, options, execute:)
+      problem = backend_problem(options)
+      return warn(problem) || USAGE if problem
+
       plan = options[:plan] || []
-      goal = options[:goal] || (argv.first if plan.empty?) || plan.first
+      goal = proposed_goal(argv, options)
       return warn("#{execute ? "run" : "decide"} needs a goal") || USAGE unless goal
 
       params = { goal: goal, literals: options[:literals] || {},
@@ -797,6 +867,12 @@ module Wrangle
       steps(options, "run", params.merge(execute: true, steps: options[:steps] || (plan.empty? ? 8 : 8 * plan.size),
                                          plan: plan, leg_steps: options[:leg_steps], expect: options[:expect],
                                          teach: options[:teach], no_skill: options[:no_skill]))
+    end
+
+    # The goal is what the caller meant: an explicit --goal, a bare word, or the first --plan leg.
+    def proposed_goal(argv, options)
+      plan = options[:plan] || []
+      options[:goal] || (argv.first if plan.empty?) || plan.first
     end
 
     def steps(options, op, params)

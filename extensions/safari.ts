@@ -16,7 +16,7 @@ const Parameters = Type.Object({
     description:
       "windows: list Safari windows. open: open a URL in a new window Wrangle owns. attach: take over an existing " +
       "(signed-in) window by window_id. observe: list the numbered actions on the page. act: do one action by ref. " +
-      "steps: run several acts in one call (refs from the latest observation; each step is matched to the same control even if numbering shifts; stops at the first step that no longer fits). " +
+      "steps: run several acts in one call (refs from the latest observation; each step is matched to the same control even if numbering shifts; stops at the first step that no longer fits). Add shot: true for a close-up after a step or \"window\" for the whole window; up to 8 shots come back as one contact sheet. " +
       "text: read the whole page's text. screenshot: see the window with each action's ref drawn on it, or a " +
       "sharp close-up of one control (ref) or area (region). place: move this session's window to the left or " +
       "right half or the full display. close: release the session.",
@@ -52,6 +52,7 @@ const Parameters = Type.Object({
     text: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
     select_range: Type.Optional(Type.String({ pattern: "^[0-9]+:[0-9]+$" })),
     direction: Type.Optional(StringEnum(["left", "right", "up", "down"])),
+    shot: Type.Optional(Type.Union([Type.Boolean(), Type.Literal("window")])),
   }), { minItems: 1, maxItems: 32 })),
   direction: Type.Optional(
     StringEnum(["left", "right", "up", "down"], { description: "act: drag direction (default left)" })
@@ -101,7 +102,7 @@ type Params = {
   url?: string;
   window_id?: number;
   ref?: number;
-  steps?: { ref: number; text?: string; select_range?: string; direction?: string }[];
+  steps?: { ref: number; text?: string; select_range?: string; direction?: string; shot?: boolean | "window" }[];
   text?: string;
   direction?: string;
   select_range?: string;
@@ -260,6 +261,7 @@ export default function safari(pi: ExtensionAPI) {
       "between calls.",
     promptSnippet: "Drive a real Safari window: open/attach, observe, act by ref, read text, screenshot",
     promptGuidelines: [
+      "To look around a panorama or map, or step through a video or slideshow, use one steps call with several moves and shot on each instead of separate act and screenshot calls.",
       "When a task needs many small, similar actions on the same page (select-and-format several spans, fill several fields, toggle several boxes), do them in one steps call instead of one call each.",
       "For a map, a 360° photo or a street-level panorama, drag to look around (several directions) before deciding what it shows; a still frame shows one direction only.",
       "Use safari when the user asks to use their browser or Safari, or a page needs their signed-in session. Prefer plain HTTP fetching for public static pages.",
@@ -301,7 +303,8 @@ export default function safari(pi: ExtensionAPI) {
         layout.set(session, { side: sideOf(placement) ?? "left", display: displayOf(placement) });
       }
       if (params.action === "close") await giveBack(session, signal);
-      const content = shot ? screenshotContent(output) : [{ type: "text" as const, text: output || "(no output)" }];
+      const batchShot = params.action === "steps" && output.startsWith("shot    ");
+      const content = shot || batchShot ? screenshotContent(output, !batchShot) : [{ type: "text" as const, text: output || "(no output)" }];
       return { content, details: { action: params.action, session } };
     },
 

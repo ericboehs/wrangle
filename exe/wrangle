@@ -1155,6 +1155,7 @@ module Wrangle
     end
 
     def safari_batch_lines(value)
+      puts "shot    #{value["sheet"]}" if value["sheet"]
       value["steps"].each do |step|
         status = step["ok"] ? "ok" : "failed"
         puts ["step #{step["index"] + 1}", step["kind"], step["executed"].inspect, step["select_range"],

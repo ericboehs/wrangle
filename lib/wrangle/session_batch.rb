@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "securerandom"
+
 module Wrangle
   # Refs belong to one observation. Bind them all before delivery, then follow controls, not numbers.
   module SessionBatch
@@ -38,6 +40,10 @@ module Wrangle
         raise ArgumentError, "Expected a list of 1..32 steps with refs"
       end
 
+      shots = list.filter_map { _1["shot"] }
+      raise ArgumentError, "Expected shot: true, false or 'window'" unless shots.all? { [true, "window"].include?(_1) }
+      raise ArgumentError, "At most 8 shots per batch" if shots.size > 8
+
       list.map { |step| chosen(step["ref"]) }
     end
 
@@ -45,15 +51,20 @@ module Wrangle
       before = @page
       list = request["steps"]
       targets = batch_targets(list)
+      tiles = []
       entries = []
       targets.each_with_index do |target, index|
         settle = index == targets.size - 1 ? request.fetch("settle", 3) : 0.3
-        entry = batch_step(target, list[index], settle)
+        entry = batch_step(target, list[index], settle) do |kind|
+          tiles << batch_tile(target, list[index], index, kind)
+          tiles.size - 1
+        end
         entries << entry.merge("index" => index)
         break unless entry["ok"]
       end
       error = entries.last["error"]
       describe(before, @page).merge("steps" => entries, "completed" => entries.count { _1["ok"] },
+                                    "sheet" => batch_sheet(tiles),
                                     "stopped" => ("step #{entries.size}: #{error}" if error)).compact
     end
 
@@ -63,9 +74,39 @@ module Wrangle
       raise ArgumentError, "#{label(target)} is no longer on the page" unless action
 
       result = perform_act(action, step, settle)
-      entry.merge(result.slice("executed", "kind", "retried"), "ok" => true)
+      entry.merge!(result.slice("executed", "kind", "retried"), "ok" => true)
+      entry["shot"] = yield(entry["kind"]) if step["shot"]
+      entry
     rescue Wrangle::Error, ArgumentError => e
       entry.merge("ok" => false, "error" => e.message)
+    end
+
+    def batch_tile(target, step, index, kind)
+      directory = File.join(File.dirname(@socket_path), "shots")
+      FileUtils.mkdir_p(directory)
+      path = File.join(directory, "#{SecureRandom.hex(12)}.png")
+      shot = screenshot("path" => path, "annotate" => false)
+      if step["shot"] == true
+        action = matching_action(target)
+        raise ArgumentError, "#{label(target)} is no longer on the page" unless action
+
+        ref = @page["actions"].index(action) + 1
+        shot = zoom({ "ref" => ref }, path, shot)
+      end
+      direction = step.fetch("direction", "left") if kind == "drag"
+      { path: shot.fetch("path"), label: ["step", index + 1, kind, direction].compact.join(" ") }
+    end
+
+    def batch_sheet(tiles)
+      return if tiles.empty?
+      return tiles.first[:path] if tiles.one?
+
+      output = tiles.first[:path].sub(/\.png\z/, "-sheet.png")
+      command = SwiftTool.command(File.expand_path("macos/sheet.swift", __dir__))
+      _, error, status = Open3.capture3(*command, output, stdin_data: JSON.generate(tiles))
+      raise BridgeError, "Could not assemble the contact sheet: #{error.strip}" unless status.success?
+
+      output
     end
   end
 end

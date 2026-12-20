@@ -58,6 +58,7 @@ class SessionServerTest < Minitest::Test
   def scripted_client(*errors, &change)
     session = dedicated
     page = session.observe
+    session.define_singleton_method(:screenshot) { |path| ShotSession.new(page).screenshot(path) }
     calls = @deliveries = []
     session.define_singleton_method(:observe) { calls.empty? || !change ? page : change.call(page) }
     session.define_singleton_method(:act) do |action, _page, **|
@@ -125,8 +126,11 @@ class SessionServerTest < Minitest::Test
   def test_cli_reports_a_stopped_safari_batch
     client = scripted_client(nil, ArgumentError.new("Moved"))
     exe = File.expand_path("../exe/wrangle", __dir__)
-    args = [RbConfig.ruby, "-Ilib", exe, "steps", "--session", "test", "--batch", '[{"ref":1},{"ref":3}]']
+    batch = '[{"ref":1,"shot":"window"},{"ref":3,"shot":true}]'
+    args = [RbConfig.ruby, "-Ilib", exe, "steps", "--session", "test", "--batch", batch]
     output = IO.popen([{ "WRANGLE_HOME" => @tmpdir }, *args], &:read)
+    path = output.match(/^shot    (.+)$/)[1]
+    assert_equal [400, 340], Wrangle::Annotator.png_size(path)
     assert_includes output, 'step 1 fill "Destination" ok'
     assert_includes output, "1 completed; stopped at step 2: Moved"
     assert client.call("status")["ok"]
@@ -781,6 +785,44 @@ class SessionServerTest < Minitest::Test
     chunk = ->(type, data) { [data.bytesize].pack("N") + type + data + [Zlib.crc32(type + data)].pack("N") }
     "\x89PNG\r\n\x1a\n".b + chunk.call("IHDR", [width, height, 8, 2, 0, 0, 0].pack("NNCCCCC")) +
       chunk.call("IDAT", Zlib::Deflate.deflate(rows)) + chunk.call("IEND", "")
+  end
+
+  def test_steps_limit_shots_before_delivery
+    client = scripted_client
+    reply = client.call("steps", steps: ([{ ref: 1, shot: true }] * 8) + [{ ref: 1, shot: "window" }])
+    assert_equal "ArgumentError", reply["class"]
+    assert_includes reply["error"], "8 shots"
+    assert_empty @deliveries
+  end
+
+  def test_batch_captures_masked_tiles_in_step_order
+    page = dedicated.observe.merge("w" => 200, "h" => 150, "ow" => 200, "oh" => 170)
+    page["actions"].first["rect"] = { "x" => 50, "y" => 40, "w" => 60, "h" => 20 }
+    session = ShotSession.new(page)
+    events = []
+    session.define_singleton_method(:act) { |*, **| events << :act }
+    server = Wrangle::SessionServer.new(@socket, {}, session:, **timing)
+    server.define_singleton_method(:mask_secrets) do |*args|
+      events << :mask
+      super(*args)
+    end
+    server.define_singleton_method(:zoom) do |*args|
+      events << :crop
+      super(*args)
+    end
+    tiles = []
+    server.define_singleton_method(:batch_sheet) do |images|
+      tiles.concat(images)
+      super(images)
+    end
+    server.observe!
+    list = [{ "ref" => 1, "shot" => true }, { "ref" => 1 }, { "ref" => 1, "shot" => "window" }]
+    result = server.send(:steps, { "steps" => list })
+    assert_equal([0, nil, 1], result["steps"].map { _1["shot"] })
+    assert_equal %i[act mask crop act act mask], events
+    assert_equal(["step 1 fill", "step 3 fill"], tiles.map { _1[:label] })
+    assert_equal([1200, 400], tiles.map { Wrangle::Annotator.png_size(_1[:path]).max })
+    assert_equal [1600, 540], Wrangle::Annotator.png_size(result["sheet"])
   end
 
   def test_zoom_cuts_out_one_control_or_area_and_enlarges_it

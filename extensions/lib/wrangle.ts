@@ -39,11 +39,11 @@ export function shotPath(): string {
 
 // A screenshot reply names the numbered picture on its `shot` line and lists the same refs below.
 // The picture goes to the model as an image; the list goes as text, so the two can be read together.
-export function screenshotContent(output: string): Content {
-  const path = output.match(/^shot\s+(\S+)$/m)?.[1];
+export function screenshotContent(output: string, numbered = true): Content {
+  const path = output.match(/^shot[ \t]+(.+)$/m)?.[1];
   if (!path || !existsSync(path)) return [{ type: "text", text: output || "(no screenshot)" }];
   return [
-    { type: "text", text: `${output}\nEach box in the image is labelled with its ref from the list above.` },
+    { type: "text", text: numbered ? `${output}\nEach box in the image is labelled with its ref from the list above.` : output },
     { type: "image", data: readFileSync(path).toString("base64"), mimeType: "image/png" },
   ];
 }

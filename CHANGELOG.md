@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Safari `steps` can capture up to eight masked control close-ups or window shots after acts
+  and return them as a single labelled contact sheet.
+
 ## [0.6.0] - 2026-12-20
 
 - Safari `steps --batch` and the safari tool run up to 32 acts from one observation, following

@@ -451,6 +451,12 @@ A missing or ambiguous control or a refused act stops the batch. The report show
 completed actions are not undone. For both `act` and `steps`, if the document was replaced before
 delivery, Wrangle looks again and retries once only if the same node and action kind still match.
 
+For a panorama, try `wrangle steps --batch '[{"ref":5,"direction":"left","shot":true},{"ref":5,"direction":"right","shot":"window"}]'`.
+Add `"shot":true` for a close-up of the control after settling, or `"shot":"window"` for the
+whole window. Up to eight masked shots come back in order as one labelled contact sheet (a
+single shot comes back unchanged), even if a later step fails. The `shot` line gives its path;
+the JSON reply includes `sheet` and a zero-based `shot` index on each pictured step.
+
 On a Safari `fill` ref, `wrangle act 3 --select-range 1:4` selects `abc` in `🙂abc!` without
 replacing text. Offsets count Unicode code points from zero, end exclusive, in the input or
 textarea value or the concatenated text nodes of a contenteditable editor (no added line breaks).

@@ -84,6 +84,8 @@ module Wrangle
                      [--offset N --limit N]
                                           page through a long page (default 20000 chars)
                      [--viewport]         only the text on screen, as observe sees it
+        wrangle copy-secret N             copy the value behind ⟦secret N …⟧ to the clipboard without
+                                          printing it (cleared after 60s); replies hide secrets that way
         wrangle screenshot [--output PATH] [--plain]
                                           save a PNG of the scoped window with each ref drawn on
                                           its control (and the plain one), plus the fresh list
@@ -111,7 +113,8 @@ module Wrangle
       options = parse(argv)
       case command
       when "windows", "tart-observe", "displays" then public_send(command.tr("-", "_"), options)
-      when "doctor", "qualify", "task", "skills", "status", "stop", "close", "place" then public_send(command, options)
+      when "doctor", "qualify", "task", "skills", "status", "stop", "close", "text", "screenshot", "place"
+        public_send(command, options)
       when "approve", "decline" then bound_approval(command, options)
       when "steps" then run_steps(options)
       when "open" then start({ "url" => argv.first }, options)
@@ -123,8 +126,7 @@ module Wrangle
       when "execute" then execute(argv.first, options)
       when "continue" then continue_run(argv.first, options)
       when "act" then act(argv.first, options)
-      when "text" then text(options)
-      when "screenshot" then screenshot(options)
+      when "copy-secret" then copy_secret(argv.first, options)
       when "decide" then propose(argv, options, execute: false)
       when "run" then propose(argv, options, execute: true)
       when "__serve" then serve(argv)
@@ -987,6 +989,20 @@ module Wrangle
       return failed(reply, options) unless reply["ok"]
 
       puts "placed  #{options[:side]}  #{reply["value"]["bounds"].map(&:round).join(" ")}"
+      OK
+    end
+
+    # The value behind a ⟦secret N …⟧ placeholder goes to the clipboard; only a receipt comes back.
+    def copy_secret(handle, options)
+      return warn("copy-secret needs a handle: the number in a ⟦secret N …⟧ placeholder") || USAGE if handle.to_s.empty?
+
+      reply = client(options).call("copy_secret", handle: handle)
+      return emit(reply) if options[:json]
+      return failed(reply, options) unless reply["ok"]
+
+      value = reply["value"]
+      puts "copied  secret #{value["handle"]} (#{value["chars"]} chars, sha #{value["sha"]}); " \
+           "the clipboard clears in #{value["clears_after"]}s"
       OK
     end
 

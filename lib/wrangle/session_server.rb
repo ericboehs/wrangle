@@ -8,6 +8,8 @@ require_relative "session_shots"
 require_relative "bridges"
 require_relative "run_loop"
 require_relative "safari"
+require_relative "secret_copy"
+require_relative "secret_redacting"
 require_relative "session_report"
 require_relative "skill_run"
 require_relative "socket_watch"
@@ -25,6 +27,7 @@ module Wrangle
   class SessionServer
     include SessionReport
     include SessionShots
+    include SecretCopy
 
     # Polling for a page to stop moving, which is the server's own business: the run loop asks it to
     # settle and says for how long, but never how.
@@ -101,7 +104,7 @@ module Wrangle
     # decision the page outran costs one more request instead of a read on top of it.
     def asked(request, state, questions)
       @watched = nil
-      thinking = Thread.new { jev(request).ask(state: state, questions: questions) }
+      thinking = Thread.new { SecretRedacting.wrap(jev(request), vault).ask(state: state, questions: questions) }
       thinking.report_on_exception = false
       watch(thinking)
       thinking.value
@@ -222,7 +225,15 @@ module Wrangle
       { "op" => "bad" }
     end
 
+    # Every reply leaves through the vault, so a secret on the page reaches the caller only as a
+    # placeholder, whichever op carried it (an observation, page text, an act's diff, an error).
     def dispatch(request)
+      vault.redact(answer(request))
+    end
+
+    def vault = (@vault ||= Secrets::Vault.new)
+
+    def answer(request)
       { "ok" => true, "value" => handle(request) }
     rescue Wrangle::Error => e
       refusal(e.class.name.split("::").last, e.message, terminal: e.is_a?(ScopeLost) || e.is_a?(DeliveryUnknown))
@@ -243,6 +254,7 @@ module Wrangle
       when "text" then request["full"] ? read_text(request) : { "text" => fresh_text(request) }
       when "screenshot" then screenshot(request)
       when "place" then @session.place(request["bounds"])
+      when "copy_secret" then copy_secret(request)
       when "decide" then decide(request)
       when "run" then run_goal(request)
       when "close" then { "closing" => true }

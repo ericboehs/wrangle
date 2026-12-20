@@ -32,7 +32,7 @@ module Wrangle
       raise ConfigurationError, "A desktop task requires an explicit decision provider" unless @autonomy
 
       budget = task_budget(request)
-      @planner = Planner.build(request["planner"])
+      @planner = SecretRedacting.wrap(Planner.build(request["planner"]), vault)
       prepare_task_context(request)
       state = { remaining: budget, history: [], actions: [], leg: 0, rescues: 0 }
       @task_history = state.fetch(:history)

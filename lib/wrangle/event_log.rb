@@ -6,6 +6,8 @@ require "json"
 require "securerandom"
 require "time"
 
+require_relative "secrets"
+
 module Wrangle
   # Compact, owner-only JSONL audit events. Callers pass metadata, never pixels or literal values.
   class EventLog
@@ -41,7 +43,8 @@ module Wrangle
 
     def record(type, fields = nil, durable: false, **implicit_fields)
       fields = (fields || {}).merge(implicit_fields)
-      event = { "at" => Time.now.utc.iso8601(3), "event" => type }.merge(redact_binding(fields.compact))
+      # Callers pass metadata, never values; scrubbing is the backstop for a value that slipped in.
+      event = { "at" => Time.now.utc.iso8601(3), "event" => type }.merge(Secrets.scrub(redact_binding(fields.compact)))
       File.open(@path, File::WRONLY | File::CREAT | File::APPEND, 0o600) do |file|
         file.flock(File::LOCK_EX)
         file.puts(JSON.generate(event))

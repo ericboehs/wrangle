@@ -10,7 +10,7 @@ import { runWrangle, screenshotContent, shotPath } from "./lib/wrangle.ts";
 // observed in, revalidates the target, delivers it once, verifies the effect, and stops before
 // anything consequential unless the user approved that exact step.
 
-const ALL_ACTIONS = ["windows", "attach", "observe", "drill", "act", "steps", "text", "screenshot", "close"] as const;
+const ALL_ACTIONS = ["windows", "attach", "observe", "drill", "act", "steps", "text", "screenshot", "copy_secret", "close"] as const;
 // WRANGLE_DESKTOP_NO_TEXT=1 hides the screen-reading action, so a benchmark can measure what it adds.
 const ACTIONS = (process.env.WRANGLE_DESKTOP_NO_TEXT === "1"
   ? ALL_ACTIONS.filter((action) => action !== "text")
@@ -31,7 +31,8 @@ const Parameters = Type.Object({
       "that does not match the window). text: read all the text " +
       "visible in the window (read off the screen on this Mac, so it includes text the accessibility list " +
       "misses). screenshot: see the window with " +
-      "each ref drawn on its control. close: release control (the window stays open).",
+      "each ref drawn on its control. copy_secret: put the value behind a ⟦secret N …⟧ placeholder on the " +
+      "clipboard without seeing it (needs secret). close: release control (the window stays open).",
   }),
   app: Type.Optional(Type.String({ description: "windows/attach: the application name, e.g. Finder, Notes, Slack" })),
   window_id: Type.Optional(Type.String({ description: "attach: a window id such as w-1234 from action=windows" })),
@@ -68,6 +69,7 @@ const Parameters = Type.Object({
       { minItems: 1, maxItems: 16, description: "steps: the sequence to run, in order" }
     )
   ),
+  secret: Type.Optional(Type.String({ description: "copy_secret: the number N from a ⟦secret N …⟧ placeholder" })),
   session: Type.Optional(Type.String({ description: "Session name, to hold more than one window (default \"pi-desktop\")" })),
 });
 
@@ -131,6 +133,9 @@ function argumentsFor(params: Params, session: string, shot: string | null): str
     }
     case "screenshot":
       return ["screenshot", ...common, "--output", shot!];
+    case "copy_secret":
+      if (!params.secret) throw new Error("copy_secret needs secret: the N from a ⟦secret N …⟧ placeholder");
+      return ["copy-secret", params.secret, ...common];
     case "close":
       return ["close", ...common];
   }
@@ -148,6 +153,7 @@ export default function desktop(pi: ExtensionAPI) {
     promptSnippet: "Step through a macOS app window: attach, observe, drill, act by ref, numbered screenshot",
     promptGuidelines: [
       "Use desktop to work inside a native macOS app window step by step. Never use it on Safari: the safari tool opens, places (left, right, full) and closes its windows, and screenshot with ref or region gives a sharp close-up, so there is no need to reach for Safari's menus, tabs or zoom.",
+      "Secrets in a window (API keys, tokens, private keys) reach you only as ⟦secret N · chars · sha⟧ placeholders, in text and blacked out in screenshots. To hand one to the user, use copy_secret with that N: it goes to the clipboard (cleared after 60s) and you never see it. Do not try to read or reconstruct a secret.",
       "When something in the window is time-critical (a countdown, a timer, something being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can.",
       "Attach first (action=windows to find the window id if the app has several), then observe. Act only on a ref from the latest observe, act, drill, or screenshot output.",
       "When you can see the whole sequence (select, then press Return, then type, then confirm), send it as one steps call instead of acting one step at a time. Name each control by the role and label shown; an in-place text editor (a rename box) appears as textfield \"In-place editor\". The reply says which step stopped, if any, and shows the window as it is now.",

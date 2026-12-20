@@ -18,7 +18,8 @@ module Wrangle
 
     module_function
 
-    # Writes `output` with a numbered box for each of `boxes` ({ref,x,y,w,h} in image pixels).
+    # Writes `output` with a numbered box for each of `boxes` ({ref,x,y,w,h} in image pixels); a box
+    # with "mask" => true is filled solid black and labelled "secret N" instead (N is its ref).
     # Boxes that fall outside the image are dropped. Returns the number drawn.
     def annotate(input, output, boxes, size:)
       width, height = size
@@ -63,7 +64,8 @@ module Wrangle
       y1 = (y + h).clamp(0, height)
       return nil if x1 - x0 < 2 || y1 - y0 < 2
 
-      { "ref" => Integer(box["ref"]), "x" => x0, "y" => y0, "w" => x1 - x0, "h" => y1 - y0 }
+      clipped = { "ref" => Integer(box["ref"]), "x" => x0, "y" => y0, "w" => x1 - x0, "h" => y1 - y0 }
+      box["mask"] ? clipped.merge("mask" => true) : clipped
     end
 
     def command = SwiftTool.command(SOURCE)

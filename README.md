@@ -182,6 +182,31 @@ Wrangle::Error            # base
 └─ Wrangle::StalePage        # recoverable: observe again
 ```
 
+## Secrets on screen
+
+An agent often makes something it should not read: an API key a site just created, a token in a
+settings page. Wrangle keeps those out of everything it hands back, and lets the agent pass one on
+without seeing it.
+
+- **Placeholders.** Each distinct secret becomes `⟦secret 1 · 51 chars · sha 3f9a1c⟧` in every
+  reply: observations, page text, act results, errors, Safari and desktop alike. Detection is
+  generous on purpose: known formats (OpenAI, Anthropic, GitHub, GitLab, Slack, AWS, Google, Stripe,
+  1Password service tokens, JWTs, private keys), long random-looking tokens, and shorter or hex
+  tokens right after a label such as "API key", "token" or "secret". A git SHA, a UUID or a slug is
+  left alone.
+- **Screenshots.** Before a picture's path is returned, every secret on it is painted over with a
+  black box labelled `secret N`: where the page draws it (from the DOM), and anywhere text
+  recognition reads one off the pixels, which also catches what an app draws itself.
+- **Models behind Wrangle.** The Jev, OpenAI and planner deciders get the same placeholders, and
+  the audit log scrubs anything that slips into it.
+- **Copying.** `wrangle copy-secret N` (the tools' `copy_secret`) puts the value behind a
+  placeholder on the clipboard, marked concealed and transient so clipboard managers skip it, and
+  clears it after 60 seconds unless something else was copied since. The reply is only a receipt:
+  the handle, the length and the hash prefix.
+
+The value never leaves the session server's memory except into the clipboard. A site's own Copy
+button works too, since Wrangle never reads the clipboard.
+
 ## Speed
 
 Measured against a real Safari on an M-series Mac, median of five runs:

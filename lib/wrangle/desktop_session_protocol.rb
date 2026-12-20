@@ -4,6 +4,8 @@ require "fileutils"
 require "json"
 require "socket"
 
+require_relative "secrets"
+
 module Wrangle
   # Socket accept loop and JSON dispatch for one desktop session.
   module DesktopSessionProtocol
@@ -95,7 +97,15 @@ module Wrangle
       { "op" => "bad" }
     end
 
+    # Every reply leaves through the vault, so a secret in the window (the accessibility tree, text
+    # read off the screen, an error) reaches the caller only as a placeholder.
     def dispatch(request)
+      vault.redact(answer(request))
+    end
+
+    def vault = (@vault ||= Secrets::Vault.new)
+
+    def answer(request)
       return parked_refusal(request) if @parked_approval && !PARKED_OPS.include?(request["op"])
 
       { "ok" => true, "value" => handle(request) }

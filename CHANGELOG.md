@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Secrets on screen: API keys, tokens and private keys reach the caller only as
+  `⟦secret N · chars · sha⟧` placeholders in every Safari and desktop reply, in what deciders and
+  planners are sent, and in the audit log; screenshots are masked from the DOM and by text
+  recognition. `wrangle copy-secret N` (the tools' `copy_secret`) copies the value to the clipboard,
+  concealed and cleared after 60s, and returns only a receipt.
 - Actions happen in plain sight: before each action, Wrangle raises the window it acts on and
   brings its app to the front (Safari through the bridge, native apps through Accessibility), each
   only when it is not there already. Reads leave the screen alone. `WRANGLE_RAISE=0` turns it off.

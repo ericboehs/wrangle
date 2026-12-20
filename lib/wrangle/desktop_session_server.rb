@@ -6,6 +6,8 @@ require "socket"
 
 require_relative "desktop_bound_approval"
 require_relative "desktop_session_protocol"
+require_relative "secret_copy"
+require_relative "secret_redacting"
 require_relative "desktop_stepping"
 require_relative "desktop_batch"
 require_relative "desktop_dispatch"
@@ -27,6 +29,7 @@ module Wrangle
   class DesktopSessionServer
     include DesktopBoundApproval
     include DesktopSessionProtocol
+    include SecretCopy
     include DesktopDispatch
     include DesktopStepping
     include DesktopBatch
@@ -90,6 +93,7 @@ module Wrangle
       @registry ||= ScopeRegistry.new
       @lease = @registry.acquire(@scope, mode: @options.fetch("concurrency", "exclusive"))
       @provider ||= ProviderFactory.build(@options) if @options["provider"]
+      @provider = SecretRedacting.wrap(@provider, vault)
       @autonomy ||= DesktopAutonomy.new(@provider) if @provider
       @log ||= EventLog.new(session: log_session)
       fields = {
@@ -119,6 +123,7 @@ module Wrangle
       when "inspect" then current
       when "screenshot" then screenshot(request)
       when "text" then read_text(request)
+      when "copy_secret" then copy_secret(request)
       when "preview" then request["goal"] ? autonomous_preview(request) : preview(request)
       when "execute" then execute(request)
       when "approve" then approve(request)

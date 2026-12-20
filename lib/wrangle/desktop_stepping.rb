@@ -4,12 +4,15 @@ require "fileutils"
 require "tmpdir"
 
 require_relative "annotator"
+require_relative "secret_masking"
 require_relative "text_recognizer"
 
 module Wrangle
   # What an outer caller needs to step through a window itself: one action by ref, and a picture
   # with each candidate's ref drawn on its control.
   module DesktopStepping
+    include SecretMasking
+
     # Providers take images up to 1568 px on the long side (Jev's limit; Claude's sweet spot).
     VISION_MAX_SIDE = 1568
 
@@ -73,12 +76,20 @@ module Wrangle
       value = request["annotate"] == false ? nil : observe
       @proposals.clear
       shot = @driver.screenshot(@scope, path)
-      return shot unless value
+      masked = mask_window_secrets(path)
+      return shot.merge("masked" => masked) unless value
 
       marked = path.sub(/(\.png)?\z/, "-refs.png")
       size = Annotator.png_size(path)
       drawn = Annotator.annotate(path, marked, desktop_boxes(shot["bounds"], size), size:)
-      value.merge("path" => marked, "raw_path" => path, "marked" => drawn)
+      value.merge("path" => marked, "raw_path" => path, "marked" => drawn, "masked" => masked)
+    end
+
+    # Secrets the accessibility tree reported go into the vault first, so OCR masks them by value as
+    # well as anything else on screen that looks like a key.
+    def mask_window_secrets(path)
+      vault.redact(@observation) if @observation
+      mask_by_ocr(path)
     end
 
     # The window's text as a reader sees it, read off its pixels on this Mac. Accessibility trees miss
@@ -109,6 +120,8 @@ module Wrangle
       dir = Dir.mktmpdir("wrangle-vision")
       raw = File.join(dir, "screen.png")
       shot = @driver.screenshot(@scope, raw)
+      vault.redact(observation)
+      mask_by_ocr(raw) # the decider is a model too: it sees the window with its secrets covered
       size = Annotator.png_size(raw)
       marked = File.join(dir, "marked.png")
       Annotator.annotate(raw, marked, desktop_boxes(shot["bounds"], size, observation), size:)

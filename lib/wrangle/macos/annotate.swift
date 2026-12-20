@@ -9,7 +9,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-struct Box: Decodable { let ref: Int; let x: Double; let y: Double; let w: Double; let h: Double }
+struct Box: Decodable { let ref: Int; let x: Double; let y: Double; let w: Double; let h: Double; let mask: Bool? }
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -43,9 +43,22 @@ let fontSize = CGFloat(13.0 * scale)
 let font = CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil)
 
 for box in boxes {
-    let (r, g, b) = palette[abs(box.ref) % palette.count]
     // CoreGraphics counts y from the bottom; the boxes count it from the top, as screens do.
     let rect = CGRect(x: box.x, y: Double(height) - box.y - box.h, width: box.w, height: box.h)
+    if box.mask == true {
+        // A secret: covered completely (with a margin), then named, never drawn.
+        context.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        context.fill(rect.insetBy(dx: CGFloat(-2.0 * scale), dy: CGFloat(-2.0 * scale)))
+        let label = NSAttributedString(string: box.ref > 0 ? "secret \(box.ref)" : "secret", attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+        ])
+        let line = CTLineCreateWithAttributedString(label)
+        context.textPosition = CGPoint(x: rect.minX + CGFloat(4.0 * scale), y: rect.midY - fontSize / 3)
+        CTLineDraw(line, context)
+        continue
+    }
+    let (r, g, b) = palette[abs(box.ref) % palette.count]
     context.setStrokeColor(red: r, green: g, blue: b, alpha: 0.95)
     context.setLineWidth(CGFloat(2.0 * scale))
     context.stroke(rect)

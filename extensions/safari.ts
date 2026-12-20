@@ -8,7 +8,7 @@ import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/w
 // tool instead of composing shell commands. Every call is one `wrangle` command against a session
 // that lives between calls; Wrangle keeps its own rules about what may be clicked and when.
 
-const ACTIONS = ["windows", "open", "attach", "observe", "act", "text", "screenshot", "place", "close"] as const;
+const ACTIONS = ["windows", "open", "attach", "observe", "act", "text", "screenshot", "place", "copy_secret", "close"] as const;
 const SIDES = ["left", "right", "full"] as const;
 
 const Parameters = Type.Object({
@@ -68,6 +68,9 @@ const Parameters = Type.Object({
     Type.Integer({ minimum: 0, description: "open: display index; defaults to the left half of the second monitor" })
   ),
   session: Type.Optional(Type.String({ description: "Session name, to run more than one window (default \"pi\")" })),
+  secret: Type.Optional(
+    Type.String({ description: "copy_secret: the number N from a ⟦secret N …⟧ placeholder" })
+  ),
   tab_of: Type.Optional(
     Type.String({
       description:
@@ -148,6 +151,9 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
     }
     case "place":
       return ["place", ...placement, ...common];
+    case "copy_secret":
+      if (!params.secret) throw new Error("copy_secret needs secret: the N from a ⟦secret N …⟧ placeholder");
+      return ["copy-secret", params.secret, ...common];
     case "close":
       return ["close", ...common];
   }
@@ -200,6 +206,7 @@ export default function safari(pi: ExtensionAPI) {
       "To look closer at something small (fine print, a picture, a puzzle, a map), take a screenshot with ref (one control) or region (an area, as fractions of the window): it comes back sharp and enlarged. Never change the browser's zoom or other settings to read something.",
       "Look back at your page after each lookup. If the task can no longer progress there (it ended, failed, or is waiting on nothing you can do), stop and report instead of searching on.",
       "To format text (bold, italic, a size or colour), use as few selections as you can: select a whole run and apply the format once when it may cover all of it, rather than one character at a time.",
+      "Secrets on a page (API keys, tokens, private keys) reach you only as ⟦secret N · chars · sha⟧ placeholders, in text and blacked out in screenshots. To hand one to the user, use copy_secret with that N: it goes to the clipboard (cleared after 60s) and you never see it. Do not try to read or reconstruct a secret.",
       "Never type passwords or secrets. Stop and ask before anything consequential: sending, posting, purchasing, deleting, or changing settings.",
       "Always call close when finished with a session (except a pinned one the task says to keep). Closing an attached window leaves it open for the user.",
     ],

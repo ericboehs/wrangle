@@ -25,6 +25,15 @@ module Wrangle
       result.slice("url", "title", "offset", "total", "text")
     end
 
+    # Where each of `values` is drawn on the page, in viewport CSS pixels ({index,x,y,w,h}).
+    def secret_rects(values)
+      ensure_open
+      return [] if values.empty?
+
+      result = page_request({ "op" => "secret_rects", "values" => values })
+      result["status"] == "ok" ? Array(result["rects"]) : []
+    end
+
     # Save a PNG of the scoped window, or of the automation tab when the backend owns one. Nothing
     # is read from the page; the bridge checks the scope first, as it does before any mutation.
     def screenshot(path)

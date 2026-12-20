@@ -16,10 +16,11 @@ with a banner across the top, none of your cookies, and none of your sessions. T
 for testing a site. It is the wrong tool for doing something *in* a browser you are already logged
 into. Wrangle is for the second case.
 
-> **Release status:** 0.2.0 includes the stable Safari engine described below and the macOS desktop
-> alpha: scoped AX computer use (`wrangle task`, `attach`, `preview`, `execute`) and provider
-> qualification (`wrangle qualify`). The Pi tool (`.pi/extensions/computer.ts`) is project-local
-> to a source checkout, not part of the gem. The controlled Finder/Settings/Slack gate passes on
+> **Release status:** 0.4.0 includes the stable Safari engine described below and the macOS desktop
+> alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
+> `execute`), the hybrid planner, bound approval, and provider qualification (`wrangle qualify`).
+> The pi `safari` and `desktop` tools and the `wrangler` agent ship in the pi package; the older
+> `.pi/extensions/computer.ts` tool is project-local to a source checkout, not part of the gem. The controlled Finder/Settings/Slack gate passes on
 > the alpha host through the exact-window native driver; see
 > [`docs/evaluations/macos-alpha-acceptance-2026-09-19.md`](docs/evaluations/macos-alpha-acceptance-2026-09-19.md).
 
@@ -143,8 +144,12 @@ name something the page was just seen to offer. Model output never becomes JavaS
 coordinate, a key command, or an option value that was not observed.
 
 **It will not act on a page that moved.** Before every mutation, Wrangle re-checks the target: a
-`guard` for clicks and selects, a `marker` for fills and scrolls. If the page shifted between your
-observation and your decision, you get `StalePage` and nothing was dispatched. Observe again.
+`guard` for anything aimed at an element (click, select, fill, hover, key), a page-wide `marker`
+for scrolls and waits. If the page shifted between your observation and your decision, you get
+`StalePage`, saying which part moved, and nothing was dispatched. Observe again. A fill overwrites
+its field, so the field's own text changing under it (an editor that reformats, a page that keeps
+rewriting it) does not count; the same element, its role, its read-only and disabled state, the
+document and every other field still do.
 
 **It will not lose track of which window it was given.** Scope is one window id, one tab position, one
 expected URL, and one document epoch. If the window you handed over gains a tab, or a different tab
@@ -654,6 +659,57 @@ The package also ships `extensions/safari.ts`, a pi `safari` tool with typed act
 `open`, `attach`, `observe`, `act`, `text`, `screenshot`, `close`). It runs the checkout's own
 `exe/wrangle` when loaded from one (or `$WRANGLE_BIN`, or `wrangle` on `PATH`), returns screenshots
 as images the model can see, and parks new windows on the left half of the second monitor.
+`extensions/desktop.ts` is the matching `desktop` tool for native app windows (`windows`, `attach`,
+`observe`, `act`, batch `steps`, `drill`, `text`, `screenshot`, `close`).
+
+The tools' guidance teaches general habits rather than per-site rules: act straight from the
+latest list, batch a visible sequence, handle anything time-critical on the page first and in few
+calls, look up a fact in a separate session (its own window) instead of guessing, and format a run
+of text with one selection. A session named in `WRANGLE_PINNED_SESSIONS` can be driven but never
+closed, for a page whose state the task would lose.
+
+## Watching it work
+
+For a person watching (a demo, a recording, a VM run), Wrangle can show what it is doing. All of
+it is visual only: nothing hovers or clicks because of it, and every point comes from the chosen
+ref's own frame, never from a model.
+
+| Setting | What it shows |
+|---|---|
+| `WRANGLE_SHOW_POINTER=1` | the pointer glides to each control before acting (`WRANGLE_POINTER_MS`, default 350) |
+| overlay (`lib/wrangle/macos/overlay.swift`) | a ripple for each click and a caption for keys and typed text; a secret field shows only a character count |
+| `WRANGLE_OVERLAY_CURSOR=1` | the overlay draws the arrow itself, for a VM window that shows the host's cursor instead of the guest's |
+
+The overlay reads lines from a FIFO in the per-user temp directory (opened `O_NOFOLLOW`, written
+only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes
+`scroll up|down` (a small badge beside the pointer) and `hud A || B || C` (a panel in the top-right
+corner that stays until the next `hud` line), which the bench uses for its on-screen stats. Off by
+default, because on a Mac someone is using it would take their cursor.
+
+## Benchmark
+
+`bench/run.rb` runs 20 small tasks (plus an optional Password Game) across Safari, Finder, Notes, Slack drafts and System Settings,
+each checked against real state (the fixture site's request log, the filesystem, window titles, the
+accessibility tree), never against what the agent claims.
+
+```
+ruby bench/run.rb --runner stepper --vm wrangle-bench --model baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast
+ruby bench/run.rb --runner jev --skip-surface desktop          # Wrangle's own loop, Jev deciding
+ruby bench/run.rb --runner stepper --vm VM --only password-game --record
+```
+
+`stepper` is pi driving the `safari` and `desktop` tools (the wrangler setup); `jev` is Wrangle's
+own loop; a `hybrid-` prefix adds the planner. `--vm` runs in a disposable Tart VM (reset between
+tasks), `--record` saves each task's screen with the pointer, ripples and captions to
+`bench/results/videos/`, and `--task-timeout` caps each task.
+
+The optional `password-game` task plays [The Password Game](https://neal.fun/password-game/) with
+only the goal and general guidance (look facts up in another session, never reload the game tab),
+scored by the highest rule reached. On 2026-12-20 the stepper on DeepSeek V4.1 Flash reached
+**rule 24** in 7.6 minutes, ending when Paul was overfed. For comparison, `bench/password_game.rb`
+is a game-specific harness (hand-written bolding, Street View panning, an expert model for chess)
+on the same model, which reached rule 18 in 15 minutes: the general agent, which looks things up
+and edits in small steps, did better than the hand-coded tricks.
 
 ## How it works
 

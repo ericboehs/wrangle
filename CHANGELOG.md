@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- A fill is no longer refused as stale because its own field's text changed (an editor that
+  reformats, a page that keeps rewriting it); the same element, its role, read-only and disabled
+  state, the document and every other field still count.
+- The safari and desktop tools teach general habits: handle time-critical changes first and in few
+  calls, look facts up in a separate session instead of guessing, format a run of text in one
+  selection.
+- Overlay: typed text shows in captions again (secret fields show a count), an optional drawn arrow
+  (`WRANGLE_OVERLAY_CURSOR=1`) for VM recordings, a `scroll up|down` badge, and a `hud` panel.
+- Bench: the `password-game` task gives only the goal plus general lookup guidance;
+  `bench/password_game.rb` (a game-specific harness for comparison) gains `--record`,
+  `--until-rule`, an on-screen stats panel and a Google lookup for the YouTube rule. The recorder
+  leaves out the system cursor when the overlay draws one.
+
 ## [0.4.0] - 2026-12-20
 
 - Desktop stepping for agents: `wrangle act REF` steps one observed action and looks again, with

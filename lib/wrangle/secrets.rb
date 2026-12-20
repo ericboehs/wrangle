@@ -49,7 +49,8 @@ module Wrangle
       return false if token.match?(/\A[a-z]+(?:[-_][a-z]+)*\z/i) # words-and-dashes: a slug, not a key
 
       classes = [/[a-z]/, /[A-Z]/, /\d/].count { token.match?(_1) }
-      labelled = before.to_s.match?(LABEL)
+      # The label must sit on the same line, just before the token ("API key: …", "Token for CI: …").
+      labelled = before.to_s.split("\n", -1).last.to_s.match?(/#{LABEL}[^\n]{0,20}\z/o)
       return true if labelled && token.length >= 16 && (classes >= 2 || token.match?(/\A[0-9a-f]{24,}\z/i))
 
       token.length >= 28 && classes == 3 && entropy(token) >= 3.5

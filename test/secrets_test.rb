@@ -33,6 +33,7 @@ class SecretsTest < Minitest::Test
   def test_ordinary_identifiers_are_left_alone
     ["commit 3f9a1c0b2d4e6f8a1b3c5d7e9f0a2b4c6d8e0f1a merged", "see very-long-article-slug-about-things",
      "b57c8cbb11a6d3f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6", "request 550e8400-e29b-41d4-a716-446655440000",
+     "Token for CI:\nCommit 3f9a1c0b2d4e6f8a1b3c5d7e9f0a2b4c6d8e0f1a is not a secret.",
      "short", nil, 42].each { |text| assert_empty Wrangle::Secrets.find(text), text.inspect }
   end
 

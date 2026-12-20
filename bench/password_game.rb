@@ -49,12 +49,24 @@ module PasswordGame
 
   # The game box is the only textbox the page offers; its ref can change as rules appear.
   # Observe lists only what is on screen, and the shot scrolled the failing rule to the top.
-  SHOW_BOX = 'document.querySelector(".ProseMirror, [contenteditable]")?.scrollIntoView({block: "center"})'
+  # Every scroll is smooth, so a person watching can follow it. Each returns how far it moves in
+  # pixels, and the runner waits for it to settle only when it moved (screenshots and clicks need the
+  # page still). WHERE is "center", or "top" for the element 10px below the top edge.
+  SMOOTH = "(function (el, where) { if (!el) return 0; var r = el.getBoundingClientRect(); " \
+           "var y = where === 'center' ? r.top - (innerHeight - r.height) / 2 : r.top - 10; " \
+           "var to = Math.max(0, Math.min(scrollY + y, document.documentElement.scrollHeight - innerHeight)); " \
+           "var moved = Math.abs(to - scrollY); window.scrollTo({top: to, behavior: 'smooth'}); " \
+           "return Math.round(moved); })"
+  SETTLE = 0.7
 
-  def show_box
-    guest("osascript", "-e",
-          "tell application \"Safari\" to do JavaScript #{SHOW_BOX.to_json} in current tab of front window")
+  def smooth_scroll(selector_js, where)
+    moved = js("#{SMOOTH}(#{selector_js}, #{where.to_json})").to_f
+    sleep SETTLE if moved > 3
   end
+
+  BOX = 'document.querySelector(".ProseMirror, [contenteditable]")'
+
+  def show_box = smooth_scroll(BOX, "center")
 
   def actions(*command)
     out, status = wrangle(*command, "--session", SESSION, "--json")
@@ -125,18 +137,13 @@ module PasswordGame
 
   # The first failing rule (".rule-error", newest first) goes at the top of the window, at the page's
   # own zoom; a tall rule (the chessboard) may still run past the bottom edge.
-  FRAME = 'var miss = document.querySelector(".rule-error"); ' \
-          'var box = document.querySelector(".ProseMirror, [contenteditable]"); ' \
-          "var target = miss || box; " \
-          'if (target) { target.scrollIntoView({block: "start"}); window.scrollBy(0, -10); }'
+  FRAME = '(document.querySelector(".rule-error") || document.querySelector(".ProseMirror, [contenteditable]"))'
 
   def frame
     # Fill the screen, whatever size the VM's display is (tart set --display).
     fill = 'tell application "Safari" to set bounds of front window to {0, 25, item 3 of screen, item 4 of screen}'
     guest("osascript", "-e", 'tell application "Finder" to set screen to bounds of window of desktop', "-e", fill)
-    script = "tell application \"Safari\" to do JavaScript #{FRAME.to_json} in current tab of front window"
-    guest("osascript", "-e", script)
-    sleep 0.3
+    smooth_scroll(FRAME, "top")
   end
 
   def js(source)
@@ -155,12 +162,11 @@ module PasswordGame
     []
   end
 
-  # The Street View iframe, scrolled to the middle of the window, in screen points.
-  STREET = "(function () { var f = Array.from(document.querySelectorAll('iframe'))" \
-           ".find(x => /google\\.[^/]+\\/maps/.test(x.src)); if (!f) return 'null'; " \
-           "f.scrollIntoView({block: 'center'}); var r = f.getBoundingClientRect(); " \
+  # The Street View iframe, and where it sits on screen once scrolled (read after the scroll settles).
+  STREET_FRAME = "Array.from(document.querySelectorAll('iframe')).find(x => /google\\.[^/]+\\/maps/.test(x.src))"
+  STREET = "(function () { var f = #{STREET_FRAME}; if (!f) return 'null'; var r = f.getBoundingClientRect(); " \
            "var top = window.screenY + (window.outerHeight - window.innerHeight); " \
-           "return JSON.stringify({x: window.screenX + r.left, y: top + r.top, w: r.width, h: r.height}); })()"
+           "return JSON.stringify({x: window.screenX + r.left, y: top + r.top, w: r.width, h: r.height}); })()".freeze
 
   DRAG = "/tmp/pg-drag"
   GUEST_LIB = "/Volumes/My Shared Files/wrangle/lib"
@@ -188,10 +194,10 @@ module PasswordGame
   # Street View shows one direction at a time, so look around: drag the panorama a third of the view
   # at a time with the real mouse and capture each heading.
   def street_views(turns: 3)
+    smooth_scroll(STREET_FRAME, "center")
     box = JSON.parse(js(STREET))
     return [] unless box
 
-    sleep 0.5
     cx = box["x"] + (box["w"] / 2)
     cy = box["y"] + (box["h"] / 2)
     swing = box["w"] / 3

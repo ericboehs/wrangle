@@ -1,6 +1,6 @@
 {
   "name": "wrangle",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "description": "Drive one real Safari window from the shell: open a page, see what it offers, click, type, and read results back.",
   "license": "MIT",
   "author": "Eric Boehs",

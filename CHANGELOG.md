@@ -2,15 +2,25 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-20
+
+- Lookup tabs: `wrangle open URL --tab-of SESSION` (the safari tool's `tab_of`) opens a tab in the
+  window another Wrangle session opened, and closing it closes only that tab, after proving the tab
+  still holds its document. The window's own session keeps working while every extra tab is
+  Wrangle's (tab sessions register in `~/.wrangle/tabs`) and brings its tab to the front when it
+  acts; an unaccounted tab still means the user reclaimed the window, and the session stops.
 - A fill is no longer refused as stale because its own field's text changed (an editor that
   reformats, a page that keeps rewriting it); the same element, its role, read-only and disabled
   state, the document and every other field still count.
 - The safari and desktop tools teach general habits: handle time-critical changes first and in few
-  calls, look facts up in a separate session instead of guessing, format a run of text in one
-  selection.
+  calls, look facts up in a lookup tab instead of guessing and close it after, stop when the task
+  can no longer progress, and format a run of text in one selection. With
+  `WRANGLE_SAFARI_PLACEMENT=full` the safari tool fills the screen instead of half of it.
 - Overlay: typed text shows in captions again (secret fields show a count), an optional drawn arrow
   (`WRANGLE_OVERLAY_CURSOR=1`) for VM recordings, a `scroll up|down` badge, and a `hud` panel.
-- Bench: the `password-game` task gives only the goal plus general lookup guidance;
+- Bench: recorded VM stepper runs show a live panel (model, rule, time, tool calls, lookups, what the
+  agent is doing) and start with stray Safari windows closed. The `password-game` task asks for fair
+  play (only rules shown so far, no lookups of the game, one answer per guess) and stops at game over;
   `bench/password_game.rb` (a game-specific harness for comparison) gains `--record`,
   `--until-rule`, an on-screen stats panel and a Google lookup for the YouTube rule. The recorder
   leaves out the system cursor when the overlay draws one.

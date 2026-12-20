@@ -4,6 +4,8 @@
 //
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
+//   hud A || B || C    a panel in the top-right corner with these lines, kept until the next hud
+//                      line (an empty hud hides it); the first line is the title
 //
 // With WRANGLE_OVERLAY_CURSOR=1 it also draws an arrow wherever the cursor is. A VM's window
 // (Tart) shows the host's cursor, not the guest's, so a watcher would otherwise see the click
@@ -20,6 +22,9 @@ final class OverlayView: NSView {
     var captionUntil: TimeInterval = 0
     var timer: Timer?
     var cursor: CGPoint?
+    var hud: [String] = []
+    let hudFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
+    let hudTitleFont = NSFont.systemFont(ofSize: 17, weight: .bold)
     var cursorTimer: Timer?
 
     static let rippleSeconds = 0.6
@@ -107,7 +112,32 @@ final class OverlayView: NSView {
             NSBezierPath(roundedRect: box, xRadius: 14, yRadius: 14).fill()
             (caption as NSString).draw(at: NSPoint(x: box.minX + 24, y: box.minY + 12), withAttributes: attributes)
         }
+        drawHud()
         if let cursor { drawCursor(at: cursor) }
+    }
+
+    func drawHud() {
+        guard !hud.isEmpty else { return }
+        let lines = hud.enumerated().map { index, text in
+            NSAttributedString(string: text, attributes: [
+                .font: index == 0 ? hudTitleFont : hudFont,
+                .foregroundColor: index == 0 ? NSColor.white : NSColor(white: 0.86, alpha: 1)
+            ])
+        }
+        let width = (lines.map { $0.size().width }.max() ?? 0) + 32
+        let height = lines.reduce(CGFloat(0)) { $0 + $1.size().height + 4 } + 20
+        let box = NSRect(x: bounds.width - width - 18, y: 92, width: width, height: height)
+        NSColor(white: 0.06, alpha: 0.8).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
+        // A thin accent bar on the left edge, Freefall blue.
+        NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.9).setFill()
+        NSBezierPath(roundedRect: NSRect(x: box.minX, y: box.minY + 10, width: 4, height: box.height - 20),
+                     xRadius: 2, yRadius: 2).fill()
+        var y = box.minY + 10
+        for line in lines {
+            line.draw(at: NSPoint(x: box.minX + 16, y: y))
+            y += line.size().height + 4
+        }
     }
 
     func handle(_ line: String) {
@@ -123,6 +153,9 @@ final class OverlayView: NSView {
             if numbers.count >= 2 { click(CGPoint(x: numbers[0], y: numbers[1])) }
         case "keys":
             keys(rest)
+        case "hud":
+            hud = rest.isEmpty ? [] : rest.components(separatedBy: " || ")
+            needsDisplay = true
         default:
             break
         }

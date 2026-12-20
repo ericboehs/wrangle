@@ -31,7 +31,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let configuration = SCStreamConfiguration()
         configuration.width = width
         configuration.height = height
-        configuration.showsCursor = true
+        // When the overlay draws the pointer (WRANGLE_OVERLAY_CURSOR=1, a VM run), the system cursor
+        // would make a second one in the video.
+        configuration.showsCursor = ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_CURSOR"] != "1"
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 15)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         let filter = SCContentFilter(display: display, excludingWindows: [])

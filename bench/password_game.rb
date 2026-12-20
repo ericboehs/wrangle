@@ -18,6 +18,7 @@
 # It keeps guessing until the time is up; --stall N also stops after N rounds with no new rule and
 # no new guess (off by default).
 require "date"
+require "fileutils"
 require "json"
 require "net/http"
 require "open3"
@@ -342,10 +343,13 @@ module PasswordGame
   end
 
   # Asks the expert only when one of its rules is the first failing one, so it costs a call or two.
-  def expert_hints(expert, expert_rules, seen, png, rejected)
+  def expert_hints(state, seen, png, rejected)
+    expert = state[:expert]
     first = failing_rules.first
-    return {} unless expert && expert_rules.include?(first)
+    return {} unless expert && state[:expert_rules].include?(first)
 
+    hud(state, "asking #{pretty(expert)} (rule #{first})")
+    state[:expert_calls] += 1
     body = seen.to_h[first]
     answer = expert_answer(expert, first, body, png, rejected[first])
     answer.empty? ? {} : { first => answer }
@@ -390,7 +394,91 @@ module PasswordGame
     sleep 2
   end
 
-  def run(model:, expert:, expert_rules:, minutes:, stall:, show: true)
+  # bench/recorder.swift records the guest's screen (with the overlay's pointer, ripples and captions)
+  # until SIGINT, then the MP4 streams back to bench/results/videos/.
+  def start_recording
+    name = "password-game-#{Time.now.strftime("%Y%m%d-%H%M%S")}"
+    file = "/tmp/wrangle-rec-#{name}"
+    ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
+    source = File.join(File.dirname(GUEST_LIB), "bench", "recorder.swift")
+    launcher = "require 'wrangle/swift_tool'; exec(*Wrangle::SwiftTool.command(#{source.dump}), #{"#{file}.mp4".dump})"
+    guest("bash", "-c", "WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{GUEST_LIB.shellescape} " \
+                        "-e #{launcher.shellescape} >#{file}.log 2>&1 </dev/null & echo $! > #{file}.pid")
+    sleep 3
+    { name:, file: }
+  end
+
+  def stop_recording(recording)
+    file = recording[:file]
+    guest("bash", "-c", "kill -INT $(cat #{file}.pid) 2>/dev/null; for i in $(seq 1 100); do " \
+                        "kill -0 $(cat #{file}.pid) 2>/dev/null || break; sleep 0.2; done")
+    dir = File.join(ROOT, "bench", "results", "videos")
+    FileUtils.mkdir_p(dir)
+    path = File.join(dir, "#{recording[:name]}.mp4")
+    system("tart", "exec", VM, "cat", "#{file}.mp4", out: path, err: File::NULL)
+    guest("rm", "-f", "#{file}.mp4", "#{file}.pid", "#{file}.log")
+    File.size?(path) ? path : nil
+  end
+
+  # --- the on-screen panel (overlay "hud" line) -----------------------------------------------------
+
+  PRETTY = {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast" => "DeepSeek V4.1 Flash (Baseten, fast)",
+    "gpt-6.3-astra" => "GPT-6.3 Astra"
+  }.freeze
+
+  def pretty(spec)
+    return "none" unless spec
+
+    provider, model, effort = spec.split(":", 3)
+    name = PRETTY.fetch(model, model)
+    effort ||= "medium" if provider == "openai"
+    [name, effort].compact.join(" · ")
+  end
+
+  # Writes one line to the guest overlay's FIFO (only a real FIFO, never through a symlink).
+  def overlay_line(line)
+    guest("bash", "-c", 'f="$(getconf DARWIN_USER_TEMP_DIR)wrangle-overlay.fifo"; ' \
+                        '[ -p "$f" ] && [ ! -L "$f" ] && printf "%s\n" "$1" > "$f"', "_", line.tr("\n", " "))
+  end
+
+  # Called with the run's state hash; `now` is what the runner is doing this moment.
+  def hud(state, now)
+    return unless state[:show]
+
+    elapsed = (Time.now - state[:started]).round
+    rounds = state[:times]
+    average = rounds.empty? ? "–" : "#{(rounds.sum / rounds.size).round(1)}s"
+    lines = [
+      "Wrangle × The Password Game",
+      "model   #{pretty(state[:model])}",
+      "expert  #{pretty(state[:expert])} (rules #{state[:expert_rules].join(", ")})",
+      format("round %<round>d · rule %<rule>d · %<m>d:%<s>02d", round: state[:round], rule: state[:rule],
+                                                                m: elapsed / 60, s: elapsed % 60),
+      "last #{rounds.empty? ? "–" : "#{rounds.last.round(1)}s"} · avg #{average} · " \
+      "calls #{state[:calls]} · expert #{state[:expert_calls]}",
+      "now: #{now}",
+      "bench: wrangler 21/22 desktop tasks, 6.1s median",
+      "best ever here: rule 24"
+    ]
+    overlay_line("hud #{lines.join(" || ")}")
+  rescue StandardError
+    nil
+  end
+
+  def keep_going?(deadline, stall, flat, until_rule, best)
+    Time.now < deadline && (stall.nil? || flat < stall) && (until_rule.nil? || best < until_rule)
+  end
+
+  # The letters to bold, or nil: the model names them; older replies only said bold_vowels.
+  def bold_request(answer)
+    bold = answer["bold_letters"].to_s.strip
+    bold = "aeiouy" if bold.empty? && answer["bold_vowels"] == true
+    bold.empty? ? nil : bold
+  end
+
+  def run(model:, expert:, expert_rules:, minutes:, stall:, show: true, record: false, until_rule: nil)
+    recording = start_recording if record
     start_overlay if show
     guest("osascript", "-e", 'tell application "Safari" to activate')
     wrangle("close", "--session", SESSION)
@@ -404,10 +492,14 @@ module PasswordGame
     known = facts
     rejected = Hash.new { |hash, key| hash[key] = [] }
     best_this_game = 0
+    state = { started: Time.now, model:, expert:, expert_rules:, round: 0, rule: 0, times: [], calls: 0,
+              expert_calls: 0, show: }
+    hud(state, "opening the game")
     ensure_drag_tool
     round = 0
-    while Time.now < deadline && (stall.nil? || flat < stall)
+    while keep_going?(deadline, stall, flat, until_rule, best)
       round += 1
+      state[:round] = round
       if game_over?
         puts "round #{round}  game over at rule #{best_this_game}; starting a new game"
         new_game
@@ -418,23 +510,28 @@ module PasswordGame
       text, = wrangle("text", "--session", SESSION)
       seen = rules(text)
       started = Time.now
+      hud(state, "reading the rules")
       shots = round_shots(seen)
-      hints = expert_hints(expert, expert_rules, seen, shots.first, rejected)
+      hints = expert_hints(state, seen, shots.first, rejected)
+      hud(state, "thinking (#{pretty(model).split(" (").first})")
+      state[:calls] += 1
       answer = begin
         ask(model, password, seen, known, shots, rejected:, hints:)
       rescue StandardError => e
         { "password" => password, "notes" => "model error: #{e.message[0, 160]}" }
       end
       password = answer["password"].to_s.gsub(/[\u0000-\u001f\u007f]/, "")
-      bold = answer["bold_letters"].to_s.strip
-      bold = "aeiouy" if bold.empty? && answer["bold_vowels"] == true
-      typed = enter(password, bold: bold.empty? ? nil : bold)
+      hud(state, bold_request(answer) ? "typing and bolding" : "typing the password")
+      typed = enter(password, bold: bold_request(answer))
       reached = rules(wrangle("text", "--session", SESSION).first).map(&:first).max.to_i
       fresh = new_rejection?(rejected, answer["answers"], failing_rules)
       # A new guess at a rule that is still failing is progress by elimination, so it does not stall.
       flat = reached > best || fresh ? 0 : flat + 1
       best = [best, reached].max
       best_this_game = [best_this_game, reached].max
+      state[:rule] = reached
+      state[:times] << (Time.now - started)
+      hud(state, "rule #{reached} reached")
       entry = { "round" => round, "rule" => reached, "best" => best, "seconds" => (Time.now - started).round(1),
                 "typed" => typed, "password" => password, "answers" => answer["answers"],
                 "views" => shots.size, "expert" => hints, "notes" => answer["notes"] }
@@ -442,8 +539,14 @@ module PasswordGame
       puts format("round %<round>2d  rule %<rule>2d  best %<best>2d  %<seconds>5.1fs  %<notes>s",
                   round:, rule: reached, best:, seconds: entry["seconds"], notes: answer["notes"].to_s[0, 90])
     end
+    hud(state, "done: rule #{best} in #{round} rounds")
     puts "best rule #{best} in #{round} rounds (#{model}, expert #{expert || "none"}); log #{log_path}"
     best
+  ensure
+    if recording
+      sleep 2 # end the video on the last rule reached
+      puts "video #{stop_recording(recording) || "not saved"}"
+    end
   end
 end
 
@@ -461,6 +564,8 @@ if $PROGRAM_NAME == __FILE__
       options[:expert_rules] = list.split(",").map(&:to_i)
     end
     parser.on("--minutes N", Float) { |n| options[:minutes] = n }
+    parser.on("--record", "record the VM screen to bench/results/videos/") { options[:record] = true }
+    parser.on("--until-rule N", Integer, "stop once rule N appears") { |n| options[:until_rule] = n }
     parser.on("--no-show", "no pointer glide, click ripples or key captions in the VM") { options[:show] = false }
     parser.on("--stall N", Integer, "also stop after N rounds with no new rule or guess (off by default)") do |n|
       options[:stall] = n

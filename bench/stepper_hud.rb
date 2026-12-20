@@ -7,6 +7,12 @@ require "open3"
 # shows the model, elapsed time, tool calls and what the agent is doing in the guest overlay's `hud`
 # line. It never touches the page: the rule reached comes from the agent's own tool results.
 class StepperHud
+  # Writes one overlay line without blocking: the FIFO is opened non-blocking, so with no overlay
+  # reading it the open fails and the line is dropped (a plain redirect would wait forever).
+  NONBLOCKING_WRITE = <<~'SH'.chomp
+    f="$(getconf DARWIN_USER_TEMP_DIR)wrangle-overlay.fifo"; [ -p "$f" ] && [ ! -L "$f" ] && perl -MFcntl -e 'sysopen(my $fh, $ARGV[0], O_WRONLY|O_NONBLOCK|O_NOFOLLOW) or exit 0; syswrite($fh, "$ARGV[1]\n")' "$f" "$1"
+  SH
+
   def initialize(machine:, task:, model:, notes: [])
     @vm = machine
     @task = task
@@ -110,8 +116,7 @@ class StepperHud
 
   def send_hud(text)
     Open3.capture2e("tart", "exec", @vm, "bash", "-c",
-                    'f="$(getconf DARWIN_USER_TEMP_DIR)wrangle-overlay.fifo"; ' \
-                    '[ -p "$f" ] && [ ! -L "$f" ] && printf "%s\n" "$1" > "$f"', "_", "hud #{text.tr("\n", " ")}")
+                    NONBLOCKING_WRITE, "_", "hud #{text.tr("\n", " ")}")
   rescue StandardError
     nil
   end

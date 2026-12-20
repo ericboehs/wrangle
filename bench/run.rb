@@ -95,11 +95,18 @@ module Bench
 
     ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
     lib = "/Volumes/My Shared Files/wrangle/lib"
-    launcher = "require 'wrangle/swift_tool'; " \
-               "exec(*Wrangle::SwiftTool.command(File.join(#{lib.dump}, 'wrangle/macos/overlay.swift')))"
+    source = "File.join(#{lib.dump}, 'wrangle/macos/overlay.swift')"
+    # Compile in the foreground first: a background compile dies when `tart exec` returns, so a changed
+    # overlay.swift used to leave no overlay at all (and a panel writer waiting on a FIFO nobody reads).
+    guest("#{ruby.shellescape} -I #{lib.shellescape} -e " \
+          "#{"require 'wrangle/swift_tool'; Wrangle::SwiftTool.command(#{source})".shellescape}", timeout: 300)
+    launcher = "require 'wrangle/swift_tool'; exec(*Wrangle::SwiftTool.command(#{source}))"
     guest("[ -f #{GUEST_OVERLAY_PID} ] && kill -0 $(cat #{GUEST_OVERLAY_PID}) 2>/dev/null && exit 0; " \
           "WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
           ">/tmp/wrangle-overlay.log 2>&1 & echo $! > #{GUEST_OVERLAY_PID}", timeout: 180)
+    # A stale FIFO outlives its overlay, so readiness is the process still running after it starts.
+    _, code = guest("sleep 2; kill -0 $(cat #{GUEST_OVERLAY_PID}) 2>/dev/null", timeout: 30)
+    warn "overlay did not start; see /tmp/wrangle-overlay.log in the guest" unless code.zero?
   end
 
   def stop_overlay

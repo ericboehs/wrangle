@@ -33,6 +33,12 @@ module PasswordGame
   URL = "https://neal.fun/password-game/"
   SESSION = "pg"
 
+  # Writes one overlay line without blocking: the FIFO is opened non-blocking, so with no overlay
+  # reading it the open fails and the line is dropped (a plain redirect would wait forever).
+  NONBLOCKING_WRITE = <<~'SH'.chomp
+    f="$(getconf DARWIN_USER_TEMP_DIR)wrangle-overlay.fifo"; [ -p "$f" ] && [ ! -L "$f" ] && perl -MFcntl -e 'sysopen(my $fh, $ARGV[0], O_WRONLY|O_NONBLOCK|O_NOFOLLOW) or exit 0; syswrite($fh, "$ARGV[1]\n")' "$f" "$1"
+  SH
+
   module_function
 
   def wrangle(*)
@@ -530,8 +536,7 @@ module PasswordGame
 
   # Writes one line to the guest overlay's FIFO (only a real FIFO, never through a symlink).
   def overlay_line(line)
-    guest("bash", "-c", 'f="$(getconf DARWIN_USER_TEMP_DIR)wrangle-overlay.fifo"; ' \
-                        '[ -p "$f" ] && [ ! -L "$f" ] && printf "%s\n" "$1" > "$f"', "_", line.tr("\n", " "))
+    guest("bash", "-c", NONBLOCKING_WRITE, "_", line.tr("\n", " "))
   end
 
   # Called with the run's state hash; `now` is what the runner is doing this moment.

@@ -14,6 +14,8 @@
 - The CDP endpoint is not trusted: response heads, chunked bodies, WebSocket frames, and messages are
   all capped, connects and writes end at the request deadline, a server frame that is masked or sets
   a reserved bit is refused, and a connection left half-read by a timeout is never reused.
+- Handing the keyboard back after `open` can no longer fail the open: a nil, vanished, or refusing
+  app is ignored, and a JXA nil (which is truthy) is no longer mistaken for an app (#6).
 
 ## [0.3.0] - 2026-10-02
 

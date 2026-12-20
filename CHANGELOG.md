@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
 - Safari `steps --batch` and the safari tool run up to 32 acts from one observation, following
   controls across numbering changes and reporting where a batch stopped.
 - Safari acts retry once after document replacement if the same control is still available.
-
 - The safari tool lays windows out by itself: a page opened full width moves to the left half when
   a second window opens on the right, and takes the full width back when that window closes. The
   bench opens the task page full width.
@@ -16,6 +17,8 @@
   `WRANGLE_SHOW_POINTER=0` to disable it or `WRANGLE_POINTER_WAIT=1` to wait for each glide.
   The overlay starts in the background and exits after 15 idle minutes by default.
 - Safari scrolls smoothly with the pointer enabled and waits for scrolling to settle.
+- Bench: the Password Game has a seven-minute limit per rule and runs up to 40 minutes, so the rule
+  limit decides when a run ends.
 - `WRANGLE_DRAG=1` enables real mouse drags on cross-origin frames and canvases with `act REF --direction left|right|up|down`. VM benchmarks opt in.
 
 ## [0.5.0] - 2026-12-20

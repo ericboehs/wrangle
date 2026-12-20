@@ -61,7 +61,7 @@ module Wrangle
     end
 
     def scroll_timeout(amount)
-      [0.6 + (0.4 * (amount || 0.5)), 3.0].min
+      (0.6 + (0.4 * (amount || 0.5))).clamp(1.2, 3.0)
     end
 
     def wait_for_scroll(amount)

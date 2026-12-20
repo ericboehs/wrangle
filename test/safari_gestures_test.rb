@@ -33,7 +33,8 @@ class SafariGesturesTest < Minitest::Test
 
   def test_scroll_timeout_scales_with_screens
     session = dedicated
-    assert_in_delta 0.8, session.send(:scroll_timeout, nil)
+    assert_in_delta 1.2, session.send(:scroll_timeout, nil) # never shorter than before
+    assert_in_delta 1.8, session.send(:scroll_timeout, 3)
     assert_in_delta 2.6, session.send(:scroll_timeout, 5)
     assert_in_delta 3, session.send(:scroll_timeout, 10)
   end

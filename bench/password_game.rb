@@ -17,6 +17,7 @@
 # gpt-6.3-astra at medium) is called only while one of --expert-rules is the first failing rule.
 # It keeps guessing until the time is up; --stall N also stops after N rounds with no new rule and
 # no new guess (off by default).
+require "cgi"
 require "date"
 require "fileutils"
 require "json"
@@ -288,7 +289,7 @@ module PasswordGame
       in every password (he eats one about every 20 seconds and starves with none; too many overfeed
       him). Before that rule appears, never put a caterpillar in the password.
       #{rejected_text(rejected)}
-      #{hints.map { |rule, answer| "A stronger model solved Rule #{rule}: use exactly #{answer.inspect}." }.join("\n")}
+      #{hint_lines(hints)}
       When the rules require bold letters, set bold_letters to every letter that must be bold (for
       vowels the game also counts Y; letters it still wants bold are shown in red in the screenshot).
       The runner applies the formatting; leave bold_letters empty otherwise.
@@ -298,6 +299,84 @@ module PasswordGame
       "notes": "one line on anything you could not satisfy"}
     PROMPT
     json_reply(complete(model, prompt, pngs))
+  end
+
+  # Expert answers are strings to copy; a lookup (YouTube) gives { text: "..." } to read as is.
+  def hint_lines(hints)
+    hints.map do |rule, answer|
+      answer.is_a?(Hash) ? answer[:text] : "A stronger model solved Rule #{rule}: use exactly #{answer.inspect}."
+    end.join("\n")
+  end
+
+  # --- rule 24: a YouTube video of an exact length -------------------------------------------------
+
+  # Links to YouTube videos on the current page, each with the durations (M:SS) shown nearest to it.
+  VIDEO_LINKS = <<~JS
+    (function () {
+      var out = {}, dur = /\b\d{1,2}:\d{2}(?::\d{2})?\b/g;
+      Array.from(document.querySelectorAll('a[href]')).forEach(function (a) {
+        var m = a.href.match(/(?:youtube.com/watch?v=|youtu.be/)([\w-]{11})/);
+        if (!m || out[m[1]]) return;
+        for (var n = a, i = 0; n && i < 8; n = n.parentElement, i++) {
+          var found = (n.innerText || '').match(dur);
+          if (found) { out[m[1]] = found; return; }
+        }
+      });
+      return JSON.stringify(out);
+    })()
+  JS
+
+  def video_length(body)
+    minutes = body[/(\d+)\s*minutes?/i, 1].to_i
+    seconds = body[/(\d+)\s*seconds?/i, 1].to_i
+    format("%<m>d:%<s>02d", m: minutes, s: seconds)
+  end
+
+  # Opens a search in a new tab of the game window, reads the video links, and closes the tab so
+  # Safari is back on the game.
+  def search_videos(url)
+    guest("osascript", "-e", "tell application \"Safari\" to tell front window to set current tab to " \
+                             "(make new tab with properties {URL:#{url.to_json}})")
+    20.times do
+      break if js("document.readyState") == "complete"
+
+      sleep 0.5
+    end
+    sleep 2
+    JSON.parse(js(VIDEO_LINKS))
+  rescue JSON::ParserError
+    {}
+  ensure
+    guest("osascript", "-e", 'tell application "Safari" to close current tab of front window')
+  end
+
+  # IDs least likely to break another rule: digits add to the digit sum, uppercase Roman numeral
+  # letters change the product, and other capitals can form element symbols.
+  def video_score(id) = id.scan(/\d/).sum(&:to_i) + (10 * id.scan(/[IVXLCDM]/).size) + id.scan(/[A-Z]/).size
+
+  # Google's video results first, YouTube's own search if Google shows nothing (a consent page or a
+  # captcha). The candidates are cached per length and the game's rejections are left out.
+  def youtube_hints(state, seen, rejected)
+    rule, body = seen.find { |_, text| text =~ /YouTube/i }
+    return {} unless rule && failing_rules.include?(rule)
+
+    length = video_length(body)
+    state[:videos] ||= {}
+    state[:videos][length] ||= begin
+      hud(state, "searching Google for a #{length} YouTube video")
+      query = CGI.escape("\"#{length}\" youtube")
+      found = search_videos("https://www.google.com/search?tbm=vid&q=#{query}")
+      found = search_videos("https://www.youtube.com/results?search_query=#{query}") if found.empty?
+      found.select { |_, durations| durations.include?(length) }.keys.sort_by { video_score(_1) }
+    end
+    tried = rejected[rule].to_a.join(" ")
+    ids = state[:videos][length].reject { tried.include?(_1) }.first(5)
+    return {} if ids.empty?
+
+    { rule => { text: "Rule #{rule}: these YouTube videos are exactly #{length} long (found by search): " \
+                      "#{ids.map { "youtu.be/#{_1}" }.join(", ")}. Put one of these URLs in the password " \
+                      "exactly as written; prefer the first, or pick another if its digits or letters " \
+                      "break another rule." } }
   end
 
   # A brief call to a stronger model for one hard rule (the chess puzzle by default), with just that
@@ -534,7 +613,7 @@ module PasswordGame
       started = Time.now
       hud(state, "reading the rules")
       shots = round_shots(seen)
-      hints = expert_hints(state, seen, shots.first, rejected)
+      hints = expert_hints(state, seen, shots.first, rejected).merge(youtube_hints(state, seen, rejected))
       hud(state, "thinking (#{pretty(model).split(" (").first})")
       state[:calls] += 1
       answer = begin

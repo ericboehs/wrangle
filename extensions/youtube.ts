@@ -71,10 +71,12 @@ async function transcript(url: string, p: Params, run: Run, dir: string) {
   const lang = p.lang ?? "en";
   if (!/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(lang)) throw new Error("Use a language code such as en or pt-BR.");
   const pattern = p.match ? new RegExp(p.match, "i") : null;
-  await run("yt-dlp", ["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", `${lang}.*`,
+  // Only the language itself and its original-language auto track: a wildcard such as en.* also
+  // pulls every machine translation (en-af, en-sq, ...) and YouTube answers with 429s.
+  await run("yt-dlp", ["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", `${lang},${lang}-orig`,
     "--sub-format", "vtt", "-o", join(dir, "captions.%(ext)s"), url], 90000);
   const files = (await readdir(dir)).filter(f => f.endsWith(".vtt"));
-  const file = files.includes(`captions.${lang}.vtt`) ? `captions.${lang}.vtt` : files[0];
+  const file = [`captions.${lang}.vtt`, `captions.${lang}-orig.vtt`].find(name => files.includes(name)) ?? files[0];
   const captions = file ? parseVtt(await readFile(join(dir, file), "utf8")) : [];
   if (!captions.length) return `No captions available for ${lang}.`;
   const lines = captions.filter(l => l.time >= start && l.time <= end);

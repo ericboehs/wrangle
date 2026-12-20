@@ -7,12 +7,11 @@
   bench opens the task page full width.
 - The scroll indicator is three chevrons beside the pointer, travelling the way the page scrolls.
 - Added a browser-free `youtube` tool for pi and the benchmark stepper: search, video details, timestamped transcripts and labeled frame grabs.
-
 - Safari and local desktop sessions now show a blue agent pointer by default across displays.
   Click ripples follow the glide without delaying actions or moving your cursor. Set
   `WRANGLE_SHOW_POINTER=0` to disable it or `WRANGLE_POINTER_WAIT=1` to wait for each glide.
   The overlay starts in the background and exits after 15 idle minutes by default.
-- Safari scrolls smoothly with the pointer enabled, shows an animated mouse and waits for scrolling to settle.
+- Safari scrolls smoothly with the pointer enabled and waits for scrolling to settle.
 - `WRANGLE_DRAG=1` enables real mouse drags on cross-origin frames and canvases with `act REF --direction left|right|up|down`. VM benchmarks opt in.
 
 ## [0.5.0] - 2026-12-20

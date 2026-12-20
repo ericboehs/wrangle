@@ -8,7 +8,7 @@ import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/w
 // tool instead of composing shell commands. Every call is one `wrangle` command against a session
 // that lives between calls; Wrangle keeps its own rules about what may be clicked and when.
 
-const ACTIONS = ["windows", "open", "attach", "observe", "act", "text", "screenshot", "place", "copy_secret", "close"] as const;
+const ACTIONS = ["windows", "open", "attach", "observe", "act", "steps", "text", "screenshot", "place", "copy_secret", "close"] as const;
 const SIDES = ["left", "right", "full"] as const;
 
 const Parameters = Type.Object({
@@ -16,6 +16,7 @@ const Parameters = Type.Object({
     description:
       "windows: list Safari windows. open: open a URL in a new window Wrangle owns. attach: take over an existing " +
       "(signed-in) window by window_id. observe: list the numbered actions on the page. act: do one action by ref. " +
+      "steps: run several acts in one call (refs from the latest observation; each step is matched to the same control even if numbering shifts; stops at the first step that no longer fits). " +
       "text: read the whole page's text. screenshot: see the window with each action's ref drawn on it, or a " +
       "sharp close-up of one control (ref) or area (region). place: move this session's window to the left or " +
       "right half or the full display. close: release the session.",
@@ -46,6 +47,12 @@ const Parameters = Type.Object({
   text: Type.Optional(
     Type.String({ minLength: 1, maxLength: 2000, description: "act: text to type, only for a fill action" })
   ),
+  steps: Type.Optional(Type.Array(Type.Object({
+    ref: Type.Integer({ minimum: 1 }),
+    text: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
+    select_range: Type.Optional(Type.String({ pattern: "^[0-9]+:[0-9]+$" })),
+    direction: Type.Optional(StringEnum(["left", "right", "up", "down"])),
+  }), { minItems: 1, maxItems: 32 })),
   direction: Type.Optional(
     StringEnum(["left", "right", "up", "down"], { description: "act: drag direction (default left)" })
   ),
@@ -94,6 +101,7 @@ type Params = {
   url?: string;
   window_id?: number;
   ref?: number;
+  steps?: { ref: number; text?: string; select_range?: string; direction?: string }[];
   text?: string;
   direction?: string;
   select_range?: string;
@@ -133,6 +141,9 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.all) args.push("--all");
       return args;
     }
+    case "steps":
+      if (!params.steps?.length) throw new Error("steps needs a list of actions");
+      return ["steps", "--batch", JSON.stringify(params.steps), ...common, ...settle];
     case "act": {
       if (params.ref === undefined) throw new Error("act needs a ref from the latest observation");
       const args = ["act", String(params.ref), ...common, ...settle];
@@ -249,6 +260,7 @@ export default function safari(pi: ExtensionAPI) {
       "between calls.",
     promptSnippet: "Drive a real Safari window: open/attach, observe, act by ref, read text, screenshot",
     promptGuidelines: [
+      "When a task needs many small, similar actions on the same page (select-and-format several spans, fill several fields, toggle several boxes), do them in one steps call instead of one call each.",
       "For a map, a 360° photo or a street-level panorama, drag to look around (several directions) before deciding what it shows; a still frame shows one direction only.",
       "Use safari when the user asks to use their browser or Safari, or a page needs their signed-in session. Prefer plain HTTP fetching for public static pages.",
       "Start with open (a new window Wrangle owns) or windows then attach (an existing signed-in window; attached windows are never navigated or closed by Wrangle).",

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Safari `steps --batch` and the safari tool run up to 32 acts from one observation, following
+  controls across numbering changes and reporting where a batch stopped.
+- Safari acts retry once after document replacement if the same control is still available.
+
 - The safari tool lays windows out by itself: a page opened full width moves to the left half when
   a second window opens on the right, and takes the full width back when that window closes. The
   bench opens the task page full width.

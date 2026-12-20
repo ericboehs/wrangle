@@ -11,6 +11,7 @@ require_relative "run_loop"
 require_relative "safari"
 require_relative "secret_copy"
 require_relative "secret_redacting"
+require_relative "session_batch"
 require_relative "session_report"
 require_relative "skill_run"
 require_relative "socket_watch"
@@ -26,6 +27,7 @@ module Wrangle
   # Everything it returns is shaped for a reader who has to decide what to do next: what changed, what
   # is now available, and — when something failed — whether the failure is worth retrying.
   class SessionServer
+    include SessionBatch
     include SessionReport
     include SessionShots
     include SecretCopy
@@ -253,6 +255,7 @@ module Wrangle
       when "status" then status
       when "observe" then observe(request["settle"].to_f)
       when "act" then act(request)
+      when "steps" then steps(request)
       when "text" then request["full"] ? read_text(request) : { "text" => fresh_text(request) }
       when "screenshot" then screenshot(request)
       when "place" then @session.place(request["bounds"])
@@ -344,27 +347,33 @@ module Wrangle
       !baseline.nil? && baseline["fingerprint"] != page["fingerprint"]
     end
 
-    def act(request)
-      raise ArgumentError, "Observe before acting" unless @page
-
-      action = chosen(request["ref"])
+    def perform_act(action, request, settle, expect = nil)
       before = @page
       range = request["select_range"]
-      outcome = @session.act(action, @page, text: request["text"], select_range: range, direction: request["direction"])
+      result = { "executed" => label(action), "kind" => action["kind"] }
+      outcome = deliver(action, result, text: request["text"], select_range: range, direction: request["direction"])
       @acted += 1
-      @page = settled(request.fetch("settle", 3).to_f, before, request["expect"])
-      result = describe(before, @page).merge("executed" => label(action), "kind" => action["kind"])
+      @page = settled(settle.to_f, before, expect)
       result.merge!(outcome.except("executed")).merge!("kind" => "select_range") if range
       result
     end
 
-    def chosen(ref)
-      available = @page["actions"]
-      unless ref.is_a?(Integer) && ref.positive? && ref <= available.size
-        raise ArgumentError, "No action ##{ref.inspect} in the last observation; it offered #{available.size}"
-      end
+    # Only a pre-delivery document guard can be retried, never a failed post-action observation.
+    def deliver(action, result, **)
+      @session.act(action, @page, **)
+    rescue StalePage => e
+      raise unless e.message.match?(/document was replaced/i)
 
-      available[ref - 1]
+      begin
+        @page = @session.observe
+        fresh = matching_action(action) if action["node"]
+        raise e unless fresh
+
+        result["retried"] = true
+        @session.act(fresh, @page, **)
+      rescue Wrangle::Error, ArgumentError
+        raise e
+      end
     end
 
     # --- deciding ----------------------------------------------------------------------------

@@ -23,14 +23,113 @@ class SessionServerTest < Minitest::Test
 
   def timing = { timing: @clock }
 
-  def serving(**config)
-    session = dedicated(**config)
+  def serving(session: nil, **config)
+    session ||= dedicated(**config)
     server = Wrangle::SessionServer.new(@socket, {}, session:, **timing)
     @thread = Thread.new { server.run }
     @thread.abort_on_exception = false
     client = Wrangle::SessionClient.new(@socket)
     sleep 0.02 until File.socket?(@socket)
     client
+  end
+
+  def test_steps_report_each_act_and_count_deliveries
+    client = serving
+    client.call("observe")
+    list = [{ ref: 1, text: "Lisbon" }, { ref: 1, select_range: "1:4" }, { ref: 4 }]
+    value = client.call("steps", steps: list, settle: 0).fetch("value")
+    assert_equal 3, value["completed"]
+    assert_equal(%w[fill select_range scroll], value["steps"].map { _1["kind"] })
+    assert_equal "1:4", value["steps"][1]["select_range"]
+    assert(value["steps"].all? { _1["ok"] })
+    assert_equal 3, client.call("status")["value"]["actions_taken"]
+  end
+
+  def test_steps_validate_every_ref_before_delivery
+    client = serving
+    client.call("observe")
+    [[], [{ ref: 1 }] * 33, [{ ref: 1, text: "Lisbon" }, { ref: 99 }]].each do |list|
+      reply = client.call("steps", steps: list)
+      assert_equal "ArgumentError", reply["class"]
+    end
+    refute(page_ops.any? { _1["op"] == "act" })
+  end
+
+  def scripted_client(*errors, &change)
+    session = dedicated
+    page = session.observe
+    calls = @deliveries = []
+    session.define_singleton_method(:observe) { calls.empty? || !change ? page : change.call(page) }
+    session.define_singleton_method(:act) do |action, _page, **|
+      calls << action["node"]
+      error = errors.shift
+      raise error if error
+    end
+    client = serving(session:)
+    client.call("observe")
+    client
+  end
+
+  def test_steps_follow_nodes_after_a_control_appears
+    client = scripted_client do |page|
+      extra = page["actions"][2].merge("node" => 99)
+      page.merge("actions" => [extra, *page["actions"]])
+    end
+    client.call("steps", steps: [{ ref: 1 }, { ref: 3 }], settle: 0)
+    assert_equal [1, 2], @deliveries
+  end
+
+  def test_steps_stop_on_missing_or_ambiguous_controls
+    [0, 2].each do |copies|
+      client = scripted_client { |page| page.merge("actions" => page["actions"] * copies) }
+      value = client.call("steps", steps: [{ ref: 1 }, { ref: 3 }, { ref: 2 }])["value"]
+      reason = copies.zero? ? "is no longer on the page" : "matches multiple actions"
+      assert_equal "step 2: Find stays #{reason}", value["stopped"]
+      assert_equal 1, value["completed"]
+      assert_equal [1], @deliveries
+      stop_server
+      FileUtils.rm_f(@socket)
+    end
+  end
+
+  def replaced = Wrangle::StalePage.new("The document was replaced. Observe again.")
+
+  def test_steps_retry_replacement_but_stop_at_another_stale_error
+    client = scripted_client(replaced, nil, Wrangle::StalePage.new("Moved"))
+    value = client.call("steps", steps: [{ ref: 1 }, { ref: 3 }, { ref: 2 }])["value"]
+    assert_equal [1, 1, 2], @deliveries
+    assert value["steps"].first["retried"]
+    assert_equal "step 2: Moved", value["stopped"]
+    assert_equal 1, value["completed"]
+    refute value["steps"].last["ok"]
+  end
+
+  def test_act_retries_document_replacement_once
+    client = scripted_client(replaced)
+    assert client.call("act", ref: 3, settle: 0)["value"]["retried"]
+    assert_equal [2, 2], @deliveries
+  end
+
+  def test_act_preserves_the_first_stale_error_on_a_second_replacement
+    client = scripted_client(replaced, Wrangle::StalePage.new("Document was replaced again"))
+    assert_equal replaced.message, client.call("act", ref: 3)["error"]
+    assert_equal [2, 2], @deliveries
+  end
+
+  def test_act_does_not_retry_a_missing_node
+    client = scripted_client(replaced) { |page| page.merge("actions" => []) }
+    assert_equal replaced.message, client.call("act", ref: 3)["error"]
+    assert_equal [2], @deliveries
+  end
+
+  def test_cli_reports_a_stopped_safari_batch
+    client = scripted_client(nil, ArgumentError.new("Moved"))
+    exe = File.expand_path("../exe/wrangle", __dir__)
+    args = [RbConfig.ruby, "-Ilib", exe, "steps", "--session", "test", "--batch", '[{"ref":1},{"ref":3}]']
+    output = IO.popen([{ "WRANGLE_HOME" => @tmpdir }, *args], &:read)
+    assert_includes output, 'step 1 fill "Destination" ok'
+    assert_includes output, "1 completed; stopped at step 2: Moved"
+    assert client.call("status")["ok"]
   end
 
   def stop_server

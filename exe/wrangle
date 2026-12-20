@@ -909,7 +909,9 @@ module Wrangle
       list = JSON.parse(options[:batch].to_s)
       return warn("steps needs --batch with a JSON list of steps") || USAGE unless list.is_a?(Array) && list.any?
 
-      request(options, "steps", steps: list, approve_operations: options[:approve_ops] || [])
+      params = { steps: list, approve_operations: options[:approve_ops] || [] }
+      params[:settle] = options[:settle] if options[:settle]
+      request(options, "steps", **params)
     rescue JSON::ParserError
       warn("--batch must be JSON") || USAGE
     end
@@ -1131,6 +1133,7 @@ module Wrangle
       return desktop_pause(value) if %w[approval_required stopped].include?(value["status"])
 
       puts "acted   #{value["kind"]} #{value["executed"].inspect}" if value["executed"]
+      puts "note    retried after document replacement" if value["retried"]
       puts "selected #{value["selected_range"]}" if value["selected_range"]
       puts "page    #{value["title"].to_s[0, 70].inspect}  <#{value["url"]}>"
       puts format("state   %s  scroll %d/%d  %d chars  %d actions", value["fingerprint"],
@@ -1151,8 +1154,18 @@ module Wrangle
       puts "note    #{value["omitted_actions"]} more actions were left out (cap 250)" if value["omitted_actions"]
     end
 
-    # A desktop step that did not end in a fresh look: it is waiting for approval, or the scope ended.
+    def safari_batch_lines(value)
+      value["steps"].each do |step|
+        status = step["ok"] ? "ok" : "failed"
+        puts ["step #{step["index"] + 1}", step["kind"], step["executed"].inspect, step["select_range"],
+              status, ("(retried)" if step["retried"])].compact.join(" ")
+      end
+      puts "batch   #{value["completed"]} completed#{"; stopped at #{value["stopped"]}" if value["stopped"]}"
+    end
+
     def batch_lines(value)
+      return safari_batch_lines(value) if value["steps"].first&.key?("executed")
+
       value["steps"].each do |step|
         puts format("step %-2d %-11s %-28s %s", step["index"] + 1, step["operation"], step["label"].to_s[0, 28],
                     step["status"])

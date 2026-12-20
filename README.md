@@ -408,6 +408,7 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 | `open <url>` / `attach <id>` | start a session; `--display N`, `--side left`, `--session NAME` |
 | `observe` | look; `--match RE`, `--all`, `--settle S` |
 | `act <ref>` | one action; `--text STR`, `--select-range START:END` or `--direction left|right|up|down`, `--settle S` |
+| `steps --batch JSON` | 1–32 acts using refs from the same observation; `--settle S` for the final act |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
 | `screenshot` | the window with every ref drawn on its control; `--ref N` or `--region L,T,W,H` for a close-up |
@@ -440,6 +441,14 @@ centre by one third of the width (or height for up/down). The direction defaults
 in Ruby use `session.act(action, page, direction: "right")`. This uses the **real mouse** even
 with the overlay disabled. It checks Safari is on top at the start and restores the cursor
 afterwards. Use a dedicated VM for unattended runs.
+
+To select text and press Bold in one call, use
+`wrangle steps --batch '[{"ref":3,"select_range":"1:4"},{"ref":7}]'`. Each step takes a `ref`
+plus optional `text`, `select_range` or `direction`. Wrangle checks all refs before starting,
+then looks again after each act and follows the original control even if its number changes.
+A missing or ambiguous control or a refused act stops the batch. The report shows what finished;
+completed actions are not undone. For both `act` and `steps`, if the document was replaced before
+delivery, Wrangle looks again and retries once only if the same node and action kind still match.
 
 On a Safari `fill` ref, `wrangle act 3 --select-range 1:4` selects `abc` in `🙂abc!` without
 replacing text. Offsets count Unicode code points from zero, end exclusive, in the input or

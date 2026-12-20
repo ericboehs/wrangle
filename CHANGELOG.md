@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Tool habit: after an edit, check the result with `text` (or the act reply) before taking a
+  screenshot, and screenshot only for what is visual.
+
 - Tool habit: after about five failed tries at one requirement, stop guessing and look up the
   general idea behind it.
 - Bench `--assisted` (implied by `--learn`): after five tries or three minutes on one rule the agent

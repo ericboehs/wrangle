@@ -159,7 +159,7 @@ final class OverlayView: NSView {
         }
         let width = (lines.map { $0.size().width }.max() ?? 0) + 32
         let height = lines.reduce(CGFloat(0)) { $0 + $1.size().height + 4 } + 20
-        let box = NSRect(x: bounds.width - width - 18, y: 92, width: width, height: height)
+        let box = NSRect(x: bounds.width - width - 18, y: 124, width: width, height: height)
         NSColor(white: 0.06, alpha: 0.8).setFill()
         NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
         // A thin accent bar on the left edge, Freefall blue.

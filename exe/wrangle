@@ -75,6 +75,7 @@ module Wrangle
         wrangle continue <run_id>         continue authorized safe actions within budget
         wrangle act <ref> [--text STR]    do one Safari action, and report what changed
         wrangle act <fill-ref> --select-range START:END
+        wrangle act <scroll-ref> --amount N  (0.1–5 screens; default 0.5)
         wrangle act <drag-ref> --direction left|right|up|down
                                           select text by Unicode code point (zero-based, end exclusive)
         wrangle steps --batch JSON [--approve-op OP[:pattern]]
@@ -111,7 +112,16 @@ module Wrangle
 
     def run(argv)
       command = argv.shift
-      options = parse(argv)
+      dispatch(command, argv, parse(argv))
+    rescue OptionParser::InvalidArgument => e
+      warn e.message
+      USAGE
+    rescue Wrangle::Error => e
+      warn "#{e.class.name.split("::").last}: #{e.message}"
+      UNAVAILABLE
+    end
+
+    def dispatch(command, argv, options)
       case command
       when "windows", "tart-observe", "displays" then public_send(command.tr("-", "_"), options)
       when "doctor", "qualify", "task", "skills", "status", "stop", "close", "text", "screenshot", "place"
@@ -137,9 +147,6 @@ module Wrangle
       when "version", "-v", "--version" then puts(Wrangle::VERSION) || OK
       else warn("unknown command: #{command}\n\n#{USAGE_TEXT}") || USAGE
       end
-    rescue Wrangle::Error => e
-      warn "#{e.class.name.split("::").last}: #{e.message}"
-      UNAVAILABLE
     end
 
     def parse(argv)
@@ -186,6 +193,7 @@ module Wrangle
 
     def action_options(parser, options)
       parser.on("--text STR") { |v| options[:text] = v }
+      parser.on("--amount N", Float) { |v| options[:amount] = v }
       parser.on("--direction DIRECTION") { |v| options[:direction] = v }
       parser.on("--select-range START:END") { |v| options[:select_range] = v }
       parser.on("--operation OP") { |v| options[:operation] = v }
@@ -898,7 +906,7 @@ module Wrangle
       return warn("act needs an action number from the last observation") || USAGE unless ref&.match?(/\A\d+\z/)
 
       request(options, "act", ref: Integer(ref), text: options[:text], select_range: options[:select_range],
-                              direction: options[:direction],
+                              direction: options[:direction], amount: options[:amount],
                               settle: options[:settle] || 3.0,
                               operation: options[:operation], approve: options[:approve] || nil,
                               approve_operations: options[:approve_ops])

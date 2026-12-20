@@ -56,6 +56,14 @@ class CliTest < Minitest::Test
     assert_match(/Exit codes: 0 ok, 2 usage, 3 stale/, out)
   end
 
+  def test_act_parses_scroll_amount_as_a_float
+    out, = run_cli("act", "--amount", "0.25")
+    assert_match(/act needs an action number/, out)
+    out, status = run_cli("act", "1", "--amount", "many")
+    assert_equal 2, status
+    assert_match(/invalid argument: --amount/, out)
+  end
+
   def test_act_parses_drag_direction
     out, status = run_cli("act", "1", "--direction", "diagonal")
     assert_equal 2, status

@@ -11,6 +11,10 @@ import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/w
 const ACTIONS = ["windows", "open", "attach", "observe", "act", "steps", "text", "screenshot", "place", "copy_secret", "close"] as const;
 const SIDES = ["left", "right", "full"] as const;
 
+const ScrollAmount = Type.Optional(Type.Number({
+  minimum: 0.1, maximum: 5, description: "scroll: how far, in screens (0.1–5; default half a screen)",
+}));
+
 const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
     description:
@@ -47,7 +51,9 @@ const Parameters = Type.Object({
   text: Type.Optional(
     Type.String({ minLength: 1, maxLength: 2000, description: "act: text to type, only for a fill action" })
   ),
+  amount: ScrollAmount,
   steps: Type.Optional(Type.Array(Type.Object({
+    amount: ScrollAmount,
     ref: Type.Integer({ minimum: 1 }),
     text: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
     select_range: Type.Optional(Type.String({ pattern: "^[0-9]+:[0-9]+$" })),
@@ -102,7 +108,8 @@ type Params = {
   url?: string;
   window_id?: number;
   ref?: number;
-  steps?: { ref: number; text?: string; select_range?: string; direction?: string; shot?: boolean | "window" }[];
+  amount?: number;
+  steps?: { ref: number; amount?: number; text?: string; select_range?: string; direction?: string; shot?: boolean | "window" }[];
   text?: string;
   direction?: string;
   select_range?: string;
@@ -149,6 +156,7 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.ref === undefined) throw new Error("act needs a ref from the latest observation");
       const args = ["act", String(params.ref), ...common, ...settle];
       if (params.text !== undefined) args.push("--text", params.text);
+      if (params.amount !== undefined) args.push("--amount", String(params.amount));
       if (params.direction !== undefined) args.push("--direction", params.direction);
       if (params.select_range !== undefined) args.push("--select-range", params.select_range);
       return args;
@@ -263,6 +271,7 @@ export default function safari(pi: ExtensionAPI) {
     promptGuidelines: [
       "To look around a panorama or map, or step through a video or slideshow, use one steps call with several moves and shot on each instead of separate act and screenshot calls.",
       "When a task needs many small, similar actions on the same page (select-and-format several spans, fill several fields, toggle several boxes), do them in one steps call instead of one call each.",
+      "Scroll a little to read on, more to skip ahead.",
       "For a map, a 360° photo or a street-level panorama, drag to look around (several directions) before deciding what it shows; a still frame shows one direction only.",
       "Use safari when the user asks to use their browser or Safari, or a page needs their signed-in session. Prefer plain HTTP fetching for public static pages.",
       "Start with open (a new window Wrangle owns) or windows then attach (an existing signed-in window; attached windows are never navigated or closed by Wrangle).",

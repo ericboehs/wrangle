@@ -351,7 +351,8 @@ module Wrangle
       before = @page
       range = request["select_range"]
       result = { "executed" => label(action), "kind" => action["kind"] }
-      outcome = deliver(action, result, text: request["text"], select_range: range, direction: request["direction"])
+      outcome = deliver(action, result, text: request["text"], select_range: range,
+                                        direction: request["direction"], amount: request["amount"])
       @acted += 1
       @page = settled(settle.to_f, before, expect)
       result.merge!(outcome.except("executed")).merge!("kind" => "select_range") if range

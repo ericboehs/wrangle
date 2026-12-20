@@ -255,10 +255,11 @@ module Wrangle
     end
 
     # Execute exactly one observed action in the scoped tab.
-    def act(action, page, text: nil, select_range: nil, direction: nil)
+    def act(action, page, text: nil, select_range: nil, direction: nil, amount: nil)
       ensure_open
       observed = Observation.require_observed(action, page)
       kind = observed["kind"]
+      validate_scroll_amount!(kind, amount) unless amount.nil?
       validate_action!(observed, kind, text, select_range)
 
       raise ArgumentError, "--direction requires a drag" if direction && kind != "drag"
@@ -270,7 +271,7 @@ module Wrangle
         return { "executed" => observed["id"] }
       end
 
-      result = dispatch_action(observed, text, select_range, direction)
+      result = dispatch_action(observed, text, select_range, direction, amount)
 
       case result["status"]
       when "executed"

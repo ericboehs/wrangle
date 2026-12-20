@@ -8,16 +8,24 @@ module Wrangle
   module SafariGestures
     private
 
-    def dispatch_action(observed, text, select_range, direction)
+    def validate_scroll_amount!(kind, amount)
+      raise ArgumentError, "--amount requires a scroll" unless kind == "scroll"
+      return if amount.is_a?(Numeric) && amount.real? && amount.finite? && amount.between?(0.1, 5)
+
+      raise ArgumentError, "--amount must be a number from 0.1 to 5 screens"
+    end
+
+    def dispatch_action(observed, text, select_range, direction, amount)
       return drag(observed, direction || "left") if observed["kind"] == "drag"
 
       show_pointer(observed, text) unless select_range
       nonce = SecureRandom.hex(8)
       request = act_request(observed, nonce, text)
+      request["amount"] = amount.to_f if amount
       request["range"] = select_range.split(":").map(&:to_i) if select_range
 
       result = deliver(request, nonce)
-      wait_for_scroll if request["smooth"] && result["status"] == "executed"
+      wait_for_scroll(amount) if request["smooth"] && result["status"] == "executed"
       result
     end
 
@@ -52,8 +60,12 @@ module Wrangle
       [x, y, x + dx, y + dy].map(&:round)
     end
 
-    def wait_for_scroll
-      deadline = now + 1.2
+    def scroll_timeout(amount)
+      [0.6 + (0.4 * (amount || 0.5)), 3.0].min
+    end
+
+    def wait_for_scroll(amount)
+      deadline = now + scroll_timeout(amount)
       previous = nil
       while now < deadline
         pause(0.05)

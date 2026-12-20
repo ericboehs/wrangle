@@ -16,12 +16,13 @@ require "json"
 PAGE_KEY = { "doc" => ["t0", "https://fixture.test/stays"], "view" => [0, 0, 1024, 768], "form" => [] }.freeze
 
 def guard_for(value) = { "self" => ["n", "button", value], "scope" => "row #{value}" }
+VIEWPORT_HEIGHT = 800
 ACTIONS = [
   { "id" => "a1", "kind" => "fill", "node" => 1, "role" => "textbox", "label" => "Destination" },
   { "id" => "a2", "kind" => "select", "node" => 3, "role" => "combobox", "label" => "Category → Design",
     "value" => "Design" },
   { "id" => "a3", "kind" => "click", "node" => 2, "role" => "button", "label" => "Find stays" },
-  { "id" => "a4", "kind" => "scroll", "delta" => 400, "label" => "Scroll down" },
+  { "id" => "a4", "kind" => "scroll", "delta" => [120, (VIEWPORT_HEIGHT * 0.5).round].max, "label" => "Scroll down" },
   # snapshot.js offers this on every page, so a fake that never does is not the page that ships.
   { "id" => "wait", "kind" => "wait", "label" => "Wait for the page to update" }
 ].freeze
@@ -87,13 +88,15 @@ class Page
     @text = "#{arriving} #{@text}" if arriving
   end
 
-  def apply(action, text)
+  def apply(action, text, amount)
     case action["kind"]
     when "fill" then @filled = text
                      @text = "Find a place to slow down #{text}"
     when "select" then @text = "#{@text} [#{action["value"]}]"
     when "click" then @text = "1 places in #{@filled.empty? ? "nowhere" : @filled}"
-    when "scroll" then @scroll = (@scroll + action["delta"]).clamp(0, PAGE_HEIGHT)
+    when "scroll"
+      delta = amount ? (VIEWPORT_HEIGHT * amount).round * (action["delta"] <=> 0) : action["delta"]
+      @scroll = (@scroll + delta).clamp(0, PAGE_HEIGHT)
     when "key" then @pressed << action["key"]
                     @text = "#{@text} <#{action["key"]}>"
     when "hover" then @text = "#{@text} (menu open)"
@@ -403,7 +406,7 @@ class FakeBridge
                         { "status" => "blocked", "reason" => "covered" }
     when "started_then_silent" then raise Silence
     when "finished_then_silent"
-      page.apply(request["action"], request["text"])
+      page.apply(request["action"], request["text"], request["amount"])
       page.act = { "nonce" => nonce, "phase" => "finished" }
       raise Silence
     when "forgotten_then_silent" then page.act = nil
@@ -425,7 +428,7 @@ class FakeBridge
         return { "status" => "executed", "selected_length" => selected.length,
                  "selected_text" => @config["password"] ? nil : selected }.compact
       end
-      page.apply(request["action"], request["text"])
+      page.apply(request["action"], request["text"], request["amount"])
       { "status" => "executed" }
     end
   end

@@ -33,6 +33,14 @@ class SessionServerTest < Minitest::Test
     client
   end
 
+  def test_scroll_amount_reaches_the_page_for_act_and_steps
+    client = serving
+    client.call("observe")
+    client.call("act", ref: 4, amount: 0.25, settle: 0)
+    client.call("steps", steps: [{ ref: 4, amount: 3 }], settle: 0)
+    assert_equal([0.25, 3], page_ops.select { _1["op"] == "act" }.map { _1["amount"] })
+  end
+
   def test_steps_report_each_act_and_count_deliveries
     client = serving
     client.call("observe")

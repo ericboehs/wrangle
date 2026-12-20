@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Safari scrolls half a screen by default. Choose 0.1–5 screens with `act --amount N`
+  or `amount` in a `steps` item.
+
 - Safari `steps` can capture up to eight masked control close-ups or window shots after acts
   and return them as a single labelled contact sheet.
 - VM stepper benchmarks accept `--learn N` to carry TextEdit notes across attempts, show the

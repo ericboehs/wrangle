@@ -408,7 +408,7 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 |---|---|
 | `open <url>` / `attach <id>` | start a session; `--display N`, `--side left`, `--session NAME` |
 | `observe` | look; `--match RE`, `--all`, `--settle S` |
-| `act <ref>` | one action; `--text STR`, `--select-range START:END` or `--direction left|right|up|down`, `--settle S` |
+| `act <ref>` | one action; `--text STR`, `--select-range START:END`, `--amount N` (scroll) or `--direction left|right|up|down`, `--settle S` |
 | `steps --batch JSON` | 1–32 acts using refs from the same observation; `--settle S` for the final act |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
@@ -436,6 +436,10 @@ of an area given as fractions of the window (left, top, width, height). Both are
 window at full resolution and enlarged to 1200 px on the long side, for fine print, a picture or a
 puzzle, without touching the browser's zoom.
 
+Scroll actions move half a screen by default (at least 120 CSS pixels). Use `--amount N`
+for 0.1–5 screens: `wrangle act 4 --amount 0.25` nudges a quarter screen, while `--amount 3`
+skips ahead three screens. The ref determines whether to scroll up or down.
+
 Start the Safari session with `WRANGLE_DRAG=1` to offer `drag` on visible cross-origin iframes
 and canvases at least 160 × 120 CSS pixels. `wrangle act 3 --direction right` drags from the
 centre by one third of the width (or height for up/down). The direction defaults to left;
@@ -445,7 +449,7 @@ afterwards. Use a dedicated VM for unattended runs.
 
 To select text and press Bold in one call, use
 `wrangle steps --batch '[{"ref":3,"select_range":"1:4"},{"ref":7}]'`. Each step takes a `ref`
-plus optional `text`, `select_range` or `direction`. Wrangle checks all refs before starting,
+plus optional `text`, `select_range`, `amount` or `direction`. Wrangle checks all refs before starting,
 then looks again after each act and follows the original control even if its number changes.
 A missing or ambiguous control or a refused act stops the batch. The report shows what finished;
 completed actions are not undone. For both `act` and `steps`, if the document was replaced before

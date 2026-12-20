@@ -16,6 +16,28 @@ class SafariGesturesTest < Minitest::Test
 
   def requests = traced("eval").map { JSON.parse(_1.fetch("payload")) }
 
+  def test_scroll_amount_and_default_distance
+    session = dedicated
+    page = session.observe
+    scroll = find(page, "Scroll down")
+    assert_equal 800 / 2, scroll["delta"]
+    [0.09, 5.1, "1", false, Float::NAN].each do |amount|
+      error = assert_raises(ArgumentError) { session.act(scroll, page, amount:) }
+      assert_match(/0.1 to 5/, error.message)
+    end
+    error = assert_raises(ArgumentError) { session.act(find(page, "Find stays"), page, amount: 1) }
+    assert_match(/requires a scroll/, error.message)
+    session.act(scroll, page, amount: 0.1)
+    assert_equal 80, session.observe.dig("scroll", "y")
+  end
+
+  def test_scroll_timeout_scales_with_screens
+    session = dedicated
+    assert_in_delta 0.8, session.send(:scroll_timeout, nil)
+    assert_in_delta 2.6, session.send(:scroll_timeout, 5)
+    assert_in_delta 3, session.send(:scroll_timeout, 10)
+  end
+
   def test_scroll_waits_for_two_matching_positions_only_with_pointer
     session = dedicated
     page = session.observe

@@ -26,6 +26,7 @@ require "tmpdir"
 
 require_relative "../lib/wrangle/swift_tool"
 require_relative "run_skills"
+require_relative "learning"
 
 module Bench
   ROOT = File.expand_path("..", __dir__)
@@ -157,27 +158,45 @@ module Bench
   end
 
   def run_row(task, site, options, server_log)
+    return learn(task, site, options, server_log) if options[:learn]
+
+    run_attempt(task, site, options, server_log)
+  end
+
+  def run_attempt(task, site, options, server_log)
     clear_safari if vm && task["surface"] == "safari"
+    yield if block_given?
     recording = start_recording(task) if options[:record]
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     run = begin
-      run_task(task, site, options)
+      result = run_task(task, site, options)
+      verdict = score(task, result, server_log, options) if task["attempt"]
+      result
     ensure
       video = stop_recording(recording) if recording
     end
     seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
-    sync_site_log(server_log)
-    passed, why = check(task, answer: run["answer"], log: server_log, runner: options[:runner])
-    wrangle("close", "--session", "pi") if task["keep_open"]
-    wrangle("close", "--session", "bench") if task["surface"] == "safari"
-    composer(nil) if task["fixture"] == "slack"
+    passed, why = verdict || score(task, run, server_log, options)
+    cleanup_attempt(task)
     row = { "id" => task["id"], "surface" => task["surface"], "app" => task["app"] || "Safari",
             "passed" => passed, "check" => why, "seconds" => seconds }.merge(run)
     row["score"] = @scores[task["id"]] if @scores.key?(task["id"])
     row["video"] = video if video
+    print "attempt #{task["attempt"]} of #{task["total"]}  " if task["attempt"]
     puts format("%<mark>-4s %<id>-26s %<seconds>6.1fs  %<why>s", mark: passed ? "PASS" : "FAIL", id: task["id"],
                                                                  seconds:, why:)
     row
+  end
+
+  def cleanup_attempt(task)
+    wrangle("close", "--session", "pi") if task["keep_open"]
+    wrangle("close", "--session", "bench") if task["surface"] == "safari"
+    composer(nil) if task["fixture"] == "slack"
+  end
+
+  def score(task, run, server_log, options)
+    sync_site_log(server_log)
+    check(task, answer: run["answer"], log: server_log, runner: options[:runner])
   end
 
   # --- recording (VM only) -----------------------------------------------------------------------
@@ -199,7 +218,8 @@ module Bench
   def start_recording(task)
     return warn("--record needs --vm") || nil unless vm
 
-    name = "#{task.fetch("id")}-#{Time.now.strftime("%Y%m%d-%H%M%S")}"
+    suffix = "-attempt#{task["attempt"]}" if task["attempt"]
+    name = "#{task.fetch("id")}#{suffix}-#{Time.now.strftime("%Y%m%d-%H%M%S")}"
     guest_file = "/tmp/wrangle-rec-#{name}"
     ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
     lib = "/Volumes/My Shared Files/wrangle/lib"
@@ -637,7 +657,7 @@ module Bench
                 "unless a reply is missing what you need. Use screenshot only if labels are unclear." \
                 "#{" #{Array(task["allow"]).join(", ")} is pre-approved for this task." if task["allow"]}"
             end
-    <<~PROMPT
+    prompt = <<~PROMPT
       You are being benchmarked on one computer-use task. Work only through the tools you have.
       #{where}
       Task: #{task["goal"]}
@@ -645,6 +665,7 @@ module Bench
       authorises confirming a dialog, you may. #{task["keep_open"] ? "Leave the session open when you stop" : "Close the session when done"}. Then reply with one final
       line starting "ANSWER:" giving the answer if the task asks a question, or "ANSWER: done" otherwise.
     PROMPT
+    task["attempt"] ? prompt + learning_prompt(task) : prompt
   end
 
   # The stepper's JSON event stream, kept so a long run can be scored and audited afterwards.
@@ -682,7 +703,7 @@ module Bench
 
   def stepper_hud(task, model, clock)
     StepperHud.new(machine: vm, task: task.fetch("title", task["id"]), model:, notes: task["hud"] || [],
-                   clock:)
+                   clock:, attempt: task["attempt"], total: task["total"])
   end
 
   # A recorded VM run fills the screen and shows the live panel.
@@ -700,6 +721,11 @@ module Bench
                    *fast_args, "--tools", "safari,desktop,youtube", "--model", model, stepper_prompt(task, site),
                    timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:, stop:,
                    on_line: lambda { |line|
+                     # Reading earlier rules in TextEdit is not progress in this game.
+                     if task["attempt"] && line.match?(/"toolName"\s*:\s*"desktop"/) && line.include?("message_end")
+                       next
+                     end
+
                      clock.line(line)
                      hud&.line(line)
                    })
@@ -784,6 +810,7 @@ module Bench
       parser.on("--only IDS") { options[:only] = _1.split(",") }
       parser.on("--skip-surface S") { options[:skip] << _1 }
       parser.on("--output PATH") { options[:output] = _1 }
+      parser.on("--learn N", Integer, "repeat each VM stepper task with TextEdit notes") { options[:learn] = _1 }
       parser.on("--no-text") { options[:no_text] = true }
       parser.on("--keep-skills", "use saved skills instead of a fresh temporary store") do
         options[:keep_skills] = true
@@ -796,6 +823,10 @@ module Bench
       end
       parser.on("--vm NAME", "run wrangle inside this Tart VM (pi and models stay here)") { ENV["WRANGLE_VM"] = _1 }
     end.parse!(argv)
+    if options[:learn] && !(options[:learn].positive? && options[:runner] == "stepper" && vm)
+      raise OptionParser::InvalidArgument, "--learn needs a positive count, --runner stepper and --vm"
+    end
+
     with_run_skills(keep: options[:keep_skills]) { run_suite(options) }
   end
 

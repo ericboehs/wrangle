@@ -4,6 +4,8 @@
 
 - Safari `steps` can capture up to eight masked control close-ups or window shots after acts
   and return them as a single labelled contact sheet.
+- VM stepper benchmarks accept `--learn N` to carry TextEdit notes across attempts, show the
+  attempt on the live panel, and report the best result alongside each attempt's notes and optional video.
 
 ## [0.6.0] - 2026-12-20
 

@@ -775,12 +775,19 @@ accessibility tree), never against what the agent claims.
 ruby bench/run.rb --runner stepper --vm wrangle-bench --model baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast
 ruby bench/run.rb --runner jev --skip-surface desktop          # Wrangle's own loop, Jev deciding
 ruby bench/run.rb --runner stepper --vm VM --only password-game --record
+ruby bench/run.rb --runner stepper --vm wrangle-bench --only password-game --record --learn 3
 ```
 
 `stepper` is pi driving the `safari` and `desktop` tools (the wrangler setup); `jev` is Wrangle's
 own loop; a `hybrid-` prefix adds the planner. `--vm` runs in a disposable Tart VM (reset between
 tasks), `--record` saves each task's screen with the pointer, ripples and captions to
 `bench/results/videos/`, and `--task-timeout` caps each task.
+
+`--learn N` repeats each VM stepper task N times with a fresh setup and a shared TextEdit
+notes document. Notes start empty for each task. The agent can use what earlier attempts showed
+it and update the notes before stopping. The report keeps every attempt under `attempts` and
+uses the best result for the task. Notes are saved to `bench/results/notes/<id>-attempt<N>.txt`
+(overwritten on the next run); `--record` saves a separate video for each attempt.
 
 The optional `password-game` task plays [The Password Game](https://neal.fun/password-game/) with
 only the goal and general guidance (look facts up in another session, never reload the game tab),

@@ -17,7 +17,8 @@ class StepperHud
                 "anthropic" => "Anthropic", "opencode-go" => "OpenCode Go", "fireworks-nexus" => "Fireworks",
                 "github-copilot" => "GitHub Copilot", "xai" => "xAI" }.freeze
 
-  def initialize(machine:, task:, model:, notes: [], clock: nil)
+  def initialize(machine:, task:, model:, notes: [], clock: nil, attempt: nil, total: nil)
+    @attempt = "attempt\t#{attempt} of #{total}" if attempt
     @vm = machine
     @clock = clock
     @task = task
@@ -108,6 +109,7 @@ class StepperHud
       "model\t#{name}",
       "agent\tpi · safari + desktop + youtube tools",
       "## Run",
+      *Array(@attempt),
       "rule\t#{@rule}#{rule_time}",
       format("time\t%<m>d:%<s>02d", m: elapsed / 60, s: elapsed % 60),
       "calls\t#{@calls[:all]} · #{@calls[:shots]} shots · #{@calls[:lookups]} lookups",

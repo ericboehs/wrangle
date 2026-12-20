@@ -88,11 +88,13 @@ module PasswordGame
 
   def runs(offsets) = offsets.slice_when { |a, b| b != a + 1 }.map { [_1.first, _1.last + 1] }
 
-  # Only letters the page shows as not bold get selected: clicking Bold on a run that is already
-  # bold would unbold it. Up to three passes, each from a fresh read of the box.
-  def bold_letters(letters)
+  # Bolding the whole password is one select and one click, and bold consonants break no rule, so
+  # that goes first. Then only letters the page still shows as not bold get selected (Bold on a run
+  # that is already bold would unbold it), up to three passes, each from a fresh read of the box.
+  def bold_letters(letters, length: nil)
     letters = letters.to_s.downcase.delete("^a-z")
     letters = "aeiouy" if letters.empty?
+    bold_ranges([[0, length]]) if length&.positive? && plain_letters(letters).any?
     3.times do
       ranges = runs(plain_letters(letters))
       break if ranges.empty?
@@ -167,9 +169,9 @@ module PasswordGame
     ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
     launcher = "require 'wrangle/swift_tool'; " \
                "exec(*Wrangle::SwiftTool.command(File.join(#{GUEST_LIB.dump}, 'wrangle/macos/overlay.swift')))"
+    start = "WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{GUEST_LIB.shellescape} -e #{launcher.shellescape}"
     guest("bash", "-c", "[ -f #{OVERLAY_PID} ] && kill -0 $(cat #{OVERLAY_PID}) 2>/dev/null && exit 0; " \
-                        "nohup #{ruby.shellescape} -I #{GUEST_LIB.shellescape} -e #{launcher.shellescape} " \
-                        ">/tmp/wrangle-overlay.log 2>&1 & echo $! > #{OVERLAY_PID}")
+                        "#{start} >/tmp/wrangle-overlay.log 2>&1 & echo $! > #{OVERLAY_PID}")
   end
 
   def ensure_drag_tool
@@ -258,6 +260,8 @@ module PasswordGame
       #{rules.map { |n, body| "Rule #{n}: #{body}" }.join("\n")}
       The first image is the page; any further images are the Street View for the country rule,
       panned to different headings. Look for signs, scripts, plates, road markings and landmarks.
+      Once Paul has hatched, keep between 4 and 8 caterpillars (🐛) in every password you write: he eats
+      one about every 20 seconds and starves with none, and too many overfeed him.
       #{rejected_text(rejected)}
       When the rules require bold letters, set bold_letters to every letter that must be bold (for
       vowels the game also counts Y; letters it still wants bold are shown in red in the screenshot).
@@ -304,9 +308,22 @@ module PasswordGame
               ref = box_ref(actions("observe"))
               ref && !password.empty? ? wrangle("act", ref.to_s, "--text", password, "--session", SESSION).last : nil
             end
-    bold_letters(bold) if typed&.zero? && bold
+    bold_letters(bold, length: password.each_char.count) if typed&.zero? && bold
     sleep 1.5
     typed
+  end
+
+  # The game ends on a full-page banner (Paul starved or was overfed, the fire won). A dead game
+  # accepts nothing, so the runner starts a new one instead of guessing into it.
+  DEAD = '(document.querySelector("[class*=death]") || ' \
+         '/HAS STARVED|HAS BEEN OVERFED|HAS BEEN SLAIN|BURNED/.test(document.body.innerText)) ? "dead" : "alive"'
+
+  def game_over? = js(DEAD) == "dead"
+
+  def new_game
+    wrangle("close", "--session", SESSION)
+    wrangle("open", URL, "--session", SESSION)
+    sleep 2
   end
 
   def run(model:, effort:, minutes:, stall:, show: true)
@@ -322,10 +339,18 @@ module PasswordGame
     flat = 0
     known = facts
     rejected = Hash.new { |hash, key| hash[key] = [] }
+    best_this_game = 0
     ensure_drag_tool
     round = 0
     while Time.now < deadline && (stall.nil? || flat < stall)
       round += 1
+      if game_over?
+        puts "round #{round}  game over at rule #{best_this_game}; starting a new game"
+        new_game
+        password = ""
+        rejected.clear
+        best_this_game = 0
+      end
       text, = wrangle("text", "--session", SESSION)
       seen = rules(text)
       started = Time.now
@@ -344,6 +369,7 @@ module PasswordGame
       # A new guess at a rule that is still failing is progress by elimination, so it does not stall.
       flat = reached > best || fresh ? 0 : flat + 1
       best = [best, reached].max
+      best_this_game = [best_this_game, reached].max
       entry = { "round" => round, "rule" => reached, "best" => best, "seconds" => (Time.now - started).round(1),
                 "typed" => typed, "password" => password, "answers" => answer["answers"],
                 "views" => shots.size, "notes" => answer["notes"] }

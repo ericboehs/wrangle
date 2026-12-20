@@ -5,6 +5,11 @@
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
 //
+// With WRANGLE_OVERLAY_CURSOR=1 it also draws an arrow wherever the cursor is. A VM's window
+// (Tart) shows the host's cursor, not the guest's, so a watcher would otherwise see the click
+// ripples land but never the pointer that glides to them. Off by default: on a Mac whose real
+// cursor is visible it would draw a second one.
+//
 //   overlay FIFO_PATH
 import Cocoa
 
@@ -14,6 +19,8 @@ final class OverlayView: NSView {
     var caption: String?
     var captionUntil: TimeInterval = 0
     var timer: Timer?
+    var cursor: CGPoint?
+    var cursorTimer: Timer?
 
     static let rippleSeconds = 0.6
     static let captionSeconds = 1.8
@@ -30,6 +37,25 @@ final class OverlayView: NSView {
         caption = text.count > 60 ? String(text.prefix(57)) + "…" : text
         captionUntil = ProcessInfo.processInfo.systemUptime + Self.captionSeconds
         animate()
+    }
+
+    // Follows the real cursor, wherever it is moved from (a glide, a click, a drag).
+    func followCursor() {
+        cursorTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            guard let self, let point = CGEvent(source: nil)?.location, point != self.cursor else { return }
+            self.cursor = point
+            self.needsDisplay = true
+        }
+    }
+
+    // The system's own arrow (NSCursor.arrow), placed by its hot spot, so it looks like the Mac's
+    // pointer. The view is flipped, so the image is drawn with respectFlipped.
+    func drawCursor(at point: CGPoint) {
+        let cursor = NSCursor.arrow
+        let image = cursor.image
+        let origin = NSPoint(x: point.x - cursor.hotSpot.x, y: point.y - cursor.hotSpot.y)
+        image.draw(in: NSRect(origin: origin, size: image.size), from: .zero, operation: .sourceOver,
+                   fraction: 1, respectFlipped: true, hints: nil)
     }
 
     func animate() {
@@ -81,6 +107,7 @@ final class OverlayView: NSView {
             NSBezierPath(roundedRect: box, xRadius: 14, yRadius: 14).fill()
             (caption as NSString).draw(at: NSPoint(x: box.minX + 24, y: box.minY + 12), withAttributes: attributes)
         }
+        if let cursor { drawCursor(at: cursor) }
     }
 
     func handle(_ line: String) {
@@ -124,6 +151,7 @@ let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
 window.contentView = view
 window.setFrame(screen.frame, display: true)
 window.orderFrontRegardless()
+if ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_CURSOR"] == "1" { view.followCursor() }
 
 // Keep both ends open so short-lived writers can come and go without an EOF loop.
 let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)

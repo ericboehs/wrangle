@@ -87,7 +87,7 @@ module Bench
     launcher = "require 'wrangle/swift_tool'; " \
                "exec(*Wrangle::SwiftTool.command(File.join(#{lib.dump}, 'wrangle/macos/overlay.swift')))"
     guest("[ -f #{GUEST_OVERLAY_PID} ] && kill -0 $(cat #{GUEST_OVERLAY_PID}) 2>/dev/null && exit 0; " \
-          "nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
+          "WRANGLE_OVERLAY_CURSOR=1 nohup #{ruby.shellescape} -I #{lib.shellescape} -e #{launcher.shellescape} " \
           ">/tmp/wrangle-overlay.log 2>&1 & echo $! > #{GUEST_OVERLAY_PID}", timeout: 180)
   end
 

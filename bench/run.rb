@@ -629,7 +629,7 @@ module Bench
     url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
     where = if task["surface"] == "safari"
               # The VM has one display; on a Mac with two, the second keeps the task off the user's screen.
-              "Use the safari tool. Open #{url} (display #{vm ? 0 : 1}, side left) first."
+              "Use the safari tool. Open #{url} (display #{vm ? 0 : 1}, side full) first."
             else
               "The #{task["app"]} window is already open and focused. Use the desktop tool: attach with " \
                 "app \"#{task["app"]}\" (no window_id) and step through it by ref. Attach and every act reply " \

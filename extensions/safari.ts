@@ -38,7 +38,9 @@ const Parameters = Type.Object({
   ),
   side: Type.Optional(
     StringEnum(SIDES, {
-      description: "open/place: which part of the display the window takes: left half (default), right half, or full",
+      description:
+        "open/place: which part of the display the window takes: left half (default), right half, or full. " +
+        "Opening a half-width window moves a full-width one of yours to the other half, and closing it gives the full width back",
     })
   ),
   text: Type.Optional(
@@ -164,7 +166,55 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
   }
 }
 
+// Where each session's own window sits, so a full-width page can make room for a second window
+// and take the screen back when it closes, without the agent spending calls on it.
+type Placed = { side: string; display: string[]; squeezedBy?: string };
+const OPPOSITE: Record<string, string> = { left: "right", right: "left" };
+
+function sideOf(placement: string[]): string | undefined {
+  const at = placement.indexOf("--side");
+  return at >= 0 ? placement[at + 1] : undefined;
+}
+
+function displayOf(placement: string[]): string[] {
+  const at = placement.indexOf("--display");
+  return at >= 0 ? ["--display", placement[at + 1]] : [];
+}
+
 export default function safari(pi: ExtensionAPI) {
+  const layout = new Map<string, Placed>();
+
+  // Best effort: a window that cannot move (gone, or not this session's) just stays where it is.
+  async function move(session: string, side: string, display: string[], signal?: AbortSignal) {
+    try {
+      await runWrangle(pi, ["place", ...display, "--side", side, "--session", session], signal);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // A window opening on one half pushes any full-width window to the other half.
+  async function makeRoom(session: string, placement: string[], signal?: AbortSignal) {
+    const side = sideOf(placement);
+    if (!side || !OPPOSITE[side]) return;
+    for (const [name, placed] of layout) {
+      if (name === session || placed.side !== "full") continue;
+      if (await move(name, OPPOSITE[side], placed.display, signal)) {
+        layout.set(name, { ...placed, side: OPPOSITE[side], squeezedBy: session });
+      }
+    }
+  }
+
+  // When the window that made room closes, the windows it squeezed take the full width back.
+  async function giveBack(session: string, signal?: AbortSignal) {
+    layout.delete(session);
+    for (const [name, placed] of layout) {
+      if (placed.squeezedBy !== session) continue;
+      if (await move(name, "full", placed.display, signal)) layout.set(name, { side: "full", display: placed.display });
+    }
+  }
+
   // A new window goes on the left half of the second monitor, out of the user's way. With no
   // second monitor the agent must ask rather than cover the screen the user is working on.
   async function placementFor(params: Params, command: string, prefix: string[], signal?: AbortSignal) {
@@ -207,7 +257,7 @@ export default function safari(pi: ExtensionAPI) {
       "Use screenshot when labels are vague, icons have no text, or layout matters: every control is boxed and numbered with its ref, and the same list comes back as text.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "When something on the page is time-critical (a countdown, a timer, something spreading, burning or being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can: act straight from the latest list without reading or deliberating first. A field the page keeps rewriting still takes a fill.",
-      "When you are unsure of a fact the task needs, look it up instead of guessing, in its own window beside your page: keep the page the task depends on on the left (open it with side \"left\") and open the lookup with a separate session (e.g. \"lookup\") and side \"right\". Read what you need, then close the lookup session. Never navigate away from a page whose state the task depends on, and never open lookups in its window.",
+      "When you are unsure of a fact the task needs, look it up instead of guessing, in its own window beside your page: open the lookup with a separate session (e.g. \"lookup\") and side \"right\". A full-width page moves to the left half by itself while the lookup is open and takes the full width back when you close the lookup. Read what you need, then close the lookup session. Never navigate away from a page whose state the task depends on, and never open lookups in its window.",
       "Close every session you opened for a sub-task (a lookup, a reference page) as soon as you have what you came for, so no windows or tabs pile up; leave the screen as tidy as you found it.",
       "To look closer at something small (fine print, a picture, a puzzle, a map), take a screenshot with ref (one control) or region (an area, as fractions of the window): it comes back sharp and enlarged. Never change the browser's zoom or other settings to read something.",
       "Look back at your page after each lookup. If the task can no longer progress there (it ended, failed, or is waiting on nothing you can do), stop and report instead of searching on.",
@@ -233,7 +283,12 @@ export default function safari(pi: ExtensionAPI) {
       const shot = params.action === "screenshot" ? shotPath() : null;
       const [command, ...prefix] = wrangleCommand();
       const placement = await placementFor(params, command, prefix, signal);
+      if (params.action === "open" && placement.length) await makeRoom(session, placement, signal);
       const output = await runWrangle(pi, argumentsFor(params, session, shot, placement), signal);
+      if ((params.action === "open" || params.action === "place") && placement.length) {
+        layout.set(session, { side: sideOf(placement) ?? "left", display: displayOf(placement) });
+      }
+      if (params.action === "close") await giveBack(session, signal);
       const content = shot ? screenshotContent(output) : [{ type: "text" as const, text: output || "(no output)" }];
       return { content, details: { action: params.action, session } };
     },

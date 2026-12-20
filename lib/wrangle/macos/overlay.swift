@@ -173,47 +173,30 @@ final class OverlayView: NSView {
         animate()
     }
 
+    // Three chevrons beside the pointer, travelling the way the page scrolls and fading as they go.
     func drawScrollMouse(near point: CGPoint, now: TimeInterval, fade: CGFloat) {
-        let x = point.x + 32, y = point.y + 36
+        let x = point.x + 30, y = point.y + 34
         let direction: CGFloat = scrollDown ? 1 : -1
-        let phase = CGFloat(((now - scrollUntil + Self.scrollSeconds) * 3).truncatingRemainder(dividingBy: 1))
-        let ink = NSColor(white: 0.12, alpha: fade)
-        let body = NSBezierPath(roundedRect: NSRect(x: x-10, y: y-15, width: 20, height: 30), xRadius: 10, yRadius: 10)
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 4
-        shadow.shadowOffset = NSSize(width: 0, height: -2)
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.4 * fade)
-        shadow.set()
-        NSColor.white.withAlphaComponent(fade).setFill()
-        body.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        ink.setStroke()
-        body.lineWidth = 1.6
-        body.stroke()
-        ink.setFill()
-        NSBezierPath(roundedRect: NSRect(x: x-3, y: y-11, width: 6, height: 11), xRadius: 3, yRadius: 3).fill()
-        NSColor.white.withAlphaComponent(fade).setFill()
-        NSBezierPath(ovalIn: NSRect(x: x-2, y: y-7.5 + direction * (phase-0.5) * 5, width: 4, height: 4)).fill()
-        for offset: CGFloat in [0, 7] {
-            let top = y + direction * (22 + offset + phase * 4)
-            let alpha = fade * (0.4 + 0.6 * sin(phase * .pi))
-            drawChevron(at: CGPoint(x: x, y: top), fade: alpha)
+        let phase = CGFloat(((now - scrollUntil + Self.scrollSeconds) * 2.5).truncatingRemainder(dividingBy: 1))
+        for index in 0..<3 {
+            let step = (CGFloat(index) + phase) / 3  // 0 at the start of the run, 1 at its end
+            let center = CGPoint(x: x, y: y + direction * (step * 26 - 13))
+            drawChevron(at: center, fade: fade * sin(step * .pi))
         }
     }
 
     func drawChevron(at center: CGPoint, fade: CGFloat) {
         let chevron = NSBezierPath()
         let flip: CGFloat = scrollDown ? 1 : -1  // the view is flipped: +y points down the screen
-        chevron.move(to: NSPoint(x: center.x - 6, y: center.y - 3 * flip))
-        chevron.line(to: NSPoint(x: center.x, y: center.y + 3 * flip))
-        chevron.line(to: NSPoint(x: center.x + 6, y: center.y - 3 * flip))
-        chevron.lineWidth = 4
+        chevron.move(to: NSPoint(x: center.x - 8, y: center.y - 4 * flip))
+        chevron.line(to: NSPoint(x: center.x, y: center.y + 4 * flip))
+        chevron.line(to: NSPoint(x: center.x + 8, y: center.y - 4 * flip))
+        chevron.lineWidth = 5
         chevron.lineCapStyle = .round
         chevron.lineJoinStyle = .round
         NSColor.black.withAlphaComponent(fade).setStroke()
         chevron.stroke()
-        chevron.lineWidth = 2
+        chevron.lineWidth = 2.5
         NSColor.white.withAlphaComponent(fade).setStroke()
         chevron.stroke()
     }

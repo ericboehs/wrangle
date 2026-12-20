@@ -791,6 +791,7 @@ module Bench
       parser.on("--record", "record the VM screen (pointer, click ripples, key captions) per task to results/videos") do
         options[:record] = true
         ENV["WRANGLE_VM_SHOW_POINTER"] = "1"
+        ENV["WRANGLE_POINTER_WAIT"] = "1"
       end
       parser.on("--vm NAME", "run wrangle inside this Tart VM (pi and models stay here)") { ENV["WRANGLE_VM"] = _1 }
     end.parse!(argv)

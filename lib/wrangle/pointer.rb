@@ -6,7 +6,7 @@ require_relative "swift_tool"
 
 module Wrangle
   # Shows a person watching where Wrangle is about to act by gliding a pointer there first
-  # (WRANGLE_SHOW_POINTER=1; WRANGLE_POINTER_MS sets the glide, default 350). The pointer is the
+  # (WRANGLE_SHOW_POINTER=0 disables it; WRANGLE_POINTER_MS sets the glide, default 350). The pointer is the
   # overlay's own (a blue Mac arrow with a blue under-glow, hidden after 5s idle), so the user's
   # cursor never moves; WRANGLE_POINTER_WARP=1 warps the real cursor instead, as before. Either way
   # it is purely visual: no mouse event is posted, nothing hovers or clicks, and the point always
@@ -20,7 +20,40 @@ module Wrangle
 
     module_function
 
-    def enabled?(env = ENV) = env["WRANGLE_SHOW_POINTER"] == "1"
+    def enabled?(env = ENV) = env["WRANGLE_SHOW_POINTER"] != "0"
+
+    # The child inherits the pid file lock across compilation and exec. A crash or idle exit
+    # releases it automatically, even if the pid file and FIFO are left behind.
+    def autostart(env: ENV, process: Process)
+      return unless enabled?(env) && env["WRANGLE_OVERLAY_AUTOSTART"] != "0"
+
+      path = env.fetch("WRANGLE_OVERLAY_FIFO", OVERLAY_FIFO)
+      File.open("#{path}.pid", File::WRONLY | File::CREAT | File::NOFOLLOW | File::NONBLOCK, 0o600) do |lock|
+        next unless lock.stat.file? && lock.stat.uid == Process.uid && lock.stat.nlink == 1
+        next unless lock.flock(File::LOCK_EX | File::LOCK_NB) && missing_reader?(path)
+
+        pid = launch_overlay(path, lock, process)
+        lock.truncate(0)
+        lock.puts(pid)
+      end
+    rescue SystemCallError, IOError
+      nil
+    end
+
+    def missing_reader?(path)
+      File.open(path, File::WRONLY | File::NONBLOCK | File::NOFOLLOW) { false }
+    rescue Errno::ENOENT, Errno::ENXIO
+      true
+    end
+
+    def launch_overlay(path, lock, process)
+      launcher = 'require "wrangle/swift_tool"; exec(*Wrangle::SwiftTool.command(ARGV.shift), *ARGV)'
+      pid = process.spawn(RbConfig.ruby, "-I#{File.expand_path("..", __dir__)}", "-e", launcher,
+                          File.expand_path("macos/overlay.swift", __dir__), path,
+                          lock => lock, pgroup: true, in: File::NULL, out: File::NULL, err: File::NULL)
+      process.detach(pid)
+      pid
+    end
 
     # The overlay (macos/overlay.swift) draws a ripple for a click and a caption for keys. Writing
     # never blocks: with no overlay reading, the open fails and the event is dropped.
@@ -71,10 +104,10 @@ module Wrangle
 
     def milliseconds(env = ENV) = Integer(env.fetch("WRANGLE_POINTER_MS", "350"), exception: false) || 350
 
-    # The overlay animates its own pointer; the action waits out the glide so it lands after it.
+    # Only recordings normally wait for the overlay animation.
     def overlay_glide(x, y, env: ENV)
       sent = signal("move #{x.round} #{y.round} #{milliseconds(env)}", env:)
-      sleep(milliseconds(env) / 1000.0) if sent
+      sleep(milliseconds(env) / 1000.0) if sent && env["WRANGLE_POINTER_WAIT"] == "1"
       sent
     end
 

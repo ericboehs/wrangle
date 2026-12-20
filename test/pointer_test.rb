@@ -3,9 +3,9 @@
 require "test_helper"
 
 class PointerTest < Minitest::Test
-  def test_off_unless_asked
-    refute Wrangle::Pointer.enabled?({})
-    refute Wrangle::Pointer.glide(10, 10, env: {})
+  def test_on_unless_disabled
+    assert Wrangle::Pointer.enabled?({})
+    refute Wrangle::Pointer.enabled?({ "WRANGLE_SHOW_POINTER" => "0" })
     assert Wrangle::Pointer.enabled?({ "WRANGLE_SHOW_POINTER" => "1" })
   end
 
@@ -21,7 +21,50 @@ class PointerTest < Minitest::Test
 
   def test_the_helper_receives_only_the_pointer_settings_beyond_the_basics
     assert_includes Wrangle::MacOSHelper::SAFE_ENV, "WRANGLE_SHOW_POINTER"
+    assert_includes Wrangle::MacOSHelper::SAFE_ENV, "WRANGLE_POINTER_WAIT"
     refute(Wrangle::MacOSHelper::SAFE_ENV.any? { _1.match?(/KEY|TOKEN|SECRET/) })
+  end
+end
+
+class PointerAutostartTest < Minitest::Test
+  def setup
+    @dir = Dir.mktmpdir
+    @path = File.join(@dir, "overlay")
+    @env = { "WRANGLE_OVERLAY_FIFO" => @path }
+    @children = []
+  end
+
+  def teardown
+    @children.each(&:close)
+    FileUtils.remove_entry(@dir)
+  end
+
+  def spawn(*args, **options)
+    assert_equal @path, args.last
+    assert options.fetch(:pgroup)
+    @children << options.keys.grep(File).first.dup
+    123
+  end
+
+  def detach(pid) = assert_equal(123, pid)
+
+  def test_one_child_during_compile_then_restart_after_exit
+    2.times { Wrangle::Pointer.autostart(env: @env, process: self) }
+    assert_equal 1, @children.size
+    assert_equal "123\n", File.read("#{@path}.pid")
+    @children.first.close
+    File.mkfifo(@path)
+    Wrangle::Pointer.autostart(env: @env, process: self)
+    assert_equal 2, @children.size
+  end
+
+  def test_no_spawn_when_disabled_or_already_reading
+    %w[WRANGLE_SHOW_POINTER WRANGLE_OVERLAY_AUTOSTART].each do |key|
+      Wrangle::Pointer.autostart(env: @env.merge(key => "0"), process: self)
+    end
+    File.mkfifo(@path)
+    File.open(@path, File::RDONLY | File::NONBLOCK) { Wrangle::Pointer.autostart(env: @env, process: self) }
+    assert_empty @children
   end
 end
 
@@ -30,7 +73,7 @@ class PointerWebTest < Minitest::Test
 
   def test_show_web_locates_only_when_enabled_and_never_raises
     located = false
-    Wrangle::Pointer.show_web({ "node" => 3, "kind" => "click" }, nil, env: {}) { located = true }
+    Wrangle::Pointer.show_web({ "node" => 3, "kind" => "click" }, nil, env: { "WRANGLE_SHOW_POINTER" => "0" }) { located = true }
     refute located
     Wrangle::Pointer.show_web({ "node" => 3, "kind" => "click" }, nil, env: ON) { raise "page gone" }
   end
@@ -50,17 +93,20 @@ class PointerWebTest < Minitest::Test
   end
 
   # The glide moves the overlay's own pointer and never the user's cursor, unless asked to warp.
-  def test_the_glide_moves_the_overlay_pointer_and_waits_for_it
+  def test_glide_only_waits_when_requested
     Dir.mktmpdir do |dir|
       path = File.join(dir, "overlay")
       File.mkfifo(path)
       File.open(path, File::RDONLY | File::NONBLOCK) do |reader|
         env = ON.merge("WRANGLE_OVERLAY_FIFO" => path, "WRANGLE_POINTER_MS" => "40")
-        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-        assert Wrangle::Pointer.glide(10.4, 20.6, env:)
-        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :>=, 0.035
+        waits = []
+        pointer = Object.new.extend(Wrangle::Pointer)
+        pointer.define_singleton_method(:sleep) { |seconds| waits << seconds }
+        assert pointer.send(:glide, 10.4, 20.6, env:)
+        assert_empty waits
         assert_equal "move 10 21 40\n", reader.read_nonblock(128)
+        assert pointer.send(:glide, 10, 21, env: env.merge("WRANGLE_POINTER_WAIT" => "1"))
+        assert_equal [0.04], waits
       end
     end
   end

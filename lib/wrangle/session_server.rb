@@ -4,6 +4,7 @@ require "fileutils"
 require "json"
 require "socket"
 
+require_relative "pointer"
 require_relative "session_shots"
 require_relative "bridges"
 require_relative "run_loop"
@@ -192,6 +193,7 @@ module Wrangle
     def mcp? = @options["backend"].to_s == "mcp"
 
     def start_session
+      Pointer.autostart
       raise ArgumentError, "The MCP backend cannot attach to an existing window" if mcp? && @options["window_id"]
       if @options["window_id"]
         return Safari.attach(window_id: @options["window_id"], display: @options["display"], timing: @timing,

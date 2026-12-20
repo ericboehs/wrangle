@@ -66,7 +66,11 @@ final class OverlayView: NSView {
     override var isFlipped: Bool { true }  // top-left origin, the same as CGEvent and AX frames
 
     func click(_ point: CGPoint) {
-        ripples.append(Ripple(point: point, start: ProcessInfo.processInfo.systemUptime))
+        var start = ProcessInfo.processInfo.systemUptime
+        if let target = agentTo, hypot(point.x - target.x, point.y - target.y) <= 4 {
+            start = max(start, agentStart + agentDuration)
+        }
+        ripples.append(Ripple(point: point, start: start))
         animate()
     }
 
@@ -210,7 +214,7 @@ final class OverlayView: NSView {
         let now = ProcessInfo.processInfo.systemUptime
         // Freefall's landing ripple, in blue: one thin ring that grows and fades, no fill.
         let blue = NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1)
-        for ripple in ripples {
+        for ripple in ripples where now >= ripple.start {
             let t = min(max((now - ripple.start) / Self.rippleSeconds, 0), 1)
             let radius = 13 * (0.4 + 1.2 * t)
             let rect = NSRect(x: ripple.point.x - radius, y: ripple.point.y - radius, width: radius * 2, height: radius * 2)
@@ -382,6 +386,14 @@ for screen in NSScreen.screens {
 
 // Keep both ends open so short-lived writers can come and go without an EOF loop.
 let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
+let idle = Double(ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_IDLE"] ?? "") ?? 900
+let idleTimer = DispatchSource.makeTimerSource(queue: .main)
+func resetIdleTimer() {
+    if idle > 0 { idleTimer.schedule(deadline: .now() + idle) }
+}
+idleTimer.setEventHandler { app.terminate(nil) }
+resetIdleTimer()
+idleTimer.resume()
 var pending = Data()
 source.setEventHandler {
     var buffer = [UInt8](repeating: 0, count: 4096)
@@ -390,6 +402,7 @@ source.setEventHandler {
     pending.append(contentsOf: buffer.prefix(count))
     while let end = pending.firstIndex(of: 10) {
         let line = String(decoding: pending[..<end], as: UTF8.self)
+        resetIdleTimer()
         views.forEach { $0.handle(line) }
         pending.removeSubrange(...end)
     }

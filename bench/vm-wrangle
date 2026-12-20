@@ -38,7 +38,8 @@ end
 # acts on it. It costs ~0.35 s per action, so it is on only when asked (bench --record turns it on).
 pointer = "WRANGLE_SHOW_POINTER=#{ENV.fetch("WRANGLE_VM_SHOW_POINTER", "0")}"
 # Display settings a task asks for (click mode, glide speed) cross into the guest; nothing else does.
-forwarded = %w[WRANGLE_CLICK WRANGLE_POINTER_MS WRANGLE_SKILLS_DIR WRANGLE_RAISE].filter_map do |key|
+forwarded = %w[WRANGLE_CLICK WRANGLE_POINTER_MS WRANGLE_POINTER_WAIT WRANGLE_SKILLS_DIR
+               WRANGLE_RAISE].filter_map do |key|
   "#{key}=#{ENV[key]}" if ENV[key]
 end
 # Provider choice and the relay address cross too (bench/openai_relay.rb). The only key that may

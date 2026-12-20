@@ -88,6 +88,7 @@ module Wrangle
     private
 
     def start_runtime(log_session:)
+      Pointer.autostart if @options.fetch("driver", "macos") == "macos"
       @driver ||= configured_driver
       @scope ||= @driver.attach(window_id: @options.fetch("window_id"), app: @options.fetch("app"))
       @registry ||= ScopeRegistry.new

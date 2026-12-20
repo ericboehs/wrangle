@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Safari and local desktop sessions now show a blue agent pointer by default across displays.
+  Click ripples follow the glide without delaying actions or moving your cursor. Set
+  `WRANGLE_SHOW_POINTER=0` to disable it or `WRANGLE_POINTER_WAIT=1` to wait for each glide.
+  The overlay starts in the background and exits after 15 idle minutes by default.
+
 ## [0.5.0] - 2026-12-20
 
 - Secrets on screen: API keys, tokens and private keys reach the caller only as

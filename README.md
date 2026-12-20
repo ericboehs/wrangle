@@ -713,21 +713,25 @@ closed, for a page whose state the task would lose.
 
 ## Watching it work
 
-For a person watching (a demo, a recording, a VM run), Wrangle can show what it is doing. All of
-it is visual only: nothing hovers or clicks because of it, and every point comes from the chosen
+Safari and local desktop sessions start a click-through overlay by default. Its blue arrow glides
+to each control without moving your cursor or delaying actions. The overlay starts in the background,
+so the first few actions may not appear while Swift compiles it. Each point comes from the chosen
 ref's own frame, never from a model.
 
 | Setting | What it shows |
 |---|---|
-| `WRANGLE_SHOW_POINTER=1` | the pointer glides to each control before acting (`WRANGLE_POINTER_MS`, default 350) |
+| `WRANGLE_SHOW_POINTER=0` | disable the pointer, ripples and captions |
+| `WRANGLE_POINTER_WAIT=1` | wait for each glide before acting (useful for recordings; `WRANGLE_POINTER_MS` defaults to 350) |
+| `WRANGLE_POINTER_WARP=1` | move the real cursor instead of the blue arrow |
+| `WRANGLE_OVERLAY_AUTOSTART=0` | only use an already running overlay |
+| `WRANGLE_OVERLAY_IDLE` | seconds without FIFO lines before the overlay quits (default 900; 0 keeps it running) |
 | overlay (`lib/wrangle/macos/overlay.swift`) | a ripple for each click and a caption for keys and typed text; a secret field shows only a character count |
 | `WRANGLE_OVERLAY_CURSOR=1` | the overlay draws the arrow itself, for a VM window that shows the host's cursor instead of the guest's |
 
 The overlay reads lines from a FIFO in the per-user temp directory (opened `O_NOFOLLOW`, written
 only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes
 `scroll up|down` (a small badge beside the pointer) and `hud A || B || C` (a panel in the top-right
-corner that stays until the next `hud` line), which the bench uses for its on-screen stats. Off by
-default, because on a Mac someone is using it would take their cursor.
+corner that stays until the next `hud` line), which the bench uses for its on-screen stats.
 
 ## Benchmark
 

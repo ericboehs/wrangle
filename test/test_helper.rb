@@ -3,6 +3,10 @@
 # Before anything else: Coverage has to start before the library it measures is loaded.
 require_relative "coverage_report" if ENV["COVERAGE"]
 
+ENV["WRANGLE_OVERLAY_AUTOSTART"] = "0"
+ENV["WRANGLE_SHOW_POINTER"] = "0"
+ENV.delete("WRANGLE_POINTER_WARP")
+
 require "json"
 require "English"
 require "etc"

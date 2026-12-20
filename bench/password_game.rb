@@ -197,6 +197,7 @@ module PasswordGame
   # a count). The drags move the real cursor. Same overlay as bench/run.rb --record.
   def start_overlay
     ENV["WRANGLE_VM_SHOW_POINTER"] = "1"
+    ENV["WRANGLE_POINTER_WAIT"] = "1"
     ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
     launcher = "require 'wrangle/swift_tool'; " \
                "exec(*Wrangle::SwiftTool.command(File.join(#{GUEST_LIB.dump}, 'wrangle/macos/overlay.swift')))"

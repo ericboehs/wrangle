@@ -13,6 +13,10 @@ class StepperHud
     f="$(getconf DARWIN_USER_TEMP_DIR)wrangle-overlay.fifo"; [ -p "$f" ] && [ ! -L "$f" ] && perl -MFcntl -e 'sysopen(my $fh, $ARGV[0], O_WRONLY|O_NONBLOCK|O_NOFOLLOW) or exit 0; syswrite($fh, "$ARGV[1]\n")' "$f" "$1"
   SH
 
+  PROVIDERS = { "baseten" => "Baseten", "openai" => "OpenAI", "openai-codex" => "OpenAI (Codex)",
+                "anthropic" => "Anthropic", "opencode-go" => "OpenCode Go", "fireworks-nexus" => "Fireworks",
+                "github-copilot" => "GitHub Copilot", "xai" => "xAI" }.freeze
+
   def initialize(machine:, task:, model:, notes: [])
     @vm = machine
     @task = task
@@ -70,7 +74,7 @@ class StepperHud
     @dirty = true
   end
 
-  def describe(tool, args)
+  def describe(_tool, args)
     action = args["action"].to_s
     detail = if args["url"] then " #{args["url"].sub(%r{\Ahttps?://(www\.)?}, "")[0, 48]}"
              elsif args["text"] then " \"#{args["text"].to_s[0, 40]}\""
@@ -81,19 +85,32 @@ class StepperHud
             elsif args["session"] then " (#{args["session"]})"
             else ""
             end
-    "#{tool} #{action}#{detail}#{where}".strip
+    "#{action}#{detail}#{where}".strip
+  end
+
+  # The model id as provider and a readable name: "baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast"
+  # is Baseten and "DeepSeek V4.1 Flash 1214 Fast".
+  def model_parts
+    provider, *rest = @model.split("/")
+    [PROVIDERS.fetch(provider, provider), rest.last.to_s.tr("-_", "  ")]
   end
 
   def lines
     elapsed = (Time.now - @started).round
+    provider, name = model_parts
     [
       "Wrangle × #{@task}",
-      @model.sub(%r{\A[^/]+/}, "").sub(%r{\A[^/]+/}, ""),
-      "pi · safari + desktop tools · goal only",
-      format("rule %<rule>d   %<m>d:%<s>02d", rule: @rule, m: elapsed / 60, s: elapsed % 60),
-      "#{@calls[:all]} calls · #{@calls[:shots]} shots · #{@calls[:lookups]} lookups",
-      "now: #{@now}",
-      *@notes
+      "## Model",
+      "provider\t#{provider}",
+      "model\t#{name}",
+      "agent\tpi · safari + desktop tools",
+      "## Run",
+      "rule\t#{@rule}",
+      format("time\t%<m>d:%<s>02d", m: elapsed / 60, s: elapsed % 60),
+      "calls\t#{@calls[:all]} · #{@calls[:shots]} shots · #{@calls[:lookups]} lookups",
+      "## Now",
+      @now.length > 90 ? "#{@now[0, 89]}…" : @now,
+      *@notes.map { "~ #{_1}" }
     ]
   end
 

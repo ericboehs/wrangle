@@ -301,8 +301,8 @@
       "pin": "pi",
       "title": "The Password Game",
       "hud": [
-        "fair play: rules shown only · no game lookups · one guess each",
-        "before: harness rule 18 · general rule 24 (fair play, Paul overfed)"
+        "fair play: rules shown only, no game lookups, one guess each",
+        "before: harness rule 18 · general rule 24"
       ]
     }
   ]

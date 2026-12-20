@@ -6,7 +6,8 @@
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
 //   scroll up|down     a small arrow badge beside the pointer while the page scrolls
 //   hud A || B || C    a panel in the top-right corner with these lines, kept until the next hud
-//                      line (an empty hud hides it); the first line is the title
+//                      line (an empty hud hides it); the first line is the title, "## NAME" a
+//                      section, "label<TAB>value" an aligned row, "~ text" a dim footnote
 //
 // With WRANGLE_OVERLAY_CURSOR=1 it also draws an arrow wherever the cursor is. A VM's window
 // (Tart) shows the host's cursor, not the guest's, so a watcher would otherwise see the click
@@ -149,33 +150,69 @@ final class OverlayView: NSView {
         if let cursor { drawCursor(at: cursor) }
     }
 
-    // At most hudWidth wide: long lines wrap, so the panel grows taller rather than covering the page.
+    // At most hudWidth wide: long values wrap, so the panel grows taller rather than covering the page.
+    // Line kinds: the first is the title; "## NAME" a section header; "label<TAB>value" an aligned
+    // row (label dim, value bright); "~ text" a dim footnote; anything else plain.
     let hudWidth: CGFloat = 300
+    let hudLabelWidth: CGFloat = 82
+
+    struct HudRow { let label: NSAttributedString?; let text: NSAttributedString; let gapBefore: CGFloat }
+
+    func hudRows() -> [HudRow] {
+        let dim = NSColor(white: 0.62, alpha: 1)
+        let bright = NSColor(white: 0.94, alpha: 1)
+        let accent = NSColor(srgbRed: 0x5A / 255.0, green: 0xB0 / 255.0, blue: 0xFF / 255.0, alpha: 1)
+        let small = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let header = NSFont.systemFont(ofSize: 10, weight: .semibold)
+        func text(_ s: String, _ font: NSFont, _ color: NSColor, kern: CGFloat = 0) -> NSAttributedString {
+            NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .kern: kern])
+        }
+        return hud.enumerated().map { index, line in
+            if index == 0 { return HudRow(label: nil, text: text(line, hudTitleFont, .white), gapBefore: 0) }
+            if line.hasPrefix("## ") {
+                return HudRow(label: nil, text: text(String(line.dropFirst(3)).uppercased(), header, accent, kern: 1.2),
+                              gapBefore: 8)
+            }
+            if line.hasPrefix("~ ") { return HudRow(label: nil, text: text(String(line.dropFirst(2)), small, dim), gapBefore: 2) }
+            let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+            if parts.count == 2 {
+                return HudRow(label: text(parts[0], hudFont, dim), text: text(parts[1], hudFont, bright), gapBefore: 0)
+            }
+            return HudRow(label: nil, text: text(line, hudFont, bright), gapBefore: 0)
+        }
+    }
 
     func drawHud() {
         guard !hud.isEmpty else { return }
-        let lines = hud.enumerated().map { index, text in
-            NSAttributedString(string: text, attributes: [
-                .font: index == 0 ? hudTitleFont : hudFont,
-                .foregroundColor: index == 0 ? NSColor.white : NSColor(white: 0.86, alpha: 1)
-            ])
+        let rows = hudRows()
+        let measure = { (row: HudRow) -> NSSize in
+            let width = row.label == nil ? self.hudWidth : self.hudWidth - self.hudLabelWidth
+            return row.text.boundingRect(with: NSSize(width: width, height: 1000),
+                                         options: [.usesLineFragmentOrigin, .usesFontLeading]).size
         }
-        let sizes = lines.map { $0.boundingRect(with: NSSize(width: hudWidth, height: 1000),
-                                                options: [.usesLineFragmentOrigin, .usesFontLeading]).size }
-        let width = min(hudWidth, sizes.map { ceil($0.width) }.max() ?? 0) + 32
-        let height = sizes.reduce(CGFloat(0)) { $0 + ceil($1.height) + 4 } + 20
+        let sizes = rows.map(measure)
+        let widths = zip(rows, sizes).map { ceil($1.width) + ($0.label == nil ? 0 : hudLabelWidth) }
+        let width = min(hudWidth, widths.max() ?? 0) + 32
+        let height = zip(rows, sizes).reduce(CGFloat(0)) { $0 + $1.0.gapBefore + ceil($1.1.height) + 3 } + 22
         let box = NSRect(x: bounds.width - width - 18, y: 124, width: width, height: height)
-        NSColor(white: 0.06, alpha: 0.8).setFill()
+        NSColor(white: 0.06, alpha: 0.82).setFill()
         NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
         // A thin accent bar on the left edge, Freefall blue.
         NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 0.9).setFill()
         NSBezierPath(roundedRect: NSRect(x: box.minX, y: box.minY + 10, width: 4, height: box.height - 20),
                      xRadius: 2, yRadius: 2).fill()
-        var y = box.minY + 10
-        for (line, size) in zip(lines, sizes) {
-            line.draw(with: NSRect(x: box.minX + 16, y: y, width: hudWidth, height: ceil(size.height)),
-                      options: [.usesLineFragmentOrigin, .usesFontLeading])
-            y += ceil(size.height) + 4
+        var y = box.minY + 11
+        for (row, size) in zip(rows, sizes) {
+            y += row.gapBefore
+            var x = box.minX + 16
+            if let label = row.label {
+                label.draw(at: NSPoint(x: x, y: y))
+                x += hudLabelWidth
+            }
+            let available = row.label == nil ? hudWidth : hudWidth - hudLabelWidth
+            row.text.draw(with: NSRect(x: x, y: y, width: available, height: ceil(size.height)),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+            y += ceil(size.height) + 3
         }
     }
 

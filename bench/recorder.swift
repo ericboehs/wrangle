@@ -1,12 +1,16 @@
 // Records the main display to an H.264 .mp4 with ScreenCaptureKit, the cursor included, until it
-// receives SIGINT or SIGTERM, then finishes the file so it always plays. Small by design: scaled
-// to WIDTH (default 1280) at 15 fps and ~1.5 Mbps, so a benchmark run's video stays a few MB.
+// receives SIGINT or SIGTERM, then finishes the file so it always plays. Scaled to WIDTH (default
+// 1280) at up to WRANGLE_RECORD_FPS frames a second (default 60, so the overlay's 60 Hz pointer
+// glide, ripples and fades play smoothly). ScreenCaptureKit only sends a frame when the screen
+// changes, so a mostly still run stays small; the bitrate scales with the frame rate.
 //
 //   recorder OUTPUT.mp4 [WIDTH]
 import AVFoundation
 import CoreMedia
 import Foundation
 import ScreenCaptureKit
+
+let fps = min(max(Int(ProcessInfo.processInfo.environment["WRANGLE_RECORD_FPS"] ?? "") ?? 60, 5), 60)
 
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     let writer: AVAssetWriter
@@ -19,8 +23,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 1_500_000,
-                                              AVVideoMaxKeyFrameIntervalKey: 60]
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 1_500_000 + fps * 60_000,
+                                              AVVideoMaxKeyFrameIntervalKey: fps * 4,
+                                              AVVideoExpectedSourceFrameRateKey: fps]
         ])
         input.expectsMediaDataInRealTime = true
         writer.add(input)
@@ -34,7 +39,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         // When the overlay draws the pointer (WRANGLE_OVERLAY_CURSOR=1, a VM run), the system cursor
         // would make a second one in the video.
         configuration.showsCursor = ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_CURSOR"] != "1"
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 15)
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        configuration.queueDepth = 6
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)

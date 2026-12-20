@@ -6,6 +6,8 @@
   a second window opens on the right, and takes the full width back when that window closes. The
   bench opens the task page full width.
 - The scroll indicator is three chevrons beside the pointer, travelling the way the page scrolls.
+- Added a browser-free `youtube` tool for pi and the benchmark stepper: search, video details, timestamped transcripts and labeled frame grabs.
+
 - Safari and local desktop sessions now show a blue agent pointer by default across displays.
   Click ripples follow the glide without delaying actions or moving your cursor. Set
   `WRANGLE_SHOW_POINTER=0` to disable it or `WRANGLE_POINTER_WAIT=1` to wait for each glide.

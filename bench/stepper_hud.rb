@@ -75,9 +75,11 @@ class StepperHud
     @dirty = true
   end
 
-  def describe(_tool, args)
+  def describe(tool, args)
     action = args["action"].to_s
+    action = "youtube #{action}" if tool == "youtube"
     detail = if args["url"] then " #{args["url"].sub(%r{\Ahttps?://(www\.)?}, "")[0, 48]}"
+             elsif args["query"] then " #{args["query"].to_s[0, 40].inspect}"
              elsif args["text"] then " \"#{args["text"].to_s[0, 40]}\""
              elsif args["ref"] then " ##{args["ref"]}"
              else ""
@@ -104,7 +106,7 @@ class StepperHud
       "## Model",
       "provider\t#{provider}",
       "model\t#{name}",
-      "agent\tpi · safari + desktop tools",
+      "agent\tpi · safari + desktop + youtube tools",
       "## Run",
       "rule\t#{@rule}#{rule_time}",
       format("time\t%<m>d:%<s>02d", m: elapsed / 60, s: elapsed % 60),

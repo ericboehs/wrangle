@@ -19,7 +19,8 @@
     ],
     "extensions": [
       "./extensions/safari.ts",
-      "./extensions/desktop.ts"
+      "./extensions/desktop.ts",
+      "./extensions/youtube.ts"
     ]
   },
   "repository": {

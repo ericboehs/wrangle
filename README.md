@@ -718,6 +718,13 @@ calls, look up a fact in a separate session (its own window) instead of guessing
 of text with one selection. A session named in `WRANGLE_PINNED_SESSIONS` can be driven but never
 closed, for a page whose state the task would lose.
 
+## YouTube
+
+The `youtube` pi tool searches by keyword and duration, reads video details and
+chapters, searches timestamped captions, and grabs up to 16 labeled frames as a
+contact sheet without opening a browser. It needs `yt-dlp` and `ffmpeg` on PATH
+(`brew install yt-dlp ffmpeg`).
+
 ## Watching it work
 
 Safari and local desktop sessions start a click-through overlay by default. Its blue arrow glides

@@ -9,7 +9,7 @@
 #
 # Runners:
 #   jev      Wrangle's own loop: `wrangle run` (Safari) and `wrangle task` (desktop), Jev deciding.
-#   stepper  pi driving the safari and desktop tools, a frontier model choosing every step.
+#   stepper  pi driving the safari, desktop and youtube tools, a frontier model choosing every step.
 #
 # Answer tasks: the stepper must state the answer; Jev cannot write prose, so for Jev the answer
 # counts when it is visible in the window at the end (the run surfaced it).
@@ -696,7 +696,8 @@ module Bench
     stop = -> { "Rule #{clock.rule} passed its #{clock.limit}s limit" if clock.expired? }
     out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "safari.ts"), "-e", File.join(ROOT, "extensions", "desktop.ts"),
-                   *fast_args, "--tools", "safari,desktop", "--model", model, stepper_prompt(task, site),
+                   "-e", File.join(ROOT, "extensions", "youtube.ts"),
+                   *fast_args, "--tools", "safari,desktop,youtube", "--model", model, stepper_prompt(task, site),
                    timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:, stop:,
                    on_line: lambda { |line|
                      clock.line(line)

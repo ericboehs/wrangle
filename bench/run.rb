@@ -27,6 +27,7 @@ require "tmpdir"
 require_relative "../lib/wrangle/swift_tool"
 require_relative "run_skills"
 require_relative "learning"
+require_relative "assist"
 
 module Bench
   ROOT = File.expand_path("..", __dir__)
@@ -158,6 +159,7 @@ module Bench
   end
 
   def run_row(task, site, options, server_log)
+    task = task.merge("assisted" => true) if options[:assisted] || options[:learn]
     return learn(task, site, options, server_log) if options[:learn]
 
     run_attempt(task, site, options, server_log)
@@ -177,6 +179,7 @@ module Bench
     end
     seconds = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(1)
     passed, why = verdict || score(task, run, server_log, options)
+    why = "#{why} (assisted at rule #{run["assisted"].join(", ")})" if run["assisted"]
     cleanup_attempt(task)
     row = { "id" => task["id"], "surface" => task["surface"], "app" => task["app"] || "Safari",
             "passed" => passed, "check" => why, "seconds" => seconds }.merge(run)
@@ -665,6 +668,7 @@ module Bench
       authorises confirming a dialog, you may. #{task["keep_open"] ? "Leave the session open when you stop" : "Close the session when done"}. Then reply with one final
       line starting "ANSWER:" giving the answer if the task asks a question, or "ANSWER: done" otherwise.
     PROMPT
+    prompt += ASSIST_PROMPT if task["assisted"]
     task["attempt"] ? prompt + learning_prompt(task) : prompt
   end
 
@@ -755,8 +759,10 @@ module Bench
     final = texts.join("\n")
     answer = final[/ANSWER:\s*(.+)$/, 1] || final.strip.lines.last.to_s
     acts = calls.count { |call| call.dig("args", "action") == "act" }
+    assisted = assisted_rules(events, final)
     { "exit" => code, "answer" => answer.strip, "tool_calls" => calls.length, "actions" => acts,
-      "detail" => (code.zero? ? "answered #{answer.strip[0, 60].inspect}" : out[-300..]) }
+      "detail" => (code.zero? ? "answered #{answer.strip[0, 60].inspect}" : out[-300..]),
+      "assisted" => (assisted if assisted.any?) }.compact
   ensure
     # A keep_open task is scored from the live page, so its session closes after the check.
     wrangle("close", "--session", "pi") unless task["keep_open"]
@@ -810,7 +816,12 @@ module Bench
       parser.on("--only IDS") { options[:only] = _1.split(",") }
       parser.on("--skip-surface S") { options[:skip] << _1 }
       parser.on("--output PATH") { options[:output] = _1 }
-      parser.on("--learn N", Integer, "repeat each VM stepper task with TextEdit notes") { options[:learn] = _1 }
+      parser.on("--learn N", Integer, "repeat each VM stepper task with TextEdit notes (implies --assisted)") do |count|
+        options[:learn] = count
+      end
+      parser.on("--assisted", "after five tries or three minutes on one rule, allow looking that rule up") do
+        options[:assisted] = true
+      end
       parser.on("--no-text") { options[:no_text] = true }
       parser.on("--keep-skills", "use saved skills instead of a fresh temporary store") do
         options[:keep_skills] = true

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Tool habit: after about five failed tries at one requirement, stop guessing and look up the
+  general idea behind it.
+- Bench `--assisted` (implied by `--learn`): after five tries or three minutes on one rule the agent
+  may look that rule up, the game included, and results say "assisted at rule N" (from its game
+  lookups and its own `ASSISTED:` line). Fair-play runs are unchanged.
+
 - Safari scrolls half a screen by default. Choose 0.1–5 screens with `act --amount N`
   or `amount` in a `steps` item.
 

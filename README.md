@@ -801,6 +801,11 @@ is a game-specific harness (hand-written bolding, Street View panning, an expert
 on the same model, which reached rule 18 in 15 minutes: the general agent, which looks things up
 and edits in small steps, did better than the hand-coded tricks.
 
+
+Fair-play runs never look the game up. `--assisted` (implied by `--learn`) lets the agent look up a
+rule it has been stuck on for five tries or three minutes, the game included, and the result line
+names those rules ("assisted at rule 21"), so assisted scores are never read as fair-play ones.
+
 ## How it works
 
 One `osascript -l JavaScript` process stays alive for the session and speaks newline-delimited JSON

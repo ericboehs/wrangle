@@ -25,6 +25,7 @@ class BridgeLaunchServicesTest < Minitest::Test
       NSFileHandle: { fileHandleWithStandardInput: {}, fileHandleWithStandardOutput: {} },
       NSWorkspace: { sharedWorkspace: {
         frontmostApplication: scenario.workspaceFront === 'nil' ? nil : app('workspace-front'),
+        menuBarOwningApplication: scenario.menuBar === 'app' ? app('menu-bar') : nil,
         runningApplications: running
       } }
     });
@@ -43,7 +44,7 @@ class BridgeLaunchServicesTest < Minitest::Test
       if (scenario.op === 'safari') {
         result.instances = vm.runInContext('safariInstances()', context);
       } else {
-        const prior = vm.runInContext('frontmostApplication()', context);
+        const prior = vm.runInContext('keyboardOwner()', context);
         result.prior = prior ? prior.name : null;
         const given = { nil, missing: { isNil: () => false }, throws: { isNil: () => false, activateWithOptions: () => { throw new Error('gone'); } } };
         context.prior = scenario.restore ? given[scenario.restore] : prior;
@@ -81,22 +82,17 @@ class BridgeLaunchServicesTest < Minitest::Test
     %w[nil missing throws].each { |restore| bridge(op: "focus", workspaceFront: "app", restore:) }
   end
 
-  def test_safari_listed_by_nsworkspace_needs_no_system_events
+  def test_safari_listed_by_nsworkspace_needs_no_process_table
     result = bridge(op: "safari", workspaceApps: [["com.apple.Finder", 10], ["com.apple.Safari", 59_263]])
 
     assert_equal [59_263], result["instances"]
     assert_empty result["calls"]
   end
 
-  def test_safari_missing_from_nsworkspace_is_found_through_system_events
-    result = bridge(op: "safari", workspaceApps: [["com.apple.Finder", 10]], systemEventsPids: [59_263])
+  def test_a_nil_frontmost_application_falls_back_to_the_menu_bar_owner
+    result = bridge(op: "focus", workspaceFront: "nil", menuBar: "app")
 
-    assert_equal [59_263], result["instances"]
-    assert_equal ["application System Events", 'whose {"bundleIdentifier":"com.apple.Safari"}'], result["calls"]
-  end
-
-  def test_safari_running_nowhere_is_reported_as_not_running
-    assert_empty bridge(op: "safari", systemEventsPids: [])["instances"]
-    assert_empty bridge(op: "safari", systemEvents: "throws")["instances"]
+    assert_equal "menu-bar", result["prior"]
+    assert_equal ["activate menu-bar 0"], result["calls"]
   end
 end

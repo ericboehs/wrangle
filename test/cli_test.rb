@@ -3,6 +3,7 @@
 require "open3"
 require "shellwords"
 require "test_helper"
+require_relative "fixtures/fake_cdp"
 
 # The CLI is the whole interface — an agent is meant to drive Safari by shell command rather than by
 # writing Ruby against these classes — so the parts of it that need no Safari to answer are worth
@@ -220,6 +221,21 @@ class CliTest < Minitest::Test
     end
   end
 
+  # The server fails before it binds its socket. Its log already says why, so the CLI should say so
+  # as soon as the server is gone, not after waiting out the startup deadline.
+  def test_attach_reports_a_server_that_died_starting_without_waiting_it_out
+    with_fake_commands do |env|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      out, status = run_cli("attach", "w-404", "--app", "Finder", "--session", "died-starting", env:)
+
+      assert_equal 5, status
+      assert_match(/exited before it started \(exit status 5\)/, out)
+      assert_match(/ScopeLost: Window "w-404" is not a visible Finder window/, out)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 20
+      refute File.exist?(File.join(env.fetch("WRANGLE_HOME"), "died-starting.sock"))
+    end
+  end
+
   def test_failed_desktop_attach_reports_json_and_releases_the_scope
     with_fake_commands(helper_mode: "snapshot-refusal") do |env|
       out, status = run_cli("attach", "w-1", "--app", "Finder", "--session", "failed-attach", "--json", env:)
@@ -433,7 +449,114 @@ class CliTest < Minitest::Test
     end
   end
 
+  # --- the CDP backend ---------------------------------------------------------------------------
+
+  # Driving an isolated Chromium is opt-in twice over, and asking for it without saying where it is
+  # has to be a usage error rather than a session that opens Safari instead.
+  def test_the_cdp_backend_needs_an_endpoint
+    [%w[open https://example.com], %w[attach TARGET-A], %w[windows], %w[run --goal Go]].each do |argv|
+      out, status = Dir.mktmpdir("wrangle-cdp-usage") do |home|
+        run_cli(*argv, "--backend", "cdp", env: { "WRANGLE_CDP" => nil, "WRANGLE_HOME" => home })
+      end
+
+      assert_equal 2, status, out
+      assert_match(/--backend cdp needs --cdp ENDPOINT/, out)
+    end
+  end
+
+  def test_an_endpoint_without_the_cdp_backend_is_a_usage_error
+    [%w[open https://example.com], %w[windows], %w[run --goal Go]].each do |argv|
+      out, status = Dir.mktmpdir("wrangle-cdp-usage") do |home| # a live session elsewhere must not answer first
+        run_cli(*argv, "--cdp", "/tmp/chrome.sock", env: { "WRANGLE_HOME" => home })
+      end
+
+      assert_equal 2, status, out
+      assert_match(/--cdp only applies to --backend cdp/, out)
+    end
+  end
+
+  def test_an_unknown_backend_names_the_three_that_exist
+    out, status = run_cli("windows", "--backend", "warp", env: { "WRANGLE_CDP" => nil })
+
+    assert_equal 2, status
+    assert_match(/Unknown backend "warp"/, out)
+    assert_match(/jxa.*mcp.*cdp/, out)
+  end
+
+  def test_windows_for_the_cdp_backend_lists_page_targets_and_their_pages
+    with_fake_cdp do |fake, env|
+      out, status = run_cli("windows", "--backend", "cdp", "--titles", env:)
+      assert_equal 0, status, out
+      assert_match(/TARGET-A/, out)
+      assert_match(/Fixture A/, out)
+      assert_match(%r{<https://fixture.test/a>}, out)
+      refute_match(/WORKER-1/, out, "a service worker is not a page")
+
+      out, status = run_cli("windows", "--backend", "cdp", "--json", env:)
+      assert_equal 0, status
+      listed = JSON.parse(out)
+      assert_equal(["TARGET-A"], listed.map { |window| window["window_id"] })
+      assert_equal 1, listed.first["tabs"]
+      assert_nil listed.first["url"], "a URL is opt-in"
+
+      assert_equal(2, fake.requests.count { |request| request["path"] == "/json/version" })
+      assert_equal(2, fake.requests.count { |request| request["path"] == "/json/list" })
+    end
+  end
+
+  # Placement is a property of a window, and a Chromium page target has none.
+  def test_displays_is_refused_for_the_cdp_backend
+    with_fake_cdp do |_fake, env|
+      out, status = run_cli("displays", "--backend", "cdp", env:)
+
+      assert_equal 2, status
+      assert_match(/no window geometry/, out)
+    end
+  end
+
+  # The whole path in one test: the CLI starts a session server with this backend, the server opens a
+  # target, observes it, and closing releases the target it opened.
+  def test_a_cdp_session_opens_observes_and_closes_one_target
+    with_fake_cdp do |fake, env|
+      out, status = run_cli("open", "https://fixture.test/new", "--backend", "cdp", "--session", "cdp", env:)
+      assert_equal 0, status, out
+      assert_match(%r{page    "Fixture page"  <https://fixture.test/new>}, out)
+      assert_match(/More information/, out)
+
+      out, status = run_cli("status", "--session", "cdp", env:)
+      assert_equal 0, status, out
+      assert_match(/^backend\s+"cdp"$/, out)
+      assert_match(/^window_id\s+"TARGET-NEW-1"$/, out)
+      assert_match(/^owned\s+true$/, out)
+
+      out, status = run_cli("text", "--session", "cdp", env:)
+      assert_equal 0, status, out
+      assert_match(/Hello from the fixture/, out)
+
+      _, status = run_cli("close", "--session", "cdp", env:)
+      assert_equal 0, status
+      assert_includes fake.requests.map { |request| request["path"] }, "/json/close/TARGET-NEW-1"
+    end
+  end
+
   private
+
+  # The fake's socket lives in a subdirectory: close_sessions closes every *.sock in WRANGLE_HOME,
+  # and a Chromium endpoint is not a wrangle session.
+  def with_fake_cdp
+    Dir.mktmpdir("wrangle-cdp-cli") do |directory|
+      chrome = File.join(directory, "chrome")
+      FileUtils.mkdir_p(chrome)
+      fake = FakeCdp.new(listen: File.join(chrome, "cdp.sock"), page_reply: FakeCdp.observation).start
+      env = { "WRANGLE_HOME" => directory, "WRANGLE_CDP" => fake.endpoint }
+      begin
+        yield(fake, env)
+      ensure
+        close_sessions(env)
+        fake.stop
+      end
+    end
+  end
 
   def run_cli_input(input, *argv, env:)
     out, error, status = Open3.capture3(
@@ -455,7 +578,12 @@ class CliTest < Minitest::Test
   def with_fake_commands(helper_mode: "driver")
     Dir.mktmpdir("wrangle-cli") do |directory|
       macos = wrapper(directory, "macos", FAKE_MACOS, helper_mode)
-      yield("WRANGLE_MACOS_HELPER" => macos, "WRANGLE_HOME" => directory)
+      env = { "WRANGLE_MACOS_HELPER" => macos, "WRANGLE_HOME" => directory }
+      begin
+        yield(env)
+      ensure
+        close_sessions(env)
+      end
     end
   end
 
@@ -463,7 +591,21 @@ class CliTest < Minitest::Test
     Dir.mktmpdir("wrangle-tart-cli") do |directory|
       tart = wrapper(directory, "tart", FAKE_TART, nil)
       helper = wrapper(directory, "guest-helper", FAKE_MACOS, "driver")
-      yield({ "WRANGLE_TART" => tart, "WRANGLE_HOME" => directory }, helper)
+      env = { "WRANGLE_TART" => tart, "WRANGLE_HOME" => directory }
+      begin
+        yield(env, helper)
+      ensure
+        close_sessions(env)
+      end
+    end
+  end
+
+  # A session server outlives the CLI call that started it. A test that fails before its own
+  # `close` would leave the server running after mktmpdir deletes its socket, so close whatever
+  # is still listening.
+  def close_sessions(env)
+    Dir.glob(File.join(env.fetch("WRANGLE_HOME"), "*.sock")).each do |socket|
+      run_cli("close", "--session", File.basename(socket, ".sock"), env:)
     end
   end
 

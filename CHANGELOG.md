@@ -2,13 +2,20 @@
 
 ## [Unreleased]
 
-- `open` works from a Background launchd session, such as a tmux server started outside the login
-  session. NSWorkspace sees no GUI apps there. The bridge used to throw on a nil frontmost
-  application after placing the window (a JXA nil is truthy), then refuse with
-  `safari_not_running`. It now checks nil properly, never fails `open` over focus restore, and asks
-  System Events for Safari when NSWorkspace doesn't list it (#6).
-- The CLI stops waiting as soon as a session server exits during startup and reports its log
-  ("The session exited before it started"). It used to sit out the full 30-second deadline.
+- `--backend cdp --cdp ENDPOINT` (or `WRANGLE_CDP`) drives an isolated Chromium over the Chrome
+  DevTools Protocol: `windows --titles` lists page targets, `attach` takes one over by target id,
+  `open` creates one this session owns, and `observe`/`act`/`text`/`run` work unchanged because the
+  page JavaScript, the request JSON, and the document epoch are the same. `ENDPOINT` is a Unix
+  socket or `host:port`. Placement flags and `displays` are refused: a page target has no geometry.
+- The CDP bridge is Ruby's standard library only — a small HTTP client, an RFC 6455 WebSocket client
+  (masked frames, fragmentation, ping/pong, a 32 MiB message cap), and the same rules the MCP bridge
+  keeps: reinstall the runtime for a read, never re-dispatch a mutation, and close only a target the
+  session opened. A target that vanished, or an attached one whose page changed, is a lost scope.
+- The CDP endpoint is not trusted: response heads, chunked bodies, WebSocket frames, and messages are
+  all capped, connects and writes end at the request deadline, a server frame that is masked or sets
+  a reserved bit is refused, and a connection left half-read by a timeout is never reused.
+- Handing the keyboard back after `open` can no longer fail the open: a nil, vanished, or refusing
+  app is ignored, and a JXA nil (which is truthy) is no longer mistaken for an app (#6).
 
 ## [0.3.0] - 2026-10-02
 

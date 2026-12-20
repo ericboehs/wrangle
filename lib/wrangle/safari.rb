@@ -16,6 +16,10 @@ module Wrangle
   class Safari
     MAX_TEXT = 2000
     SETTLE_SECONDS = 5
+    # How long the bridge gives Safari to show a new window (NEW_WINDOW_SECONDS in bridge.js), and
+    # time to place it, hand focus back, and read where it landed. Both come on top of the page wait.
+    NEW_WINDOW_SECONDS = 10
+    OPEN_SLACK_SECONDS = 5
     ACTION_KINDS = %w[click fill select scroll wait].freeze
     BLOCKED = {
       "target" => "Target is gone, disabled, or no longer visible",
@@ -92,9 +96,8 @@ module Wrangle
                    load_timeout: 15, restore_focus: true, allow_multiple_safari: false, timing: Timing)
       @attaching = !window_id.nil?
       @timing = timing
-      validate!(url, window_id, display, bounds)
-
       @bridge = bridge || JxaBridge.new
+      validate!(url, window_id, display, bounds)
       @mode = @attaching ? "attach" : "dedicated"
       @owned = !@attaching
       @closed = false
@@ -109,7 +112,7 @@ module Wrangle
                  open_window(url, display, bounds,
                              restore_focus, load_timeout)
                end
-        @window_id = integer(info["window_id"], "window_id")
+        @window_id = identifier(info["window_id"], "window_id")
         @tab_index = integer(info["tab_index"], "tab_index")
         @expected_url = info["url"] if info["url"].is_a?(String)
         @bounds = info["bounds"]
@@ -262,8 +265,8 @@ module Wrangle
     def pause(seconds) = @timing.sleep(seconds)
 
     def validate!(url, window_id, display, bounds)
-      if @attaching && !window_id.is_a?(Integer)
-        raise ArgumentError, "window_id must be the integer id of an existing Safari window"
+      if @attaching && !identifier?(window_id)
+        raise ArgumentError, "window_id must be the id of an existing Safari window"
       end
       if !@attaching && !(url.is_a?(String) && !url.strip.empty?)
         raise ArgumentError, "Supply a URL for a dedicated Safari window"
@@ -315,8 +318,11 @@ module Wrangle
     end
 
     def open_window(url, display, bounds, restore_focus, load_timeout)
-      @bridge.request("open", url: url, display: display, bounds: bounds,
-                              restore_focus: restore_focus, timeout: load_timeout)
+      # The reply can take the window wait and the page wait together. Giving up sooner abandons a
+      # window the bridge is about to hand back, and no session would ever own or close it.
+      @bridge.request("open", url: url, display: display, bounds: bounds, restore_focus: restore_focus,
+                              load_timeout: load_timeout,
+                              timeout: load_timeout + NEW_WINDOW_SECONDS + OPEN_SLACK_SECONDS)
     end
 
     def attach_window(window_id, url, display, bounds)
@@ -400,6 +406,20 @@ module Wrangle
 
     def integer(value, name)
       raise BridgeError, "The bridge returned no #{name}" unless value.is_a?(Integer)
+
+      value
+    end
+
+    # A window id is an integer under Apple Events. A CDP target names itself with a string, and only
+    # the bridge knows which of the two it hands back, so the bridge is asked.
+    def identifier?(value)
+      value.is_a?(Integer) ||
+        (value.is_a?(String) && !value.strip.empty? && @bridge.respond_to?(:window_ids_are_strings?) &&
+         @bridge.window_ids_are_strings?)
+    end
+
+    def identifier(value, name)
+      raise BridgeError, "The bridge returned no #{name}" unless identifier?(value)
 
       value
     end

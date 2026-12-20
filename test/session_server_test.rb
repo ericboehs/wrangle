@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "fixtures/fake_cdp"
 require_relative "fixtures/scripted_jev"
 
 # The interactive layer exists so an agent can notice it was wrong and course-correct. These tests
@@ -345,7 +346,79 @@ class SessionServerTest < Minitest::Test
     refute_path_exists @socket
   end
 
+  # The other way out: once the socket file is gone, nobody can send `close`, so the server must
+  # notice on its own instead of waiting in accept forever.
+  def test_a_server_nobody_can_reach_leaves
+    server = Wrangle::SessionServer.new(@socket, { "socket_check" => 0.01 }, session: dedicated, **timing)
+    @thread = Thread.new { server.run }
+    @thread.report_on_exception = false
+    sleep 0.02 until File.socket?(@socket)
+
+    File.delete(@socket)
+
+    assert @thread.join(2), "the server kept waiting for a client that can never connect"
+  end
+
+  # A server that fails before it binds has no socket to watch, but still clears the files the CLI
+  # wrote for it, so the next caller does not wait on a session that never started.
+  def test_a_server_that_fails_to_start_clears_its_files
+    File.write("#{@socket}.pid", "123\n")
+    server = Wrangle::SessionServer.new(@socket, { "backend" => "mcp", "window_id" => 1 })
+
+    assert_raises(ArgumentError) { server.run }
+    refute_path_exists @socket
+    refute_path_exists "#{@socket}.pid"
+  end
+
   # --- the client side ---------------------------------------------------------------------------
+
+  def test_awaiting_a_start_returns_once_the_server_answers
+    client = serving
+
+    assert_nil client.await_start(@thread, within: 5)
+  end
+
+  # A server that has exited will never answer, and waiting out the deadline for it only delays the
+  # error that its log already holds.
+  def test_awaiting_a_server_that_exited_says_so_at_once
+    server = Process.detach(Process.spawn(RbConfig.ruby, "--disable-gems", "-e", "exit 5"))
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    error = assert_raises(Wrangle::SessionStartError) do
+      Wrangle::SessionClient.new(@socket).await_start(server, within: 60)
+    end
+
+    assert_match(/exited before it started \(exit status 5\)/, error.message)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
+  def test_awaiting_a_server_that_was_killed_names_the_signal
+    pid = Process.spawn("sleep", "30")
+    server = Process.detach(pid)
+    Process.kill("TERM", pid)
+    server.join(5)
+
+    error = assert_raises(Wrangle::SessionStartError) do
+      Wrangle::SessionClient.new(@socket).await_start(server, within: 60)
+    end
+
+    assert_match(/killed by signal #{Signal.list.fetch("TERM")}/, error.message)
+  end
+
+  # Alive but silent past any legitimate start means stuck. Say which process is still holding on.
+  def test_awaiting_a_live_server_that_never_listens_stops_at_the_deadline
+    pid = Process.spawn("sleep", "30")
+    server = Process.detach(pid)
+
+    error = assert_raises(Wrangle::SessionStartError) do
+      Wrangle::SessionClient.new(@socket).await_start(server, within: 0.2)
+    end
+
+    assert_match(/did not start within 0.2 seconds, and its server \(pid #{pid}\) is still running/, error.message)
+  ensure
+    Process.kill("KILL", pid) if pid
+    server&.join(5)
+  end
 
   def test_a_server_that_hangs_up_without_replying_is_reported_not_silently_nil
     listener = UNIXServer.new(@socket)
@@ -425,6 +498,40 @@ class SessionServerTest < Minitest::Test
     error = assert_raises(ArgumentError) { server.send(:start_session) }
 
     assert_match(/cannot attach/, error.message)
+  end
+
+  # The CDP backend drives a browser it did not start, so it has to be told where that browser
+  # listens before it can open anything.
+  def test_the_cdp_backend_is_refused_without_an_endpoint
+    server = Wrangle::SessionServer.new(@socket, { "backend" => "cdp", "url" => "https://fixture.test/" })
+
+    error = assert_raises(ArgumentError) { server.send(:start_session) }
+
+    assert_match(/needs an endpoint/, error.message)
+  end
+
+  # A CDP session owns the target it opened, and reports it as its window.
+  def test_the_cdp_backend_opens_a_target_and_reports_it_as_the_window
+    Dir.mktmpdir("wrangle-cdp-session") do |directory|
+      fake = FakeCdp.new(listen: File.join(directory, "cdp.sock"), page_reply: FakeCdp.observation).start
+      begin
+        server = Wrangle::SessionServer.new(
+          @socket, { "backend" => "cdp", "cdp" => fake.endpoint, "url" => "https://fixture.test/new" }, **timing
+        )
+        @thread = Thread.new { server.run }
+        @thread.abort_on_exception = false
+        sleep 0.02 until File.socket?(@socket)
+        client = Wrangle::SessionClient.new(@socket)
+
+        status = client.call("status").fetch("value")
+        assert_equal "cdp", status["backend"]
+        assert_equal "TARGET-NEW-1", status["window_id"]
+        assert status["owned"]
+        assert_equal "https://fixture.test/new", client.call("observe").dig("value", "url")
+      ensure
+        fake.stop
+      end
+    end
   end
 
   def test_the_backend_is_reported_as_the_one_that_was_asked_for

@@ -424,7 +424,9 @@ func typedCaption(_ value: String, element: AXUIElement) -> String {
     let name = elementName(element, role: role)
     let secure = subrole == "securetextfield" ||
         name.range(of: "password|passcode|security code", options: [.regularExpression, .caseInsensitive]) != nil
-    return secure ? "typed \(value.count) chars" : "⌨ " + String(value.prefix(80))
+    // The overlay reads one command per line, so a line break in typed text must never reach it.
+    let flat = String(value.unicodeScalars.map { $0.value < 32 || $0.value == 127 ? " " : Character($0) })
+    return secure ? "typed \(value.count) chars" : "⌨ " + String(flat.prefix(80))
 }
 
 // An action happens where the user can see it: the window is raised above its app's others and the

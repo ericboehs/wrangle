@@ -1166,12 +1166,16 @@ class DesktopSessionServerTest < Minitest::Test
     assert_equal 3, @driver.observed_skeletons.size
   end
 
-  def test_control_characters_are_never_text
-    ["\r", "\n", "\t", "\0", "\u001f", "\u007f"].each do |control|
+  # Line breaks and tabs are text (a multi-line note set as a value); every other control character
+  # is refused, and the real-keyboard path still refuses them all so none can become a keypress.
+  def test_control_characters_are_never_text_but_line_breaks_and_tabs_are
+    ["\r", "\0", "\u0007", "\u001f", "\u007f"].each do |control|
       %w[SET_TEXT CLEAR].each do |operation|
         assert_raises(ArgumentError) { Wrangle::DesktopProposal.send(:validate_text!, operation, "hi#{control}") }
       end
     end
+    assert_nil Wrangle::DesktopProposal.send(:validate_text!, "SET_TEXT", "line one\nline two\tend")
+    assert_raises(ArgumentError) { Wrangle::DesktopProposal.send(:validate_text!, "CLEAR", "a\nb") }
   end
 
   def test_approval_rules_use_the_live_label_not_the_requested_label

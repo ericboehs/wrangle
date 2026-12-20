@@ -470,11 +470,19 @@ module Bench
   # The runner's session if it still holds the game; otherwise the Safari window showing the game,
   # taken over read-only (closing that session leaves the window open). A run that lost its session
   # name to a tab mix-up has still played the game, and is scored on it.
+  # The fallback runs before the runner's session is closed: closing a window Wrangle opened closes it.
   def password_game_text(session)
     out, code = wrangle("text", "--session", session)
-    wrangle("close", "--session", session)
-    return out if code.zero?
+    return out.tap { wrangle("close", "--session", session) } if code.zero?
 
+    warn "scoring: session #{session} unreadable (#{out.to_s.strip.lines.last.to_s.strip[0,
+                                                                                         160]}); trying the game window"
+    found = password_game_window_text
+    wrangle("close", "--session", session)
+    found
+  end
+
+  def password_game_window_text
     listed, code = wrangle("windows", "--titles", "--json")
     window = code.zero? && JSON.parse(listed).find { _1["url"].to_s.include?("neal.fun/password-game") }
     return unless window

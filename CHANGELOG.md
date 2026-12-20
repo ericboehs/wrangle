@@ -4,6 +4,10 @@
 
 - Tool habit: after an edit, check the result with `text` (or the act reply) before taking a
   screenshot, and screenshot only for what is visual.
+- Desktop SET_TEXT accepts line breaks and tabs (a multi-line note); other control characters are
+  still refused, and the overlay caption flattens them so they cannot start an overlay command.
+- Bench: Password Game scoring falls back to the game's window before closing the runner's session
+  (closing it closed the window the fallback needed) and logs why the session was unreadable.
 
 - Tool habit: after about five failed tries at one requirement, stop guessing and look up the
   general idea behind it.

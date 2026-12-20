@@ -14,6 +14,7 @@
 # Answer tasks: the stepper must state the answer; Jev cannot write prose, so for Jev the answer
 # counts when it is visible in the window at the end (the run surfaced it).
 
+require_relative "stepper_hud"
 require "fileutils"
 require "json"
 require "open3"
@@ -35,12 +36,22 @@ module Bench
 
   module_function
 
-  def sh(*command, timeout: 120, env: {})
+  # on_line: called with each output line as it arrives (a live panel reading a JSON event stream).
+  def sh(*command, timeout: 120, env: {}, on_line: nil)
     out = +""
     status = nil
     Open3.popen2e(env, *command, pgroup: true) do |input, output, wait|
       input.close
-      reader = Thread.new { out << output.read.to_s }
+      reader = Thread.new do
+        if on_line
+          output.each_line do |line|
+            out << line
+            on_line.call(line)
+          end
+        else
+          out << output.read.to_s
+        end
+      end
       unless wait.join(timeout)
         Process.kill("TERM", -wait.pid)
         wait.join(2) || Process.kill("KILL", -wait.pid)
@@ -132,6 +143,7 @@ module Bench
   end
 
   def run_row(task, site, options, server_log)
+    clear_safari if vm && task["surface"] == "safari"
     recording = start_recording(task) if options[:record]
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     run = begin
@@ -159,6 +171,13 @@ module Bench
   # bench/recorder.swift records the guest's screen (ScreenCaptureKit, cursor included, 1280 px
   # H.264) under its own PID; the overlay supplies click ripples and key captions. SIGINT makes it
   # finish the file, which then streams back to bench/results/videos/.
+  # Safari reopens a Start Page window when it launches, which would sit beside the task's window for
+  # the whole run (and the whole video). The task opens its own window, so every other one goes.
+  def clear_safari
+    guest("osascript -e 'tell application \"Safari\" to activate' -e 'delay 1' " \
+          "-e 'tell application \"Safari\" to close every window'", timeout: 30)
+  end
+
   def start_recording(task)
     return warn("--record needs --vm") || nil unless vm
 
@@ -623,14 +642,28 @@ module Bench
     [base, ["-e", CODEX_FAST_EXTENSION], { "PI_CODEX_FAST" => "1" }]
   end
 
-  def run_stepper(task, site, model, no_text: false)
+  def stepper_hud(task, model)
+    StepperHud.new(machine: vm, task: task.fetch("title", task["id"]), model:, notes: task["hud"] || [])
+  end
+
+  # A recorded VM run fills the screen and shows the live panel.
+  def stepper_pi(task, site, model, no_text, record)
     # --no-session: a benchmark task is not a conversation anyone will come back to.
     model, fast_args, fast_env = fast_model(model)
     env = stepper_env(task, no_text).merge(fast_env)
+    hud = record && vm ? stepper_hud(task, model) : nil
+    env = env.merge("WRANGLE_SAFARI_PLACEMENT" => "full") if hud
     out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "safari.ts"), "-e", File.join(ROOT, "extensions", "desktop.ts"),
                    *fast_args, "--tools", "safari,desktop", "--model", model, stepper_prompt(task, site),
-                   timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:)
+                   timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:,
+                   on_line: hud && ->(line) { hud.line(line) })
+    hud&.finish(code.to_i.zero? ? "done" : "stopped (exit #{code})")
+    [out, code]
+  end
+
+  def run_stepper(task, site, model, no_text: false, record: false)
+    out, code = stepper_pi(task, site, model, no_text, record)
     save_transcript(task, out)
     events = out.lines.filter_map do |line|
       JSON.parse(line)
@@ -689,7 +722,7 @@ module Bench
       return run_jev(task, site, vision: vision == "vision", provider:, planner:)
     end
 
-    run_stepper(task, site, options[:model], no_text: options[:no_text])
+    run_stepper(task, site, options[:model], no_text: options[:no_text], record: options[:record])
   end
 
   def main(argv)

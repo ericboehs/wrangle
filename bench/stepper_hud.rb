@@ -88,10 +88,10 @@ class StepperHud
     elapsed = (Time.now - @started).round
     [
       "Wrangle × #{@task}",
-      "model   #{@model}",
-      "agent   pi + safari/desktop tools, goal only",
-      format("rule %<rule>d · %<m>d:%<s>02d", rule: @rule, m: elapsed / 60, s: elapsed % 60),
-      "tool calls #{@calls[:all]} · screenshots #{@calls[:shots]} · lookups #{@calls[:lookups]}",
+      @model.sub(%r{\A[^/]+/}, "").sub(%r{\A[^/]+/}, ""),
+      "pi · safari + desktop tools · goal only",
+      format("rule %<rule>d   %<m>d:%<s>02d", rule: @rule, m: elapsed / 60, s: elapsed % 60),
+      "#{@calls[:all]} calls · #{@calls[:shots]} shots · #{@calls[:lookups]} lookups",
       "now: #{@now}",
       *@notes
     ]

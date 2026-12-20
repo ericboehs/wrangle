@@ -27,8 +27,8 @@ final class OverlayView: NSView {
     var scrollDown = true
     var scrollUntil: TimeInterval = 0
     static let scrollSeconds = 0.9
-    let hudFont = NSFont.monospacedSystemFont(ofSize: 15, weight: .regular)
-    let hudTitleFont = NSFont.systemFont(ofSize: 17, weight: .bold)
+    let hudFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let hudTitleFont = NSFont.systemFont(ofSize: 15, weight: .bold)
     var cursorTimer: Timer?
 
     static let rippleSeconds = 0.6
@@ -149,6 +149,9 @@ final class OverlayView: NSView {
         if let cursor { drawCursor(at: cursor) }
     }
 
+    // At most hudWidth wide: long lines wrap, so the panel grows taller rather than covering the page.
+    let hudWidth: CGFloat = 300
+
     func drawHud() {
         guard !hud.isEmpty else { return }
         let lines = hud.enumerated().map { index, text in
@@ -157,8 +160,10 @@ final class OverlayView: NSView {
                 .foregroundColor: index == 0 ? NSColor.white : NSColor(white: 0.86, alpha: 1)
             ])
         }
-        let width = (lines.map { $0.size().width }.max() ?? 0) + 32
-        let height = lines.reduce(CGFloat(0)) { $0 + $1.size().height + 4 } + 20
+        let sizes = lines.map { $0.boundingRect(with: NSSize(width: hudWidth, height: 1000),
+                                                options: [.usesLineFragmentOrigin, .usesFontLeading]).size }
+        let width = min(hudWidth, sizes.map { ceil($0.width) }.max() ?? 0) + 32
+        let height = sizes.reduce(CGFloat(0)) { $0 + ceil($1.height) + 4 } + 20
         let box = NSRect(x: bounds.width - width - 18, y: 124, width: width, height: height)
         NSColor(white: 0.06, alpha: 0.8).setFill()
         NSBezierPath(roundedRect: box, xRadius: 12, yRadius: 12).fill()
@@ -167,9 +172,10 @@ final class OverlayView: NSView {
         NSBezierPath(roundedRect: NSRect(x: box.minX, y: box.minY + 10, width: 4, height: box.height - 20),
                      xRadius: 2, yRadius: 2).fill()
         var y = box.minY + 10
-        for line in lines {
-            line.draw(at: NSPoint(x: box.minX + 16, y: y))
-            y += line.size().height + 4
+        for (line, size) in zip(lines, sizes) {
+            line.draw(with: NSRect(x: box.minX + 16, y: y, width: hudWidth, height: ceil(size.height)),
+                      options: [.usesLineFragmentOrigin, .usesFontLeading])
+            y += ceil(size.height) + 4
         }
     }
 

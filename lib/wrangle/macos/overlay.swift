@@ -20,6 +20,20 @@
 import Cocoa
 
 final class OverlayView: NSView {
+    // One view per screen. `origin` is the screen's top-left in global (CGEvent/AX) coordinates;
+    // every event arrives in global coordinates and is drawn wherever it falls on this screen.
+    var origin = CGPoint.zero
+    // Where the agent last pointed, shared by every screen: the caption and the panel appear on the
+    // screen that holds it (the main screen until the first move or click).
+    static var focus: CGPoint?
+
+    func local(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
+
+    var focused: Bool {
+        guard let focus = Self.focus else { return origin == .zero }
+        return NSRect(origin: origin, size: bounds.size).contains(focus)
+    }
+
     struct Ripple { let point: CGPoint; let start: TimeInterval }
     var ripples: [Ripple] = []
     var caption: String?
@@ -65,7 +79,9 @@ final class OverlayView: NSView {
     // Follows the real cursor, wherever it is moved from (a glide, a click, a drag).
     func followCursor() {
         cursorTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            guard let self, let point = CGEvent(source: nil)?.location, point != self.cursor else { return }
+            guard let self, let global = CGEvent(source: nil)?.location else { return }
+            let point = self.local(global)
+            guard point != self.cursor else { return }
             self.cursor = point
             self.needsDisplay = true
         }
@@ -208,7 +224,7 @@ final class OverlayView: NSView {
                 NSBezierPath(ovalIn: NSRect(x: ripple.point.x - 3, y: ripple.point.y - 3, width: 6, height: 6)).fill()
             }
         }
-        if let caption {
+        if let caption, focused {
             let fade = min(max((captionUntil - now) / 0.3, 0), 1)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: NSColor.white.withAlphaComponent(fade)
@@ -220,12 +236,12 @@ final class OverlayView: NSView {
             NSBezierPath(roundedRect: box, xRadius: 14, yRadius: 14).fill()
             (caption as NSString).draw(at: NSPoint(x: box.minX + 24, y: box.minY + 12), withAttributes: attributes)
         }
-        drawHud()
+        if focused { drawHud() }
         if now < scrollUntil {
             let fade = CGFloat(min(max((scrollUntil - now) / 0.3, 0), 1))
             let agentShown = agentOpacity(now) > 0.01
             let anchor = agentShown ? agentPosition(now) :
-                (cursor ?? CGEvent(source: nil)?.location ?? CGPoint(x: bounds.midX, y: bounds.midY))
+                (cursor ?? CGEvent(source: nil).map { local($0.location) } ?? CGPoint(x: bounds.midX, y: bounds.midY))
             drawScrollBadge(near: anchor, fade: fade)
         }
         if let cursor { drawCursor(at: cursor) }
@@ -309,10 +325,17 @@ final class OverlayView: NSView {
         switch kind {
         case "click":
             let numbers = rest.split(separator: " ").compactMap { Double($0) }
-            if numbers.count >= 2 { click(CGPoint(x: numbers[0], y: numbers[1])) }
+            if numbers.count >= 2 {
+                Self.focus = CGPoint(x: numbers[0], y: numbers[1])
+                click(local(CGPoint(x: numbers[0], y: numbers[1])))
+            }
         case "move":
             let numbers = rest.split(separator: " ").compactMap { Double($0) }
-            if numbers.count >= 2 { moveAgent(to: CGPoint(x: numbers[0], y: numbers[1]), milliseconds: numbers.count > 2 ? numbers[2] : 350) }
+            if numbers.count >= 2 {
+                Self.focus = CGPoint(x: numbers[0], y: numbers[1])
+                moveAgent(to: local(CGPoint(x: numbers[0], y: numbers[1])), milliseconds: numbers.count > 2 ? numbers[2] : 350)
+                needsDisplay = true // the caption and panel may move to this screen
+            }
         case "keys":
             keys(rest)
         case "scroll":
@@ -336,19 +359,26 @@ guard descriptor >= 0, fstat(descriptor, &info) == 0, info.st_uid == getuid(),
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let screen = NSScreen.screens.first!
-let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
-window.isOpaque = false
-window.backgroundColor = .clear
-window.ignoresMouseEvents = true
-window.level = .screenSaver
-window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-window.hasShadow = false
-let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
-window.contentView = view
-window.setFrame(screen.frame, display: true)
-window.orderFrontRegardless()
-if ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_CURSOR"] == "1" { view.followCursor() }
+// One click-through window per screen. Cocoa counts y up from the main screen's bottom edge; the
+// events count it down from its top, so each view's origin is converted once here.
+let mainHeight = NSScreen.screens.first!.frame.maxY
+var views: [OverlayView] = []
+for screen in NSScreen.screens {
+    let window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.ignoresMouseEvents = true
+    window.level = .screenSaver
+    window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+    window.hasShadow = false
+    let view = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
+    view.origin = CGPoint(x: screen.frame.minX, y: mainHeight - screen.frame.maxY)
+    window.contentView = view
+    window.setFrame(screen.frame, display: true)
+    window.orderFrontRegardless()
+    if ProcessInfo.processInfo.environment["WRANGLE_OVERLAY_CURSOR"] == "1" { view.followCursor() }
+    views.append(view)
+}
 
 // Keep both ends open so short-lived writers can come and go without an EOF loop.
 let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
@@ -359,7 +389,8 @@ source.setEventHandler {
     guard count > 0 else { return }
     pending.append(contentsOf: buffer.prefix(count))
     while let end = pending.firstIndex(of: 10) {
-        view.handle(String(decoding: pending[..<end], as: UTF8.self))
+        let line = String(decoding: pending[..<end], as: UTF8.self)
+        views.forEach { $0.handle(line) }
         pending.removeSubrange(...end)
     }
 }

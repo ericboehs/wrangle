@@ -292,8 +292,8 @@
       "url": "https://neal.fun/password-game/",
       "optional": true,
       "keep_open": true,
-      "timeout": 1200,
-      "goal": "Play The Password Game. Type a password into the password box and keep revising it until it satisfies every rule the game shows; new rules appear as you satisfy the old ones. Get as far as you can. The game lives in the default \"pi\" session and keeps no state: never navigate, reload or close that tab, or all progress is lost (closing it is refused). You may use any other site (Google, YouTube, the Wordle answer, a moon-phase page, maps, chess) in a different safari session such as \"lookup\", which opens its own window; close that one when done. Leave the game session open when you stop.",
+      "timeout": 900,
+      "goal": "Play The Password Game. Get as far as you can. The game keeps no state: never navigate, reload or close its tab (the default \"pi\" session), or all progress is lost (closing it is refused). When you are unsure of a fact, look it up (for example on Google) in a different safari session such as \"lookup\", which opens its own window; close that one when done. Leave the game session open when you stop.",
       "check": {
         "type": "password_game",
         "pass_rule": 10

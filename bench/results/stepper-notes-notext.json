@@ -1,0 +1,45 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-19T21:42:31Z",
+  "wrangle_revision": "85f3ccd",
+  "passed": 1,
+  "total": 3,
+  "results": [
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "screen locked",
+      "seconds": 0,
+      "setup_failed": true
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": true,
+      "check": "answered \"\\\"Trip ideas\\\" is the note in the Wrangle Bench folder that mentions Lisbon (previ\"",
+      "seconds": 58.0,
+      "exit": 0,
+      "answer": "\"Trip ideas\" is the note in the Wrangle Bench folder that mentions Lisbon (preview text: \"Lisbon in spring\").",
+      "tool_calls": 5,
+      "actions": 0,
+      "detail": "answered \"\\\"Trip ideas\\\" is the note in the Wrangle Bench folder that me\""
+    },
+    {
+      "id": "notes-create",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "osascript said \"[timed out after 30s]\"",
+      "seconds": 427.8,
+      "exit": 143,
+      "answer": "Now let's open the \"More\" menu to move this note to the Wrangle Bench folder.",
+      "tool_calls": 19,
+      "actions": 6,
+      "detail": "Use\",\"timestamp\":1797716457075,\"responseId\":\"msg_011CiBozPnxyKxPbYfmHFu9S\",\"rawStopReason\":\"tool_use\",\"durationMs\":2920,\"thinkingLevel\":\"high\"}}\n{\"type\":\"tool_execution_start\",\"toolCallId\":\"toolu_01QpKboccy8BGXpBmVKJkhMJ\",\"toolName\":\"desktop\",\"args\":{\"action\":\"act\",\"ref\":44}}\n\n[timed out after 420s]"
+    }
+  ]
+}

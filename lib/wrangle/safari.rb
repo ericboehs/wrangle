@@ -4,7 +4,10 @@ require "securerandom"
 
 require_relative "errors"
 require_relative "jxa_bridge"
+require_relative "pointer"
 require_relative "observation"
+require_relative "safari_capture"
+require_relative "safari_validation"
 require_relative "timing"
 
 module Wrangle
@@ -14,24 +17,39 @@ module Wrangle
   # document epoch. Losing any of them ends the session rather than starting a search for a
   # replacement, because the window this session was given is the only window it was given.
   class Safari
+    include SafariCapture
+    include SafariValidation
+
     MAX_TEXT = 2000
     SETTLE_SECONDS = 5
     # How long the bridge gives Safari to show a new window (NEW_WINDOW_SECONDS in bridge.js), and
     # time to place it, hand focus back, and read where it landed. Both come on top of the page wait.
     NEW_WINDOW_SECONDS = 10
     OPEN_SLACK_SECONDS = 5
-    ACTION_KINDS = %w[click fill select scroll wait].freeze
+    ACTION_KINDS = %w[click fill select scroll wait key hover dialog].freeze
+    # The keys a page may be offered. Each is something a person presses to submit, close, or move
+    # through a list; none of them types text, and model output never names one that was not offered.
+    KEYS = %w[Enter Escape ArrowDown ArrowUp].freeze
+    # Page text is read in pages so one long article does not become one enormous reply.
+    READ_LIMIT = 20_000
     BLOCKED = {
       "target" => "Target is gone, disabled, or no longer visible",
       "readonly" => "Target is read-only",
+      "range" => "Target cannot select that text range",
       "offscreen" => "Target is outside the viewport; scroll to it first",
       "covered" => "Target is behind another element",
-      "option" => "That option is not selectable on this control"
+      "option" => "That option is not selectable on this control",
+      "key" => "That key is not one Wrangle presses",
+      "dialog" => "The page never asked that confirm"
     }.freeze
     STATE_KEYS = %w[url title text actions scroll marker page_key guards].freeze
     # Kinds aimed at a particular element, and so checked against that element rather than the page.
     # Scrolling and waiting have no target, so only the page as a whole can speak for them.
-    GUARDED = %w[click select fill].freeze
+    GUARDED = %w[click select fill hover key].freeze
+    # Kinds that must name a node. A key may instead go to whatever already has the keyboard.
+    NEEDS_NODE = %w[click select fill hover].freeze
+    # Kinds that cannot navigate, so the next observation may not re-pin the document.
+    STAYS = %w[scroll hover dialog].freeze
     # The parts of a click's guard, outermost first, and what each one moving means. A decision is
     # rejected when any of them stops matching, and which one it was decides whether the run should
     # wait, look again, or give up.
@@ -173,7 +191,9 @@ module Wrangle
       # of actions — so any banner, price, or result count arriving anywhere rejected a decision
       # about a search box that had not moved. The guard is both narrower and more to the point: it
       # asks whether this field is still this field.
-      unless action.is_a?(Hash) && GUARDED.include?(action["kind"])
+      # A key with no node goes wherever the keyboard is, so like a scroll only the page can speak for it.
+      unless action.is_a?(Hash) && GUARDED.include?(action["kind"]) &&
+             !(action["kind"] == "key" && action["node"].nil?)
         result = page_request({ "op" => "marker" })
         return "The page is still loading" unless result["status"] == "ok"
 
@@ -210,11 +230,11 @@ module Wrangle
     end
 
     # Execute exactly one observed action in the scoped tab.
-    def act(action, page, text: nil)
+    def act(action, page, text: nil, select_range: nil)
       ensure_open
       observed = Observation.require_observed(action, page)
       kind = observed["kind"]
-      validate_action!(observed, kind, text)
+      validate_action!(observed, kind, text, select_range)
 
       refuse_stale(page, observed)
 
@@ -223,23 +243,14 @@ module Wrangle
         return { "executed" => observed["id"] }
       end
 
-      nonce = SecureRandom.hex(8)
-      request = { "op" => "act", "action" => observed, "nonce" => nonce }
-      request["text"] = text if kind == "fill"
-
-      result = begin
-        page_request(request)
-      rescue ScopeLost, DeliveryUnknown
-        raise
-      rescue BridgeError => e
-        resolve_delivery(nonce, e)
-      end
+      result = dispatch_action(observed, text, select_range)
 
       case result["status"]
       when "executed"
         # A click can navigate. Let exactly the next observation re-pin the document.
-        @expect_navigation = kind != "scroll"
-        { "executed" => observed["id"] }
+        @expect_navigation = select_range.nil? && !STAYS.include?(kind)
+        details = select_range ? result.slice("selected_length", "selected_text") : {}
+        details.merge("executed" => observed["id"], "selected_range" => select_range).compact
       when "blocked"
         # Four different situations reach here, and a caller who cannot tell them apart cannot fix
         # any of them: gone, read-only, scrolled away, or sitting under something else.
@@ -263,50 +274,6 @@ module Wrangle
 
     def now = @timing.now
     def pause(seconds) = @timing.sleep(seconds)
-
-    def validate!(url, window_id, display, bounds)
-      if @attaching && !identifier?(window_id)
-        raise ArgumentError, "window_id must be the id of an existing Safari window"
-      end
-      if !@attaching && !(url.is_a?(String) && !url.strip.empty?)
-        raise ArgumentError, "Supply a URL for a dedicated Safari window"
-      end
-      raise ArgumentError, "Choose either a display or explicit bounds" if display && bounds
-      if display && !(display.is_a?(Integer) && !display.negative?)
-        raise ArgumentError, "display must be a non-negative index"
-      end
-      return unless bounds && !(bounds.size == 4 && bounds.all?(Integer))
-
-      raise ArgumentError, "bounds must be four integers: x, y, width, height"
-    end
-
-    def validate_action!(observed, kind, text)
-      raise ArgumentError, "Unsupported Safari action" unless ACTION_KINDS.include?(kind)
-
-      validate_text!(kind, text)
-      validate_target!(observed, kind)
-    end
-
-    def validate_text!(kind, text)
-      if kind == "fill"
-        unless text.is_a?(String) && !text.empty? && text.length <= MAX_TEXT
-          raise ArgumentError, "Safari text input requires a non-empty string of at most #{MAX_TEXT} characters"
-        end
-      elsif !text.nil?
-        raise ArgumentError, "Text is valid only for a Safari fill action"
-      end
-    end
-
-    def validate_target!(observed, kind)
-      raise ArgumentError, "Safari select requires an observed option value" if kind == "select" &&
-                                                                                !observed["value"].is_a?(String)
-      if kind == "scroll" && !(observed["delta"].is_a?(Integer) && !observed["delta"].zero?)
-        raise ArgumentError, "Safari scroll requires a non-zero integer delta"
-      end
-      return unless %w[click fill select].include?(kind) && !observed["node"].is_a?(Integer)
-
-      raise ArgumentError, "Safari actions require an observed node"
-    end
 
     # safaridriver leaves extra Safari processes behind, and window ids are only unique within one.
     def guard_single_safari(ping, allowed)
@@ -389,6 +356,7 @@ module Wrangle
 
       @closed = true
       error = nil
+      release_page
       # A session that may have mutated the page cannot describe what it would be closing.
       if @owned && @window_id && !@poisoned.is_a?(DeliveryUnknown)
         begin
@@ -402,6 +370,40 @@ module Wrangle
       end
       @bridge.close
       raise error if error && !suppress
+    end
+
+    def dispatch_action(observed, text, select_range)
+      unless select_range
+        Pointer.show_web(observed, text) { page_request({ "op" => "locate", "node" => observed["node"] }) }
+      end
+      nonce = SecureRandom.hex(8)
+      request = act_request(observed, nonce, text)
+      request["range"] = select_range.split(":").map(&:to_i) if select_range
+
+      begin
+        page_request(request)
+      rescue ScopeLost, DeliveryUnknown
+        raise
+      rescue BridgeError => e
+        resolve_delivery(nonce, e)
+      end
+    end
+
+    def act_request(observed, nonce, text)
+      request = { "op" => "act", "action" => observed, "nonce" => nonce }
+      request["text"] = text if observed["kind"] == "fill"
+      # Only a window this session opened may follow a link in place rather than in a new tab.
+      request["same_tab"] = true if @mode == "dedicated"
+      request
+    end
+
+    # A lent tab gets its own dialogs back. Best effort: a page that has moved on has nothing to restore.
+    def release_page
+      return unless @mode == "attach" && @epoch && @poisoned.nil? && @bridge.running?
+
+      page_request({ "op" => "release" })
+    rescue StandardError
+      nil
     end
 
     def integer(value, name)

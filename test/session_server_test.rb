@@ -110,6 +110,37 @@ class SessionServerTest < Minitest::Test
     assert_equal 1, client.call("status").dig("value", "actions_taken")
   end
 
+  def test_selection_uses_a_fill_ref_and_reports_the_range
+    client = serving
+    client.call("observe")
+    client.call("act", ref: 1, text: "Lisbon", settle: 0)
+    value = client.call("act", ref: 1, select_range: "1:4", settle: 0).fetch("value")
+    assert_equal "select_range", value["kind"]
+    assert_equal "1:4", value["selected_range"]
+    assert_equal "isb", value["selected_text"]
+    assert_equal 3, value["selected_length"]
+  end
+
+  def test_password_selection_reports_only_length
+    client = serving(password: true)
+    client.call("observe")
+    client.call("act", ref: 1, text: "Lisbon", settle: 0)
+    value = client.call("act", ref: 1, select_range: "1:4", settle: 0).fetch("value")
+    assert_equal 3, value["selected_length"]
+    refute value.key?("selected_text")
+  end
+
+  def test_invalid_selection_never_dispatches
+    client = serving
+    client.call("observe")
+    ["", "-1:2", "1:1", "2:1", "0:2x"].each do |range|
+      refute client.call("act", ref: 1, select_range: range)["ok"]
+    end
+    refute client.call("act", ref: 1, select_range: "0:1", text: "x")["ok"]
+    refute client.call("act", ref: 2, select_range: "0:1")["ok"]
+    assert_equal 0, client.call("status").dig("value", "actions_taken")
+  end
+
   def test_an_unchanged_page_reports_that_nothing_moved
     client = serving
     client.call("observe")
@@ -578,6 +609,49 @@ class SessionServerTest < Minitest::Test
     client = serving
     client.call("observe")
     assert_includes client.call("text").dig("value", "text"), "slow down"
+  end
+
+  # The viewport is what is on screen. A reader asking for the page wants all of it, and in pages.
+  def test_full_text_is_the_whole_page_with_where_this_part_sits
+    client = serving
+    client.call("observe")
+    value = client.call("text", full: true, offset: 0, limit: 30)["value"]
+
+    assert_equal 30, value["text"].length
+    assert_operator value["total"], :>, 30
+    assert_includes client.call("text", full: true, offset: 30)["value"]["text"], "Paragraph 50"
+  end
+
+  def test_a_screenshot_on_a_backend_without_one_is_refused_but_not_terminal
+    reply = serving.call("screenshot")
+    assert_equal "Unsupported", reply["class"]
+    refute reply["terminal"]
+  end
+
+  # A dialog is reported once, when it happens, rather than on every observation after it.
+  def test_dialogs_are_reported_when_they_appear_and_not_again
+    client = serving(dialogs: [{ "type" => "confirm", "message" => "Delete?", "answer" => "cancel", "at" => 1 }])
+
+    assert_equal "Delete?", client.call("observe").dig("value", "dialogs", 0, "message")
+    refute client.call("observe")["value"].key?("dialogs")
+  end
+
+  # A window shot has the toolbar above the page and is taken at the screen's scale; a viewport shot
+  # is the page alone. Each control gets one box, numbered with its first ref.
+  def test_screenshot_boxes_map_page_pixels_to_the_picture
+    server = Wrangle::SessionServer.new(@socket, {}, session: Object.new)
+    page = { "w" => 800, "h" => 600, "ow" => 800, "oh" => 680,
+             "actions" => [{ "node" => 7, "rect" => { "x" => 10, "y" => 20, "w" => 100, "h" => 30 } },
+                           { "node" => 7, "rect" => { "x" => 10, "y" => 20, "w" => 100, "h" => 30 } },
+                           { "node" => 9, "rect" => { "x" => 0, "y" => 0, "w" => 50, "h" => 10 } },
+                           { "id" => "wait", "kind" => "wait" }] }
+
+    window = server.send(:boxes, page, "window", [1600, 1360])
+    assert_equal([1, 3], window.map { _1["ref"] })
+    assert_equal({ "ref" => 1, "x" => 20.0, "y" => 200.0, "w" => 200.0, "h" => 60.0 }, window.first)
+
+    viewport = server.send(:boxes, page, "viewport", [800, 600])
+    assert_equal({ "ref" => 1, "x" => 10.0, "y" => 20.0, "w" => 100.0, "h" => 30.0 }, viewport.first)
   end
 
   def test_an_unknown_op_is_refused_rather_than_guessed

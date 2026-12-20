@@ -96,12 +96,14 @@ module CoverageReport
   end
 
   # A floor that does not fail the build is a number on a screen.
+  # COVERAGE_FLOOR holds lines (and branches, unless COVERAGE_BRANCH_FLOOR sets their own floor).
   def self.enforce(line_pct, branch_pct)
     floor = Float(ENV["COVERAGE_FLOOR"] || 95)
-    return if line_pct >= floor && branch_pct >= floor
+    branch_floor = Float(ENV["COVERAGE_BRANCH_FLOOR"] || floor)
+    return if line_pct >= floor && branch_pct >= branch_floor
 
-    warn "\ncoverage below #{floor}%: lines #{format("%.2f", line_pct)}%, " \
-         "branches #{format("%.2f", branch_pct)}%"
+    warn "\ncoverage below floor (lines #{floor}%, branches #{branch_floor}%): " \
+         "lines #{format("%.2f", line_pct)}%, branches #{format("%.2f", branch_pct)}%"
     exit 1 if ENV["COVERAGE_ENFORCE"]
   end
 end

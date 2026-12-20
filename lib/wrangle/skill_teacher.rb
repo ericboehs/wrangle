@@ -13,16 +13,21 @@ module Wrangle
 
     def initialize(store) = @store = store
 
-    def teach(app:, host:, goal:, legs:, stop: nil, existing_id: nil)
+    def teach(app:, host:, goal:, legs:, stop: nil, existing_id: nil, steps: nil)
       id = existing_id || UiSkill.derive_id(app:, host:, goal:)
       previous = @store.find(id)
+      if previous && previous.goal_digest != UiSkill.goal_digest(goal)
+        raise SkillInvalid, "Skill id is already assigned to another goal"
+      end
+
       skill = UiSkill.build(
         id:, version: previous ? previous.version + 1 : 1,
         title: UiSkill.clip(goal, UiSkill::MAX_TITLE), summary: SUMMARY,
         apps: apps_for(app, previous), hosts: hosts_for(host, previous),
         goal_terms: UiSkill.tokens(goal).first(UiSkill::MAX_TERMS), legs: thin_legs(legs, goal),
         stop: stop.to_s.empty? ? UiSkill::DEFAULT_STOP : UiSkill.clip(stop, UiSkill::MAX_STOP),
-        source: "teach", taught_at: Time.now.utc.iso8601, fingerprint: UiSkill.fingerprint(goal)
+        source: "teach", taught_at: Time.now.utc.iso8601, fingerprint: UiSkill.fingerprint(goal),
+        goal_digest: UiSkill.goal_digest(goal), steps: steps
       )
       path = @store.save(skill)
       { "saved" => true, "id" => skill.id, "version" => skill.version, "path" => path }

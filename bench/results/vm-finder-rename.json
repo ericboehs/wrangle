@@ -1,0 +1,24 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-20T03:13:46Z",
+  "wrangle_revision": "67a357c",
+  "passed": 1,
+  "total": 1,
+  "results": [
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "missing [], still there []",
+      "seconds": 37.1,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 13,
+      "actions": 5,
+      "detail": "answered \"done\"",
+      "video": "/Users/ericboehs/Code/github.com/ericboehs/wrangle-next/bench/results/videos/finder-rename-20261219-211307.mp4"
+    }
+  ]
+}

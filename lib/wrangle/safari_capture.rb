@@ -1,0 +1,41 @@
+# frozen_string_literal: true
+
+module Wrangle
+  # Reading a page whole and photographing its window. Neither changes the page, and both are held
+  # to the same scope as everything else: the window, the tab, and the document the session holds.
+  module SafariCapture
+    # The whole page's text, a page of it at a time, through open shadow roots and same-origin
+    # frames. A read, so it is guarded by the epoch like an observation is.
+    def read(offset: 0, limit: Safari::READ_LIMIT)
+      ensure_open
+      unless offset.is_a?(Integer) && !offset.negative? && limit.is_a?(Integer) && limit.positive?
+        raise ArgumentError, "read needs a non-negative offset and a positive limit"
+      end
+
+      result = page_request({ "op" => "read", "offset" => offset, "limit" => [limit, 200_000].min })
+      if result["status"] == "epoch_lost"
+        observe # Rebinds a document this session may follow, and ends one it may not.
+        result = page_request({ "op" => "read", "offset" => offset, "limit" => [limit, 200_000].min })
+      end
+      raise StalePage, "The scoped Safari page is still loading" unless result["status"] == "ok"
+      unless result["text"].is_a?(String) && result["total"].is_a?(Integer)
+        raise BridgeError, "The scoped Safari page returned an incomplete read"
+      end
+
+      result.slice("url", "title", "offset", "total", "text")
+    end
+
+    # Save a PNG of the scoped window, or of the automation tab when the backend owns one. Nothing
+    # is read from the page; the bridge checks the scope first, as it does before any mutation.
+    def screenshot(path)
+      ensure_open
+      raise ArgumentError, "screenshot needs a path" unless path.is_a?(String) && !path.empty?
+      raise Unsupported, "This backend cannot take screenshots" unless @bridge.respond_to?(:screenshot)
+
+      @bridge.screenshot(scope, File.expand_path(path))
+    rescue BridgeCallError => e
+      poison(ScopeLost.new(e.message)) if e.scope?
+      raise
+    end
+  end
+end

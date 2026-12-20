@@ -21,6 +21,11 @@ class CliTest < Minitest::Test
     [out, $CHILD_STATUS.exitstatus]
   end
 
+  def test_steps_accepts_repeated_scoped_approvals_before_validating_the_batch
+    out, = run_cli("steps", "--approve-op", "PRESS:Send: now", "--approve-op", "KEY_RETURN", "--batch", "[]")
+    assert_includes out, "steps needs --batch"
+  end
+
   def test_every_spelling_of_version_prints_the_version_and_exits_clean
     ["version", "--version", "-v"].each do |spelling|
       out, status = run_cli(spelling)

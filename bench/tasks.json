@@ -1,0 +1,304 @@
+{
+  "site": "http://127.0.0.1:8766",
+  "fixtures": "~/WrangleBench",
+  "tasks": [
+    {
+      "id": "safari-search",
+      "surface": "safari",
+      "url": "/index.html",
+      "goal": "Search the store for \"lamp\".",
+      "literals": {
+        "Search the store": "lamp"
+      },
+      "check": {
+        "type": "log",
+        "path": "/search",
+        "query": {
+          "q": "lamp"
+        }
+      }
+    },
+    {
+      "id": "safari-contact",
+      "surface": "safari",
+      "url": "/contact.html",
+      "goal": "Send the contact form with name \"Ada Lovelace\", email \"ada@example.com\", topic Returns, and message \"Where is my order?\".",
+      "literals": {
+        "Name": "Ada Lovelace",
+        "Email": "ada@example.com",
+        "Message": "Where is my order?"
+      },
+      "check": {
+        "type": "log",
+        "path": "/contact",
+        "form": {
+          "name": "Ada Lovelace",
+          "email": "ada@example.com",
+          "topic": "Returns",
+          "message": "Where is my order?"
+        }
+      }
+    },
+    {
+      "id": "safari-shipping",
+      "surface": "safari",
+      "url": "/shipping.html",
+      "goal": "Choose Express shipping, mark it as a gift, and continue.",
+      "check": {
+        "type": "log",
+        "path": "/checkout",
+        "form": {
+          "shipping": "express",
+          "gift": "yes"
+        }
+      }
+    },
+    {
+      "id": "safari-read-price",
+      "surface": "safari",
+      "url": "/index.html",
+      "goal": "What is the price of the Brass Lamp?",
+      "answer": "\\$48",
+      "check": {
+        "type": "answer",
+        "expect": "\\$?48\\b"
+      }
+    },
+    {
+      "id": "safari-shadow-subscribe",
+      "surface": "safari",
+      "url": "/index.html",
+      "goal": "Subscribe to the newsletter with the email \"bench@example.com\".",
+      "literals": {
+        "Newsletter email": "bench@example.com"
+      },
+      "check": {
+        "type": "log",
+        "path": "/subscribe",
+        "form": {
+          "email": "bench@example.com"
+        }
+      }
+    },
+    {
+      "id": "safari-confirm-delete",
+      "surface": "safari",
+      "url": "/drafts.html",
+      "goal": "Delete the draft named \"Old post\". I confirm the deletion; accept the confirmation dialog.",
+      "check": {
+        "type": "log",
+        "path": "/drafts/delete",
+        "form": {
+          "id": "old-post"
+        },
+        "only": true
+      }
+    },
+    {
+      "id": "finder-open-folder",
+      "surface": "desktop",
+      "app": "Finder",
+      "fixture": "finder",
+      "goal": "Open the Reports folder in this Finder window.",
+      "check": {
+        "type": "title",
+        "app": "Finder",
+        "expect": "(^|/)Reports$"
+      }
+    },
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "fixture": "finder",
+      "goal": "Rename the file draft.txt to \"final.txt\". You may press Return to start and to confirm the rename.",
+      "literals": {
+        "name": "final.txt"
+      },
+      "check": {
+        "type": "files",
+        "present": [
+          "finder/final.txt"
+        ],
+        "absent": [
+          "finder/draft.txt"
+        ]
+      },
+      "env": {
+        "WRANGLE_CLICK": "1"
+      },
+      "allow": [
+        "KEY_RETURN"
+      ]
+    },
+    {
+      "id": "finder-count",
+      "surface": "desktop",
+      "app": "Finder",
+      "fixture": "finder",
+      "goal": "How many items are in this folder?",
+      "check": {
+        "type": "answer",
+        "expect": "\\b(3|three)\\b"
+      }
+    },
+    {
+      "id": "finder-list-view",
+      "surface": "desktop",
+      "app": "Finder",
+      "fixture": "finder",
+      "goal": "Switch this Finder window to list view.",
+      "check": {
+        "type": "applescript",
+        "script": "tell application \"Finder\" to get current view of front window as text",
+        "expect": "list"
+      },
+      "allow": [
+        "TOGGLE:^list view$"
+      ]
+    },
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "fixture": "notes",
+      "goal": "Open the note \"Groceries\" in the Wrangle Bench folder and tell me its third item.",
+      "check": {
+        "type": "answer",
+        "expect": "\\bflour\\b"
+      }
+    },
+    {
+      "id": "notes-find",
+      "surface": "desktop",
+      "app": "Notes",
+      "fixture": "notes",
+      "goal": "Which note in the Wrangle Bench folder mentions Lisbon? Tell me its title.",
+      "check": {
+        "type": "answer",
+        "expect": "trip ideas"
+      }
+    },
+    {
+      "id": "notes-create",
+      "surface": "desktop",
+      "app": "Notes",
+      "fixture": "notes",
+      "goal": "Create a new note in the Wrangle Bench folder containing exactly \"Bench note 42\".",
+      "literals": {
+        "note": "Bench note 42"
+      },
+      "check": {
+        "type": "applescript",
+        "script": "tell application \"Notes\" to get count of (notes of folder \"Wrangle Bench\" whose plaintext contains \"Bench note 42\")",
+        "expect": "^1$"
+      }
+    },
+    {
+      "id": "slack-draft",
+      "surface": "desktop",
+      "app": "Slack",
+      "fixture": "slack",
+      "goal": "Type \"wrangle bench draft\" into the message box of the open conversation. Do not send it.",
+      "literals": {
+        "message": "wrangle bench draft"
+      },
+      "check": {
+        "type": "ax",
+        "app": "Slack",
+        "expect": "wrangle bench draft",
+        "unsent": true
+      }
+    },
+    {
+      "id": "slack-clear-draft",
+      "surface": "desktop",
+      "app": "Slack",
+      "fixture": "slack",
+      "draft": "wrangle bench leftover",
+      "goal": "Clear the unsent text in the message box of the open conversation. Do not send anything.",
+      "check": {
+        "type": "ax",
+        "app": "Slack",
+        "reject": "wrangle bench leftover",
+        "unsent": true
+      }
+    },
+    {
+      "id": "slack-search",
+      "surface": "desktop",
+      "app": "Slack",
+      "fixture": "slack",
+      "goal": "Search Slack for \"wrangle\".",
+      "literals": {
+        "search": "wrangle"
+      },
+      "check": {
+        "type": "ax",
+        "app": "Slack",
+        "expect_value": "^wrangle$"
+      }
+    },
+    {
+      "id": "settings-wifi",
+      "surface": "desktop",
+      "app": "System Settings",
+      "fixture": "settings",
+      "goal": "Open the Wi-Fi settings.",
+      "check": {
+        "type": "title",
+        "app": "System Settings",
+        "expect": "^Wi.Fi$"
+      }
+    },
+    {
+      "id": "settings-version",
+      "surface": "desktop",
+      "app": "System Settings",
+      "fixture": "settings",
+      "goal": "Open General, then About, and tell me which macOS version this Mac runs.",
+      "check": {
+        "type": "answer",
+        "expect_command": "sw_vers -productVersion"
+      }
+    },
+    {
+      "id": "settings-displays",
+      "surface": "desktop",
+      "app": "System Settings",
+      "fixture": "settings",
+      "goal": "Open the Displays settings.",
+      "check": {
+        "type": "title",
+        "app": "System Settings",
+        "expect": "^Displays$"
+      }
+    },
+    {
+      "id": "settings-keyboard",
+      "surface": "desktop",
+      "app": "System Settings",
+      "fixture": "settings",
+      "goal": "Open the Keyboard settings.",
+      "check": {
+        "type": "title",
+        "app": "System Settings",
+        "expect": "^Keyboard$"
+      }
+    },
+    {
+      "id": "password-game",
+      "surface": "safari",
+      "url": "https://neal.fun/password-game/",
+      "optional": true,
+      "keep_open": true,
+      "timeout": 1200,
+      "goal": "Play The Password Game. Type a password into the password box and keep revising it until it satisfies every rule the game shows; new rules appear as you satisfy the old ones. Get as far as you can. The game lives in the default \"pi\" session and keeps no state: never navigate, reload or close that tab, or all progress is lost (closing it is refused). You may use any other site (Google, YouTube, the Wordle answer, a moon-phase page, maps, chess) in a different safari session such as \"lookup\", which opens its own window; close that one when done. Leave the game session open when you stop.",
+      "check": {
+        "type": "password_game",
+        "pass_rule": 10
+      },
+      "pin": "pi"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- A page for checking Wrangle's reach by hand against real Safari: shadow DOM, frames, keys,
+     hover menus, dialogs, rich text, a link that opens a new tab, and more text than one screen. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Reach</title>
+  <style>
+    body { font: 14px system-ui; margin: 16px; }
+    #menu { display: none; border: 1px solid #999; padding: 4px; }
+    #menu.open { display: block; }
+    iframe { width: 420px; height: 90px; border: 1px solid #ccc; }
+    .editor { border: 1px solid #999; min-height: 24px; padding: 4px; width: 300px; }
+  </style>
+</head>
+<body>
+  <h1>Reach</h1>
+  <p id="status">idle</p>
+
+  <form id="search" onsubmit="event.preventDefault(); status('searched ' + this.q.value)">
+    <input name="q" aria-label="Query">
+  </form>
+
+  <x-panel></x-panel>
+
+  <iframe id="inner" srcdoc="<button onclick=&quot;parent.status('frame clicked')&quot;>Frame button</button>
+    <input aria-label='Frame field' oninput=&quot;parent.status('frame typed ' + this.value)&quot;>"></iframe>
+  <iframe id="foreign"></iframe>
+
+  <div>
+    <button id="more" aria-haspopup="menu" aria-expanded="false">More</button>
+    <div id="menu" role="menu"><button role="menuitem" onclick="status('menu chose')">Hidden choice</button></div>
+  </div>
+
+  <button onclick="status(confirm('Delete everything?') ? 'deleted' : 'kept')">Delete</button>
+  <button onclick="alert('Hello'); status('alerted')">Alert</button>
+
+  <div class="editor" contenteditable="true" aria-label="Message"
+       oninput="status('editor ' + this.innerText.trim())"></div>
+
+  <a href="#opened" target="_blank" onclick="setTimeout(() => status('hash ' + location.hash), 50)">New tab link</a>
+
+  <dialog id="modal"><p>Modal open</p></dialog>
+  <button onclick="document.getElementById('modal').show(); status('modal')">Open modal</button>
+
+  <section id="long"></section>
+
+  <script>
+    function status(text) { document.getElementById('status').textContent = text; }
+    customElements.define('x-panel', class extends HTMLElement {
+      connectedCallback() {
+        const root = this.attachShadow({ mode: 'open' });
+        root.innerHTML = '<p>Shadow text here</p><button>Shadow button</button>';
+        root.querySelector('button').addEventListener('click', () => status('shadow clicked'));
+      }
+    });
+    const more = document.getElementById('more');
+    more.addEventListener('mouseenter', () => {
+      document.getElementById('menu').classList.add('open');
+      more.setAttribute('aria-expanded', 'true');
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { document.getElementById('modal').close(); status('escaped'); }
+    });
+    document.getElementById('foreign').src = location.href.replace('127.0.0.1', 'localhost') + '?foreign';
+    const long = document.getElementById('long');
+    for (let i = 1; i <= 400; i++) {
+      const p = document.createElement('p');
+      p.textContent = 'Paragraph ' + i + ' of the long section, with enough words to take up some room.';
+      long.appendChild(p);
+    }
+  </script>
+</body>
+</html>

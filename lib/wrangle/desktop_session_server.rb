@@ -6,6 +6,8 @@ require "socket"
 
 require_relative "desktop_bound_approval"
 require_relative "desktop_session_protocol"
+require_relative "desktop_stepping"
+require_relative "desktop_batch"
 require_relative "desktop_dispatch"
 require_relative "desktop_effect"
 require_relative "desktop_session_autonomy"
@@ -26,6 +28,8 @@ module Wrangle
     include DesktopBoundApproval
     include DesktopSessionProtocol
     include DesktopDispatch
+    include DesktopStepping
+    include DesktopBatch
     include DesktopProgressiveObservation
     include DesktopSessionAutonomy
 
@@ -104,16 +108,22 @@ module Wrangle
       @guest_driver_class.new(vm_name: @options.fetch("vm"), guest_app: @options.fetch("app"), guest_helper: helper)
     end
 
-    def handle(request)
+    # One flat dispatch table; splitting it would only hide which ops exist.
+    def handle(request) # rubocop:disable Metrics/CyclomaticComplexity
+      raise ArgumentError, "--select-range is Safari only" if request["select_range"]
+
       case request["op"]
       when "status" then status
       when "observe" then observe
       when "drill" then drill(request)
       when "inspect" then current
+      when "screenshot" then screenshot(request)
+      when "text" then read_text(request)
       when "preview" then request["goal"] ? autonomous_preview(request) : preview(request)
       when "execute" then execute(request)
       when "approve" then approve(request)
       when "decline" then decline(request)
+      when "act", "steps" then request["op"] == "act" ? step(request) : steps(request)
       when "continue" then continue_run(request)
       when "close"
         { "closing" => true, "root_preserved" => true,
@@ -138,7 +148,7 @@ module Wrangle
       ensure_usable!
       started = monotonic
       before = @observation
-      @observation = @driver.observe(@scope)
+      @observation = verified_observation { @driver.observe(@scope) }
       @view = nil
       @full_observation = false
       value = compact(@observation, before)
@@ -197,7 +207,8 @@ module Wrangle
       DesktopProposal.compact(proposal)
     end
 
-    def execute(request)
+    # Only inline act/steps supply a snapshot. Separate approvals and autonomous runs always refresh.
+    def execute(request, snapshot = nil)
       ensure_usable!
       proposal = proposal_for(request["proposal_id"])
       proposal["attempt_started"] = monotonic
@@ -214,7 +225,7 @@ module Wrangle
         return record_run_receipt(proposal, denied)
       end
 
-      fresh = fresh_observation
+      fresh = target_observation(proposal, snapshot)
       return record_run_receipt(proposal, refuse_stale(proposal, fresh)) if fresh["revision"] != proposal["revision"]
 
       record_run_receipt(proposal, deliver_proposal(proposal, fresh))
@@ -295,9 +306,7 @@ module Wrangle
       value
     end
 
-    def ensure_usable!
-      raise @poisoned if @poisoned
-    end
+    def ensure_usable! = (raise @poisoned if @poisoned)
 
     def monotonic = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     def elapsed_ms(started) = started && ((monotonic - started) * 1000).round(1)
@@ -321,13 +330,10 @@ module Wrangle
     def changed(before, after)
       return nil unless before
 
-      old = before["candidates"].map { |candidate| identity(candidate) }
-      new = after["candidates"].map { |candidate| identity(candidate) }
+      old, new = [before, after].map { |seen| seen["candidates"].map { |one| "#{one["role"]}:#{one["label"]}" } }
       { "same" => before["revision"] == after["revision"],
         "appeared" => (new - old).first(20), "disappeared" => (old - new).first(20) }
     end
-
-    def identity(candidate) = "#{candidate["role"]}:#{candidate["label"]}"
 
     def refusal(name, message, terminal:)
       { "ok" => false, "class" => name, "error" => message, "terminal" => terminal,

@@ -20,7 +20,7 @@ module Wrangle
 
     attr_reader :capabilities
 
-    def choose(state:, name:, criteria:, instructions:)
+    def choose(state:, name:, criteria:, instructions:, assets: nil)
       raise ArgumentError, "A provider question needs at least two choices" unless criteria.is_a?(Hash) &&
                                                                                    criteria.length >= 2
       if criteria.length > capabilities.max_choices
@@ -28,10 +28,10 @@ module Wrangle
       end
 
       started = monotonic
-      response = call_transport(
-        "protocol" => PROTOCOL, "state" => state,
-        "question" => { "name" => name, "criteria" => criteria, "instructions" => instructions }
-      )
+      request = { "protocol" => PROTOCOL, "state" => state,
+                  "question" => { "name" => name, "criteria" => criteria, "instructions" => instructions } }
+      request["assets"] = assets if assets
+      response = call_transport(request)
       answer = response.is_a?(Hash) ? response["answer"] : nil
       validate_answer!(answer, criteria.keys)
       Decision.new(choice: answer["choice"], confidence: answer["confidence"],
@@ -91,7 +91,8 @@ module Wrangle
             "type" => "choice", "criteria" => question.fetch("criteria"),
             "instructions" => question.fetch("instructions")
           }
-        }
+        },
+        assets: request["assets"]
       )
       { "answer" => response.fetch("answers").fetch(question.fetch("name")) }
     end

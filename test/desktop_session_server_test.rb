@@ -1106,6 +1106,169 @@ class DesktopSessionServerTest < Minitest::Test
     assert_equal "delivered", receipt["dispatch"]
   end
 
+  # One step by ref for a caller choosing actions itself: bound, delivered once, and looked at again.
+  def test_act_previews_executes_and_returns_the_fresh_list
+    before = @driver.state("one", "Open")
+    after = @driver.state("two", "Close")
+    @driver.observations = [before, after]
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+
+    value = server.send(:dispatch, "op" => "act", "ref" => 1).fetch("value")
+    assert_equal 2, @driver.observed_skeletons.size
+    assert_equal "delivered", value.dig("receipt", "dispatch")
+    assert_equal "Close", value.dig("candidates", 0, "label")
+    assert_equal(["button:Close"], value.dig("changed", "appeared"))
+    assert_equal({ operation: "PRESS", ref: "@s:e1", text: nil }, @driver.executed)
+  end
+
+  def test_act_refreshes_an_expired_observation
+    server = server_seam
+    server.send(:observe)
+    server.instance_variable_get(:@verified)[1] -= 2
+    server.send(:step, "ref" => 1)
+    assert_equal 3, @driver.observed_skeletons.size
+  end
+
+  def test_act_reuse_can_be_disabled
+    previous = ENV.fetch("WRANGLE_FRESH_REUSE_MS", nil)
+    ENV["WRANGLE_FRESH_REUSE_MS"] = "0"
+    server = server_seam
+    server.send(:observe)
+    server.send(:step, "ref" => 1)
+    assert_equal 3, @driver.observed_skeletons.size
+  ensure
+    ENV["WRANGLE_FRESH_REUSE_MS"] = previous
+  end
+
+  def test_mismatched_revision_requires_a_new_snapshot
+    server = server_seam
+    server.send(:observe)
+    proposal = { "revision" => "different", "policy" => { "consequential" => false } }
+    server.send(:target_observation, proposal, server.send(:current))
+    assert_equal 2, @driver.observed_skeletons.size
+  end
+
+  # Without the user's approval a consequential step stops before anything is delivered, and says so.
+  def test_act_stops_before_a_consequential_action_unless_approved
+    state = @driver.state("one", "Send")
+    @driver.observations = [state, state, @driver.state("two", "Sent")]
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+
+    paused = server.send(:dispatch, "op" => "act", "ref" => 1).fetch("value")
+    assert_equal "approval_required", paused["status"]
+    assert paused.dig("proposal", "policy", "consequential")
+    assert_nil @driver.executed
+
+    sent = server.send(:dispatch, "op" => "act", "ref" => 1, "approve" => true).fetch("value")
+    assert_equal "delivered", sent.dig("receipt", "dispatch")
+    assert_equal 3, @driver.observed_skeletons.size
+  end
+
+  def test_control_characters_are_never_text
+    ["\r", "\n", "\t", "\0", "\u001f", "\u007f"].each do |control|
+      %w[SET_TEXT CLEAR].each do |operation|
+        assert_raises(ArgumentError) { Wrangle::DesktopProposal.send(:validate_text!, operation, "hi#{control}") }
+      end
+    end
+  end
+
+  def test_approval_rules_use_the_live_label_not_the_requested_label
+    state = @driver.state("one", "Send: Now")
+    @driver.observations = [state, state, @driver.state("two", "Sent")]
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+    item = { "ref" => 1, "operation" => "PRESS", "label" => "Send" }
+    held = server.send(:steps, "steps" => [item], "approve_operations" => ["PRESS:Send", "TOGGLE"])
+    assert_equal "approval_required", held["reason"]
+    server.instance_variable_set(:@task_allow, ["PRESS:Now"])
+    refute server.send(:preapproved?, {}, item.merge("label" => "Send: Now"))
+    server.instance_variable_set(:@task_allow, ["PRESS:send: now"])
+    assert server.send(:preapproved?, {}, item.merge("label" => "Send: Now"))
+    sent = server.send(:step, item.merge("approve_operations" => ["PRESS:send: now"]))
+    assert_equal "delivered", sent["status"]
+  end
+
+  def test_batch_stops_before_a_key_after_an_unchanged_press
+    state = @driver.state("one", "Open", operations: %w[PRESS KEY_ESCAPE])
+    @driver.observations = [state] * 10
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+    steps = %w[PRESS KEY_ESCAPE].map { { "operation" => _1, "role" => "button", "label" => "Open" } }
+    result = server.send(:steps, "steps" => steps)
+    assert_equal "previous effect not verified", result["reason"]
+    assert_equal 1, result["steps"].length
+    server.instance_variable_set(:@batch_last, { "stale" => true })
+    refute server.send(:steps, "steps" => [{}])["stale"]
+  end
+
+  # A batch names each control by role and label, matched against the window as it is at that step.
+  def test_steps_runs_a_sequence_matched_live_by_role_and_label
+    first = @driver.state("one", "Open")
+    second = @driver.state("two", "Next")
+    @driver.observations = [first, second, second, @driver.state("three", "Done")]
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+
+    value = server.send(:dispatch, "op" => "steps", "steps" => [
+                          { "operation" => "PRESS", "role" => "button", "label" => "open" },
+                          { "operation" => "PRESS", "role" => "button", "label" => "Next" }
+                        ]).fetch("value")
+    assert_equal "completed", value["status"]
+    assert_equal(%w[delivered delivered], value["steps"].map { _1["status"] })
+    assert_equal "Done", value.dig("candidates", 0, "label")
+  end
+
+  def test_batch_revalidates_the_post_dispatch_snapshot_before_the_next_press
+    settled = @driver.state("three", "Next")
+    @driver.observations = [@driver.state("one", "Open"), @driver.state("two", "Next"), settled, settled]
+    server = server_seam
+    server.send(:observe)
+    steps = %w[Open Next].map { { "operation" => "PRESS", "role" => "button", "label" => _1 } }
+    result = server.send(:steps, "steps" => steps)
+    assert_equal(%w[delivered not_delivered], result["steps"].map { _1["status"] })
+    assert_equal 1, result["stopped_at"]
+  end
+
+  def test_steps_stop_at_the_first_step_that_does_not_match
+    state = @driver.state("one", "Open")
+    @driver.observations = [state, state, @driver.state("two", "Close")]
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+
+    value = server.send(:dispatch, "op" => "steps", "steps" => [
+                          { "operation" => "PRESS", "role" => "button", "label" => "Open" },
+                          { "operation" => "PRESS", "role" => "button", "label" => "Missing" }
+                        ]).fetch("value")
+    assert_equal "stopped", value["status"]
+    assert_equal 1, value["stopped_at"]
+    assert_match(/no unique PRESS on button "Missing"/, value["reason"])
+  end
+
+  def test_steps_need_approval_for_consequential_operations
+    state = @driver.state("one", "Send")
+    @driver.observations = [state, state, @driver.state("two", "Sent")]
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+
+    held = server.send(:dispatch, "op" => "steps",
+                                  "steps" => [{ "operation" => "PRESS", "role" => "button", "label" => "Send" }])
+                 .fetch("value")
+    assert_equal "stopped", held["status"]
+    assert_equal "approval_required", held["reason"]
+    assert_nil @driver.executed
+  end
+
+  def test_a_driver_without_screenshots_is_refused_without_ending_the_scope
+    server = server_seam
+    server.send(:dispatch, "op" => "observe")
+    reply = server.send(:dispatch, "op" => "screenshot")
+
+    assert_equal "Unsupported", reply["class"]
+    refute reply["terminal"]
+  end
+
   def test_text_is_exact_but_not_echoed_in_the_proposal
     before = @driver.state("one", "Message", role: "textfield", value: "",
                                              operations: %w[SET_TEXT CLEAR PRESS])
@@ -1248,6 +1411,69 @@ class DesktopSessionServerTest < Minitest::Test
     refute_includes JSON.generate(logged), "user-span"
   end
 
+  def test_legacy_skill_with_a_matching_fingerprint_never_replays
+    dir = File.join(@directory, "skills")
+    goal = "Open item 5"
+    skill = Wrangle::UiSkill.build(
+      id: "legacy", version: 1, title: goal, summary: "Open item.", apps: ["Finder"], legs: [goal],
+      fingerprint: Wrangle::UiSkill.fingerprint(goal), stop: "Item opened.",
+      steps: [{ "operation" => "PRESS", "label" => "Open", "role" => "button", "leg" => 0 }]
+    )
+    Wrangle::SkillStore.new(dir:).save(skill)
+    server = server_seam(provider: FakeProvider.new)
+    server.send(:prepare_task_context, "goal" => goal, "skills_dir" => dir)
+    assert server.instance_variable_get(:@task_skill_prepared).resolution.applied
+    assert_nil server.send(:exact_skill)
+  end
+
+  def test_replay_finishes_even_when_all_steps_belong_to_the_first_leg
+    dir = File.join(@directory, "skills")
+    goal = "Open item 5"
+    step = { "operation" => "PRESS", "label" => "Open", "role" => "button", "leg" => 0 }
+    Wrangle::SkillTeacher.new(Wrangle::SkillStore.new(dir:)).teach(
+      app: "Finder", host: nil, goal:, legs: %w[Open Check], steps: [step]
+    )
+    first = @driver.state("one", "Open")
+    @driver.observations = [first, first, @driver.state("two", "Ready")]
+    provider = FakeProvider.new
+    server = server_seam(provider:)
+    result = server.send(:autonomous_task, "goal" => goal, "skills_dir" => dir)
+    assert_equal "done", result.fetch("status")
+    assert_empty provider.names
+    server.send(:prepare_task_context, "goal" => "Open item 7", "skills_dir" => dir)
+    assert_nil server.send(:exact_skill)
+    refute server.instance_variable_get(:@task_steps_ran)
+  end
+
+  def test_replay_falls_back_before_unverified_keys_and_on_preview_errors
+    @driver.observations = [@driver.state("one", "Open", operations: %w[PRESS KEY_ESCAPE])]
+    server = server_seam(provider: FakeProvider.new)
+    server.send(:prepare_task_context, "goal" => "Open", "no_skill" => true)
+    step = { "operation" => "KEY_ESCAPE", "label" => "Open", "role" => "button", "leg" => 0 }
+    state = { remaining: 3, history: [], actions: [{ "effect" => "unchanged" }], leg: 0 }
+    assert_nil server.send(:replay_step, step, state)
+    assert_nil @driver.executed
+    state[:actions].clear
+    errors = [ArgumentError, Wrangle::PolicyDenied]
+    server.define_singleton_method(:preview) { |_| raise errors.shift, "refused" }
+    2.times do
+      assert_nil server.send(:replay_step, step, state)
+    end
+  end
+
+  def test_predicted_steps_need_a_final_completion_check
+    first = @driver.state("one", "Open")
+    @driver.observations = [first, first, @driver.state("two", "Ready")]
+    provider = FakeProvider.new(["not_done", 0.95])
+    server = server_seam(provider:)
+    server.send(:prepare_task_context, "goal" => "Open", "no_skill" => true)
+    step = { "operation" => "PRESS", "label" => "Open", "role" => "button", "leg" => 0 }
+    server.instance_variable_set(:@task_predicted, [step])
+    state = { remaining: 3, history: [], actions: [], leg: 0 }
+    assert_nil server.send(:replay_skill_steps, state)
+    assert_equal ["leg_done"], provider.names
+  end
+
   def test_a_desktop_skill_advances_legs_and_can_be_taught_without_copying_the_observation
     dir = File.join(@directory, "skills")
     save_desktop_skill(dir, id: "finder-legs", legs: ["Open Search.", "Confirm Search is visible."])
@@ -1260,7 +1486,8 @@ class DesktopSessionServerTest < Minitest::Test
     assert_equal "done", result["status"]
     assert_includes provider.states[0]["goal"], "Open Search."
     assert_includes provider.states[1]["goal"], "Confirm Search is visible."
-    assert_equal 2, result.dig("taught", "version")
+    assert_equal 1, result.dig("taught", "version")
+    refute_equal "finder-legs", result.dig("taught", "id")
     saved = File.read(result.dig("taught", "path"))
     refute_includes saved, "snap-one"
     refute_includes saved, "@s:e1"

@@ -18,10 +18,13 @@ Layout/LineLength:
 # scatter a refusal and the reason for it across methods, which is exactly what this code must not do.
 Metrics/MethodLength:
   Max: 30
+  Exclude:
+    - "bench/**/*.rb"
 Metrics/AbcSize:
   Max: 30
   Exclude:
     - "test/**/*.rb"
+    - "bench/**/*.rb"
     # The CLI's argument parser and step formatter are wide by nature: one branch per flag, one
     # column per field. Breaking them up would hide the shape of the interface, not clarify it.
     - "exe/wrangle"
@@ -41,6 +44,7 @@ Metrics/ClassLength:
 Metrics/BlockLength:
   Exclude:
     - "test/**/*.rb"
+    - "bench/**/*.rb"
     - "*.gemspec"
 Metrics/ParameterLists:
   Max: 9
@@ -63,3 +67,5 @@ Metrics/ModuleLength:
     # SkillSchema is the only door a document gets through. Splitting a rejection from the field it
     # rejects would hide which documents cannot enter.
     - "lib/wrangle/ui_skill.rb"
+    # The benchmark harness is a script: fixtures, checks, and runners read top to bottom on purpose.
+    - "bench/**/*.rb"

@@ -178,7 +178,8 @@ module Wrangle
       return nil if operations.empty?
 
       {
-        "ref" => ref, "role" => role, "subrole" => node["subrole"], "label" => node["name"].to_s,
+        "ref" => ref, "role" => role, "subrole" => node["subrole"], "folder" => node["folder"] == true,
+        "label" => node["name"].to_s,
         "value" => scalar(node["value"]), "states" => Array(node["states"]).map(&:to_s),
         "operations" => operations, "children_count" => node["children_count"],
         "target_key" => node["target_key"]
@@ -204,7 +205,7 @@ module Wrangle
     end
 
     def native_operations(observed, node)
-      allowed = %w[PRESS SET_TEXT CLEAR TOGGLE EXPAND COLLAPSE]
+      allowed = %w[PRESS SET_TEXT CLEAR TOGGLE EXPAND COLLAPSE OPEN SELECT KEY_RETURN KEY_ESCAPE]
       offered = observed.map(&:to_s) & allowed
       offered.unshift("DRILL") if node["children_count"].to_i.positive?
       offered.uniq

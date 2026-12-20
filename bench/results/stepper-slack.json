@@ -1,0 +1,36 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-19T22:12:59Z",
+  "wrangle_revision": "06453d3",
+  "passed": 0,
+  "total": 2,
+  "results": [
+    {
+      "id": "slack-draft",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "tree lacks the text",
+      "seconds": 420.3,
+      "exit": 143,
+      "answer": "This time it says \"verified the result\" (success confirmed). Let me check the content now.",
+      "tool_calls": 64,
+      "actions": 20,
+      "detail": ",\"totalTokens\":76787,\"cost\":{\"input\":0.000004,\"output\":0.00005,\"cacheRead\":0.015230200000000001,\"cacheWrite\":0.002516,\"total\":0.017800200000000002,\"totalFromProvider\":false},\"cacheWrite1h\":629},\"assistantMessageEvent\":{\"type\":\"thinking_delta\",\"contentIndex\":0,\"delta\":\"\\n\\n\"}}\n\n[timed out after 420s]"
+    },
+    {
+      "id": "slack-search",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "a field holds no matching value",
+      "seconds": 420.3,
+      "exit": 143,
+      "answer": "Fresh attach. Now act immediately on ref 4 without extra observes.",
+      "tool_calls": 66,
+      "actions": 16,
+      "detail": "cacheWrite\":351,\"totalTokens\":67601,\"cost\":{\"input\":0.000004,\"output\":0.00008,\"cacheRead\":0.013448000000000002,\"cacheWrite\":0.001404,\"total\":0.014936000000000003,\"totalFromProvider\":false},\"cacheWrite1h\":351},\"assistantMessageEvent\":{\"type\":\"thinking_start\",\"contentIndex\":0}}\n\n[timed out after 420s]"
+    }
+  ]
+}

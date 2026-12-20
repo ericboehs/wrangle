@@ -38,9 +38,12 @@ module Wrangle
       @timing = timing
     end
 
-    def ask(state:, questions:)
-      body = JSON.generate("state" => state, "model" => @model, "questions" => questions)
-      response = with_retries(body)
+    # `assets` are images referenced by key from `state` (Jev 1.14's experimental image input). A
+    # request with images opts in with TypeSafe's danger-zone header; one without is unchanged.
+    def ask(state:, questions:, assets: nil)
+      payload = { "state" => state, "model" => @model, "questions" => questions }
+      payload["assets"] = assets if assets && !assets.empty?
+      response = with_retries(JSON.generate(payload), images: payload.key?("assets"))
 
       unless response.code.to_i.between?(200, 299)
         raise JevError.new("Jev returned HTTP #{response.code}", code: "http_#{response.code}")
@@ -56,10 +59,10 @@ module Wrangle
 
     private
 
-    def with_retries(body)
+    def with_retries(body, images: false)
       response = nil
       3.times do |attempt|
-        response = post(body)
+        response = post(body, images:)
         break unless RETRYABLE.include?(response.code.to_i) && attempt < 2
 
         @timing.sleep(0.25 * (2**attempt))
@@ -67,8 +70,9 @@ module Wrangle
       response
     end
 
-    def post(body)
+    def post(body, images: false)
       request = Net::HTTP::Post.new(@endpoint)
+      request["TypeSafe-Danger-Zone-Images"] = "true" if images
       request["Authorization"] = "Bearer #{@api_key}"
       request["Content-Type"] = "application/json"
       request["User-Agent"] = "wrangle/#{Wrangle::VERSION}"

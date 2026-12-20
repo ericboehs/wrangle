@@ -8,6 +8,15 @@ compatibility: macOS with Wrangle on PATH. Desktop use requires the repository P
 
 Wrangle lets an agent work inside one real window without taking over the rest of the computer.
 
+## Recommended: delegate to the wrangler subagent
+
+When a `subagent` tool and the `wrangler` agent are available, plan the task yourself and hand each
+GUI step to wrangler with one concrete goal: the app or URL, what to do or find, and which
+exact consequential operations (confirm, Return, delete) the user approved. Forward only approvals
+the user actually gave; never grant approval yourself. Wrangler drives with batch act
+and replies with one `ANSWER:` line; you judge the answer. This was the fastest accurate setup
+measured (21/22 tasks over two runs, 6.1s median, about twice as fast as Wrangle's built-in planner).
+
 ## Natural desktop requests in Pi
 
 When the `computer` tool is available, call it **once** with the complete natural goal and application
@@ -90,9 +99,31 @@ wrangle observe --all                            # everything, when you must
 To read page content rather than controls:
 
 ```bash
-wrangle text                       # whole page text
-wrangle text --match '\$[0-9]'     # only matching lines
+wrangle text                       # the whole page, not just the screen (20000 chars a page)
+wrangle text --offset 20000        # the next page; the footer says where you are
+wrangle text --match '\$[0-9]'     # search the whole page, only matching lines
+wrangle text --match 'ago|last week|yesterday|today|on [A-Z]' --context 2
+                                   # each match with 2 lines either side, groups split by --;
+                                   # match dates broadly, sites word them many ways
+wrangle text --viewport            # only what is on screen
+wrangle screenshot                 # PNG of the window; prints its path. Use when labels are vague.
 ```
+
+Observations reach into open shadow roots and same-origin iframes. `note N cross-origin frame(s)
+cannot be read` means some embedded content (a payment form, a third-party widget) is out of reach.
+
+## Keys, menus, and dialogs
+
+These are ordinary numbered actions, offered only where they make sense:
+
+- `key  Press Enter in Search` submits a single-line field. Fill it first, then press Enter.
+- `key  Press ArrowDown in ...` moves through an open combobox list.
+- `key  Press Escape` appears when a dialog or menu is open.
+- `hover  Hover More` opens a menu that declares a popup. The menu items then appear.
+- Page dialogs never block. An alert is dismissed and a confirm is answered **Cancel**; the output
+  says so (`dialog  confirm "Delete everything?" answered Cancel`). To accept it, act on
+  `Allow the next confirm: "..."` and press the same control again — only with the user's go-ahead
+  for that exact outcome.
 
 ## Typing and waiting
 

@@ -1,0 +1,58 @@
+{
+  "runner": "hybrid-openai",
+  "model": "gpt-6-luna",
+  "at": "2026-12-20T04:26:41Z",
+  "wrangle_revision": "af50cb7",
+  "passed": 3,
+  "total": 4,
+  "results": [
+    {
+      "id": "settings-wifi",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Wi‑Fi\"]",
+      "seconds": 2.3,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 1,
+      "detail": "done"
+    },
+    {
+      "id": "settings-version",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": false,
+      "check": "visible at the end: false",
+      "seconds": 15.5,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 3,
+      "detail": "done"
+    },
+    {
+      "id": "settings-displays",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Displays\"]",
+      "seconds": 3.4,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 1,
+      "detail": "done"
+    },
+    {
+      "id": "settings-keyboard",
+      "surface": "desktop",
+      "app": "System Settings",
+      "passed": true,
+      "check": "titles [\"Keyboard\"]",
+      "seconds": 3.4,
+      "exit": 0,
+      "stopped": "done",
+      "actions": 1,
+      "detail": "done"
+    }
+  ]
+}

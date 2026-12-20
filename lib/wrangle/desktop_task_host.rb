@@ -18,7 +18,8 @@ module Wrangle
   # an approval is parked, keeps serving the session socket until that approval resolves or its TTL
   # elapses. The parent returns the reply immediately. Nothing about the proposal touches disk.
   module DesktopTaskHost
-    TASK_KEYS = %w[app goal literals steps min_confidence concurrency provider_options teach no_skill].freeze
+    TASK_KEYS = %w[app goal literals steps min_confidence concurrency provider_options teach no_skill vision planner
+                   allow].freeze
 
     module_function
 

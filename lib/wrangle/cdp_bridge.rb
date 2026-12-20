@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest/sha1"
+require "fileutils"
 require "json"
 require "monitor"
 require "securerandom"
@@ -472,7 +473,7 @@ module Wrangle
     MISSING = "__wrangle_runtime_missing__"
     # Ops that only read. A mutation is never re-dispatched, so only these may be retried after the
     # page runtime is reinstalled.
-    READ_ONLY = %w[install observe marker guard probe].freeze
+    READ_ONLY = %w[install observe marker guard probe read].freeze
     MAX_RESULT = 4_000_000
     LOAD_TIMEOUT = 15
     # A new target is about:blank, which is already 'complete'. Waiting on readiness alone therefore
@@ -545,6 +546,24 @@ module Wrangle
         start
         target = verify_scope(scope)
         originate(target["id"], page_request, timeout)
+      end
+    end
+
+    # The target renders its own PNG; nothing outside the page is captured.
+    def screenshot(scope, path)
+      @lock.synchronize do
+        ensure_open
+        start
+        target = verify_scope(scope)
+        shot = with_connection(target["id"]) do |connection|
+          connection.command("Page.captureScreenshot", { "format" => "png" })
+        end
+        data = shot["data"]
+        raise BridgeError, "The DevTools endpoint returned no screenshot" unless data.is_a?(String) && !data.empty?
+
+        FileUtils.mkdir_p(File.dirname(path))
+        File.binwrite(path, data.unpack1("m"))
+        { "path" => path, "frame" => "viewport" }
       end
     end
 
@@ -784,8 +803,8 @@ module Wrangle
     end
 
     def install(connection, timeout)
-      snapshot = File.read(File.join(SCRIPTS, "snapshot.js"))
-      page = File.read(File.join(SCRIPTS, "page.js"))
+      snapshot = File.read(File.join(SCRIPTS, "snapshot.js"), encoding: "UTF-8")
+      page = File.read(File.join(SCRIPTS, "page.js"), encoding: "UTF-8")
       # snapshot.js opens with comments, so it is parenthesised: an arrow body followed by a comment
       # and a newline would read as an empty return under automatic semicolon insertion.
       expression = "(() => {\n" \

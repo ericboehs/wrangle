@@ -70,6 +70,9 @@ module Wrangle
   # A decision no longer refers to the observed page. Observe again before deciding again.
   class StalePage < Error; end
 
+  # The backend in use cannot do what was asked; another backend can.
+  class Unsupported < Error; end
+
   # A session server exited, or stalled past any legitimate start, before it began answering.
   class SessionStartError < Error; end
 

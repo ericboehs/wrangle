@@ -1,0 +1,34 @@
+{
+  "runner": "jev",
+  "model": "jev-latest",
+  "at": "2026-12-19T22:13:12Z",
+  "wrangle_revision": "06453d3",
+  "passed": 0,
+  "total": 2,
+  "results": [
+    {
+      "id": "slack-draft",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "tree lacks the text",
+      "seconds": 0.5,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "slack-search",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "a field holds no matching value",
+      "seconds": 1.0,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 1,
+      "detail": "not_delivered"
+    }
+  ]
+}

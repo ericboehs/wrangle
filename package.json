@@ -16,6 +16,10 @@
   "pi": {
     "skills": [
       "./skills"
+    ],
+    "extensions": [
+      "./extensions/safari.ts",
+      "./extensions/desktop.ts"
     ]
   },
   "repository": {
@@ -28,6 +32,7 @@
   },
   "files": [
     "skills",
+    "extensions",
     "README.md",
     "LICENSE.txt",
     "CHANGELOG.md"

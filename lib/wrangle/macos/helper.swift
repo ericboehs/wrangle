@@ -128,6 +128,29 @@ func size(_ value: CFTypeRef?) -> CGSize? {
     return AXValueGetValue(value as! AXValue, .cgSize, &result) ? result : nil
 }
 
+// A watcher's pointer glides to the control before the action (WRANGLE_SHOW_POINTER=1). Visual
+// only: the cursor is warped, no mouse event is posted, and the point is the target's own frame.
+func showPointer(at bounds: CGRect?) {
+    guard ProcessInfo.processInfo.environment["WRANGLE_SHOW_POINTER"] == "1", let bounds,
+          bounds.width > 0, bounds.height > 0 else { return }
+    let milliseconds = min(max(Double(ProcessInfo.processInfo.environment["WRANGLE_POINTER_MS"] ?? "") ?? 350, 0), 2000)
+    let target = CGPoint(x: bounds.midX, y: bounds.midY)
+    let start = CGEvent(source: nil)?.location ?? target
+    // Time-based: a warp can be slow (tens of ms in a VM), so frames are dropped rather than the
+    // glide stretched; it always ends on time and on the target.
+    let begin = ProcessInfo.processInfo.systemUptime
+    let total = milliseconds / 1000
+    while true {
+        let t = min((ProcessInfo.processInfo.systemUptime - begin) / max(total, 0.001), 1)
+        let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+        CGWarpMouseCursorPosition(CGPoint(x: start.x + (target.x - start.x) * eased,
+                                          y: start.y + (target.y - start.y) * eased))
+        if t >= 1 { break }
+        usleep(16_000)
+    }
+    CGAssociateMouseAndMouseCursorPosition(1)
+}
+
 func elementBounds(_ element: AXUIElement) -> CGRect? {
     guard let origin = point(attribute(element, kAXPositionAttribute)),
           let dimensions = size(attribute(element, kAXSizeAttribute)),
@@ -226,8 +249,9 @@ func normalizedSubrole(_ raw: String?) -> String? {
     return role.lowercased().replacingOccurrences(of: "_", with: "")
 }
 
-func directElementName(_ element: AXUIElement, role: String) -> String {
-    for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, "AXLabel"] {
+func directElementName(_ element: AXUIElement, role: String, help: Bool = true) -> String {
+    for name in help ? [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, "AXLabel"]
+                     : [kAXTitleAttribute, kAXDescriptionAttribute, "AXLabel"] {
         if let value = string(element, name), !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return String(value.prefix(maxTextCharacters))
         }
@@ -239,20 +263,43 @@ func directElementName(_ element: AXUIElement, role: String) -> String {
 }
 
 func elementName(_ element: AXUIElement, role: String) -> String {
-    let direct = directElementName(element, role: role)
-    if !direct.isEmpty || !["row", "treeitem", "cell"].contains(role) { return direct }
-
+    guard ["row", "treeitem", "cell"].contains(role) else { return directElementName(element, role: role) }
+    // A row is named by its own label, else by the text inside it. Help text ("Perform press…
+    // to open note") says how to use a row, not which one it is, so it is the last resort.
+    let own = directElementName(element, role: role, help: false)
+    if !own.isEmpty { return own }
     var queue = axChildren(element).map { ($0, 1) }
     var visited = 0
     while !queue.isEmpty && visited < 24 {
         let (child, depth) = queue.removeFirst()
         visited += 1
         let childRole = normalizedRole(string(child, kAXRoleAttribute))
-        let name = directElementName(child, role: childRole)
+        let name = directElementName(child, role: childRole, help: false)
         if !name.isEmpty { return name }
         if depth < 2 { queue.append(contentsOf: axChildren(child).map { ($0, depth + 1) }) }
     }
-    return ""
+    let contents = deepRowName(element)
+    return contents.isEmpty ? directElementName(element, role: role) : contents
+}
+
+// Some lists put a row's text deeper than the shallow search above: a Notes note is
+// row > cell > row > text. Read a few levels further and join the first distinct texts
+// (in Notes: preview, time, folder, title), so rows with the same title still read differently.
+func deepRowName(_ element: AXUIElement) -> String {
+    var queue = axChildren(element).map { ($0, 1) }
+    var visited = 0
+    var parts: [String] = []
+    while !queue.isEmpty && visited < 48 && parts.count < 4 {
+        let (child, depth) = queue.removeFirst()
+        visited += 1
+        let childRole = normalizedRole(string(child, kAXRoleAttribute))
+        // Text only: an icon's description ("move", "pinned") is not part of what the row says.
+        let name = childRole == "image" ? "" :
+            directElementName(child, role: childRole, help: false).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty && !parts.contains(name) && !name.hasPrefix("_NS:") { parts.append(name) }
+        if depth < 4 { queue.append(contentsOf: axChildren(child).map { ($0, depth + 1) }) }
+    }
+    return parts.joined(separator: " · ")
 }
 
 func scalarValue(_ element: AXUIElement, secure: Bool) -> Any? {
@@ -286,7 +333,27 @@ func operationMap(_ element: AXUIElement, role: String, subrole: String?) -> [St
         operations["SET_TEXT"] = "AXSetValue"
         operations["CLEAR"] = "AXSetValue"
     }
-    if ["checkbox", "switch", "radiobutton"].contains(role), names.contains(kAXPressAction) {
+    if clickMode && textRole && isAppFocused(element) {
+        // A focused field editor (Finder's rename box) draws a value set through accessibility but
+        // commits only what was typed, so click mode types: select all, then the exact text.
+        operations["SET_TEXT"] = "type"
+        operations["CLEAR"] = "type"
+    }
+    if clickMode {
+        // Click mode names what a press would really do and adds the pointer and keyboard steps that
+        // accessibility alone cannot express, like selecting a Finder icon whose only action opens it.
+        if names.contains("AXOpen") && !names.contains(kAXPressAction) {
+            operations["OPEN"] = "AXOpen"
+            if boolean(element, kAXSelectedAttribute) != true { operations["SELECT"] = "click" }
+        }
+        if keyTarget(element) {
+            operations["KEY_RETURN"] = "key:36"
+            operations["KEY_ESCAPE"] = "key:53"
+        }
+    }
+    if operations["OPEN"] != nil {
+        // Already named above; the press branches below would call the same AXOpen PRESS.
+    } else if ["checkbox", "switch", "radiobutton"].contains(role), names.contains(kAXPressAction) {
         operations["TOGGLE"] = kAXPressAction
     } else if ["row", "treeitem", "cell"].contains(role),
               isSettable(element, kAXSelectedAttribute), boolean(element, kAXSelectedAttribute) != true {
@@ -300,10 +367,132 @@ func operationMap(_ element: AXUIElement, role: String, subrole: String?) -> [St
     return operations
 }
 
+let clickMode = ProcessInfo.processInfo.environment["WRANGLE_CLICK"] == "1"
+
+// Keys go where the keyboard is: the app's focused element, or a selected item inside it (a
+// selected Finder icon in its focused list). Selected cells elsewhere (a sidebar) get no keys.
+// An element's own AXFocused is not trusted: Finder's sidebar cells all report it.
+func keyTarget(_ element: AXUIElement) -> Bool {
+    guard let focused = appFocusedElement(element) else { return false }
+    if CFEqual(element, focused) { return true }
+    return boolean(element, kAXSelectedAttribute) == true && within(element, focused)
+}
+
+func isAppFocused(_ element: AXUIElement) -> Bool {
+    appFocusedElement(element).map { CFEqual(element, $0) } ?? false
+}
+
+func appFocusedElement(_ element: AXUIElement) -> AXUIElement? {
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(element, &pid) == .success,
+          let raw = attribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute),
+          CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+    return (raw as! AXUIElement)
+}
+
+// Tells the watcher's overlay (macos/overlay.swift) to draw a ripple or a key caption. Never blocks:
+// with no overlay reading the FIFO, the open fails and the event is dropped.
+func overlaySignal(_ line: String) {
+    let environment = ProcessInfo.processInfo.environment
+    guard environment["WRANGLE_SHOW_POINTER"] == "1" else { return }
+    let path = environment["WRANGLE_OVERLAY_FIFO"] ??
+        FileManager.default.temporaryDirectory.appendingPathComponent("wrangle-overlay.fifo").path
+    let descriptor = open(path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW)
+    guard descriptor >= 0 else { return }
+    defer { close(descriptor) }
+    var info = stat()
+    guard fstat(descriptor, &info) == 0, info.st_uid == getuid(),
+          info.st_mode & S_IFMT == S_IFIFO else { return }
+    let data = Array((line.replacingOccurrences(of: "\n", with: " ") + "\n").utf8)
+    _ = data.withUnsafeBufferPointer { write(descriptor, $0.baseAddress, $0.count) }
+}
+
+func overlayClick(_ bounds: CGRect?) {
+    guard let bounds, bounds.width > 0 else { return }
+    overlaySignal("click \(Int(bounds.midX)) \(Int(bounds.midY))")
+}
+
+// A real click at the centre of the target's own frame, only if a hit-test at that point reaches the
+// target (or something inside it): a click must never land on whatever happens to be drawn on top.
+func realClick(_ element: AXUIElement, pid: pid_t) throws {
+    guard let bounds = elementBounds(element), bounds.width > 0, bounds.height > 0 else {
+        throw HelperFailure.refused("action_not_supported", "Target has no frame to click", nil, nil)
+    }
+    if let app = NSRunningApplication(processIdentifier: pid), !app.isActive {
+        app.activate()
+        usleep(150_000)
+    }
+    let point = CGPoint(x: bounds.midX, y: bounds.midY)
+    let system = AXUIElementCreateSystemWide()
+    func requireUncoveredTarget() throws {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+              let hit, within(hit, element) else {
+            throw HelperFailure.refused("covered", "Something else is drawn over the target", nil, nil)
+        }
+    }
+    try requireUncoveredTarget()
+    showPointer(at: bounds)
+    overlayClick(bounds)
+    CGWarpMouseCursorPosition(point)
+    // A popup may have appeared during the glide. Check again before mouse-down.
+    try requireUncoveredTarget()
+    for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        usleep(40_000)
+    }
+}
+
+func within(_ hit: AXUIElement, _ target: AXUIElement) -> Bool {
+    var current: AXUIElement? = hit
+    for _ in 0..<12 {
+        guard let node = current else { return false }
+        if CFEqual(node, target) { return true }
+        current = attribute(node, kAXParentAttribute).map { $0 as! AXUIElement }
+    }
+    return false
+}
+
+// Replaces a focused field's text with keystrokes: Command-A, then the text as Unicode key events
+// (or Delete to clear), all posted to the field's own process.
+func typeText(_ text: String, pid: pid_t) {
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+        event?.flags = .maskCommand
+        event?.postToPid(pid)
+        usleep(30_000)
+    }
+    if text.isEmpty {
+        pressKey(51, pid: pid)
+        return
+    }
+    let units = Array(text.utf16)
+    var index = 0
+    while index < units.count {
+        let chunk = Array(units[index..<min(index + 16, units.count)])
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+            event?.postToPid(pid)
+            usleep(20_000)
+        }
+        index += 16
+    }
+}
+
+// One allowlisted key (Return 36, Escape 53, Delete 51) to the target application's process.
+func pressKey(_ code: CGKeyCode, pid: pid_t) {
+    for down in [true, false] {
+        CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.postToPid(pid)
+        usleep(30_000)
+    }
+}
+
 func elementStates(_ element: AXUIElement) -> [String] {
     var states: [String] = []
     if boolean(element, kAXEnabledAttribute) == true { states.append("enabled") }
-    if boolean(element, kAXFocusedAttribute) == true { states.append("focused") }
+    if isAppFocused(element) { states.append("focused") }  // the element's own AXFocused can lie
     if boolean(element, kAXSelectedAttribute) == true { states.append("selected") }
     if boolean(element, kAXExpandedAttribute) == true { states.append("expanded") }
     if let value = boolean(element, kAXValueAttribute), value { states.append("checked") }
@@ -325,7 +514,38 @@ func targetKey(path: [Int], role: String) -> String {
     "native:\(path.map(String.init).joined(separator: ".")):\(role)"
 }
 
+// Some apps edit in place with a field editor that hangs off the application, not the window
+// (Finder's rename box). It is offered as one extra node, path [-1], only while it is the app's
+// focused text field and sits inside the scoped window; otherwise it does not exist.
+let detachedEditorPath = [-1]
+
+func detachedEditor(window: AXUIElement) -> AXUIElement? {
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(window, &pid) == .success else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    guard let raw = attribute(app, kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+        return nil
+    }
+    let editor = raw as! AXUIElement
+    let role = normalizedRole(string(editor, kAXRoleAttribute))
+    guard ["textfield", "textarea"].contains(role), !within(editor, window) else { return nil }
+    // Finder leaves the editor's AXWindow and AXTopLevelUIElement empty, so it is bound to the scoped
+    // window by geometry: its whole frame must lie inside that window's frame.
+    if let owner = attribute(editor, kAXWindowAttribute), CFGetTypeID(owner) == AXUIElementGetTypeID() {
+        return CFEqual(owner as! AXUIElement, window) ? editor : nil
+    }
+    guard let frame = elementBounds(editor), let windowFrame = elementBounds(window),
+          frame.width > 0, windowFrame.contains(frame) else { return nil }
+    return editor
+}
+
 func resolvePath(root: AXUIElement, path: [Int]) throws -> AXUIElement {
+    if path == detachedEditorPath {
+        guard let editor = detachedEditor(window: root) else {
+            throw HelperFailure.refused("stale_ref", "The in-place editor is no longer open", nil, nil)
+        }
+        return editor
+    }
     var current = root
     for index in path {
         let children = axChildren(current)
@@ -376,6 +596,20 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
     var nodeCount = 0
     var complete = true
 
+    // OPEN on a plain folder only navigates; anything else (an app, a script, a package, a document)
+    // runs or launches something, so policy treats it as consequential. AXURL is the only real signal.
+    func isPlainFolder(_ element: AXUIElement) -> Bool {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXURL" as CFString, &raw) == .success else { return false }
+        let url: URL?
+        if let value = raw as? URL { url = value } else if let text = raw as? String { url = URL(string: text) } else { url = nil }
+        guard let url, url.isFileURL,
+              let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        return values.isDirectory == true && values.isPackage != true && values.isSymbolicLink != true
+    }
+
     func visit(_ element: AXUIElement, path: [Int], depth: Int, ancestors: [AXUIElement]) -> [String: Any] {
         nodeCount += 1
         let role = normalizedRole(string(element, kAXRoleAttribute))
@@ -386,6 +620,7 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
         let operations = operationMap(element, role: role, subrole: subrole)
         var node: [String: Any] = ["role": role, "name": name, "states": elementStates(element)]
         if let subrole { node["subrole"] = subrole }
+        if operations["OPEN"] != nil, isPlainFolder(element) { node["folder"] = true }
         if let value = scalarValue(element, secure: secure) { node["value"] = value }
 
         let children = axChildren(element)
@@ -424,7 +659,16 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
         return node
     }
 
-    let tree = visit(root, path: rootPath, depth: 0, ancestors: [])
+    var tree = visit(root, path: rootPath, depth: 0, ancestors: [])
+    if rootTarget == nil, let editor = detachedEditor(window: window) {
+        var children = tree["children"] as? [[String: Any]] ?? []
+        var node = visit(editor, path: detachedEditorPath, depth: maxDepth, ancestors: [])
+        // Display only (identity still uses the element's own name): an unnamed in-place editor
+        // reads as what it is, so a model can find it.
+        if (node["name"] as? String ?? "").isEmpty { node["name"] = "In-place editor" }
+        children.insert(node, at: 0)  // the control being edited is the most relevant one
+        tree["children"] = children
+    }
     return ["snapshot_id": String(snapshotID), "complete": complete,
             "window": ["id": windowID], "tree": tree, "targets": targets,
             "provenance": ["ax", "macos_helper_native"]]
@@ -480,6 +724,32 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
         throw HelperFailure.refused("stale_ref", "Operation is no longer observed on the native AX target", nil, nil)
     }
 
+    if native == "click" {
+        try realClick(element, pid: pid)
+        return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_click"]
+    }
+    if native == "type" {
+        let value = operation == "CLEAR" ? "" : text
+        guard let value, !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else {
+            throw HelperFailure.refused("bad_request", "Typing requires text without control characters", nil, nil)
+        }
+        showPointer(at: elementBounds(element))
+        overlaySignal("keys typed \(value.count) chars")
+        typeText(value, pid: pid)
+        return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_type"]
+    }
+    if native.hasPrefix("key:"), let code = CGKeyCode(native.dropFirst(4)), [36, 53].contains(code) {
+        showPointer(at: elementBounds(element))
+        overlaySignal(code == 36 ? "keys ⏎ Return" : "keys ⎋ Escape")
+        pressKey(code, pid: pid)
+        return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_key"]
+    }
+    showPointer(at: elementBounds(element))
+    if native == "AXSetValue" {
+        overlaySignal("keys " + (operation == "CLEAR" ? "⌫ clear" : "typed \(text?.count ?? 0) chars"))
+    } else {
+        overlayClick(elementBounds(element))
+    }
     let result: AXError
     if native == "AXSetValue" {
         let value = operation == "CLEAR" ? "" : text
@@ -516,12 +786,16 @@ func requiredScope(_ input: [String: Any]) throws -> (pid_t, String, String, CGR
     return (pid_t(pid), instance, windowID, bounds)
 }
 
-func request() throws -> [String: Any] {
-    guard CommandLine.arguments.count == 2,
-          let data = CommandLine.arguments[1].data(using: .utf8),
-          let input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let operation = input["op"] as? String
-    else { throw HelperFailure.refused("bad_request", "Expected one JSON request argument", nil, nil) }
+func parseRequest(_ text: String) throws -> [String: Any] {
+    guard let data = text.data(using: .utf8),
+          let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { throw HelperFailure.refused("bad_request", "Expected one JSON request", nil, nil) }
+    return input
+}
+
+func request(_ input: [String: Any]) throws -> [String: Any] {
+    guard let operation = input["op"] as? String
+    else { throw HelperFailure.refused("bad_request", "Expected one JSON request with an op", nil, nil) }
 
     switch operation {
     case "ping":
@@ -573,21 +847,42 @@ func request() throws -> [String: Any] {
 
 func emit(_ object: [String: Any]) {
     let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-    print(String(data: data, encoding: .utf8)!)
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write("\n".data(using: .utf8)!)
 }
 
-do {
-    emit(["version": protocolVersion, "ok": true, "value": try request()])
-} catch HelperFailure.refused(let code, let message, let suggestion, let details) {
-    var error: [String: Any] = ["code": code, "message": message,
-                                "disposition": ["delivery": "not_delivered", "retry": "unsafe"]]
-    if let suggestion { error["suggestion"] = suggestion }
-    if let details { error["details"] = details }
-    emit(["version": protocolVersion, "ok": false, "error": error])
-    exit(1)
-} catch {
-    emit(["version": protocolVersion, "ok": false,
-          "error": ["code": "bridge_error", "message": "macOS helper failed",
-                    "disposition": ["delivery": "not_delivered", "retry": "unsafe"]]])
+// One envelope per request, success or refusal. Returns whether the request succeeded.
+func respond(_ text: String) -> Bool {
+    do {
+        emit(["version": protocolVersion, "ok": true, "value": try request(try parseRequest(text))])
+        return true
+    } catch HelperFailure.refused(let code, let message, let suggestion, let details) {
+        var error: [String: Any] = ["code": code, "message": message,
+                                    "disposition": ["delivery": "not_delivered", "retry": "unsafe"]]
+        if let suggestion { error["suggestion"] = suggestion }
+        if let details { error["details"] = details }
+        emit(["version": protocolVersion, "ok": false, "error": error])
+    } catch {
+        emit(["version": protocolVersion, "ok": false,
+              "error": ["code": "bridge_error", "message": "macOS helper failed",
+                        "disposition": ["delivery": "not_delivered", "retry": "unsafe"]]])
+    }
+    return false
+}
+
+// `helper --serve` stays running and answers one JSON request per line, so a session pays for
+// starting the process once instead of on every look and action. Each request is still data, never
+// code, and is validated exactly as a one-shot request is. It exits when its input closes.
+if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--serve" {
+    while let line = readLine(strippingNewline: true) {
+        if line.isEmpty { continue }
+        _ = respond(line)
+    }
+    exit(0)
+}
+
+guard CommandLine.arguments.count == 2 else {
+    _ = respond("")
     exit(1)
 }
+exit(respond(CommandLine.arguments[1]) ? 0 : 1)

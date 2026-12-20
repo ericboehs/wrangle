@@ -1,0 +1,74 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs one wrangle command inside the benchmark VM, so the pi tools (via WRANGLE_BIN) and the
+# benchmark drive the VM's Safari and apps while models, keys and logins stay on this Mac.
+#
+#   WRANGLE_VM=wrangle-bench bench/vm-wrangle observe --session s
+#
+# The checkout is the VM's read-only shared folder. A host path given with --output is mirrored
+# under /tmp/wrangle-vm in the VM; screenshots named in the reply are copied back to the host and
+# the reply names the host paths, so callers never see the difference.
+
+require "fileutils"
+require "tmpdir"
+require "open3"
+
+VM = ENV.fetch("WRANGLE_VM", "wrangle-bench")
+GUEST_ROOT = ENV.fetch("WRANGLE_VM_ROOT", "/Volumes/My Shared Files/wrangle")
+GUEST_RUBY = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
+MIRROR = "/tmp/wrangle-vm"
+TART = ENV.fetch("TART", "/opt/homebrew/bin/tart")
+
+def tart(*, binmode: false)
+  Open3.capture3(TART, "exec", VM, *, binmode:)
+end
+
+args = ARGV.dup
+output_index = args.index("--output")
+host_output = output_index && args[output_index + 1]
+if host_output
+  host_output = File.expand_path(host_output)
+  args[output_index + 1] = "#{MIRROR}#{host_output}"
+  tart("/bin/mkdir", "-p", File.dirname(args[output_index + 1]))
+end
+
+# tart exec sessions carry no locale; without one Ruby reads and writes US-ASCII.
+# A person watching the VM (or a recording) sees the pointer glide to each control before Wrangle
+# acts on it. It costs ~0.35 s per action, so it is on only when asked (bench --record turns it on).
+pointer = "WRANGLE_SHOW_POINTER=#{ENV.fetch("WRANGLE_VM_SHOW_POINTER", "0")}"
+# Display settings a task asks for (click mode, glide speed) cross into the guest; nothing else does.
+forwarded = %w[WRANGLE_CLICK WRANGLE_POINTER_MS WRANGLE_SKILLS_DIR].filter_map do |key|
+  "#{key}=#{ENV[key]}" if ENV[key]
+end
+# Provider choice and the relay address cross too (bench/openai_relay.rb). The only key that may
+# cross is the literal placeholder "relay": a real key never enters the guest.
+forwarded += %w[WRANGLE_DESKTOP_PROVIDER WRANGLE_OPENAI_BASE WRANGLE_DESKTOP_PLANNER].filter_map do |key|
+  "#{key}=#{ENV[key]}" if ENV[key]
+end
+forwarded << "OPENAI_API_KEY=relay" if ENV["OPENAI_API_KEY"] == "relay"
+if (receipt = ENV.fetch("WRANGLE_DESKTOP_PROVIDER_QUALIFICATION", nil))
+  forwarded << "WRANGLE_DESKTOP_PROVIDER_QUALIFICATION=/Users/admin/.wrangle/qualification/#{File.basename(receipt)}"
+end
+stdout, stderr, status = tart("/usr/bin/env", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", pointer, *forwarded, GUEST_RUBY,
+                              "-I#{GUEST_ROOT}/lib", "#{GUEST_ROOT}/exe/wrangle", *args)
+
+stdout = stdout.gsub(/^(shot|plain)(\s+)(\S+\.png)$/) do
+  kind, gap, guest_path = Regexp.last_match.captures
+  host_path = if guest_path.start_with?(MIRROR)
+                guest_path.delete_prefix(MIRROR)
+              else
+                File.join(Dir.tmpdir, "wrangle-vm",
+                          guest_path)
+              end
+  data, = tart("/bin/cat", guest_path, binmode: true)
+  unless data.empty?
+    FileUtils.mkdir_p(File.dirname(host_path))
+    File.binwrite(host_path, data)
+  end
+  "#{kind}#{gap}#{host_path}"
+end
+
+$stdout.write(stdout)
+$stderr.write(stderr)
+exit(status.exitstatus || 1)

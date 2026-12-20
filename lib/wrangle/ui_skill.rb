@@ -29,8 +29,14 @@ module Wrangle
     SOURCES = %w[teach manual].freeze
     TIMESTAMP = /\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/
 
+    MAX_STEPS = 24
+    MAX_STEP_LABEL = 160
+    STEP_OPERATIONS = %w[PRESS TOGGLE EXPAND COLLAPSE SET_TEXT CLEAR OPEN SELECT KEY_RETURN KEY_ESCAPE].freeze
+    STEP_TEXT_SOURCE = /\A(?:literal:[A-Za-z0-9_-]{1,40}|goal:\d{1,2})\z/
+    STEP_CREDENTIAL = /password|passcode|verification code|one[- ]time|security code|api key|secret|token/i
+
     attr_reader :id, :version, :title, :summary, :apps, :hosts, :goal_terms, :legs, :stop,
-                :source, :taught_at, :fingerprint, :wrangle_version
+                :source, :taught_at, :fingerprint, :goal_digest, :wrangle_version, :steps
 
     def self.from_h(data) = new(SkillSchema.normalize(data))
 
@@ -44,8 +50,9 @@ module Wrangle
           "apps" => attributes.fetch(:apps, []), "hosts" => attributes.fetch(:hosts, []),
           "goal_terms" => attributes.fetch(:goal_terms, [])
         },
-        "legs" => attributes.fetch(:legs), "stop" => attributes[:stop],
+        "legs" => attributes.fetch(:legs), "stop" => attributes[:stop], "steps" => attributes[:steps],
         "source" => attributes.fetch(:source, "teach"), "taught_at" => attributes[:taught_at],
+        "goal_digest" => attributes[:goal_digest],
         "fingerprint" => attributes[:fingerprint], "wrangle" => attributes[:wrangle] || VERSION
       }.compact
     end
@@ -62,8 +69,10 @@ module Wrangle
       @stop = attributes[:stop]
       @source = attributes.fetch(:source)
       @taught_at = attributes[:taught_at]
+      @goal_digest = attributes[:goal_digest]
       @fingerprint = attributes[:fingerprint]
       @wrangle_version = attributes[:wrangle_version]
+      @steps = attributes.fetch(:steps, []).freeze
       freeze
     end
 
@@ -72,7 +81,8 @@ module Wrangle
         "schema" => SCHEMA, "id" => id, "version" => version, "title" => title, "summary" => summary,
         "match" => { "apps" => apps, "hosts" => hosts, "goal_terms" => goal_terms },
         "legs" => legs, "stop" => stop, "source" => source, "taught_at" => taught_at,
-        "fingerprint" => fingerprint, "wrangle" => wrangle_version
+        "goal_digest" => goal_digest,
+        "fingerprint" => fingerprint, "wrangle" => wrangle_version, "steps" => steps.empty? ? nil : steps
       }.compact
     end
 
@@ -95,7 +105,7 @@ module Wrangle
     end
 
     def weak_for?(goal)
-      return false if exact_fingerprint?(goal)
+      return false if goal_digest == self.class.goal_digest(goal) || exact_fingerprint?(goal)
       return true if terms_miss?(goal)
 
       browser_only? && overlap(goal).zero?
@@ -114,7 +124,7 @@ module Wrangle
     end
 
     def self.derive_id(app:, host:, goal:)
-      fp = fingerprint(goal)
+      fp = goal_digest(goal)[0, 12]
       "#{id_surface(app, host)[0, 51].delete_suffix("-")}-#{fp}"
     end
 
@@ -125,6 +135,10 @@ module Wrangle
     end
 
     def self.fingerprint(goal) = Digest::SHA256.hexdigest(tokens(goal).sort.join("\n"))[0, 12]
+
+    def self.goal_digest(goal)
+      Digest::SHA256.hexdigest(goal.to_s.unicode_normalize(:nfkc).downcase.squeeze(" ").strip)
+    end
 
     def self.tokens(text)
       text.to_s.downcase.scan(/[a-z0-9]+/).reject { |token| token.length < 3 || STOPWORDS.include?(token) }.uniq
@@ -177,7 +191,8 @@ module Wrangle
   # The only door a skill document gets through. Unknown fields are rejected rather than ignored,
   # because a scrape hidden beside the plan would otherwise ride along into the next run.
   module SkillSchema
-    ALLOWED = %w[schema id version title summary match legs stop source taught_at fingerprint wrangle].freeze
+    ALLOWED = %w[schema id version title summary match legs stop source taught_at fingerprint
+                 goal_digest wrangle steps].freeze
     MATCH_ALLOWED = %w[apps hosts goal_terms].freeze
 
     module_function
@@ -223,9 +238,49 @@ module Wrangle
         summary: text!(data, "summary", 1, UiSkill::MAX_SUMMARY), apps: surfaces(data, "apps"),
         hosts: surfaces(data, "hosts"), goal_terms: terms(data), legs: legs(data),
         stop: optional_text(data, "stop", UiSkill::MAX_STOP), source: source(data),
-        taught_at: taught_at(data), fingerprint: fingerprint(data),
-        wrangle_version: optional_text(data, "wrangle", 20)
+        taught_at: taught_at(data), fingerprint: fingerprint(data), goal_digest: goal_digest(data),
+        wrangle_version: optional_text(data, "wrangle", 20), steps: steps(data)
       }
+    end
+
+    # Steps let a verified run replay without asking a model. Each names what was acted on the way
+    # the observation shows it (operation, role, label) and is matched against the live
+    # observation again at replay; nothing here is a selector or a coordinate. Typed text is never
+    # stored, only which offered value it came from (a literal's name or a quoted goal span).
+    def steps(data)
+      values = data["steps"]
+      return [] if values.nil?
+      raise SkillInvalid, "Skill steps must be a list" unless values.is_a?(Array)
+      raise SkillInvalid, "A skill has too many steps" if values.length > UiSkill::MAX_STEPS
+
+      values.map { |value| step!(value, data) }
+    end
+
+    def step!(value, data)
+      raise SkillInvalid, "A skill step must be an object" unless value.is_a?(Hash)
+
+      extra = value.keys.map(&:to_s) - %w[leg operation role label text_source]
+      raise SkillInvalid, "Unknown step fields: #{extra.join(", ")}" if extra.any?
+
+      raise SkillInvalid, "A skill step needs a leg, an operation, a role and a short label" unless
+        step_shape?(value, Array(data["legs"]).length)
+      raise SkillInvalid, "Refusing to store a step on a credential field" if
+        value["label"].match?(UiSkill::STEP_CREDENTIAL)
+
+      text = value["operation"] == "SET_TEXT"
+      raise SkillInvalid, "A text step must name an offered value, not carry text" if
+        text && !value["text_source"].to_s.match?(UiSkill::STEP_TEXT_SOURCE)
+
+      value.slice("leg", "operation", "role").merge("label" => line(value["label"]),
+                                                    "text_source" => text ? value["text_source"] : nil).compact
+    end
+
+    def step_shape?(value, legs)
+      leg = value["leg"]
+      label = value["label"]
+      leg.is_a?(Integer) && leg.between?(0, legs - 1) && UiSkill::STEP_OPERATIONS.include?(value["operation"]) &&
+        value["role"].to_s.match?(/\A[a-z]{1,30}\z/) && label.is_a?(String) &&
+        line(label).length.between?(1, UiSkill::MAX_STEP_LABEL)
     end
 
     def identity(data)
@@ -329,6 +384,13 @@ module Wrangle
       return value if value.is_a?(String) && value.match?(UiSkill::TIMESTAMP)
 
       raise SkillInvalid, "taught_at must be an ISO-8601 timestamp"
+    end
+
+    def goal_digest(data)
+      value = data["goal_digest"]
+      return value if value.nil? || (value.is_a?(String) && value.match?(/\A[0-9a-f]{64}\z/))
+
+      raise SkillInvalid, "goal_digest must be 64 hex characters"
     end
 
     def fingerprint(data)

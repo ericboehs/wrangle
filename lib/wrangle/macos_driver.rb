@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "securerandom"
 require "time"
 
@@ -32,6 +33,7 @@ module Wrangle
     end
 
     def close
+      @helper.close if @helper.respond_to?(:close)
       @prepared_processes.clear
       @native_snapshots.clear
       @native_targets.clear
@@ -124,6 +126,29 @@ module Wrangle
                  end
       { "dispatch" => dispatch, "code" => e.code, "message" => e.message,
         "retry_safe" => e.safe_to_retry? }
+    end
+
+    # A PNG of exactly the attached window, checked against the scope first. The window server's
+    # number is the one the helper reported, so screencapture takes that window and nothing else.
+    def screenshot(scope, path, capture: "/usr/sbin/screencapture")
+      window = current_window(scope)
+      number = scope.root.to_s.delete_prefix("w-")
+      raise DriverError, "The attached window has no window server number" unless number.match?(/\A\d+\z/)
+
+      FileUtils.mkdir_p(File.dirname(path))
+      FileUtils.rm_f(path)
+      captured = system(capture, "-x", "-o", "-l#{number}", path, out: File::NULL, err: File::NULL)
+      unless captured && File.size?(path)
+        raise DriverError, "screencapture could not capture the window; grant Screen Recording to this terminal"
+      end
+
+      { "path" => path, "frame" => "window", "bounds" => window.fetch("bounds") }
+    end
+
+    # Where an observed control is on screen, in points from the top-left, or nil if unknown.
+    def target_bounds(ref)
+      bounds = @native_targets.dig(ref, "target", "bounds")
+      bounds if bounds.is_a?(Hash)
     end
 
     private

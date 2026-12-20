@@ -1,0 +1,23 @@
+{
+  "runner": "stepper",
+  "model": "anthropic/claude-sonnet-5",
+  "at": "2026-12-19T18:17:38Z",
+  "wrangle_revision": "4bb78fd",
+  "passed": 1,
+  "total": 1,
+  "results": [
+    {
+      "id": "finder-open-folder",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "titles [\"/Users/ericboehs/WrangleBench/finder/Reports\"]",
+      "seconds": 20.2,
+      "exit": 0,
+      "answer": "done",
+      "tool_calls": 4,
+      "actions": 1,
+      "detail": "answered \"done\""
+    }
+  ]
+}

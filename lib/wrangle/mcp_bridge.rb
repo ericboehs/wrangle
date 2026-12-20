@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "monitor"
 require "timeout"
@@ -28,7 +29,7 @@ module Wrangle
     MISSING = "__wrangle_runtime_missing__"
     # Ops that only read. A mutation is never re-dispatched, so only these may be retried after the
     # runtime is reinstalled.
-    READ_ONLY = %w[install observe marker guard probe].freeze
+    READ_ONLY = %w[install observe marker guard probe read].freeze
 
     def initialize(command: COMMAND, request_timeout: 30, startup_timeout: 25)
       @command = command
@@ -94,6 +95,20 @@ module Wrangle
       end
     end
 
+    # Safari's own screenshot tool saves a PNG of the automation tab and answers with its path.
+    def screenshot(_scope, path)
+      @lock.synchronize do
+        start unless @started
+        text = tool("screenshot", {}, nil)
+        source = text[%r{(/\S+\.png)\b}, 1]
+        raise BridgeError, "Safari's screenshot tool named no PNG" unless source && File.file?(source)
+
+        FileUtils.mkdir_p(File.dirname(path))
+        FileUtils.cp(source, path)
+        { "path" => path, "frame" => "viewport" }
+      end
+    end
+
     def close
       @lock.synchronize do
         return if @closed
@@ -136,8 +151,8 @@ module Wrangle
     end
 
     def install_runtime(timeout)
-      snapshot = File.read(File.join(SCRIPTS, "snapshot.js"))
-      page = File.read(File.join(SCRIPTS, "page.js"))
+      snapshot = File.read(File.join(SCRIPTS, "snapshot.js"), encoding: "UTF-8")
+      page = File.read(File.join(SCRIPTS, "page.js"), encoding: "UTF-8")
       # snapshot.js opens with comments, so it is parenthesised: `return` followed by a comment and a
       # newline is `return;` under automatic semicolon insertion, which silently yields null.
       expression = <<~JS

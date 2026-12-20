@@ -29,11 +29,68 @@ module Wrangle
       apply(request, resolution, app, host, supplied)
     end
 
-    def self.complete(summary, prepared, store:, page:, teach:, goal: nil)
+    def self.complete(summary, prepared, store:, page:, teach:, goal: nil, plan: nil)
       body = summary.merge("skill" => prepared.resolution.to_h)
       return body unless teach && succeeded?(summary)
 
-      body.merge("taught" => teach_now(prepared, goal || summary["goal"], store, page))
+      body.merge("taught" => teach_now(prepared, goal || summary["goal"], store, page, plan:,
+                                                                                       actions: summary["actions"]))
+    end
+
+    INVERSE = { "TOGGLE" => "TOGGLE", "EXPAND" => "COLLAPSE", "COLLAPSE" => "EXPAND" }.freeze
+
+    IDENTITY = %w[leg role label target_key subrole].freeze
+
+    def self.teachable?(action, following)
+      return false unless action["dispatch"] == "delivered"
+      return true if action["effect"] == "verified"
+
+      operation = action["operation"]
+      return false if retried?(action, following)
+      return true if operation.to_s.start_with?("KEY_")
+
+      before, after = action.values_at("before_revision", "after_revision")
+      %w[PRESS OPEN].include?(operation) && %w[unchanged unverified].include?(action["effect"]) &&
+        before && after && before != after
+    end
+
+    # A retry is the same delivered operation on the same target with nothing observed to change in
+    # between. Next on page a (a->b) followed by Next on page b (b->c) is two real steps.
+    def self.retried?(action, following)
+      return false unless following && following["dispatch"] == "delivered" &&
+                          following["operation"] == action["operation"] &&
+                          following.values_at(*IDENTITY) == action.values_at(*IDENTITY)
+
+      before, after = action.values_at("before_revision", "after_revision")
+      after.nil? || before == after || following["before_revision"] == before
+    end
+
+    def self.teachable_actions(actions)
+      list = Array(actions)
+      list.each_with_index.with_object([]) do |(action, index), kept|
+        next unless teachable?(action, list[index + 1])
+
+        previous = kept.last
+        if previous && INVERSE[previous["operation"]] == action["operation"] &&
+           previous.values_at(*IDENTITY) == action.values_at(*IDENTITY)
+          kept.pop
+        else
+          kept << action
+        end
+      end
+    end
+
+    # The teachable actions of a successful run, as replayable steps. Text is recorded only by where
+    # it came from; an action whose text had no offered source makes the run plan-only.
+    def self.steps_from(actions, legs)
+      steps = teachable_actions(actions).map do |action|
+        source = action.dig("text", "source")
+        return nil if action["operation"] == "SET_TEXT" && !source.to_s.match?(UiSkill::STEP_TEXT_SOURCE)
+
+        { "leg" => [action["leg"].to_i, legs.length - 1].min, "operation" => action["operation"],
+          "role" => action["role"].to_s, "label" => action["label"].to_s, "text_source" => source }.compact
+      end
+      steps.empty? || steps.length > UiSkill::MAX_STEPS ? nil : steps
     end
 
     def self.succeeded?(summary)
@@ -68,11 +125,15 @@ module Wrangle
       Prepared.new(request: working, plan:, resolution:, host:, app:, supplied_plan: supplied)
     end
 
-    def self.teach_now(prepared, goal, store, page)
+    def self.teach_now(prepared, goal, store, page, plan: nil, actions: nil)
+      skill = prepared.resolution.skill
+      skill = nil unless skill&.goal_digest == UiSkill.goal_digest(goal)
+      planned = plan&.any? && prepared.supplied_plan.empty? && !skill
+      legs = planned ? plan : legs_for(prepared, goal)
       SkillTeacher.new(store).teach(
         app: prepared.app, host: prepared.host || UiSkill.host_of(page && page["url"]), goal:,
-        legs: legs_for(prepared, goal), stop: prepared.resolution.skill&.stop,
-        existing_id: prepared.resolution.skill&.id
+        legs:, stop: skill&.stop,
+        existing_id: skill&.id, steps: steps_from(actions, legs)
       )
     rescue SkillInvalid, SystemCallError => e
       { "saved" => false, "error" => e.message }

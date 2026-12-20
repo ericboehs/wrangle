@@ -1,0 +1,22 @@
+{
+  "runner": "jev-vision",
+  "model": "jev-latest",
+  "at": "2026-12-19T23:37:11Z",
+  "wrangle_revision": "cea7263",
+  "passed": 0,
+  "total": 1,
+  "results": [
+    {
+      "id": "notes-read-item",
+      "surface": "desktop",
+      "app": "Notes",
+      "passed": false,
+      "check": "visible at the end: false",
+      "seconds": 19.6,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 0,
+      "detail": "not_delivered"
+    }
+  ]
+}

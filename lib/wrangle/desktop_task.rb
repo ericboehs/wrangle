@@ -26,13 +26,18 @@ module Wrangle
       @driver_owned = true
     end
 
+    FLAGS = %i[teach no_skill vision planner allow].freeze
+
+    # `flags`: teach (record a skill), no_skill (ignore saved skills), vision (show the decider a
+    # numbered screenshot alongside the candidates), planner ("openai[:model]": a frontier model
+    # splits the goal into legs and rescues the fast decider when it stalls).
     # With `socket_path`, a consequential stop keeps this process serving that socket until the bound
     # approval resolves or its TTL elapses; `on_ready` receives the task result once it accepts
     # connections. Without it, the parked session stays live on `server` for an in-process caller.
-    # rubocop:disable-next Metrics/ParameterLists
+    # rubocop:disable-next Metrics/ParameterLists, Metrics/AbcSize
     def run(app:, goal:, literals: {}, steps: DEFAULT_STEPS, min_confidence: 0.5,
-            concurrency: "exclusive", provider_options: {}, teach: false, no_skill: false,
-            socket_path: nil, on_ready: nil)
+            concurrency: "exclusive", provider_options: {}, socket_path: nil, on_ready: nil, **flags)
+      check_flags!(flags)
       app = app.to_s.strip
       goal = goal.to_s.strip
       raise ArgumentError, "A macOS application name is required" if app.empty?
@@ -52,8 +57,8 @@ module Wrangle
       )
       @driver_owned = false
       result = @server.run_task(
-        "goal" => goal, "literals" => literals, "steps" => budget,
-        "min_confidence" => min_confidence, "teach" => teach, "no_skill" => no_skill
+        { "goal" => goal, "literals" => literals, "steps" => budget, "min_confidence" => min_confidence }
+          .merge(flag_request(flags))
       )
       return result unless socket_path && @server.parked_approval?
 
@@ -64,6 +69,16 @@ module Wrangle
     end
 
     private
+
+    def flag_request(flags)
+      { "teach" => flags.fetch(:teach, false), "no_skill" => flags.fetch(:no_skill, false),
+        "vision" => flags.fetch(:vision, false), "planner" => flags[:planner], "allow" => Array(flags[:allow]) }
+    end
+
+    def check_flags!(flags)
+      unknown = flags.keys - FLAGS
+      raise ArgumentError, "Unknown desktop task option #{unknown.first}" unless unknown.empty?
+    end
 
     def select_window(app)
       windows = @driver.windows(app:, titles: true)

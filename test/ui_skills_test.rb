@@ -57,14 +57,32 @@ class UiSkillsTest < Minitest::Test
     assert Wrangle::UiSkill.browser_app?("Safari")
   end
 
+  def test_planning_for_a_different_number_preserves_the_original_skill
+    Dir.mktmpdir do |dir|
+      store = Wrangle::SkillStore.new(dir:)
+      first = Wrangle::SkillTeacher.new(store).teach(app: "Finder", host: nil, goal: "Select item 5", legs: ["Five"])
+      goal = "Select item 7"
+      prepared = Wrangle::SkillRun.prepare({ "goal" => goal }, store:, app: "Finder", host: nil, asker: nil)
+      assert prepared.resolution.applied
+      second = Wrangle::SkillRun.teach_now(prepared, goal, store, nil, plan: ["Seven"])
+      refute_equal first["id"], second["id"]
+      assert_equal ["Five"], store.find(first["id"]).legs
+      assert_equal ["Seven"], store.find(second["id"]).legs
+      assert_equal second["id"], Wrangle::SkillChooser.new(store:).choose(app: "Finder", host: nil, goal:).skill.id
+    end
+  end
+
   def test_fingerprints_ignore_order_and_ids_stay_inside_the_store_token
     left = Wrangle::UiSkill.fingerprint("Find a table for two")
     right = Wrangle::UiSkill.fingerprint("two table Find for a")
 
     assert_equal left, right
     refute_equal left, Wrangle::UiSkill.fingerprint("Find a hotel")
-    assert_match(/\Afixture-test-#{left}\z/, Wrangle::UiSkill.derive_id(app: "Finder", host: "www.fixture.test",
-                                                                        goal: "Find a table for two"))
+    digest = Wrangle::UiSkill.goal_digest("Find a table for two")
+    assert_equal digest, Wrangle::UiSkill.goal_digest("  ＦIND  a table for two ")
+    refute_equal digest, Wrangle::UiSkill.goal_digest("two table Find for a")
+    id = Wrangle::UiSkill.derive_id(app: "Finder", host: "www.fixture.test", goal: "Find a table for two")
+    assert_equal "fixture-test-#{digest[0, 12]}", id
     assert_match(/\Aapp-[0-9a-f]{12}\z/, Wrangle::UiSkill.derive_id(app: "!!!", host: nil, goal: "Find stays"))
     long = Wrangle::UiSkill.derive_id(app: "Safari", host: "#{"sub." * 40}example.com", goal: "Find stays")
     assert_match(Wrangle::UiSkill::ID, long)
@@ -263,7 +281,10 @@ class UiSkillsTest < Minitest::Test
     refute_includes File.read(first["path"]), "Forma"
     refute_includes File.read(first["path"]), "slow down"
 
-    again = teacher.teach(app: "", host: nil, goal: "Find stays tonight", legs: [" Search again."],
+    assert_raises(Wrangle::SkillInvalid) do
+      teacher.teach(app: "", host: nil, goal: "Find stays tonight", legs: ["Search."], existing_id: first["id"])
+    end
+    again = teacher.teach(app: "", host: nil, goal: "Find stays", legs: [" Search again."],
                           existing_id: first["id"])
     updated = store.find(first["id"])
     assert_equal 2, again["version"]
@@ -534,7 +555,8 @@ class SkillRunSessionTest < Minitest::Test
     assert_equal 2, value["legs"]
     assert_includes @jev.asked.first[:goal], "Open the stays search."
     assert_includes @jev.asked.last[:goal], "authoritative"
-    assert_equal 2, value.dig("taught", "version")
+    assert_equal 1, value.dig("taught", "version")
+    refute_equal "fixture-stays", value.dig("taught", "id")
     saved = File.read(value.dig("taught", "path"))
     refute_includes saved, "Forma"
     refute_includes saved, "slow down"

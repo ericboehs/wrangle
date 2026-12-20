@@ -1,0 +1,85 @@
+{
+  "runner": "jev",
+  "model": "jev-latest",
+  "at": "2026-12-19T18:32:03Z",
+  "wrangle_revision": "4bb78fd",
+  "passed": 1,
+  "total": 7,
+  "results": [
+    {
+      "id": "finder-open-folder",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "titles [\"/Users/ericboehs/WrangleBench/finder\"]",
+      "seconds": 5.3,
+      "exit": 0,
+      "stopped": "handoff",
+      "actions": 0,
+      "detail": "handoff"
+    },
+    {
+      "id": "finder-rename",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "missing [\"finder/final.txt\"], still there [\"finder/draft.txt\"]",
+      "seconds": 8.1,
+      "exit": 0,
+      "stopped": "not_delivered",
+      "actions": 0,
+      "detail": "not_delivered"
+    },
+    {
+      "id": "finder-count",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": true,
+      "check": "visible at the end: true",
+      "seconds": 5.1,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "finder-list-view",
+      "surface": "desktop",
+      "app": "Finder",
+      "passed": false,
+      "check": "osascript said \"icon view\"",
+      "seconds": 4.6,
+      "exit": 0,
+      "stopped": "low_confidence",
+      "actions": 0,
+      "detail": "low_confidence"
+    },
+    {
+      "id": "slack-draft",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "setup failed",
+      "seconds": 0,
+      "setup_failed": true
+    },
+    {
+      "id": "slack-clear-draft",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "setup failed",
+      "seconds": 0,
+      "setup_failed": true
+    },
+    {
+      "id": "slack-search",
+      "surface": "desktop",
+      "app": "Slack",
+      "passed": false,
+      "check": "setup failed",
+      "seconds": 0,
+      "setup_failed": true
+    }
+  ]
+}

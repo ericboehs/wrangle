@@ -631,6 +631,14 @@ and delegate with one concrete goal: the app or URL, what to do or find, and whi
 operations the user explicitly approved. Forward only approvals the user actually gave for those
 exact operations. Wrangler replies with one `ANSWER:` line.
 
+If the main model fails on a provider error, pi's subagent tool retries on each `fallback:` model
+in turn (foreground runs only). The first is opencode-go's DeepSeek V4.1 Flash Fast (11/11, 7.2s
+median). The second is DeepSeek V4.1 Flash 1214 on Fireworks' ultrafast router (11/11, 8.0s
+median; about 3× slower to its first token than Baseten, but faster at generating). That one is a
+custom pi provider: add a `fireworks-nexus` entry to `~/.pi/agent/models.json` (Anthropic
+messages API, base URL `https://api.fireworks.ai/inference`, key from your environment), or delete
+it from the list.
+
 ### The skill and the pi tools
 
 `skills/wrangle` is an [Agent Skill](https://agentskills.io) teaching the loop above, so an agent

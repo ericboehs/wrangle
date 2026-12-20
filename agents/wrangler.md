@@ -2,7 +2,7 @@
 name: wrangler
 description: Fast GUI hand for Safari and macOS apps through Wrangle's safari and desktop tools. Give it one concrete goal (which app or URL, what to do or find, which exact operations the user approved); it acts, verifies and replies with a one-line answer. The calling agent plans and judges; wrangler only drives. Picked by a 6-model race on 11 VM desktop tasks (Baseten DeepSeek V4.1 Flash 1214-Fast: 21/22 over two runs, 6.1s median per task).
 model: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast
-fallback: opencode-go/deepseek-v4.1-flash-fast
+fallback: opencode-go/deepseek-v4.1-flash-fast, fireworks-nexus/accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast
 tools: safari,desktop
 ---
 

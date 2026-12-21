@@ -188,6 +188,29 @@ final class ReplayTests: XCTestCase {
         XCTAssertEqual(message, .serverCutText("hello"))
     }
 
+    /// QEMU answers the Extended Clipboard encoding with its caps: length -8 (two's complement), then
+    /// flags and one size. Clearing the sign bit instead of negating read that as 2 GB and closed.
+    func testExtendedClipboardCapsWithANegativeLengthAreRead() async throws {
+        let (client, transport) = try client()
+        transport.push(try Fixture.data("handshake"))
+        _ = try await client.connect()
+        transport.push(Data([3, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xF8, 0x1F, 0, 0, 1, 0, 0, 0, 0]))
+        _ = try await client.readMessage()
+        XCTAssertEqual(client.clipboardServerActions & ExtendedClipboard.actionProvide, ExtendedClipboard.actionProvide)
+        // The stream is still in step: the next message reads normally.
+        transport.push(try Fixture.data("TEMPORARY-cut-text"))
+        let next = try await client.readMessage()
+        XCTAssertEqual(next, .serverCutText("hello"))
+    }
+
+    func testAnOversizedExtendedCutTextIsStillRefused() async throws {
+        let (client, transport) = try client()
+        transport.push(try Fixture.data("handshake"))
+        _ = try await client.connect()
+        transport.push(Data([3, 0, 0, 0, 0x80, 0, 0, 0]))
+        _ = await assertThrowsAsync { try await client.readMessage() }
+    }
+
     // MARK: - a hostile display (review round 1: P2 1 and P3 4)
 
     /// One rect of an update: x, y, width, height and an encoding.

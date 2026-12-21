@@ -17,6 +17,7 @@
 
 require_relative "stepper_hud"
 require_relative "rule_clock"
+require_relative "omarchy_guest"
 require "fileutils"
 require "json"
 require "open3"
@@ -76,7 +77,11 @@ module Bench
   # In --vm mode every wrangle call (and the pi tools, through WRANGLE_BIN) runs inside the VM.
   VM_WRANGLE = File.join(__dir__, "vm-wrangle")
 
-  def vm = ENV.fetch("WRANGLE_VM", nil)
+  # The Tart VM's name. The Omarchy guest is not one: nil keeps every `tart exec` path off for it.
+  def vm = omarchy? ? nil : ENV.fetch("WRANGLE_VM", nil)
+
+  def omarchy? = OmarchyGuest.selected?
+  def omarchy = OmarchyGuest.new
 
   # For a VM run the test site runs inside the guest on its own loopback, so nothing has to cross
   # the host firewall; its request log is copied back before each check.
@@ -166,8 +171,16 @@ module Bench
     run_attempt(task, site, options, server_log)
   end
 
-  def run_attempt(task, site, options, server_log)
+  def clear_browser(task)
+    return omarchy.restart_browser if omarchy?
+
     clear_safari if vm && task["surface"] == "safari"
+  end
+
+  def browser_name = omarchy? ? "Chromium" : "Safari"
+
+  def run_attempt(task, site, options, server_log)
+    clear_browser(task)
     yield if block_given?
     recording = start_recording(task) if options[:record]
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -182,7 +195,7 @@ module Bench
     passed, why = verdict || score(task, run, server_log, options)
     why = "#{why} (assisted at rule #{run["assisted"].join(", ")})" if run["assisted"]
     cleanup_attempt(task)
-    row = { "id" => task["id"], "surface" => task["surface"], "app" => task["app"] || "Safari",
+    row = { "id" => task["id"], "surface" => task["surface"], "app" => task["app"] || browser_name,
             "passed" => passed, "check" => why, "seconds" => seconds }.merge(run)
     row["score"] = @scores[task["id"]] if @scores.key?(task["id"])
     row["video"] = video if video
@@ -220,10 +233,12 @@ module Bench
   end
 
   def start_recording(task)
-    return warn("--record needs --vm") || nil unless vm
+    return warn("--record needs --vm") || nil unless vm || omarchy?
 
     suffix = "-attempt#{task["attempt"]}" if task["attempt"]
     name = "#{task.fetch("id")}#{suffix}-#{Time.now.strftime("%Y%m%d-%H%M%S")}"
+    return omarchy.start_recording("omarchy-#{name}") if omarchy?
+
     guest_file = "/tmp/wrangle-rec-#{name}"
     ruby = ENV.fetch("WRANGLE_VM_RUBY", "/Users/admin/.rbenv/versions/4.0.10/bin/ruby")
     lib = "/Volumes/My Shared Files/wrangle/lib"
@@ -238,6 +253,8 @@ module Bench
   end
 
   def stop_recording(recording)
+    return omarchy.stop_recording(recording, File.join(ROOT, "bench", "results", "videos")) if omarchy?
+
     guest_file = recording.fetch("guest")
     guest("kill -INT $(cat #{guest_file}.pid) 2>/dev/null; for i in $(seq 1 100); do " \
           "kill -0 $(cat #{guest_file}.pid) 2>/dev/null || break; sleep 0.2; done", timeout: 60)
@@ -253,7 +270,11 @@ module Bench
   end
 
   def wrangle_command = vm ? [VM_WRANGLE] : WRANGLE
-  def wrangle(*, timeout: 120, env: {}) = sh(*wrangle_command, *, timeout:, env:)
+
+  def wrangle(*, timeout: 120, env: {})
+    env = omarchy.wrangle_env.merge(env) if omarchy?
+    sh(*wrangle_command, *, timeout:, env:)
+  end
 
   def json(text)
     JSON.parse(text[/\{.*\}|\[.*\]/m].to_s)
@@ -484,6 +505,8 @@ module Bench
   end
 
   def password_game_window_text
+    return if omarchy? # `windows` lists this Mac's Safari, never the guest's Chromium
+
     listed, code = wrangle("windows", "--titles", "--json")
     window = code.zero? && JSON.parse(listed).find { _1["url"].to_s.include?("neal.fun/password-game") }
     return unless window
@@ -781,6 +804,8 @@ module Bench
   ].freeze
 
   def vnc_env(task, no_text)
+    return omarchy_vnc_env(task) if omarchy?
+
     endpoint = sh("tart", "ip", vm).first.to_s.strip
     env = {
       "WRANGLE_VNC" => "#{endpoint}:5900",
@@ -795,6 +820,12 @@ module Bench
     env.merge(task["env"] || {})
   end
 
+  def omarchy_vnc_env(task)
+    passed = VNC_PASSTHROUGH.to_h { |key| [key, ENV.fetch(key, nil)] }.compact
+    # The guest's own settings win: a clipboard command left over from a Tart run would set the wrong VM's.
+    passed.merge(omarchy.vnc_env, task["env"] || {})
+  end
+
   def vnc_session_stop(env)
     out, code = sh(*WRANGLE, "vnc", "session", "stop", env:, timeout: 60)
     warn "stepper-vnc: vnc session stop failed: #{out.strip[0, 200]}" unless code.zero?
@@ -804,29 +835,35 @@ module Bench
   # existing password-game check reads it the same way it reads a Safari-driver run.
   def open_vnc_task(task, site)
     url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
-    out, code = wrangle("open", url, "--session", "pi", "--settle", "2", timeout: 60)
+    backend = omarchy? ? ["--backend", "cdp", "--cdp", OmarchyGuest::CDP] : []
+    out, code = wrangle("open", url, *backend, "--session", "pi", "--settle", "2", timeout: 60)
     warn "stepper-vnc: open failed: #{out.strip[0, 200]}" unless code.zero?
   end
 
   # Safari keeps page zoom between runs, and a VNC agent may zoom to read small text (run 4 zoomed
   # the Password Game to about 200% to read its CAPTCHA). Each run starts at actual size.
   def reset_vnc_zoom(env)
-    out, code = sh(*WRANGLE, "vnc", "key", "cmd+0", env:, timeout: 60)
+    out, code = sh(*WRANGLE, "vnc", "key", omarchy? ? "ctrl+0" : "cmd+0", env:, timeout: 60)
     warn "stepper-vnc: zoom reset failed: #{out.strip[0, 200]}" unless code.zero?
   end
+
+  MAC_VNC_NOTES = <<~NOTES
+    The task page is already open in Safari on the remote macOS screen.
+    Over VNC, a "session" or "side" in the task means this: do any lookup the task allows in a NEW Safari
+    window (key cmd+n first, then cmd+l in that new window), and close it with cmd+w once you have the
+    fact. Never press cmd+l, cmd+w or cmd+r while the game window is in front: that navigates, closes or
+    reloads the game and loses all progress. Apps the task names (such as Clock) open through Spotlight
+    (cmd+space).
+  NOTES
 
   def stepper_vnc_prompt(task, site)
     url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
     prompt = <<~PROMPT
       You are being benchmarked on one computer-use task. Work only through the tools you have.
-      The task page is already open in Safari on the remote macOS screen (#{url}). Use only the vnc tool
-      to play it: observe the screen first, then act on refs from the latest reply with click, type, key,
-      scroll, drag or ground. The safari, desktop and youtube tools are not available in this run.
-      Over VNC, a "session" or "side" in the task means this: do any lookup the task allows in a NEW Safari
-      window (key cmd+n first, then cmd+l in that new window), and close it with cmd+w once you have the
-      fact. Never press cmd+l, cmd+w or cmd+r while the game window is in front: that navigates, closes or
-      reloads the game and loses all progress. Apps the task names (such as Clock) open through Spotlight
-      (cmd+space).
+      #{(omarchy? ? omarchy.prompt_notes : MAC_VNC_NOTES).strip}
+      The page is #{url}. Use only the vnc tool to play it: observe the screen first, then act on refs from
+      the latest reply with click, type, key, scroll, drag or ground. The safari, desktop and youtube tools
+      are not available in this run.
       Task: #{task["goal"]}
       Rules: do not ask questions; never send messages or change settings beyond the task; if the task
       authorises confirming a dialog, you may. #{task["keep_open"] ? "Leave the session open when you stop" : "Close the session when done"}. Then reply with one final
@@ -982,9 +1019,22 @@ module Bench
     if options[:learn] && !(options[:learn].positive? && options[:runner] == "stepper" && vm)
       raise OptionParser::InvalidArgument, "--learn needs a positive count, --runner stepper and --vm"
     end
-    raise OptionParser::InvalidArgument, "--runner stepper-vnc needs --vm" if options[:runner] == "stepper-vnc" && !vm
+    raise OptionParser::InvalidArgument, "--runner stepper-vnc needs --vm" if
+      options[:runner] == "stepper-vnc" && !vm && !omarchy?
+
+    check_omarchy_options(options) if omarchy?
 
     with_run_skills(keep: options[:keep_skills]) { run_suite(options) }
+  end
+
+  # Any other runner or a desktop task would drive this Mac, since the Omarchy guest has no Tart VM.
+  def check_omarchy_options(options)
+    raise OptionParser::InvalidArgument, "--vm #{OmarchyGuest::NAME} needs --runner stepper-vnc" unless
+      options[:runner] == "stepper-vnc"
+    raise OptionParser::InvalidArgument, "--vm #{OmarchyGuest::NAME} runs only --only password-game" unless
+      options[:only] == ["password-game"]
+
+    omarchy.check_tunnels!
   end
 
   def run_suite(options)
@@ -1028,7 +1078,7 @@ module Bench
     revision = sh("git", "-C", ROOT, "rev-parse", "--short", "HEAD").first.strip
     model = { "jev" => "jev-latest", "openai" => "gpt-6-luna" }
             .fetch(options[:runner].delete_prefix("hybrid-").split("-").first, options[:model])
-    report = { "runner" => options[:runner], "model" => model,
+    report = { "runner" => options[:runner], "model" => model, "guest" => ENV.fetch("WRANGLE_VM", nil),
                "at" => Time.now.utc.iso8601, "wrangle_revision" => revision,
                "passed" => passed, "total" => results.length, "results" => results }
     path = options[:output] || File.join(results_dir, "#{options[:runner]}-#{stamp}.json")

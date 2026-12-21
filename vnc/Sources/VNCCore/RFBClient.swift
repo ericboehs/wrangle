@@ -566,7 +566,7 @@ public final class RFBClient: @unchecked Sendable {
             let rawLength = try await reader.readUInt32()
             if rawLength & 0x8000_0000 != 0 {
                 // Extended Clipboard: a negative length, then 4-byte flags and a payload.
-                let length = Int(rawLength & 0x7FFF_FFFF)
+                let length = -Int(Int32(bitPattern: rawLength))
                 guard length >= 4, length <= RFB.maxExtendedCutText else {
                     throw RFBError.protocolError("a \(length)-byte extended cut text")
                 }

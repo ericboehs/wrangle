@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `wrangle vnc` works with QEMU guests again: the Extended Clipboard reply's negative length was
+  misread as 2 GB and closed the connection (broken since the clipboard paste change, unreleased).
+- `wrangle vnc` input on a guest without `--username` (QEMU and other Linux servers) is paced, holds
+  Shift for capitals and shifted symbols, and pastes accented letters. Sent back to back, QEMU
+  dropped events: "aB9 test" arrived as "a st" and clicks were lost.
+- Bench: `--runner stepper-vnc --vm qemu:omarchy` plays the Password Game on the Omarchy VM on coop
+  (`bench/omarchy_guest.rb`): page and score over CDP, clipboard and recording over ssh.
 - `wrangle vnc screenshot --ref N | --region X,Y,W,H [--scale F]` takes a close-up: the ref's box
   (padded 16 px) or the region, cropped and enlarged up to 4x (to about 1400 px on the long side).
   The pi `vnc` tool's screenshot takes `ref`, `region` and `scale`, and its guidance says to take a

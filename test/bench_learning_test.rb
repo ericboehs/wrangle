@@ -36,10 +36,12 @@ class BenchLearningTest < Minitest::Test
       result = nil
       output, = capture_io { result = run_row(@task, nil, { learn: 3, record: true }, nil) }
       cycle = %i[start run score stop read]
-      assert_equal [:clear, "", *cycle, :prepare, :clear, "x", *cycle, :prepare, :clear, "xx", *cycle], @events
+      assert_equal [:clear, "", *cycle, :prepare, :clear, "## Attempt 1\nx", *cycle,
+                    :prepare, :clear, "## Attempt 1\nxx", *cycle], @events
       assert_equal 23, result["score"]
       assert_equal "video2", result["video"]
-      assert_equal(%w[x xx xxx], result["attempts"].map { File.read(_1.fetch("notes")) })
+      assert_equal(["## Attempt 1\nx", "## Attempt 1\nxx", "## Attempt 1\nxxx"],
+                   result["attempts"].map { File.read(_1.fetch("notes")) })
       assert_includes output, "best Rule 23 on attempt 2; 18 → 23 → 21"
     end
   end
@@ -75,5 +77,16 @@ class BenchLearningTest < Minitest::Test
     assert open_learning_notes("file", notes, shell:)
     assert_equal [[%w[tart exec -i fake sh -c] + ["cat > file"], notes]], calls
     refute_includes @events.join, "surprise"
+  end
+
+  def test_notes_history_grows_by_attempt
+    first = Bench.merge_learning_notes("", "feed Paul", 1)
+
+    assert_equal "## Attempt 1\nfeed Paul", first
+    second = Bench.merge_learning_notes(first, "do not overfeed", 2)
+
+    assert_equal "## Attempt 1\nfeed Paul\n\n## Attempt 2\ndo not overfeed", second
+    assert_equal second, Bench.merge_learning_notes(second, second, 3), "untouched notes add nothing"
+    assert_equal "#{second}\nmore", Bench.merge_learning_notes(second, "#{second}\nmore", 3)
   end
 end

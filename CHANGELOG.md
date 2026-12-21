@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Tool habit: check anything that needs regular upkeep (a timer, a pet that must be fed, a draining
+  meter) every few actions, not only when the page complains.
+- Bench `--learn`: the notes are a growing history; each attempt writes only its new notes, added
+  under an "Attempt N" heading, so the 2000-character limit no longer forces condensing.
+
 - Bench: the rule timer, the panel and assisted-rule attribution count "Rule N" only from the game's
   own session, so a lookup page naming later rules no longer moves them (learning run 3 reported
   "assisted at rule 32" while on rule 24).

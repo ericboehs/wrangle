@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createSessionStarter,
   escalationConfigured,
   groundPointFromOutput,
   grounderConfigured,
   requireGrounder,
+  sessionEnabled,
+  sessionStartArguments,
   shotPathFromOutput,
   vncArguments,
   vncConfig,
@@ -199,6 +202,39 @@ test("escalation and width env are recognized and never become arguments", () =>
   assert.equal(escalationConfigured(env), true);
   const args = vncArguments({ action: "ground", description: "the Wi-Fi icon", escalate: "auto" }, config);
   assert.equal(args.some((arg) => arg.includes("127.0.0.1:809") || arg.includes("test-key")), false);
+});
+
+
+test("persistent session starts once on the first call unless WRANGLE_VNC_SESSION=0", async () => {
+  assert.equal(sessionEnabled({}), true);
+  assert.equal(sessionEnabled({ WRANGLE_VNC_SESSION: "1" }), true);
+  assert.equal(sessionEnabled({ WRANGLE_VNC_SESSION: "0" }), false);
+  assert.equal(sessionEnabled({ WRANGLE_VNC_SESSION: " 0 " }), false);
+  assert.deepEqual(sessionStartArguments(config), [...base, "session", "start"]);
+  assert.deepEqual(sessionStartArguments({ ...config, username: "admin" }), [
+    ...base, "--username", "admin", "session", "start",
+  ]);
+
+  let calls = 0;
+  const ensure = createSessionStarter({}, async () => { calls += 1; });
+  await ensure();
+  await ensure();
+  assert.equal(calls, 1, "later vnc calls reuse the first session start");
+
+  let disabledCalls = 0;
+  const disabled = createSessionStarter({ WRANGLE_VNC_SESSION: "0" }, async () => { disabledCalls += 1; });
+  await disabled();
+  await disabled();
+  assert.equal(disabledCalls, 0, "WRANGLE_VNC_SESSION=0 disables session start");
+
+  let attempts = 0;
+  const retrying = createSessionStarter({}, async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("boom");
+  });
+  await assert.rejects(retrying(), /boom/);
+  await retrying();
+  assert.equal(attempts, 2, "a failed start is retried on the next call");
 });
 
 test("the grounded point is read from the point line", () => {

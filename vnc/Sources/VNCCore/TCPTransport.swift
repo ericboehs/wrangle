@@ -106,6 +106,16 @@ public final class TCPTransport: Transport, @unchecked Sendable {
         guard descriptor >= 0 else { return nil }
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
+            // wrangle: poll in short slices so cancelling a reader task unblocks it, and a session
+            // daemon can stop its update reader without leaving it competing for the socket.
+            if Task.isCancelled { throw CancellationError() }
+            var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&poller, 1, 100)
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw VNCTransportError("receive failed: \(String(cString: strerror(errno)))")
+            }
+            if ready == 0 { continue }
             let count = buffer.withUnsafeMutableBytes { raw in
                 Darwin.recv(descriptor, raw.baseAddress, raw.count, 0)
             }

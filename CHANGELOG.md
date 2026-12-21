@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+- `wrangle vnc session start|stop|status`: a persistent VNC session. `start` launches a detached
+  daemon (log `$WRANGLE_HOME/vnc/session-<id>.log`) holding one RFB connection and listening on a
+  mode-600 Unix socket `$WRANGLE_HOME/vnc/session-<id>.sock` (mode-700 directory, id = short hash
+  of endpoint + username); it exits after `WRANGLE_VNC_SESSION_IDLE` seconds idle (default 600) or
+  on `stop`, removing the socket. One-line JSON protocol: request `{"args":[...],"cwd":"...",
+  "env":{only WRANGLE_VNC_* keys except the password}}`, reply `{"stdout":"...","stderr":"...",
+  "exit":N}`; requests are serialized. The daemon runs the existing command handlers (refactored
+  to take an already-open client and captured output) against its live connection, keeps a
+  continuous update reader so the framebuffer stays fresh (requesting an update before each
+  command), applies the input delay once after connecting, and on a dropped connection reconnects
+  once (with the session gap and input delay again) and retries only if no input was sent. The CLI forwards commands to a live session socket and prints its
+  stdout/stderr/exit code, falls back to running directly when there is none, removes a stale
+  socket, and `WRANGLE_VNC_SESSION=0` disables forwarding. The pi `vnc` tool starts a session
+  automatically on the first call unless `WRANGLE_VNC_SESSION=0` (never exposing the endpoint or
+  password to the model). Swift tests cover protocol encode/decode, socket path/id, the idle timer
+  and the stale-socket check; Node tests cover session start on first call and disabling. TCP
+  receive now polls in short slices so cancelling an update reader unblocks cleanly.
+
 - `wrangle vnc ground --escalate auto`: the first point is accepted without escalating only when it
   lands on a TEXT ref whose text matches the description (`RefResolver.textMatches` /
   `checkEscalation` in VNCCore, pure and unit-tested). Matching is case-insensitive with

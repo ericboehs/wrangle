@@ -29,6 +29,11 @@ final class CommandOutput: @unchecked Sendable {
 struct WrangleVNC {
     static let output = CommandOutput()
     nonisolated(unsafe) static var commandEnvironment: [String: String]?
+    // wrangle: true in the session daemon, where refreshSessionFrame already applied a fresh frame.
+    nonisolated(unsafe) static var preFramed = false
+    // wrangle: the session daemon's live frame-update tracker while it handles a request.
+    nonisolated(unsafe) static var activeUpdates: FrameUpdates?
+    nonisolated(unsafe) static var inputUpdateBaseline: Int?
 
     static func environmentValue(_ key: String) -> String? {
         if let value = commandEnvironment?[key] { return value }
@@ -112,6 +117,7 @@ struct WrangleVNC {
           --observe on click/type/key/scroll/drag: build and print observe refs from the post-action frame in the same session
           ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]
                                                 ask the local vision grounder for a point, optionally click it
+          session start|stop|status             persistent session: one RFB connection behind a Unix socket
 
         Every input command also takes [--shot OUT.png] [--settle SECONDS] (default 0.5).
         Coordinates are framebuffer pixels. ground reads WRANGLE_VNC_GROUNDER (OpenAI-compatible
@@ -196,6 +202,45 @@ struct WrangleVNC {
             print(usageText)
             return 0
         }
+        if command == "__session-daemon" {
+            return await runSessionDaemon(endpointString: endpointString, passwordPath: passwordPath)
+        }
+
+        let endpoint = try parseEndpoint(endpointString)
+        let label = "\(endpoint.host):\(endpoint.port)"
+        let home = wrangleHome()
+
+        if command == "session" {
+            return try await runSessionCommand(
+                args, endpoint: endpoint, label: label, passwordPath: passwordPath, home: home)
+        }
+
+        // Forward to a live persistent session unless disabled; a stale socket is removed and the
+        // command runs directly.
+        if environmentValue("WRANGLE_VNC_SESSION") != "0" {
+            let socket = VNCSession.socketPath(home: home, endpoint: label, username: username)
+            if FileManager.default.fileExists(atPath: socket) {
+                if VNCSession.socketIsLive(path: socket),
+                    let response = forwardToSession(socketPath: socket, args: [command] + args)
+                {
+                    if !response.stdout.isEmpty {
+                        FileHandle.standardOutput.write(Data(response.stdout.utf8))
+                    }
+                    if !response.stderr.isEmpty {
+                        FileHandle.standardError.write(Data(response.stderr.utf8))
+                    }
+                    return Int32(response.exit)
+                }
+                try? FileManager.default.removeItem(atPath: socket)
+            }
+        }
+
+        let knownCommands: Set<String> = [
+            "observe", "screenshot", "click", "move", "drag", "scroll", "type", "key", "ground", "info"
+        ]
+        guard knownCommands.contains(command) else {
+            throw VNCUsageError("unknown command \(command)\n\n\(usageText)")
+        }
         if command == "info" {
             if !args.isEmpty { throw VNCUsageError("info takes no arguments") }
             let (client, _, server) = try await open(endpointString, passwordPath)
@@ -205,12 +250,24 @@ struct WrangleVNC {
         }
 
         let password = try loadPassword(passwordPath)
-        let endpoint = try parseEndpoint(endpointString)
+        let (client, _, server) = try await open(endpoint, password)
+        defer { client.close() }
+        return try await executeCommand(
+            command, args, client: client, server: server, label: label, home: home)
+    }
 
-        let label = "\(endpoint.host):\(endpoint.port)"
-        let home = wrangleHome()
-
+    /// Runs one subcommand against an already-open connection, writing through `output` so a
+    /// session daemon can capture it instead of printing to the process streams.
+    static func executeCommand(
+        _ command: String, _ args: [String], client: RFBClient, server: RFBClient.ServerInit,
+        label: String, home: String
+    ) async throws -> Int32 {
         switch command {
+        case "info":
+            if !args.isEmpty { throw VNCUsageError("info takes no arguments") }
+            output.out("size \(server.width)x\(server.height)  name \(server.name)")
+            return 0
+
         case "observe":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--match", "--min-confidence", "--shot"], command: command)
@@ -237,10 +294,8 @@ struct WrangleVNC {
                 match = nil
             }
             let shot = options["--shot"]
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             let observeStarted = Date()
-            let frame = try await waitForCompleteFrame(client)
+            let frame = try await freshFrame(client)
             let frameSeconds = Date().timeIntervalSince(observeStarted)
             let image = try makeCGImage(frame)
             return try await emitObserve(
@@ -261,13 +316,11 @@ struct WrangleVNC {
                 }
                 return region
             }
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             if let region, !VNCInput.regionInBounds(region, width: server.width, height: server.height) {
                 throw VNCUsageError(
                     "region \(region.x),\(region.y),\(region.width),\(region.height) is outside the \(server.width)x\(server.height) framebuffer")
             }
-            let frame = try await waitForCompleteFrame(client)
+            let frame = try await freshFrame(client)
             let image: Framebuffer
             if let region, let rect = region.rect(width: frame.width, height: frame.height) {
                 image = frame.cropped(to: rect)
@@ -290,8 +343,6 @@ struct WrangleVNC {
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "click")
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot, observe: observe)
@@ -312,8 +363,6 @@ struct WrangleVNC {
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "move")
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot)
@@ -361,8 +410,6 @@ struct WrangleVNC {
                     try VNCInput.parseInt(positionals[2], name: "X2"),
                     try VNCInput.parseInt(positionals[3], name: "Y2"))
             }
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             let (x1, y1) = try start.point(server)
             let (x2, y2) = try finish.point(server)
             try requirePoint(x1, y1, server)
@@ -396,8 +443,6 @@ struct WrangleVNC {
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "scroll")
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot, observe: observe)
@@ -420,8 +465,6 @@ struct WrangleVNC {
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             try await prepareShot(client, shot, observe: observe)
             for keysym in keysyms {
                 try client.key(keysym, down: true)
@@ -440,8 +483,6 @@ struct WrangleVNC {
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
             try await prepareShot(client, shot, observe: observe)
             // wrangle: press a chord the way a keyboard does: modifiers down a beat apart, a short
             // hold, then release in reverse. macOS Screen Sharing missed a chord sent all at once.
@@ -470,9 +511,7 @@ struct WrangleVNC {
             let configuredWidth = try grounderWidth()
             let escalateWidth = try grounderWidth(
                 variable: "WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH", fallback: Grounder.defaultEscalateWidth)
-            let (client, _, server) = try await open(endpoint, password)
-            defer { client.close() }
-            let frame = try await waitForCompleteFrame(client)
+            let frame = try await freshFrame(client)
             let image = try makeCGImage(frame)
             let prepared = try prepareGroundImage(image, configuredWidth: configuredWidth)
             let firstReply = try await requestGroundPoint(
@@ -549,7 +588,7 @@ struct WrangleVNC {
                         await escalate(why: "\(base) point hit [icon] ref \(ref) (unverifiable)")
                     case .textMatches(let ref, let text):
                         reason = "point hit text ref \(ref) '\(text)' matching the description"
-                    case .textMismatch(let ref, let text):
+                    case .textMismatch(_, let text):
                         await escalate(why: "\(base) point hit text '\(text)' not in the description")
                     }
                 }
@@ -883,10 +922,13 @@ struct WrangleVNC {
     /// With --shot, read the initial frame before acting so the stream is drained, then wait for a
     /// fresh full frame after the input and settle.
     static func prepareShot(_ client: RFBClient, _ shot: String?, observe: Bool = false) async throws {
-        if shot != nil || observe { _ = try await waitForCompleteFrame(client) }
+        if shot != nil || observe {
+            if !preFramed { _ = try await waitForCompleteFrame(client) }
+        }
         let remaining = inputDelay() - Date().timeIntervalSince(connectedAt)
         if remaining > 0 { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
         inputSent = true
+        inputUpdateBaseline = activeUpdates?.value
     }
 
     static func finishInput(
@@ -897,7 +939,7 @@ struct WrangleVNC {
             if settle > 0 {
                 try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
             }
-            let frame = try await refreshAfterInput(client)
+            let frame = preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
             let image = try makeCGImage(frame)
             _ = try await emitObserve(
                 frame: frame, image: image, server: server, label: label, home: home,
@@ -912,7 +954,7 @@ struct WrangleVNC {
         if settle > 0 {
             try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
         }
-        let frame = try await refreshAfterInput(client)
+        let frame = preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
         try writePNG(frame, to: shot)
         output.out("shot \(shot) \(frame.width)x\(frame.height)")
     }
@@ -935,7 +977,6 @@ struct WrangleVNC {
                 try client.requestUpdate(x: 0, y: 0, width: size.0, height: size.1)
             }
         }
-        defer { reader.cancel() }
         let start = Date()
         var seen = 0
         var changed = Date()
@@ -949,6 +990,8 @@ struct WrangleVNC {
                 break
             }
         }
+        reader.cancel()
+        _ = try? await reader.value
         return client.withFramebuffer { $0 }
     }
 
@@ -987,6 +1030,70 @@ struct WrangleVNC {
                 return client.withFramebuffer { $0 }
             }
         }
+    }
+
+    /// The current framebuffer: in the session daemon the daemon already requested and applied a
+    /// fresh update before the command; a direct CLI call reads a complete frame.
+    static func freshFrame(_ client: RFBClient) async throws -> Framebuffer {
+        if preFramed { return client.withFramebuffer { $0 } }
+        return try await waitForCompleteFrame(client)
+    }
+
+    /// Before each session command, request an incremental update and let the daemon's continuous
+    /// reader apply pending changes until the screen is quiet.
+    static func refreshSessionFrame(_ client: RFBClient) async throws -> Framebuffer {
+        if activeUpdates != nil {
+            let size = client.withFramebuffer { ($0.width, $0.height) }
+            try client.requestUpdate(x: 0, y: 0, width: size.0, height: size.1)
+            return try await waitForSessionQuiet(client, quiet: 0.05, limit: 0.2)
+        }
+        try client.requestFullUpdate()
+        return try await waitForCompleteFrame(client)
+    }
+
+    /// Waits for the screen to be quiet after an input event (at least one update since the input
+    /// baseline, or a short timeout when the action changed nothing).
+    static func waitForSessionPostInput(_ client: RFBClient) async throws -> Framebuffer {
+        guard let updates = activeUpdates else { return try await refreshAfterInput(client) }
+        let baseline = inputUpdateBaseline ?? updates.value
+        let start = Date()
+        var seen = updates.value
+        var changed = Date()
+        while Date().timeIntervalSince(start) < 1.0 {
+            try await Task.sleep(nanoseconds: 25_000_000)
+            try updates.checkError()
+            let now = updates.value
+            if now != seen {
+                seen = now
+                changed = Date()
+            } else if now > baseline, Date().timeIntervalSince(changed) >= 0.15 {
+                break
+            }
+        }
+        return client.withFramebuffer { $0 }
+    }
+
+    /// Waits until the session daemon's update counter has been quiet for `quiet` seconds (or
+    /// `limit` passes) and returns the current framebuffer.
+    static func waitForSessionQuiet(
+        _ client: RFBClient, quiet: TimeInterval, limit: TimeInterval
+    ) async throws -> Framebuffer {
+        guard let updates = activeUpdates else { return try await refreshAfterInput(client) }
+        let start = Date()
+        var seen = updates.value
+        var changed = Date()
+        while Date().timeIntervalSince(start) < limit {
+            try await Task.sleep(nanoseconds: 25_000_000)
+            try updates.checkError()
+            let now = updates.value
+            if now != seen {
+                seen = now
+                changed = Date()
+            } else if Date().timeIntervalSince(changed) >= quiet {
+                break
+            }
+        }
+        return client.withFramebuffer { $0 }
     }
 
     // MARK: - Grounder

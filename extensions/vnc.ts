@@ -4,9 +4,11 @@ import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
 import {
+  createSessionStarter,
   groundPointFromOutput,
   grounderConfigured,
   requireGrounder,
+  sessionStartArguments,
   shotPathFromOutput,
   vncArguments,
   vncConfig,
@@ -73,6 +75,16 @@ function imageFor(path: string | null) {
 }
 
 export default function vnc(pi: ExtensionAPI) {
+  const ensureSession = createSessionStarter(process.env, async () => {
+    const config = vncConfig(process.env);
+    try {
+      await runWrangle(pi, sessionStartArguments(config), undefined, 30_000);
+    } catch (error) {
+      if (String(error).includes("already running")) return;
+      throw error;
+    }
+  });
+
   pi.registerTool({
     name: "vnc",
     label: "VNC",
@@ -100,6 +112,7 @@ export default function vnc(pi: ExtensionAPI) {
     executionMode: "sequential",
 
     async execute(_toolCallId, params: Params, signal) {
+      await ensureSession();
       if (params.action === "ground") {
         requireGrounder(process.env);
         const config = vncConfig(process.env);

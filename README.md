@@ -406,6 +406,21 @@ server offering None is refused. macOS limits apply, and macOS ignores input sen
 that fails that way before sending any input is retried once. Screenshots after input apply
 incremental updates until the screen is quiet, because a Mac never sends a full repaint.
 
+`wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
+(log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
+`$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of
+endpoint + username). While it is live, other `wrangle vnc` commands for that endpoint forward to
+it over a one-line JSON protocol (`{"args":[...],"cwd":"...","env":{WRANGLE_VNC_* minus the
+password}}` -> `{"stdout":"...","stderr":"...","exit":N}`), so the macOS input delay and connect
+cost are paid once; requests are serialized, the framebuffer is refreshed before each command,
+input delay applies once after connecting, and a dropped connection reconnects once (with the
+session gap and input delay again) and retries only when no input was sent. The daemon exits after
+`WRANGLE_VNC_SESSION_IDLE` seconds idle (default 600) or on `session stop`, removing the socket;
+`session start` returns once the socket is ready and tolerates an already running session.
+`WRANGLE_VNC_SESSION=0` disables forwarding; a stale socket is removed and the CLI runs directly.
+The pi `vnc` tool starts a session automatically on the first call unless `WRANGLE_VNC_SESSION=0`
+and never shows the endpoint or password to the model.
+
 `observe` reads the framebuffer with Apple's on-device Vision OCR and numbers the text boxes in
 reading order, printing one line per ref with its framebuffer-pixel box. With the optional icon
 detector enabled (below), icon boxes are marked `[icon]`:

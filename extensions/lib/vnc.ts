@@ -40,6 +40,7 @@ export type VncEnv = {
   WRANGLE_VNC_GROUNDER_ESCALATE?: string;
   WRANGLE_VNC_GROUNDER_ESCALATE_MODEL?: string;
   WRANGLE_VNC_GROUNDER_ESCALATE_KEY?: string;
+  WRANGLE_VNC_SESSION?: string;
 };
 
 // The model never passes or sees these: they come from the environment the tool runs in.
@@ -210,6 +211,34 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       return args;
     }
   }
+}
+
+// Persistent sessions are on unless WRANGLE_VNC_SESSION=0 (only "0" disables them).
+export function sessionEnabled(env: { WRANGLE_VNC_SESSION?: string }): boolean {
+  return env.WRANGLE_VNC_SESSION?.trim() !== "0";
+}
+
+export function sessionStartArguments(config: VncConfig): string[] {
+  return [...endpointArgs(config), "session", "start"];
+}
+
+// Starts the persistent session once per tool process, on the first vnc call. A failed start is
+// forgotten so a later call can retry; WRANGLE_VNC_SESSION=0 skips it entirely.
+export function createSessionStarter(
+  env: { WRANGLE_VNC_SESSION?: string },
+  start: () => Promise<void>
+): () => Promise<void> {
+  let started: Promise<void> | null = null;
+  return () => {
+    if (!sessionEnabled(env)) return Promise.resolve();
+    if (!started) {
+      started = start().catch((error) => {
+        started = null;
+        throw error;
+      });
+    }
+    return started;
+  };
 }
 
 // `wrangle vnc ground` prints `point X,Y  (model ...)`; pull the framebuffer point out for details.

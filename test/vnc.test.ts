@@ -12,11 +12,42 @@ test("config comes from WRANGLE_VNC and WRANGLE_VNC_PASSWORD_FILE, trimmed", () 
   );
 });
 
+test("config reads optional WRANGLE_VNC_USERNAME, trimmed, and omits a blank one", () => {
+  assert.deepEqual(
+    vncConfig({
+      WRANGLE_VNC: "192.168.64.62:5900",
+      WRANGLE_VNC_PASSWORD_FILE: "/tmp/mac.pass",
+      WRANGLE_VNC_USERNAME: " admin\n",
+    }),
+    { endpoint: "192.168.64.62:5900", passwordFile: "/tmp/mac.pass", username: "admin" }
+  );
+  assert.deepEqual(
+    vncConfig({ WRANGLE_VNC: "127.0.0.1:5912", WRANGLE_VNC_PASSWORD_FILE: "/tmp/vm.pass", WRANGLE_VNC_USERNAME: "  " }),
+    config
+  );
+});
+
 test("missing endpoint or password file refuses with a clear message", () => {
   assert.throws(() => vncConfig({}), /WRANGLE_VNC.*WRANGLE_VNC_PASSWORD_FILE/);
   assert.throws(() => vncConfig({ WRANGLE_VNC: "127.0.0.1:5912" }), /WRANGLE_VNC_PASSWORD_FILE/);
   assert.throws(() => vncConfig({ WRANGLE_VNC_PASSWORD_FILE: "/tmp/vm.pass" }), /WRANGLE_VNC \(/);
   assert.throws(() => vncConfig({ WRANGLE_VNC: "   ", WRANGLE_VNC_PASSWORD_FILE: "/tmp/vm.pass" }), /WRANGLE_VNC \(/);
+  assert.throws(() => vncConfig({ WRANGLE_VNC: "127.0.0.1:5912" }), /WRANGLE_VNC_USERNAME is optional/);
+});
+
+test("username is passed as --username after --password-file, and omitted when unset", () => {
+  const mac: VncConfig = { endpoint: "192.168.64.62:5900", passwordFile: "/tmp/mac.pass", username: "admin" };
+  assert.deepEqual(vncArguments({ action: "observe" }, mac, "/tmp/obs.png"), [
+    "vnc", "--endpoint", "192.168.64.62:5900", "--password-file", "/tmp/mac.pass", "--username", "admin",
+    "observe", "--shot", "/tmp/obs.png",
+  ]);
+  assert.deepEqual(vncArguments({ action: "key", key: "cmd+space" }, mac), [
+    "vnc", "--endpoint", "192.168.64.62:5900", "--password-file", "/tmp/mac.pass", "--username", "admin",
+    "key", "cmd+space",
+  ]);
+  assert.deepEqual(vncArguments({ action: "key", key: "super+return" }, config), [
+    ...base, "key", "super+return",
+  ]);
 });
 
 test("observe passes the endpoint, match, confidence and annotated shot", () => {

@@ -64,9 +64,14 @@ public struct ObserveState: Codable, Equatable, Sendable {
     public var state: String
     public var timestamp: String
     public var refs: [ObservedBox]
+    /// The last input point the session knows, used as the input point for a brief reply to
+    /// type/key (which carry no coordinates of their own).
+    public var pointerX: Int?
+    public var pointerY: Int?
 
     public init(
-        endpoint: String, width: Int, height: Int, state: String, timestamp: String, refs: [ObservedBox]
+        endpoint: String, width: Int, height: Int, state: String, timestamp: String, refs: [ObservedBox],
+        pointerX: Int? = nil, pointerY: Int? = nil
     ) {
         self.endpoint = endpoint
         self.width = width
@@ -74,6 +79,29 @@ public struct ObserveState: Codable, Equatable, Sendable {
         self.state = state
         self.timestamp = timestamp
         self.refs = refs
+        self.pointerX = pointerX
+        self.pointerY = pointerY
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case endpoint, width, height, state, timestamp, refs, pointerX, pointerY
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        endpoint = try container.decode(String.self, forKey: .endpoint)
+        width = try container.decode(Int.self, forKey: .width)
+        height = try container.decode(Int.self, forKey: .height)
+        state = try container.decode(String.self, forKey: .state)
+        timestamp = try container.decode(String.self, forKey: .timestamp)
+        refs = try container.decode([ObservedBox].self, forKey: .refs)
+        pointerX = try container.decodeIfPresent(Int.self, forKey: .pointerX)
+        pointerY = try container.decodeIfPresent(Int.self, forKey: .pointerY)
+    }
+
+    public var pointer: (x: Int, y: Int)? {
+        guard let pointerX, let pointerY else { return nil }
+        return (pointerX, pointerY)
     }
 }
 

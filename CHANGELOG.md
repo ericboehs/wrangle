@@ -16,6 +16,16 @@
   and adds a count line (`refs 12 of 104 (match Rule|password)`); refs keep their numbers, so
   `click --ref` still works for unlisted refs. The pi tool's input actions accept `match` and its
   guidance suggests it on long pages.
+- `--brief` on input `--observe` lists only refs whose text is new or changed since the previous
+  observe state (matched by normalized text plus box overlap/nearby position; `[icon]` refs count
+  as changed only when new) plus refs within 12% of the screen width of the input point (drag end
+  point; type/key use the last pointer position the session knows), capped at 40 with changed
+  first then nearest, and prints a header such as `refs 23 of 104 (brief: 15 changed, 8 near the
+  input; observe or match for the rest)`. No previous state falls back to the full list, explicit
+  `--match` wins, and the full state is still saved. Selection lives in the pure, unit-tested
+  `BriefRefs.select` in VNCCore. The pi tool's input actions pass `--brief` when no `match` is
+  given, and its guidance tells the model that input replies are brief (call `observe` or pass
+  `match` for more) and to edit text fields in place rather than selecting all and retyping.
 
 ## [0.7.0] - 2026-12-21
 

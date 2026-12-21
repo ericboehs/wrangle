@@ -123,6 +123,9 @@ struct WrangleVNC {
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
           --observe on click/type/key/scroll/drag: build and print observe refs from the post-action frame in the same session
           --match RE on observe and --observe: list only refs whose text matches (case-insensitive); ref numbers are kept
+          --brief on input --observe: list only refs whose text is new/changed since the previous observe plus refs
+                    near the input point (capped at 40, changed first); falls back to the full list with no previous state
+                    and is overridden by --match. The full state is saved either way.
           ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]
                                                 ask the local vision grounder for a point, optionally click it
           session start|stop|status             persistent session: one RFB connection behind a Unix socket
@@ -333,13 +336,14 @@ struct WrangleVNC {
         case "click":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref", "--match"],
-                boolFlags: ["--observe"], command: command)
+                boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let button = try VNCInput.button(named: options["--button"] ?? "left")
             let count = try VNCInput.parseInt(options["--count"] ?? "1", name: "--count")
             guard count >= 1 else { throw VNCUsageError("--count must be at least 1") }
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
+            let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "click")
@@ -353,7 +357,8 @@ struct WrangleVNC {
             }
             try await finishInput(
                 client, server: server, label: label, home: home,
-                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"])
+                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
+                brief: brief, pointer: (x, y))
             return 0
 
         case "move":
@@ -374,13 +379,14 @@ struct WrangleVNC {
         case "drag":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--steps", "--button", "--shot", "--settle", "--from-ref", "--to-ref", "--match"],
-                boolFlags: ["--observe"], command: command)
+                boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let steps = try VNCInput.parseInt(options["--steps"] ?? "10", name: "--steps")
             guard steps >= 1 else { throw VNCUsageError("--steps must be at least 1") }
             let button = try VNCInput.button(named: options["--button"] ?? "left")
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
+            let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             let fromRef = options["--from-ref"]
             let toRef = options["--to-ref"]
@@ -427,13 +433,14 @@ struct WrangleVNC {
             try client.pointer(x: x2, y: y2, buttons: 0)
             try await finishInput(
                 client, server: server, label: label, home: home,
-                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"])
+                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
+                brief: brief, pointer: (x2, y2))
             return 0
 
         case "scroll":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref", "--match"],
-                boolFlags: ["--observe"], command: command)
+                boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let dyText = options["--dy"]
             let dxText = options["--dx"]
@@ -442,6 +449,7 @@ struct WrangleVNC {
             let buttons = VNCInput.scrollButtons(dy: dy, dx: dx)
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
+            let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "scroll")
@@ -456,13 +464,14 @@ struct WrangleVNC {
             }
             try await finishInput(
                 client, server: server, label: label, home: home,
-                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"])
+                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
+                brief: brief, pointer: (x, y))
             return 0
 
         case "type":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--shot", "--settle", "--paste-key", "--match"],
-                boolFlags: ["--observe", "--paste"], command: command)
+                boolFlags: ["--observe", "--paste", "--brief"], command: command)
             guard positionals.count == 1 else {
                 throw VNCUsageError("usage: type TEXT [--paste] [--paste-key COMBO]")
             }
@@ -476,6 +485,7 @@ struct WrangleVNC {
             }
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
+            let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             try await prepareShot(client, shot, observe: observe)
             for run in runs {
@@ -493,23 +503,27 @@ struct WrangleVNC {
             }
             try await finishInput(
                 client, server: server, label: label, home: home,
-                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"])
+                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
+                brief: brief)
             return 0
 
         case "key":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--shot", "--settle", "--match"], boolFlags: ["--observe"], command: command)
+                args, valueFlags: ["--shot", "--settle", "--match"], boolFlags: ["--observe", "--brief"],
+                command: command)
             guard positionals.count == 1 else { throw VNCUsageError("usage: key COMBO") }
             let match = try parseMatchOption(options["--match"])
             let keysyms = try VNCInput.parseKeyCombo(positionals[0])
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
+            let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             try await prepareShot(client, shot, observe: observe)
             try await sendChord(client, keysyms: keysyms)
             try await finishInput(
                 client, server: server, label: label, home: home,
-                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"])
+                shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
+                brief: brief)
             return 0
 
         case "ground":
@@ -671,8 +685,10 @@ struct WrangleVNC {
     static func emitObserve(
         frame: Framebuffer, image: CGImage, server: RFBClient.ServerInit, label: String, home: String,
         minConfidence: Double, match: NSRegularExpression?, matchPattern: String? = nil, shot: String?,
+        brief: Bool = false, pointer: (x: Int, y: Int)? = nil,
         timing: (started: Date, frameSeconds: Double)? = nil
     ) async throws -> Int32 {
+        let previous = try? ObserveStateStore.load(endpoint: label, home: home)
         let built = try await buildRefs(
             frame: frame, image: image, screenWidth: server.width, screenHeight: server.height,
             minConfidence: minConfidence)
@@ -687,9 +703,11 @@ struct WrangleVNC {
         }
         let numbered = built.boxes
         let hash = FrameHash.shortHash(frame)
+        let effectivePointer = pointer ?? previous?.pointer
         let state = ObserveState(
             endpoint: label, width: server.width, height: server.height, state: hash,
-            timestamp: ISO8601DateFormatter().string(from: Date()), refs: numbered)
+            timestamp: ISO8601DateFormatter().string(from: Date()), refs: numbered,
+            pointerX: effectivePointer?.x, pointerY: effectivePointer?.y)
         try ObserveStateStore.save(state, home: home)
         output.out("screen \(server.width)x\(server.height)  refs \(numbered.count)  state \(hash)")
         let visible: [ObservedBox]
@@ -699,6 +717,13 @@ struct WrangleVNC {
                 return match.firstMatch(in: box.text, range: range) != nil
             }
             output.out("refs \(visible.count) of \(numbered.count) (match \(matchPattern ?? ""))")
+        } else if brief,
+            let selection = BriefRefs.select(
+                current: numbered, previous: previous?.refs, pointer: effectivePointer, width: server.width)
+        {
+            visible = selection.refs
+            output.out(
+                "refs \(visible.count) of \(numbered.count) (brief: \(selection.changed) changed, \(selection.near) near the input; observe or match for the rest)")
         } else {
             visible = numbered
         }
@@ -1045,7 +1070,8 @@ struct WrangleVNC {
     static func finishInput(
         _ client: RFBClient, server: RFBClient.ServerInit, label: String, home: String,
         shot: String?, settle: Double, observe: Bool = false,
-        match: NSRegularExpression? = nil, matchPattern: String? = nil
+        match: NSRegularExpression? = nil, matchPattern: String? = nil,
+        brief: Bool = false, pointer: (x: Int, y: Int)? = nil
     ) async throws {
         if observe {
             if settle > 0 {
@@ -1055,7 +1081,8 @@ struct WrangleVNC {
             let image = try makeCGImage(frame)
             _ = try await emitObserve(
                 frame: frame, image: image, server: server, label: label, home: home,
-                minConfidence: 0.3, match: match, matchPattern: matchPattern, shot: shot)
+                minConfidence: 0.3, match: match, matchPattern: matchPattern, shot: shot,
+                brief: brief, pointer: pointer)
             return
         }
         guard let shot else {

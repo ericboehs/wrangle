@@ -118,7 +118,8 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
   // Input actions with a shot observe in the same session, so the refs and annotated image come
   // from the post-action frame without a second connection.
   const observeArg = shot ? ["--observe"] : [];
-  const matchArgs = params.match ? ["--match", params.match] : [];
+  // An explicit match wins; otherwise input replies are brief (only changed and nearby refs).
+  const replyArgs = params.match ? ["--match", params.match] : shot ? ["--brief"] : [];
   switch (params.action) {
     case "observe": {
       args.push("observe");
@@ -147,7 +148,7 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
         if (!Number.isInteger(params.count) || params.count < 1) throw new Error("count must be at least 1");
         args.push("--count", String(params.count));
       }
-      args.push(...shotArgs, ...observeArg, ...matchArgs);
+      args.push(...shotArgs, ...observeArg, ...replyArgs);
       return args;
     }
     case "type": {
@@ -155,12 +156,12 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       // The guest takes the keystrokes in slower than they are sent, so the picture after typing
       // waits longer for longer text (a fixed 0.5 s caught a half-typed command line).
       const settle = shot ? ["--settle", typeSettle(params.text!).toFixed(2)] : [];
-      args.push("type", params.text!, ...shotArgs, ...observeArg, ...matchArgs, ...settle);
+      args.push("type", params.text!, ...shotArgs, ...observeArg, ...replyArgs, ...settle);
       return args;
     }
     case "key": {
       need(params.key, "key");
-      args.push("key", params.key!, ...shotArgs, ...observeArg, ...matchArgs);
+      args.push("key", params.key!, ...shotArgs, ...observeArg, ...replyArgs);
       return args;
     }
     case "scroll": {
@@ -174,7 +175,7 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       }
       if (params.dy !== undefined) args.push("--dy", String(params.dy));
       if (params.dx !== undefined) args.push("--dx", String(params.dx));
-      args.push(...shotArgs, ...observeArg, ...matchArgs);
+      args.push(...shotArgs, ...observeArg, ...replyArgs);
       return args;
     }
     case "ground": {
@@ -208,7 +209,7 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
           coordinate(params.to_y, "to_y")
         );
       }
-      args.push(...shotArgs, ...observeArg, ...matchArgs);
+      args.push(...shotArgs, ...observeArg, ...replyArgs);
       return args;
     }
   }
@@ -253,3 +254,22 @@ export function shotPathFromOutput(output: string): string | null {
   const match = output.match(/^shot[ \t]+(.+?)(?:[ \t]+\d+x\d+)?$/m);
   return match ? match[1] : null;
 }
+
+// The guidance shown to the model for the pi `vnc` tool, kept here so Node tests can check it.
+export const vncGuidance: string[] = [
+  "The screen is a remote VM, not this Mac: observe first to see what is on it, and act only on refs from the latest observe or input-action reply.",
+  "Act by ref (click, scroll, drag) whenever the target is visible text or an [icon] box; fall back to x/y only when there is no ref for the target. If a ref is refused as stale or out of range, observe again instead of guessing coordinates.",
+  "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
+  "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
+  "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
+  "Replies after an input action are brief by default: they list only refs whose text is new or changed since the previous observe and refs near the input point (the header gives the counts). Call observe for the full list, or pass match (a case-insensitive regex) to list only refs whose text matches (refs keep their numbers, so click ref N still works for a ref that was hidden).",
+  "To change part of a text field, put the cursor where the change goes (click there, or arrow keys, home/end) and edit in place, selecting just the span to replace with shift+arrows; do not select all and retype the whole field, because replacing it empties it for a moment and a page that reacts to its content sees that.",
+  "Use type for text into an already focused field, including emoji and symbols outside Latin-1: type handles them itself by setting the guest clipboard and pasting, so never open the macOS emoji picker or type them by hand. Finish commands with a literal \\n in the text or press Return with key. Pasting replaces the guest clipboard (it is not restored).",
+  "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
+  "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
+  "Use ground for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar buttons, canvas controls); describe the target plainly, e.g. 'the Control Center icon in the menu bar' or 'the Calculator icon in the Dock'.",
+  "ground auto-escalates to a stronger model unless its first point lands on a text ref whose text matches the description: it escalates when the point hits an [icon] ref (unverifiable), no ref, or text that does not match (escalate: auto, the default); pass escalate 'always' for a hard target or 'never' to skip. The point line says which model answered and why it escalated or accepted; act on the final 'answer:' line (click that ref or x,y).",
+  "ground also saves the refs it observed, and prints the ref the final point landed on (number and text or [icon]) when there is one, so after ground you can click --ref N or the reported x/y.",
+  "After ground, check the close-up image to confirm the dot is on the target before clicking; then click the reported x/y (or its ref) with the click action.",
+  "ground needs WRANGLE_VNC_GROUNDER in the environment; if it is unavailable, ask the user to set it rather than guessing coordinates.",
+];

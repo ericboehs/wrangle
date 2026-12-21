@@ -13,6 +13,7 @@ import {
   vncConfig,
   type VncConfig,
   typeSettle,
+  vncGuidance,
 } from "../extensions/lib/vnc.ts";
 
 const config: VncConfig = { endpoint: "127.0.0.1:5912", passwordFile: "/tmp/vm.pass" };
@@ -90,8 +91,37 @@ test("input actions pass match to --observe", () => {
     ...base, "drag", "--from-ref", "2", "--to-ref", "5", "--shot", "/tmp/d.png", "--observe", "--match", "Rule",
   ]);
   assert.deepEqual(vncArguments({ action: "click", ref: 1 }, config, "/tmp/a.png"), [
-    ...base, "click", "--ref", "1", "--shot", "/tmp/a.png", "--observe",
+    ...base, "click", "--ref", "1", "--shot", "/tmp/a.png", "--observe", "--brief",
   ]);
+});
+
+test("input actions pass --brief when no match is given, and an explicit match replaces it", () => {
+  assert.deepEqual(vncArguments({ action: "click", ref: 1 }, config, "/tmp/a.png"), [
+    ...base, "click", "--ref", "1", "--shot", "/tmp/a.png", "--observe", "--brief",
+  ]);
+  assert.deepEqual(vncArguments({ action: "type", text: "abc" }, config, "/tmp/t.png"), [
+    ...base, "type", "abc", "--shot", "/tmp/t.png", "--observe", "--brief", "--settle", "0.59",
+  ]);
+  assert.deepEqual(vncArguments({ action: "key", key: "Escape" }, config, "/tmp/k.png"), [
+    ...base, "key", "Escape", "--shot", "/tmp/k.png", "--observe", "--brief",
+  ]);
+  assert.deepEqual(vncArguments({ action: "scroll", x: 1, y: 2, dy: 1 }, config, "/tmp/s.png"), [
+    ...base, "scroll", "1", "2", "--dy", "1", "--shot", "/tmp/s.png", "--observe", "--brief",
+  ]);
+  assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config, "/tmp/d.png"), [
+    ...base, "drag", "1", "2", "3", "4", "--shot", "/tmp/d.png", "--observe", "--brief",
+  ]);
+  for (const params of [
+    { action: "click", ref: 1 } as const,
+    { action: "type", text: "abc" } as const,
+    { action: "key", key: "Escape" } as const,
+    { action: "scroll", x: 1, y: 2, dy: 1 } as const,
+    { action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 } as const,
+  ]) {
+    const args = vncArguments({ ...params, match: "Rule" }, config, "/tmp/x.png");
+    assert.equal(args.includes("--brief"), false, "explicit match wins over --brief");
+    assert.ok(args.includes("--match"));
+  }
 });
 
 test("screenshot writes to the given path", () => {
@@ -104,7 +134,7 @@ test("screenshot writes to the given path", () => {
 test("click works by ref or x/y, with button, count and shot", () => {
   assert.deepEqual(
     vncArguments({ action: "click", ref: 7, button: "right", count: 2 }, config, "/tmp/after.png"),
-    [...base, "click", "--ref", "7", "--button", "right", "--count", "2", "--shot", "/tmp/after.png", "--observe"]
+    [...base, "click", "--ref", "7", "--button", "right", "--count", "2", "--shot", "/tmp/after.png", "--observe", "--brief"]
   );
   assert.deepEqual(vncArguments({ action: "click", x: 640, y: 360 }, config), [
     ...base, "click", "640", "360",
@@ -116,7 +146,7 @@ test("click works by ref or x/y, with button, count and shot", () => {
 
 test("type, key, scroll and drag build their arguments", () => {
   assert.deepEqual(vncArguments({ action: "type", text: "echo hi\\n" }, config, "/tmp/a.png"), [
-    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--observe", "--settle", "0.77",
+    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--observe", "--brief", "--settle", "0.77",
   ]);
   assert.throws(() => vncArguments({ action: "type", text: "" }, config), /text is required/);
   assert.deepEqual(vncArguments({ action: "key", key: "super+return" }, config), [
@@ -132,13 +162,13 @@ test("type, key, scroll and drag build their arguments", () => {
     ...base, "drag", "--from-ref", "2", "--to-ref", "5",
   ]);
   assert.deepEqual(vncArguments({ action: "key", key: "Escape" }, config, "/tmp/k.png"), [
-    ...base, "key", "Escape", "--shot", "/tmp/k.png", "--observe",
+    ...base, "key", "Escape", "--shot", "/tmp/k.png", "--observe", "--brief",
   ]);
   assert.deepEqual(vncArguments({ action: "scroll", x: 10, y: 20, dy: 3 }, config, "/tmp/s.png"), [
-    ...base, "scroll", "10", "20", "--dy", "3", "--shot", "/tmp/s.png", "--observe",
+    ...base, "scroll", "10", "20", "--dy", "3", "--shot", "/tmp/s.png", "--observe", "--brief",
   ]);
   assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config, "/tmp/d.png"), [
-    ...base, "drag", "1", "2", "3", "4", "--shot", "/tmp/d.png", "--observe",
+    ...base, "drag", "1", "2", "3", "4", "--shot", "/tmp/d.png", "--observe", "--brief",
   ]);
   assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config), [
     ...base, "drag", "1", "2", "3", "4",
@@ -272,4 +302,14 @@ test("the grounded point is read from the point line", () => {
     ),
     { x: 2830, y: 35 }
   );
+});
+
+test("guidance covers brief input replies and in-place text editing", () => {
+  const text = vncGuidance.join("\n");
+  assert.match(text, /Replies after an input action are brief/);
+  assert.match(text, /Call observe for the full list, or pass match/);
+  assert.match(text, /edit in place/);
+  assert.match(text, /shift\+arrows/);
+  assert.match(text, /do not select all and retype the whole field/);
+  assert.match(text, /empties it for a moment/);
 });

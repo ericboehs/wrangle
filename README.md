@@ -397,7 +397,15 @@ prints the same refs as `observe` from the post-action frame in the same session
 observe state for `--ref`, and writes the annotated PNG to `--shot`. `--match RE` works on those
 `--observe` replies too: it lists only refs whose text matches (case-insensitive) and adds a
 count line such as `refs 12 of 104 (match Rule|password)`; ref numbers are kept, so `click --ref
-N` still works for an unlisted ref. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
+N` still works for an unlisted ref. Input `--observe` also takes `--brief`, which lists only refs
+whose text is new or changed since the previous saved observe state (matched by normalized text
+plus box overlap or nearby position; `[icon]` refs count as changed only when new) and refs within
+12% of the screen width of the input point (click/scroll at x/y or ref centre, drag end point,
+type/key at the last pointer position the session knows), capped at 40 refs with changed first,
+then nearest. It prints a header such as `refs 23 of 104 (brief: 15 changed, 8 near the input;
+observe or match for the rest)`; with no previous state it falls back to the full list, and an
+explicit `--match` wins over `--brief`. The new state is saved in full either way, so `click --ref`
+still works for unlisted refs. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
 codes: 0 ok, 2 usage or a bad argument, 3 no or stale observe state (observe again), 4 no point
 from the grounder (its reply is printed), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
@@ -526,8 +534,12 @@ The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated
 with dy/dx), `drag` (refs or coordinates) and `ground` (description, optional `escalate`
 `auto|always|never`; returns the point, the ref it landed on and the close-up image). Every input
 action passes `--observe` so the fresh refs and annotated screenshot come from the post-action
-frame in the same session, without a second connection; `match` is passed through as `--match` on
-both `observe` and input actions, and the guidance suggests it for long pages. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
+frame in the same session, without a second connection; input actions pass `--brief` when the
+agent gives no `match`, so replies list only changed refs and refs near the input, while an
+explicit `match` is passed as `--match` on both `observe` and input actions. The guidance tells
+the model to call `observe` for the full list or pass `match`, and to edit text fields in place
+(cursor at the change with click or arrow keys, selecting just the span with shift+arrows) rather
+than selecting all and retyping, which empties the field for a moment. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
 and the optional `WRANGLE_VNC_USERNAME` (for a macOS guest's Screen Sharing, passed as
 `--username`) from the environment; the model never passes or sees them, and the tool refuses
 clearly when the endpoint or password file is unset. The `ground` action is only offered when

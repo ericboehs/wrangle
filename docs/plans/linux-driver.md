@@ -72,3 +72,92 @@ flowchart LR
 5. **Bench (1–2 days):** `QemuGuestDriver`, plus `bench/run.rb --vm qemu:omarchy`, recording, and a Safari-on-Tart vs Chromium-on-Omarchy comparison of the Password Game.
 
 **Risks:** Chromium and Safari differ in DOM and editing behavior (contenteditable, `execCommand`), so `page.js` paths tuned for WebKit may need branches. Wayland restricts global input and screenshots to compositor-approved tools (`grim` works on Hyprland; generic X11 tools don't). Updating to Hyprland 0.57 hits the virgl black-screen bug (hold it back).
+
+## What to borrow from NVIDIA NOCA (read 2026-12-20)
+
+[NOCA](https://github.com/NVIDIA/NOCA) (Apache-2.0) is NVIDIA's research toolkit for secure computer
+use. Unlike wrangle it installs HTTPS "controller" services **inside** the target VM (Ubuntu via
+Multipass, or your own machine over SSH) and runs the agent in a separate OpenShell sandbox. Its
+semantic providers are the most useful part for us. Source notes and downloaded files:
+`~/tmp/noca-notes/`.
+
+### Linux AT-SPI semantic provider (`platforms/linux/semantic.py`, docs `linux-atspi-semantic-provider.md`)
+- **Works on Wayland.** Semantic reads and actions travel over the accessibility D-Bus, not an input
+  backend, so X11 and Wayland share one path. Readiness requires the `Atspi-2.0` typelib (PyGObject),
+  the interactive user's `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY` or `WAYLAND_DISPLAY`, and a registry
+  with desktop index 0. It must run *inside* the desktop session and never starts a private bus or
+  borrows another user's. For us: run the probe over `ssh` with the session's environment, exactly as
+  `bench-chromium.sh` already does for Wayland.
+- **Bounded traversal.** It reads the child count first, then asks only for the children that fit
+  the remaining node budget. It enforces node, depth, text, field and an absolute monotonic deadline,
+  resets AT-SPI's process-global timeout from the remaining deadline before every native call, and
+  caps native children at 10,000. A partial subtree becomes an explicit `field_limit` frontier rather
+  than silently missing. Same idea as our Safari snapshot budgets; copy the explicit frontier.
+- **Refs are opaque tokens bound to one "look".** Each worker keeps at most **8** immutable looks; the
+  ninth evicts the oldest. A token binds native objects and action indices to the look's provider and
+  worker generation. Forged, stale or evicted tokens fail exact lookup, with **no fuzzy
+  re-resolution**. This matches wrangle's `state` hash plus refs; add the 8-look history so a model
+  can act on the previous observe.
+- **Roots** are `accessible-id:<id>` or `window-token:<token>`, never a list position (list order
+  changes).
+- **Actions map to native capabilities only:** AT-SPI Action names → press/invoke, editable text →
+  `set_text`, value → `set_value`, selection → `select`, and so on. Anything unmapped is refused, not
+  emulated. Bounds are reported only when the element is both `visible` and `showing`, and **are never
+  turned into pointer input**. Input with coordinates is a separate, visual path.
+- **Protected values.** The `password text` role, or explicit password/protected attributes, mark an
+  element protected: text and value come back `redacted`, native reads are skipped, and `set_text` is
+  not offered. Same rule as wrangle's secret handling; reuse it.
+- **Also:** a **macOS AX semantic provider** with the same contract (AXPress→press, settable
+  AXValue→set_text, AXSecureTextField→redacted; a 1 s desktop discovery budget with a 50 ms AX probe per
+  process), and a **Windows UIA provider** (pattern mapping, `IsPassword`→protected, the same 8-look
+  rule). Their macOS desktop-discovery budget is worth copying into `desktop_observation.rb`.
+
+### Computer controller API (`controllers/docs/computer.md`)
+- Flow: discover roots (`GET /accessibility/roots`, `/accessibility/windows`), then either
+  `GET /screenshot/` (visual) or `POST /accessibility/snapshot` (semantic, retained). Keep the returned
+  **`state_id`**, and keep refs with the snapshot that produced them and coordinates with the
+  screenshot that produced them.
+- Progressive reads on a retained snapshot: `/accessibility/search` (query plus role/state filters;
+  limit 20, max 200), `/accessibility/expand` (ref, depth 1, `max_nodes` 100/200), `/accessibility/inspect`
+  (requested fields), `/accessibility/read-text` (offset and length, 4 KB default, 64 KB max).
+- **`POST /actions` is a transaction** of actions with targets (`{"ref": …}` or
+  `{"point": {"space": "capture_px" | "desktop_px", "x", "y"}}`). It returns execution and cleanup
+  facts plus a **successor `state_id`**; the docs say to search again in the successor rather than
+  reuse a predecessor's ref. Coordinates name their space explicitly, so a point from a scaled
+  screenshot can't be mistaken for desktop pixels. Worth adopting in `wrangle vnc` (Retina 2x guests!).
+- Bearer-token auth from a token file; artifacts (screenshots) fetched by id.
+
+### Visual adapter: X11 only
+`linux-visual-adapter.md`: capture through Pillow/XCB and input through XTest. **A declared Wayland
+session fails closed**, even with XWayland's `DISPLAY` set. So on Omarchy/Hyprland NOCA would have
+semantics but no screenshots or coordinate input. wrangle's VNC surface (QEMU framebuffer, RFB input)
+fills exactly that gap without installing anything in the guest.
+
+### OSWorld setup (`.github/workflows/osworld-weekly.yml`, `.github/scripts/osworld_report/`)
+- Self-hosted runner on an EC2 host; an AWS role launches per-task VMs. OSWorld 1.0 runs every Sunday
+  (360 tasks, about 7 h); OSWorld 2.1 every other Monday (108 tasks, about 11 h). Smoke runs (2–3 tasks)
+  are triggered by commit-message markers (`[osworld-smoke]`, `[osworld-2.1-full]`, …).
+- Each run streams finished tasks to S3. A report script then writes a task-by-task comparison with
+  the previous full run, plus an **LLM failure analysis** of every task under 1.0 (categories: agent
+  error, grader issue, task ambiguity, simulated user, environment, step budget). About 145k tokens and
+  under 2 minutes per failed task.
+- Traces are published as a Hugging Face dataset (access restricted).
+- For wrangle: OSWorld's task VMs are Ubuntu desktops. Our path would be an OSWorld task image under
+  QEMU on coop (`~/vms/vm`), driven through the VNC surface and, once it exists, AT-SPI. Borrow the
+  report idea for `bench/`: a per-task diff against the last run plus an automatic failure category.
+
+### Credential separation ("passwords never enter the sandbox")
+Provider API keys stay on the host: the CLI's router injects them into model requests, and the agent
+sandbox only gets its own service token on tmpfs. Secrets are stored as references (Secret Service,
+systemd-creds or a vault), never as values in arguments, logs or configs. VM desktop passwords live
+in the same referenced bundle per VM. wrangle already does the equivalent (fnox and Keychain on the
+host, ⟦secret⟧ placeholders, `copy-secret`); keep model keys out of any guest-side process.
+
+### Concrete borrow list
+1. AT-SPI provider for Omarchy, run over ssh in the session environment: budgets plus explicit
+   frontiers, opaque refs, 8 retained looks, protected-role redaction, native actions only.
+2. Explicit coordinate spaces (`capture_px` vs `desktop_px`) in `wrangle vnc` and the vnc tool.
+3. Successor state ids returned by every action (wrangle's act already returns a fresh list; make the
+   id explicit).
+4. A desktop discovery budget for macOS AX (1 s total, 50 ms per process).
+5. Bench reports with a per-task diff and an LLM failure category; an OSWorld smoke set on coop.

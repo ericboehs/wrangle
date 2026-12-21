@@ -123,4 +123,21 @@ final class VNCCommandTests: XCTestCase {
         XCTAssertThrowsError(
             try VNCCommandParser.parse(["--observe"], valueFlags: [], boolFlags: [], command: "click"))
     }
+
+    func testAsciiOnlyPastesAccentedLetters() throws {
+        XCTAssertEqual(
+            try VNCInput.splitTypeText("aé", asciiOnly: true), [.keys([0x61]), .paste("é")])
+        XCTAssertEqual(try VNCInput.splitTypeText("aé"), [.keys([0x61, 0xE9])], "macOS types Latin-1")
+    }
+
+    func testCapitalsAndShiftedSymbolsNeedShift() {
+        for character in "AZ~!@#$%^&*()_+{}|:\"<>?".unicodeScalars {
+            XCTAssertTrue(VNCInput.needsShift(character.value), String(character))
+        }
+        for character in "az09 `-=[]\\;',./".unicodeScalars {
+            XCTAssertFalse(VNCInput.needsShift(character.value), String(character))
+        }
+        XCTAssertFalse(VNCInput.needsShift(Keysyms.return))
+        XCTAssertFalse(VNCInput.needsShift(0xE9))
+    }
 }

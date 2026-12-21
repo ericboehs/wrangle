@@ -156,6 +156,15 @@ public enum VNCInput {
         return keysyms
     }
 
+    /// The pause between paced key events. QEMU drops events sent back to back.
+    public static let keyGapNanoseconds: UInt64 = 8_000_000
+
+    /// Whether a US keyboard needs Shift for this keysym: a capital or a shifted symbol.
+    public static func needsShift(_ keysym: UInt32) -> Bool {
+        guard let scalar = Unicode.Scalar(keysym), keysym < 0x7F else { return false }
+        return ("A"..."Z").contains(scalar) || "~!@#$%^&*()_+{}|:\"<>?".unicodeScalars.contains(scalar)
+    }
+
     /// One run of `type`: keysyms to press, or text to set on the guest clipboard and paste.
     public enum TypeRun: Equatable, Sendable {
         case keys([UInt32])
@@ -165,8 +174,11 @@ public enum VNCInput {
     /// Splits `type` text into runs. Printable ASCII and Latin-1 (plus newline and a literal `\n`)
     /// are typed as key events, as before; everything else (emoji, symbols outside Latin-1, a
     /// composed grapheme) goes to the clipboard in one run. `paste` forces the whole text to be
-    /// pasted. An unsupported control character is still a usage error.
-    public static func splitTypeText(_ text: String, paste: Bool = false) throws -> [TypeRun] {
+    /// pasted. `asciiOnly` pastes Latin-1 too: a server that turns keysyms into physical keys (QEMU)
+    /// has no key for an accented letter. An unsupported control character is still a usage error.
+    public static func splitTypeText(
+        _ text: String, paste: Bool = false, asciiOnly: Bool = false
+    ) throws -> [TypeRun] {
         if paste { return text.isEmpty ? [] : [.paste(text)] }
         var runs: [TypeRun] = []
         var keys: [UInt32] = []
@@ -200,7 +212,9 @@ public enum VNCInput {
                 continue
             }
             let scalars = character.unicodeScalars
-            if scalars.count == 1, let scalar = scalars.first, isTypable(scalar) {
+            if scalars.count == 1, let scalar = scalars.first, isTypable(scalar),
+                !asciiOnly || scalar.value < 0x7F
+            {
                 flushPaste()
                 keys.append(Keysyms.forScalar(scalar)!)
                 index += 1

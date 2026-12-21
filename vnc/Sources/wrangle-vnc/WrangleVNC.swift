@@ -385,8 +385,7 @@ struct WrangleVNC {
             try await prepareShot(client, shot, observe: observe)
             try client.pointer(x: x, y: y, buttons: 0)
             for _ in 0..<count {
-                try client.pointer(x: x, y: y, buttons: button)
-                try client.pointer(x: x, y: y, buttons: 0)
+                try await pressButton(client, x: x, y: y, button: button)
             }
             try await finishInput(
                 client, server: server, label: label, home: home,
@@ -456,6 +455,7 @@ struct WrangleVNC {
             try requirePoint(x2, y2, server)
             try await prepareShot(client, shot, observe: observe)
             try client.pointer(x: x1, y: y1, buttons: 0)
+            try await pause(eventGap() * 4)
             try client.pointer(x: x1, y: y1, buttons: button)
             for step in 1...steps {
                 let x = x1 + (x2 - x1) * step / steps
@@ -491,8 +491,7 @@ struct WrangleVNC {
             try await prepareShot(client, shot, observe: observe)
             try client.pointer(x: x, y: y, buttons: 0)
             for button in buttons {
-                try client.pointer(x: x, y: y, buttons: button)
-                try client.pointer(x: x, y: y, buttons: 0)
+                try await pressButton(client, x: x, y: y, button: button)
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
             try await finishInput(
@@ -509,7 +508,8 @@ struct WrangleVNC {
                 throw VNCUsageError("usage: type TEXT [--paste] [--paste-key COMBO]")
             }
             let match = try parseMatchOption(options["--match"])
-            let runs = try VNCInput.splitTypeText(positionals[0], paste: options["--paste"] != nil)
+            let runs = try VNCInput.splitTypeText(
+                positionals[0], paste: options["--paste"] != nil, asciiOnly: username == nil)
             let pasteKey: [UInt32]
             if let combo = options["--paste-key"] {
                 pasteKey = try VNCInput.parseKeyCombo(combo)
@@ -524,10 +524,7 @@ struct WrangleVNC {
             for run in runs {
                 switch run {
                 case .keys(let keysyms):
-                    for keysym in keysyms {
-                        try client.key(keysym, down: true)
-                        try client.key(keysym, down: false)
-                    }
+                    for keysym in keysyms { try await tapKey(client, keysym) }
                 case .paste(let text):
                     try await setGuestClipboard(text, client: client)
                     try await Task.sleep(nanoseconds: 150_000_000)
@@ -700,8 +697,7 @@ struct WrangleVNC {
                 try requirePoint(pixels.x, pixels.y, server)
                 try await prepareShot(client, nil)
                 try client.pointer(x: pixels.x, y: pixels.y, buttons: 0)
-                try client.pointer(x: pixels.x, y: pixels.y, buttons: 1)
-                try client.pointer(x: pixels.x, y: pixels.y, buttons: 0)
+                try await pressButton(client, x: pixels.x, y: pixels.y, button: 1)
                 try await finishInput(
                     client, server: server, label: label, home: home,
                     shot: nil, settle: 0.5)
@@ -875,6 +871,43 @@ struct WrangleVNC {
 
     /// Presses a chord the way a keyboard does: modifiers down a beat apart, a short hold, then
     /// release in reverse. macOS Screen Sharing missed a chord sent all at once.
+    /// The gap between input events. QEMU hands them to virtual devices with short queues and drops
+    /// what does not fit ("aB9 test" arrived as "a st", and a click with no gap was never seen), so
+    /// they are paced there. macOS Screen Sharing queues them itself.
+    static func eventGap() -> UInt64 { username == nil ? VNCInput.keyGapNanoseconds : 0 }
+
+    static func pause(_ nanoseconds: UInt64) async throws {
+        if nanoseconds > 0 { try await Task.sleep(nanoseconds: nanoseconds) }
+    }
+
+    /// One typed character. A server that takes keysyms as physical keys (QEMU) needs Shift held for
+    /// a capital or a shifted symbol; macOS types the keysym as it is.
+    static func tapKey(_ client: RFBClient, _ keysym: UInt32) async throws {
+        let gap = eventGap()
+        let shifted = username == nil && VNCInput.needsShift(keysym)
+        if shifted {
+            try client.key(Keysyms.shift, down: true)
+            try await pause(gap)
+        }
+        try client.key(keysym, down: true)
+        try await pause(gap)
+        try client.key(keysym, down: false)
+        try await pause(gap)
+        if shifted {
+            try client.key(Keysyms.shift, down: false)
+            try await pause(gap)
+        }
+    }
+
+    /// One press and release at a point the pointer has already been moved to.
+    static func pressButton(_ client: RFBClient, x: Int, y: Int, button: UInt8) async throws {
+        let gap = eventGap() * 4
+        try await pause(gap)
+        try client.pointer(x: x, y: y, buttons: button)
+        try await pause(gap)
+        try client.pointer(x: x, y: y, buttons: 0)
+    }
+
     static func sendChord(_ client: RFBClient, keysyms: [UInt32]) async throws {
         for keysym in keysyms {
             try client.key(keysym, down: true)

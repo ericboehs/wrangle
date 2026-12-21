@@ -584,8 +584,9 @@ struct WrangleVNC {
                     switch RefResolver.checkEscalation(hit: firstHit, description: request.description) {
                     case .noRef:
                         await escalate(why: "\(base) point hit no ref")
-                    case .icon(let ref):
-                        await escalate(why: "\(base) point hit [icon] ref \(ref) (unverifiable)")
+                    case .icon:
+                        // The rejected ref's number is left out: agents clicked it instead of the answer.
+                        await escalate(why: "\(base) point hit an [icon] box (unverifiable)")
                     case .textMatches(let ref, let text):
                         reason = "point hit text ref \(ref) '\(text)' matching the description"
                     case .textMismatch(_, let text):
@@ -616,6 +617,11 @@ struct WrangleVNC {
                 } else {
                     output.out("ref \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
                 }
+                if !request.click {
+                    output.out("answer: click ref \(box.ref) (or x,y \(pixels.x),\(pixels.y))")
+                }
+            } else if !request.click {
+                output.out("answer: click x,y \(pixels.x),\(pixels.y) (no ref at the point)")
             }
             let state = ObserveState(
                 endpoint: label, width: server.width, height: server.height,

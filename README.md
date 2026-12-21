@@ -477,7 +477,7 @@ description, or a 3+ letter word of the ref (minus stopwords such as `the`, `and
 matches the ref text. It escalates when the point lands on an `[icon]` ref (nothing to check),
 on no ref, or on text that does not match. With `WRANGLE_VNC_GROUNDER_ESCALATE` set, it asks that
 endpoint with the same image and prompt and uses its point; the point line then reads e.g. `point
-X,Y  (model 884,18 of 1000; width 1280; holo4-35b escalated: holo-3.1-4b point hit [icon] ref 44
+X,Y  (model 884,18 of 1000; width 1280; holo4-35b escalated: holo-3.1-4b point hit an [icon] box
 (unverifiable); 0.96 s)` or `... holo-3.1-4b: point hit text ref 12 'Focus' matching the
 description; ...`. `--escalate always` always asks the escalation endpoint, `never` skips it.
 Without an escalation endpoint the behavior is unchanged. Ground prints the ref the final point landed on (number and text or `[icon]`) when there is

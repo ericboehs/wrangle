@@ -2,171 +2,64 @@
 
 ## [Unreleased]
 
-- `wrangle vnc session start|stop|status`: a persistent VNC session. `start` launches a detached
-  daemon (log `$WRANGLE_HOME/vnc/session-<id>.log`) holding one RFB connection and listening on a
-  mode-600 Unix socket `$WRANGLE_HOME/vnc/session-<id>.sock` (mode-700 directory, id = short hash
-  of endpoint + username); it exits after `WRANGLE_VNC_SESSION_IDLE` seconds idle (default 600) or
-  on `stop`, removing the socket. One-line JSON protocol: request `{"args":[...],"cwd":"...",
-  "env":{only WRANGLE_VNC_* keys except the password}}`, reply `{"stdout":"...","stderr":"...",
-  "exit":N}`; requests are serialized. The daemon runs the existing command handlers (refactored
-  to take an already-open client and captured output) against its live connection, keeps a
-  continuous update reader so the framebuffer stays fresh (requesting an update before each
-  command), applies the input delay once after connecting, and on a dropped connection reconnects
-  once (with the session gap and input delay again) and retries only if no input was sent. The CLI forwards commands to a live session socket and prints its
-  stdout/stderr/exit code, falls back to running directly when there is none, removes a stale
-  socket, and `WRANGLE_VNC_SESSION=0` disables forwarding. The pi `vnc` tool starts a session
-  automatically on the first call unless `WRANGLE_VNC_SESSION=0` (never exposing the endpoint or
-  password to the model). Swift tests cover protocol encode/decode, socket path/id, the idle timer
-  and the stale-socket check; Node tests cover session start on first call and disabling. TCP
-  receive now polls in short slices so cancelling an update reader unblocks cleanly.
+## [0.7.0] - 2026-12-21
 
-- `wrangle vnc ground --escalate auto`: the first point is accepted without escalating only when it
-  lands on a TEXT ref whose text matches the description (`RefResolver.textMatches` /
-  `checkEscalation` in VNCCore, pure and unit-tested). Matching is case-insensitive with
-  punctuation normalized; it matches when the trimmed ref text (2+ chars) is contained in the
-  description, any 3+ letter word of the ref (minus stopwords like `the`, `and`, `button`, `icon`,
-  `menu`) appears as a word in the description, or a quoted string in the description matches the
-  ref text. Auto now escalates when the point lands on an `[icon]` ref (unverifiable), on no ref,
-  or on non-matching text, printing the reason (e.g. `holo4-35b escalated: holo-3.1-4b point hit
-  [icon] box (unverifiable)` or `... point hit text 'Wi-Fi' not in the description`) and the
-  acceptance (`holo-3.1-4b: point hit text ref 12 'Focus' matching the description`). Without an
-  escalation endpoint the behavior is unchanged. Updated the pi `vnc` tool guidelines, README and
-  docs. Ground ends with an `answer: click ref N (or x,y X,Y)` line naming only the final point's
-  ref (an agent clicked the rejected first-model ref when the reason named it).
-- `wrangle vnc` input commands (`click`, `type`, `key`, `scroll`, `drag`) accept `--observe`: after
-  the input and the existing settle/quiet-screen wait, the post-action frame is OCR'd (plus the
-  optional detector) in the same session with the same code `observe` uses, printing exactly what
-  `observe` prints, saving the observe state for `--ref`, and writing the annotated PNG to
-  `--shot`. The pi `vnc` tool uses `--observe` for input actions instead of a second
-  `wrangle vnc observe` call, so a click/key pays one connection instead of two.
+Wrangle can now drive any VM over VNC (Linux desktops and macOS guests) with no browser or
+accessibility API in the guest: it reads the screen with on-device OCR, an icon detector and a
+local grounding model, and a persistent session keeps each action to a few seconds.
 
-- `wrangle vnc ground`: width override `WRANGLE_VNC_GROUNDER_WIDTH` (integer 320–4096, default
-  `Grounder.defaultWidth` = 1280, never upscaled past the native framebuffer width), printed in the
-  point/timing line as `width N`. The escalation model gets its own width,
-  `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH` (default 1600): a 59-target sweep found Holo4-35B-A3B at
-  94.9% with 1600 px vs 86.4% at 1280, while Holo3.1-4B tied at 1280 and 1600 (so 1280 stays). Ground now runs the same Vision OCR + optional detector ref
-  building as `observe` on the same framebuffer and checks whether the first point falls inside a
-  ref box (text or icon) with 1% of the width tolerance (`RefResolver.hit`, pure and unit-tested
-  in VNCCore). If it hits nothing and `WRANGLE_VNC_GROUNDER_ESCALATE` is set, it asks that second
-  OpenAI-compatible endpoint (model `WRANGLE_VNC_GROUNDER_ESCALATE_MODEL`, default
-  `mlx-community/Holo4-35B-A3B-4bit`, optional `WRANGLE_VNC_GROUNDER_ESCALATE_KEY`) with the same
-  image and prompt and uses its point. New `--escalate auto|always|never` (default auto); the point
-  line names the answering model and reason (e.g. `holo4-35b escalated: holo-3.1-4b point hit no
-  ref`). Ground prints the ref the final point landed on (number and text or `[icon]`) when there
-  is one and saves refs to the observe state so `click --ref` works afterwards; `--shot` and
-  `--click` use the final point. With no detector configured, icons often have no ref, so auto
-  escalates more often. `vnc/grounder/README.md` now documents both servers (4B on port 8090,
-  35B on 8091; ~4.4 GB + ~21.7 GB memory) and that moving to an M5 Ultra is just changing the
-  URLs.
+### VNC surface (`wrangle vnc`, pi `vnc` tool)
+- `wrangle vnc`: a headless RFB/VNC client for any VM (vendored BotsunVNC, built and cached on
+  first use). `observe` OCRs the remote screen into numbered refs (`--match`, `--min-confidence`,
+  `--shot` for an annotated image); `screenshot`, `click` (x/y or `--ref`), `type`, `key`,
+  `scroll` and `drag`; VNC password auth via `--password-file`. The pi `vnc` tool wraps it and
+  never shows the endpoint or password to the model.
+- macOS guests: `--username` / `WRANGLE_VNC_USERNAME` signs in to Screen Sharing (Apple DH auth).
+  Input waits out the guest's first ~3 s (`WRANGLE_VNC_INPUT_DELAY`), sessions are spaced 1.5 s
+  apart, and a session that closes before any input is retried once.
+- Hybrid observe: an optional icon detector (`WRANGLE_VNC_DETECTOR`, `vnc/detector/detect.py`,
+  MIT-licensed OmniParser `icon_detect_v3` weights) adds `[icon]` refs beside the OCR text (macOS
+  5 → 51 refs, an Omarchy desktop 10 → 45). The detector runs as a resident server on a Unix
+  socket, exits after 15 idle minutes (`WRANGLE_VNC_DETECTOR_IDLE`), and runs alongside Vision:
+  a warm observe takes about 0.6 s on a 1920 px screen and 2 s on a 3200 px Mac screen.
+  `WRANGLE_VNC_TIMING=1` prints a breakdown.
+- `wrangle vnc ground DESCRIPTION [--shot] [--click]` asks a local GUI-grounding model behind an
+  OpenAI-compatible URL (`WRANGLE_VNC_GROUNDER`; default model `mlx-community/Holo-3.1-4B-4bit`,
+  sent at 1280 px, `WRANGLE_VNC_GROUNDER_WIDTH`) where a control with no text is. It prints the
+  point, the ref it landed on and an `answer: click ref N` line, and saves refs for `click --ref`.
+  Setup notes: `vnc/grounder/README.md`.
+- Escalation (`--escalate auto|always|never`, default auto): with `WRANGLE_VNC_GROUNDER_ESCALATE`
+  set (default model `mlx-community/Holo4-35B-A3B-4bit`, sent at 1600 px,
+  `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH`), the first point is kept only when it lands on text that
+  matches the description; an `[icon]` box, no ref or other text escalates. On 59 targets the
+  4B scored 84.7% (0.7 s on an M5 Pro) and the 35B 94.9% at 1600 px (1.7 s).
+- Input commands accept `--observe` to read the screen in the same connection after the input;
+  the pi tool uses it, so a click and its fresh refs no longer cost a second session.
+- `wrangle vnc session start|stop|status`: a persistent session holding one connection behind a
+  user-only Unix socket (exits after `WRANGLE_VNC_SESSION_IDLE` seconds, default 600). Other
+  commands forward to it when it is running; the pi tool starts it on its first call
+  (`WRANGLE_VNC_SESSION=0` turns it off). On a macOS guest a key press went from 4.2 s to 0.8 s
+  and a click with fresh refs from about 12 s to 3.7 s.
+- Linux driver plan and VM notes: `docs/plans/linux-driver.md`.
 
-- pi `vnc` tool: `ground` takes an optional `escalate` (`auto|always|never`) passed through as
-  `--escalate`; the escalation env (`WRANGLE_VNC_GROUNDER_ESCALATE*`, `WRANGLE_VNC_GROUNDER_WIDTH`)
-  is inherited by the child and never shown to the model. Guidelines mention auto escalation and
-  that ground saves refs and prints the ref it landed on. Added Node tests.
-
-- `wrangle vnc ground DESCRIPTION [--shot OUT.png] [--click]`: asks a local GUI-grounding vision
-  model (Holo3.1-4B via an OpenAI-compatible `/chat/completions` endpoint) where an icon or
-  control is. Grabs the framebuffer, resizes to 1280 px wide, sends a JPEG data URL with the Holo
-  prompt (temperature 0, `max_tokens` 32, thinking off, 30 s timeout), parses the 0–1000 point
-  robustly in VNCCore (rejecting outside 0–1000), maps it to framebuffer pixels, and prints
-  `point X,Y  (model 512,230 of 1000; 0.71 s)`. `--shot` writes a dotted close-up crop (about 25%
-  of the width); `--click` clicks it with the `click` input path and Apple-session delay. Config
-  only from `WRANGLE_VNC_GROUNDER` (required base URL), `WRANGLE_VNC_GROUNDER_MODEL` (default
-  `mlx-community/Holo-3.1-4B-4bit`) and optional `WRANGLE_VNC_GROUNDER_KEY`; exit 4 with the
-  model's text when no point parses. Ships `vnc/grounder/README.md` and `vnc/grounder/serve.sh`
-  (mlx-vlm server, SSH tunnel, moving to another Mac by changing the endpoint).
-
-- pi `vnc` tool: `ground` action (description required) returning the point and the close-up
-  image, offered only when `WRANGLE_VNC_GROUNDER` is set (otherwise refused with how to set it);
-  guidelines say to use ground for icons and controls with no OCR text, check the close-up before
-  clicking, then click the reported x/y. The model never sees the URL or key.
-
-- `wrangle vnc observe` icon detector: `vnc/detector/detect.py` now runs as a resident Unix-socket
-  server (`$WRANGLE_HOME/vnc/detector.sock`, directory 700, socket 600). Client mode imports only
-  the standard library, starts `detect.py --serve` detached (log at `$WRANGLE_HOME/vnc/detector.log`)
-  when needed, replaces a stale socket or a server loaded with different weights, and falls back
-  in-process if the server fails. Serve mode loads torch and `icon_detect_v3` once, answers one
-  request at a time, exits after `$WRANGLE_VNC_DETECTOR_IDLE` (default 900 s), and removes its
-  socket. Swift runs Vision OCR and the detector concurrently (writing the PNG on a background
-  thread) and `WRANGLE_VNC_TIMING=1` prints the frame/Vision/PNG/detector/merge breakdown. Detector
-  boxes with no OCR text inside that cover more than 8% of the screen are dropped as noise
-  (configurable in `HybridMerge`). Added Python client/server tests (`bundle exec rake
-  detector_test`, fake model without torch) and Swift filter tests.
-
-- `wrangle vnc --username NAME` (or `WRANGLE_VNC_USERNAME`) drives a macOS guest's Screen Sharing:
-  the password file holds that account's password, the login uses Apple DH (RFB security 30), and a
-  server offering no authentication is refused. macOS drops input in a session's first 2–3 s, so
-  Apple-session input waits until the session is 3 s old (`WRANGLE_VNC_INPUT_DELAY` overrides).
-  Screenshots after input apply incremental updates until the screen is quiet, chords press with
-  short gaps, sessions keep a 1.5 s gap after the previous one ended, a command that fails that way
-  before any input is retried once, and server names decode as UTF-8.
-
-- pi `vnc` tool: reads optional `WRANGLE_VNC_USERNAME` and passes `--username` after
-  `--password-file` without showing it to the model; its guidelines cover macOS guests (Command
-  shortcuts, the 3 s input delay, and 3200x2000 Retina screens where observe refs beat guessed
-  coordinates).
-
-- `wrangle vnc observe`: optional external icon detector via `$WRANGLE_VNC_DETECTOR` (command
-  gets a mode-600 temp PNG, 10 s timeout, JSON `[{"bbox":[x,y,w,h],"score":float}]`); failures
-  print one note and fall back to Vision-only, and unset leaves Vision-only unchanged. Vision
-  lines overlapping two or more detector boxes split into per-box refs labelled with the words
-  inside them or `[icon]`; leftover detector boxes become `[icon]` refs. Refs carry a kind
-  (`text` or `icon`) in the printed list and state, still in reading order with `--ref` working
-  for both. Ships `vnc/detector/detect.py` (OmniParser's MIT `icon_detect_v3`, imgsz 1280) and
-  `vnc/detector/README.md` (uv venv setup, MIT weight download, no vendored weights).
-
-- `wrangle vnc observe [--match RE] [--min-confidence F] [--shot OUT.png]`: OCR the remote
-  framebuffer with Vision into reading-order numbered refs, save them atomically (mode 600) under
-  `$WRANGLE_HOME/vnc/` keyed by endpoint, and optionally write an annotated PNG. `click --ref N`,
-  `move --ref N`, `scroll --ref N` and `drag --from-ref A --to-ref B` act on the centre of a ref;
-  missing or stale state (out-of-range ref, changed framebuffer size) refuses with "observe again"
-  and exits 3. New pi `vnc` tool (`extensions/vnc.ts`, pure logic in `extensions/lib/vnc.ts`) for
-  observe, screenshot, click, type, key, scroll and drag over a remote VM, configured by
-  `WRANGLE_VNC` and `WRANGLE_VNC_PASSWORD_FILE`; each input action returns the fresh refs and a
-  screenshot.
-
-- `wrangle vnc`: a headless RFB/VNC surface for any VM. `wrangle-vnc` (built and cached by
-  `lib/wrangle/vnc_tool.rb`) takes screenshots from the framebuffer and sends input as RFB pointer
-  and key events, with VNC password authentication (type 2) for QEMU and Tart servers. Commands:
-  `info`, `screenshot`, `click`, `move`, `drag`, `scroll`, `type`, `key`; see the README's "VNC
-  surface".
-
+### Safari, desktop and tools
 - safari tool: `WRANGLE_CDP=host:port` (or a Unix socket) points every session at a Chromium over
-  the DevTools protocol, for example the bench Chromium in a Linux VM, instead of the Mac's Safari.
-  Window placement and auto-layout are skipped there, and `windows`, `attach` and `place` refuse so
-  an agent never reaches the host's Safari. Plan for a fuller Linux driver: docs/plans/linux-driver.md.
+  the DevTools protocol, for example in a Linux VM; `windows`, `attach` and `place` refuse there so
+  an agent never reaches the host's Safari.
+- `wrangle color` and the safari tool's `color` action read hex colors: computed CSS plus masked
+  screenshot pixels for a ref, or pixels for a window region.
+- Safari scrolls half a screen by default (`act --amount 0.1–5`), and `steps` can return up to
+  eight masked close-ups or window shots as one labelled contact sheet.
+- Desktop SET_TEXT accepts line breaks and tabs; other control characters are still refused.
+- Tool habits in the guidance: check anything that needs upkeep every few actions, verify edits
+  with `text` before screenshots, and look up the general idea after about five failed tries.
 
-- Tool habit: check anything that needs regular upkeep (a timer, a pet that must be fed, a draining
-  meter) every few actions, not only when the page complains.
-- Bench `--learn`: the notes are a growing history; each attempt writes only its new notes, added
-  under an "Attempt N" heading, so the 2000-character limit no longer forces condensing.
-
-- Bench: the rule timer, the panel and assisted-rule attribution count "Rule N" only from the game's
-  own session, so a lookup page naming later rules no longer moves them (learning run 3 reported
-  "assisted at rule 32" while on rule 24).
-
-- Tool habit: after an edit, check the result with `text` (or the act reply) before taking a
-  screenshot, and screenshot only for what is visual.
-- Desktop SET_TEXT accepts line breaks and tabs (a multi-line note); other control characters are
-  still refused, and the overlay caption flattens them so they cannot start an overlay command.
-- Bench: Password Game scoring falls back to the game's window before closing the runner's session
-  (closing it closed the window the fallback needed) and logs why the session was unreadable.
-- `wrangle color` and the Safari tool's `color` action read hex colors locally: computed CSS and
-  masked screenshot pixels for a ref, or just pixels for a window region.
-
-- Tool habit: after about five failed tries at one requirement, stop guessing and look up the
-  general idea behind it.
-- Bench `--assisted` (implied by `--learn`): after five tries or three minutes on one rule the agent
-  may look that rule up, the game included, and results say "assisted at rule N" (from its game
-  lookups and its own `ASSISTED:` line). Fair-play runs are unchanged.
-
-- Safari scrolls half a screen by default. Choose 0.1–5 screens with `act --amount N`
-  or `amount` in a `steps` item.
-
-- Safari `steps` can capture up to eight masked control close-ups or window shots after acts
-  and return them as a single labelled contact sheet.
-- VM stepper benchmarks accept `--learn N` to carry TextEdit notes across attempts, show the
-  attempt on the live panel, and report the best result alongside each attempt's notes and optional video.
+### Bench
+- `--learn N` carries TextEdit notes across attempts (as an "Attempt N" history) and reports the
+  best result; `--assisted` (implied by `--learn`) lets the agent look up a rule after five tries
+  or three minutes and records "assisted at rule N". Fair-play runs are unchanged.
+- Password Game scoring counts rules only from the game's own session and falls back to the
+  game's window when the runner's session is unreadable.
 
 ## [0.6.0] - 2026-12-20
 

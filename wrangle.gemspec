@@ -30,6 +30,8 @@ Gem::Specification.new do |spec|
   # than write scripts against it, which is the whole point of installing this, and it is 4KB.
   spec.files = Dir["lib/**/*.rb", "lib/wrangle/*.jsonl", "lib/wrangle/js/*.js", "lib/wrangle/macos/*.swift",
                    "vnc/Package.swift", "vnc/Sources/**/*.swift",
+                   "vnc/detector/detect.py", "vnc/detector/README.md", "vnc/grounder/README.md",
+                   "vnc/grounder/serve.sh",
                    "exe/*", "skills/**/*.md", "README.md", "LICENSE.txt", "CHANGELOG.md"]
   spec.bindir = "exe"
   spec.executables = ["wrangle"]

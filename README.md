@@ -16,12 +16,13 @@ with a banner across the top, none of your cookies, and none of your sessions. T
 for testing a site. It is the wrong tool for doing something *in* a browser you are already logged
 into. Wrangle is for the second case.
 
-> **Release status:** 0.6.0 includes the stable Safari engine described below and the macOS desktop
+> **Release status:** 0.7.0 includes the stable Safari engine described below and the macOS desktop
 > alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
 > `execute`), the hybrid planner, bound approval, lookup tabs (`open --tab-of`), secrets on screen
 > as placeholders (`copy-secret`), window placement (`place`), close-ups (`screenshot --ref`/
 > `--region`), batch actions (`steps --batch`), the agent pointer, drag to look around, the `youtube`
-> tool, and provider qualification (`wrangle qualify`).
+> tool, provider qualification (`wrangle qualify`), and the VNC surface for any VM (`wrangle vnc`:
+> OCR + icon-detector refs, local grounding with escalation, macOS guests, a persistent session).
 > The pi `safari` and `desktop` tools and the `wrangler` agent ship in the pi package; the older
 > `.pi/extensions/computer.ts` tool is project-local to a source checkout, not part of the gem. The controlled Finder/Settings/Slack gate passes on
 > the alpha host through the exact-window native driver; see

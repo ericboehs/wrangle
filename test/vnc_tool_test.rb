@@ -24,7 +24,7 @@ class VncToolTest < Minitest::Test
   def with_run_build(builder = nil, &block)
     original = Wrangle::VncTool.method(:run_build)
     callable = builder || block
-    Wrangle::VncTool.define_singleton_method(:run_build) { |path| callable.call(path) }
+    Wrangle::VncTool.define_singleton_method(:run_build) { |path, scratch| callable.call(path, scratch) }
     yield
   ensure
     Wrangle::VncTool.define_singleton_method(:run_build, original)
@@ -59,8 +59,9 @@ class VncToolTest < Minitest::Test
 
   def test_build_command_is_the_release_swiftpm_product_build
     assert_equal [
-      "/usr/bin/swift", "build", "-c", "release", "--package-path", "/tmp/pkg", "--product", "wrangle-vnc"
-    ], Wrangle::VncTool.build_command("/tmp/pkg")
+      "/usr/bin/swift", "build", "-c", "release", "--package-path", "/tmp/pkg", "--scratch-path", "/tmp/cache/.build-vnc",
+      "--product", "wrangle-vnc"
+    ], Wrangle::VncTool.build_command("/tmp/pkg", "/tmp/cache/.build-vnc")
   end
 
   def test_cached_binary_is_returned_without_building
@@ -72,7 +73,7 @@ class VncToolTest < Minitest::Test
     File.write(binary, "#!/bin/sh\nexit 0\n")
     File.chmod(0o755, binary)
 
-    with_run_build(->(_) { flunk("a cached binary must not rebuild") }) do
+    with_run_build(->(_, _) { flunk("a cached binary must not rebuild") }) do
       assert_equal binary, Wrangle::VncTool.binary(package_path: package, cache: cache)
     end
   end
@@ -82,9 +83,9 @@ class VncToolTest < Minitest::Test
     cache = File.join(@tmpdir, "cache")
     write_package(package)
     calls = 0
-    builder = lambda do |path|
+    builder = lambda do |_path, scratch|
       calls += 1
-      built = File.join(path, ".build", "release", "wrangle-vnc")
+      built = File.join(scratch, "release", "wrangle-vnc")
       FileUtils.mkdir_p(File.dirname(built))
       File.write(built, "#!/bin/sh\necho built\n")
       File.chmod(0o755, built)
@@ -106,10 +107,10 @@ class VncToolTest < Minitest::Test
     write_package(package)
     calls = 0
     mutex = Mutex.new
-    builder = lambda do |path|
+    builder = lambda do |_path, scratch|
       mutex.synchronize { calls += 1 }
       sleep 0.1
-      built = File.join(path, ".build", "release", "wrangle-vnc")
+      built = File.join(scratch, "release", "wrangle-vnc")
       FileUtils.mkdir_p(File.dirname(built))
       File.write(built, "#!/bin/sh\nexit 0\n")
       File.chmod(0o755, built)
@@ -130,7 +131,7 @@ class VncToolTest < Minitest::Test
     cache = File.join(@tmpdir, "cache")
     write_package(package)
 
-    with_run_build(->(_) { ["", "error: something broke\n", success_status(false)] }) do
+    with_run_build(->(_, _) { ["", "error: something broke\n", success_status(false)] }) do
       error = assert_raises(Wrangle::DriverError) do
         Wrangle::VncTool.binary(package_path: package, cache: cache)
       end

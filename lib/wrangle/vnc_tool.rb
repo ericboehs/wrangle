@@ -31,8 +31,13 @@ module Wrangle
 
     def binary_path(key = cache_key, cache: cache_dir) = File.join(cache, "wrangle-vnc-#{key}")
 
-    def build_command(package_path = ROOT)
-      [SWIFT, "build", "-c", "release", "--package-path", package_path, "--product", "wrangle-vnc"]
+    # SwiftPM's scratch directory lives in the cache, not in the package: an installed gem's own
+    # directory may be read-only, and a build there would leave .build inside the gem.
+    def scratch_path(cache = cache_dir) = File.join(cache, ".build-vnc")
+
+    def build_command(package_path = ROOT, scratch = scratch_path)
+      [SWIFT, "build", "-c", "release", "--package-path", package_path, "--scratch-path", scratch,
+       "--product", "wrangle-vnc"]
     end
 
     def binary(package_path: ROOT, cache: cache_dir)
@@ -45,16 +50,16 @@ module Wrangle
         lock.flock(File::LOCK_EX)
         return binary if File.executable?(binary)
 
-        build(package_path, binary)
+        build(package_path, binary, scratch_path(cache))
       end
       binary
     end
 
-    def build(package_path, binary)
-      stdout, stderr, status = run_build(package_path)
+    def build(package_path, binary, scratch)
+      stdout, stderr, status = run_build(package_path, scratch)
       raise DriverError, "swift build failed: #{failure_tail(stdout, stderr)}" unless status.success?
 
-      built = File.join(package_path, ".build", "release", "wrangle-vnc")
+      built = File.join(scratch, "release", "wrangle-vnc")
       raise DriverError, "swift build produced no wrangle-vnc binary" unless File.executable?(built)
 
       staged = "#{binary}.#{Process.pid}.#{Thread.current.object_id}"
@@ -65,8 +70,8 @@ module Wrangle
       FileUtils.rm_f(staged) if defined?(staged) && staged && File.exist?(staged)
     end
 
-    def run_build(package_path)
-      Open3.capture3(*build_command(package_path))
+    def run_build(package_path, scratch)
+      Open3.capture3(*build_command(package_path, scratch))
     end
 
     def failure_tail(stdout, stderr)

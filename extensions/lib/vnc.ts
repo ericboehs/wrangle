@@ -25,6 +25,8 @@ export type VncParams = {
   min_confidence?: number;
   description?: string;
   escalate?: "auto" | "always" | "never";
+  region?: string;
+  scale?: number;
 };
 
 export type VncConfig = { endpoint: string; passwordFile: string; username?: string };
@@ -131,6 +133,18 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
     case "screenshot": {
       need(shot, "an output path");
       args.push("screenshot", shot!);
+      if (params.ref !== undefined && params.region !== undefined) {
+        throw new Error("screenshot takes either ref or region, not both");
+      }
+      if (params.ref !== undefined) args.push("--ref", coordinate(params.ref, "ref"));
+      if (params.region !== undefined) {
+        if (!/^\d+,\d+,\d+,\d+$/.test(params.region)) throw new Error("region must be X,Y,W,H in framebuffer pixels");
+        args.push("--region", params.region);
+      }
+      if (params.scale !== undefined) {
+        if (params.ref === undefined && params.region === undefined) throw new Error("scale needs ref or region");
+        args.push("--scale", String(params.scale));
+      }
       return args;
     }
     case "click": {
@@ -267,6 +281,7 @@ export const vncGuidance: string[] = [
   "Use type for text into an already focused field, including emoji and symbols outside Latin-1: type handles them itself by setting the guest clipboard and pasting, so never open the macOS emoji picker or type them by hand. Finish commands with a literal \\n in the text or press Return with key. Pasting replaces the guest clipboard (it is not restored).",
   "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
   "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
+  "To read small or hard text (a CAPTCHA, fine print, a tiny label), take screenshot with ref (that ref's box) or region (X,Y,W,H): it comes back cropped and enlarged up to 4x. Never zoom the page or the app (cmd+plus) to read something; zoom changes the layout and stays after you leave.",
   "Use ground for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar buttons, canvas controls); describe the target plainly, e.g. 'the Control Center icon in the menu bar' or 'the Calculator icon in the Dock'.",
   "ground auto-escalates to a stronger model unless its first point lands on a text ref whose text matches the description: it escalates when the point hits an [icon] ref (unverifiable), no ref, or text that does not match (escalate: auto, the default); pass escalate 'always' for a hard target or 'never' to skip. The point line says which model answered and why it escalated or accepted; act on the final 'answer:' line (click that ref or x,y).",
   "ground also saves the refs it observed, and prints the ref the final point landed on (number and text or [icon]) when there is one, so after ground you can click --ref N or the reported x/y.",

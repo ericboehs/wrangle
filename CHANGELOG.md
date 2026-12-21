@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `wrangle vnc screenshot --ref N | --region X,Y,W,H [--scale F]` takes a close-up: the ref's box
+  (padded 16 px) or the region, cropped and enlarged up to 4x (to about 1400 px on the long side).
+  The pi `vnc` tool's screenshot takes `ref`, `region` and `scale`, and its guidance says to take a
+  close-up instead of zooming the page (a Password Game run zoomed Safari to about 200% to read a
+  CAPTCHA, and the zoom stayed).
+- Bench: when the model's provider key (for example `BASETEN_API_KEY`) is not in the environment,
+  pi runs under `fnox exec`, so a bench started from a non-login shell no longer fails at rule 0.
 ### VNC surface (`wrangle vnc`, pi `vnc` tool)
 - `type` handles non-keyboard text: printable ASCII and Latin-1 are typed as before, while runs
   with emoji or symbols outside Latin-1 are set on the guest clipboard and pasted (`cmd+v` on a

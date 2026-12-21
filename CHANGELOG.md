@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- `wrangle vnc --username NAME` (or `WRANGLE_VNC_USERNAME`) drives a macOS guest's Screen Sharing:
+  the password file holds that account's password, the login uses Apple DH (RFB security 30), and a
+  server offering no authentication is refused. macOS drops input in a session's first 2–3 s, so
+  Apple-session input waits until the session is 3 s old (`WRANGLE_VNC_INPUT_DELAY` overrides).
+  Screenshots after input apply incremental updates until the screen is quiet, chords press with
+  short gaps, sessions keep a 1.5 s gap after the previous one ended, a command that fails that way
+  before any input is retried once, and server names decode as UTF-8.
+
+- pi `vnc` tool: reads optional `WRANGLE_VNC_USERNAME` and passes `--username` after
+  `--password-file` without showing it to the model; its guidelines cover macOS guests (Command
+  shortcuts, the 3 s input delay, and 3200x2000 Retina screens where observe refs beat guessed
+  coordinates).
+
 - `wrangle vnc observe [--match RE] [--min-confidence F] [--shot OUT.png]`: OCR the remote
   framebuffer with Vision into reading-order numbered refs, save them atomically (mode 600) under
   `$WRANGLE_HOME/vnc/` keyed by endpoint, and optionally write an annotated PNG. `click --ref N`,

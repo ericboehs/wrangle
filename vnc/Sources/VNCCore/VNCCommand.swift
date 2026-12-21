@@ -1,0 +1,197 @@
+import Foundation
+
+/// A usage or argument error: the CLI exits 2 and prints the message.
+public struct VNCUsageError: Error, Equatable, CustomStringConvertible {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+}
+
+public enum VNCButton: String, CaseIterable, Sendable {
+    case left, middle, right
+
+    public var mask: UInt8 {
+        switch self {
+        case .left: return 1
+        case .middle: return 2
+        case .right: return 4
+        }
+    }
+}
+
+public struct VNCRegion: Equatable, Sendable {
+    public var x: Int
+    public var y: Int
+    public var width: Int
+    public var height: Int
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init?(parsing text: String) {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 4,
+            let x = Int(parts[0]), let y = Int(parts[1]),
+            let width = Int(parts[2]), let height = Int(parts[3])
+        else { return nil }
+        self.init(x: x, y: y, width: width, height: height)
+    }
+
+    public func rect(width frameWidth: Int, height frameHeight: Int) -> Framebuffer.Rect? {
+        guard self.width > 0, self.height > 0, x >= 0, y >= 0,
+            x + width <= frameWidth, y + height <= frameHeight
+        else { return nil }
+        return Framebuffer.Rect(x: x, y: y, width: width, height: height)
+    }
+}
+
+public struct VNCEndpoint: Equatable, Sendable {
+    public var host: String
+    public var port: UInt16
+
+    public init?(parsing text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let colon = trimmed.lastIndex(of: ":") else { return nil }
+        var host = String(trimmed[..<colon])
+        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+        guard !host.isEmpty, let port = UInt16(trimmed[trimmed.index(after: colon)...]), port > 0 else {
+            return nil
+        }
+        self.host = host
+        self.port = port
+    }
+}
+
+public enum VNCInput {
+    public static func pointInBounds(x: Int, y: Int, width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && x >= 0 && y >= 0 && x < width && y < height
+    }
+
+    public static func regionInBounds(_ region: VNCRegion, width: Int, height: Int) -> Bool {
+        region.rect(width: width, height: height) != nil
+    }
+
+    /// RFB scroll wheel buttons: 4 up, 5 down, 6 left, 7 right. Positive dy is down, positive dx is
+    /// right. One entry per notch, in the order the caller asked.
+    public static func scrollButtons(dy: Int, dx: Int) -> [UInt8] {
+        var buttons: [UInt8] = []
+        if dy > 0 { buttons.append(contentsOf: Array(repeating: 5, count: dy)) }
+        if dy < 0 { buttons.append(contentsOf: Array(repeating: 4, count: -dy)) }
+        if dx > 0 { buttons.append(contentsOf: Array(repeating: 7, count: dx)) }
+        if dx < 0 { buttons.append(contentsOf: Array(repeating: 6, count: -dx)) }
+        return buttons
+    }
+
+    public static func button(named name: String) throws -> UInt8 {
+        guard let button = VNCButton(rawValue: name.lowercased()) else {
+            throw VNCUsageError("unknown button \(name.inspectable); choose left, middle, or right")
+        }
+        return button.mask
+    }
+
+    private static let modifiers: [String: UInt32] = [
+        "ctrl": Keysyms.control, "control": Keysyms.control,
+        "shift": Keysyms.shift,
+        "alt": Keysyms.alt, "option": Keysyms.alt, "opt": Keysyms.alt,
+        "super": Keysyms.meta, "cmd": Keysyms.meta, "command": Keysyms.meta,
+        "meta": Keysyms.meta, "win": Keysyms.meta, "windows": Keysyms.meta
+    ]
+
+    private static let namedKeys: [String: UInt32] = [
+        "return": Keysyms.return, "enter": Keysyms.return,
+        "tab": Keysyms.tab,
+        "escape": Keysyms.escape, "esc": Keysyms.escape,
+        "space": 0x20,
+        "backspace": Keysyms.backspace, "back_space": Keysyms.backspace,
+        "delete": Keysyms.delete, "del": Keysyms.delete,
+        "insert": Keysyms.insert, "ins": Keysyms.insert,
+        "home": Keysyms.home, "end": Keysyms.end,
+        "pageup": Keysyms.pageUp, "pgup": Keysyms.pageUp, "page_up": Keysyms.pageUp,
+        "pagedown": Keysyms.pageDown, "pgdn": Keysyms.pageDown, "page_down": Keysyms.pageDown,
+        "left": Keysyms.left, "right": Keysyms.right, "up": Keysyms.up, "down": Keysyms.down,
+        "capslock": Keysyms.capsLock, "caps_lock": Keysyms.capsLock,
+        "plus": 0x2B, "minus": 0x2D, "comma": 0x2C, "period": 0x2E, "slash": 0x2F,
+        "backslash": 0x5C, "semicolon": 0x3B, "apostrophe": 0x27, "grave": 0x60,
+        "leftbracket": 0x5B, "bracketleft": 0x5B, "rightbracket": 0x5D, "bracketright": 0x5D
+    ]
+
+    public static func key(named name: String) -> UInt32? {
+        let lowered = name.lowercased()
+        if let modifier = modifiers[lowered] { return modifier }
+        if let named = namedKeys[lowered] { return named }
+        if lowered.hasPrefix("f"), let number = Int(lowered.dropFirst()), (1...12).contains(number) {
+            return Keysyms.f1 + UInt32(number - 1)
+        }
+        if name.count == 1 {
+            return Keysyms.forCharacter(name.first!)
+        }
+        return nil
+    }
+
+    /// `super+return`, `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`: the keysyms to press in order
+    /// (modifiers first, the key last). Releasing uses the reverse order.
+    public static func parseKeyCombo(_ combo: String) throws -> [UInt32] {
+        let parts = combo.split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+        guard !parts.isEmpty else { throw VNCUsageError("empty key combo") }
+        var keysyms: [UInt32] = []
+        for (index, part) in parts.enumerated() {
+            guard !part.isEmpty else { throw VNCUsageError("bad key combo \(combo.inspectable)") }
+            guard let keysym = key(named: part) else {
+                throw VNCUsageError("unknown key \(part.inspectable) in combo \(combo.inspectable)")
+            }
+            let isLast = index == parts.count - 1
+            if !isLast {
+                guard modifiers[part.lowercased()] != nil else {
+                    throw VNCUsageError("\(part.inspectable) is not a modifier in combo \(combo.inspectable)")
+                }
+            } else if parts.count > 1, modifiers[part.lowercased()] != nil {
+                throw VNCUsageError("combo \(combo.inspectable) needs a key after its modifiers")
+            }
+            keysyms.append(keysym)
+        }
+        return keysyms
+    }
+
+    /// Printable text as keysyms. A literal `\n` (backslash then n) or a real newline presses
+    /// Return.
+    public static func parseTextKeysyms(_ text: String) throws -> [UInt32] {
+        var keysyms: [UInt32] = []
+        let characters = Array(text)
+        var index = 0
+        while index < characters.count {
+            let character = characters[index]
+            if character == "\\", index + 1 < characters.count, characters[index + 1] == "n" {
+                keysyms.append(Keysyms.return)
+                index += 2
+                continue
+            }
+            if character == "\n" || character == "\r" {
+                keysyms.append(Keysyms.return)
+                index += 1
+                continue
+            }
+            let scalars = Keysyms.forText(String(character))
+            guard !scalars.isEmpty else {
+                throw VNCUsageError("text contains an unsupported control character")
+            }
+            keysyms.append(contentsOf: scalars)
+            index += 1
+        }
+        return keysyms
+    }
+
+    public static func parseInt(_ text: String, name: String) throws -> Int {
+        guard let value = Int(text) else {
+            throw VNCUsageError("\(name) must be an integer, got \(text.inspectable)")
+        }
+        return value
+    }
+}
+
+extension String {
+    var inspectable: String { "\"\(self)\"" }
+}

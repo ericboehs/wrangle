@@ -366,6 +366,31 @@ $ wrangle displays
 1  x=-1920   y=351     1920x1080
 ```
 
+## VNC surface
+
+`wrangle vnc` drives a VM through a headless RFB/VNC connection: no window opens on the Mac, and
+the host cursor never moves. Screenshots come from the framebuffer; input goes as RFB pointer and
+key events. The first call builds `wrangle-vnc` with SwiftPM and caches it under `~/.wrangle/bin`,
+keyed by a digest of `vnc/**/*.swift` and `vnc/Package.swift`.
+
+```bash
+# endpoint defaults to $WRANGLE_VNC; password file to $WRANGLE_VNC_PASSWORD_FILE
+wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass info
+# size 1920x1080  name QEMU (omarchy)
+wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass screenshot /tmp/shot.png
+wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass click 640 360 --button right
+wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass key super+return
+wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass type "echo hi\n"
+```
+
+Commands: `info`, `screenshot OUT.png [--region X,Y,W,H]`, `click X Y`, `move X Y`,
+`drag X1 Y1 X2 Y2 [--steps N]`, `scroll X Y [--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses
+Return) and `key COMBO` (for example `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`). Every input
+command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture after acting.
+Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit codes: 0 ok,
+2 usage or a bad argument, 5 connect, auth or protocol failure. VNC password authentication
+(RFB type 2) is supported alongside None and Apple DH; the password is never printed.
+
 ## Interactive sessions
 
 A browser session is only useful if it survives between commands, and a shell gives you one process

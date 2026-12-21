@@ -102,6 +102,8 @@ module Wrangle
         wrangle status
         wrangle stop                     emergency-stop without application focus
         wrangle close                    release control; attached app windows stay open
+        wrangle vnc ARGS...              run the headless VNC client (info, screenshot, click,
+                                          move, drag, scroll, type, key); ARGS pass straight through
 
       Common options: --session NAME (default "default"), --json, --all, --settle SECONDS
 
@@ -114,6 +116,8 @@ module Wrangle
 
     def run(argv)
       command = argv.shift
+      return vnc(argv) if command == "vnc"
+
       dispatch(command, argv, parse(argv))
     rescue OptionParser::InvalidArgument => e
       warn e.message
@@ -149,6 +153,12 @@ module Wrangle
       when "version", "-v", "--version" then puts(Wrangle::VERSION) || OK
       else warn("unknown command: #{command}\n\n#{USAGE_TEXT}") || USAGE
       end
+    end
+
+    # The VNC client has its own flags (--endpoint, --password-file, --shot); none are Wrangle's,
+    # so its arguments pass straight through and its exit code and output are its own.
+    def vnc(argv)
+      exec(Wrangle::VncTool.binary, *argv)
     end
 
     def parse(argv)

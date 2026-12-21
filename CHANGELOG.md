@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- `wrangle vnc`: a headless RFB/VNC surface for any VM. `wrangle-vnc` (built and cached by
+  `lib/wrangle/vnc_tool.rb`) takes screenshots from the framebuffer and sends input as RFB pointer
+  and key events, with VNC password authentication (type 2) for QEMU and Tart servers. Commands:
+  `info`, `screenshot`, `click`, `move`, `drag`, `scroll`, `type`, `key`; see the README's "VNC
+  surface".
+
 - safari tool: `WRANGLE_CDP=host:port` (or a Unix socket) points every session at a Chromium over
   the DevTools protocol, for example the bench Chromium in a Linux VM, instead of the Mac's Safari.
   Window placement and auto-layout are skipped there, and `windows`, `attach` and `place` refuse so

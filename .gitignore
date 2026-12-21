@@ -7,3 +7,5 @@ Gemfile.lock
 .DS_Store
 bench/results/transcripts/
 bench/results/videos/
+
+vnc/.build/

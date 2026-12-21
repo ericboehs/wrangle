@@ -19,7 +19,8 @@ class BenchVncTest < Minitest::Test
 
     assert_match(/already open in Safari on the remote macOS screen/, prompt)
     assert_match(/Use only the vnc tool/, prompt)
-    assert_match(/no lookups/, prompt)
+    assert_match(/NEW Safari\s+window/, prompt)
+    assert_match(/Never press cmd\+l, cmd\+w or cmd\+r while the game window is in front/, prompt)
     assert_match(/Task: Play The Password Game\./, prompt)
     assert_match(/ANSWER:/, prompt)
   end

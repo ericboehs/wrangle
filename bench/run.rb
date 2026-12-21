@@ -792,8 +792,12 @@ module Bench
       You are being benchmarked on one computer-use task. Work only through the tools you have.
       The task page is already open in Safari on the remote macOS screen (#{url}). Use only the vnc tool
       to play it: observe the screen first, then act on refs from the latest reply with click, type, key,
-      scroll, drag or ground. The safari, desktop and youtube tools are not available in this run; there
-      are no lookups.
+      scroll, drag or ground. The safari, desktop and youtube tools are not available in this run.
+      Over VNC, a "session" or "side" in the task means this: do any lookup the task allows in a NEW Safari
+      window (key cmd+n first, then cmd+l in that new window), and close it with cmd+w once you have the
+      fact. Never press cmd+l, cmd+w or cmd+r while the game window is in front: that navigates, closes or
+      reloads the game and loses all progress. Apps the task names (such as Clock) open through Spotlight
+      (cmd+space).
       Task: #{task["goal"]}
       Rules: do not ask questions; never send messages or change settings beyond the task; if the task
       authorises confirming a dialog, you may. #{task["keep_open"] ? "Leave the session open when you stop" : "Close the session when done"}. Then reply with one final

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- `wrangle vnc observe`: optional external icon detector via `$WRANGLE_VNC_DETECTOR` (command
+  gets a mode-600 temp PNG, 10 s timeout, JSON `[{"bbox":[x,y,w,h],"score":float}]`); failures
+  print one note and fall back to Vision-only, and unset leaves Vision-only unchanged. Vision
+  lines overlapping two or more detector boxes split into per-box refs labelled with the words
+  inside them or `[icon]`; leftover detector boxes become `[icon]` refs. Refs carry a kind
+  (`text` or `icon`) in the printed list and state, still in reading order with `--ref` working
+  for both. Ships `vnc/detector/detect.py` (OmniParser's MIT `icon_detect_v3`, imgsz 1280) and
+  `vnc/detector/README.md` (uv venv setup, MIT weight download, no vendored weights).
+
 - `wrangle vnc observe [--match RE] [--min-confidence F] [--shot OUT.png]`: OCR the remote
   framebuffer with Vision into reading-order numbered refs, save them atomically (mode 600) under
   `$WRANGLE_HOME/vnc/` keyed by endpoint, and optionally write an annotated PNG. `click --ref N`,

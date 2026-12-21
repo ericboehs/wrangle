@@ -395,7 +395,8 @@ observe state (observe again), 5 connect, auth or protocol failure. VNC password
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
 
 `observe` reads the framebuffer with Apple's on-device Vision OCR and numbers the text boxes in
-reading order, printing one line per ref with its framebuffer-pixel box:
+reading order, printing one line per ref with its framebuffer-pixel box. With the optional icon
+detector enabled (below), icon boxes are marked `[icon]`:
 
 ```
 $ wrangle vnc ... observe --shot /tmp/obs.png
@@ -403,8 +404,22 @@ screen 1920x1080  refs 10  state 24c69e4d
   1  "0 • 2 3 4 5"  at 14,6 120x17
   2  "* Sunday 20:42 * C"  at 887,3 167x20
   5  "Update System"  at 1599,44 106x20
+  7  [icon]  at 1599,86 28x28
 shot /tmp/obs.png
 ```
+
+Set `WRANGLE_VNC_DETECTOR` to a command to add icon and control boxes from an external detector
+(Apple Vision alone misses Dock, tray and toolbar icons, window buttons and the individual macOS
+menu-bar items). `observe` writes the framebuffer PNG to a mode-600 temp file (deleted after),
+runs `<command> <png>` with a 10 s timeout, and parses a JSON list of
+`{"bbox":[x,y,w,h],"score":float}` in pixels from stdout. If the command fails or times out,
+observe prints one note to stderr and falls back to Vision-only; unset means Vision-only,
+unchanged. A Vision line overlapping two or more detector boxes is split into those boxes, each
+labelled with the words whose centres fall inside it (or `icon`); a line that does not is kept and
+drops the detector boxes it fully contains; leftover detector boxes become `[icon]` refs. Refs
+keep their reading-order numbers, state and `click --ref` work the same for both kinds. The repo
+ships a small detector CLI at `vnc/detector/detect.py` (OmniParser's MIT `icon_detect_v3` weights,
+run at `imgsz 1280`); see `vnc/detector/README.md` for the uv venv setup and weight download.
 
 The refs, framebuffer size, frame hash and timestamp are saved atomically (mode 600) under
 `$WRANGLE_HOME/vnc/` (default `~/.wrangle/vnc/`), keyed by endpoint. `--match RE` filters the

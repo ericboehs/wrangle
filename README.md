@@ -394,6 +394,15 @@ values outside the framebuffer exit 2. Exit codes: 0 ok, 2 usage or a bad argume
 observe state (observe again), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
 
+For a macOS guest's Screen Sharing, pass `--username NAME` (or set `WRANGLE_VNC_USERNAME`): the
+password file then holds that account's password, the login is Apple's (RFB security 30), and a
+server offering None is refused. macOS limits apply, and macOS ignores input sent in the first
+2–3 s of a session, so Apple-session input waits until the session is 3 s old
+(`WRANGLE_VNC_INPUT_DELAY` overrides the wait; it applies to other servers too). Sessions keep a
+1.5 s gap after the previous one ended (the Mac closes a session started sooner), and a command
+that fails that way before sending any input is retried once. Screenshots after input apply
+incremental updates until the screen is quiet, because a Mac never sends a full repaint.
+
 `observe` reads the framebuffer with Apple's on-device Vision OCR and numbers the text boxes in
 reading order, printing one line per ref with its framebuffer-pixel box:
 
@@ -419,9 +428,13 @@ The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated
 `screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
 with dy/dx) and `drag` (refs or coordinates). Every input action returns the fresh refs and a
 screenshot taken right after it, so the model sees the result without another call. It reads
-`WRANGLE_VNC` (endpoint, `HOST:PORT`) and `WRANGLE_VNC_PASSWORD_FILE` from the environment; the
-model never passes or sees them, and the tool refuses clearly when either is unset. Load it with
-`pi -e extensions/vnc.ts` or from the package manifest.
+`WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE` and the optional
+`WRANGLE_VNC_USERNAME` (for a macOS guest's Screen Sharing, passed as `--username`) from the
+environment; the model never passes or sees them, and the tool refuses clearly when the endpoint
+or password file is unset. Its guidelines tell the model that on a macOS guest `super`/`cmd` is
+Command, each input action takes about 3 s or more, and Retina screens may be 3200x2000 so refs
+from `observe` are safer than guessed coordinates. Load it with `pi -e extensions/vnc.ts` or from
+the package manifest.
 
 ## Interactive sessions
 

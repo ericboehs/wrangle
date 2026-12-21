@@ -9,12 +9,68 @@ import Vision
 
 @main
 struct WrangleVNC {
+    // wrangle: set once from --username / $WRANGLE_VNC_USERNAME before any connection opens.
+    nonisolated(unsafe) static var username: String?
+    // wrangle: when the current connection's login finished, for the Mac's input delay.
+    nonisolated(unsafe) static var connectedAt = Date()
+    // wrangle: set just before the first input event goes out; after that a failed command is
+    // never retried, so a click or keystroke can't be delivered twice.
+    nonisolated(unsafe) static var inputSent = false
+    // wrangle: the endpoint of an Apple session this process opened, so its end can be recorded.
+    nonisolated(unsafe) static var appleEndpoint: String?
+
+    /// A Mac closes a Screen Sharing session that starts within about a second of the previous
+    /// one ending (measured: 0 s gap fails, 1 s works). Each Apple session records when it ended,
+    /// and the next one waits until this much time has passed.
+    static let appleSessionGap: TimeInterval = 1.5
+
+    static func sessionMarker(_ endpoint: String) -> String {
+        let safe = endpoint.map { $0.isLetter || $0.isNumber ? $0 : "_" }
+        return wrangleHome() + "/vnc/last-session-" + String(safe)
+    }
+
+    static func waitForSessionGap(_ endpoint: String) async throws {
+        let path = sessionMarker(endpoint)
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+            let ended = attributes[.modificationDate] as? Date
+        else { return }
+        let remaining = appleSessionGap - Date().timeIntervalSince(ended)
+        if remaining > 0 { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
+    }
+
+    static func recordSessionEnd() {
+        guard let endpoint = appleEndpoint else { return }
+        let path = sessionMarker(endpoint)
+        let directory = (path as NSString).deletingLastPathComponent
+        try? FileManager.default.createDirectory(
+            atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if !FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]) {
+            return
+        }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: path)
+    }
+
+    /// macOS Screen Sharing drops input sent in roughly the first 2-3 seconds of a session
+    /// (measured on a macOS 26 Tart guest: 2 s dropped, 3 s delivered). Input in an Apple session
+    /// therefore waits until the session is this old; $WRANGLE_VNC_INPUT_DELAY overrides it, and
+    /// sets a wait for other servers too (default 0).
+    static func inputDelay() -> Double {
+        if let raw = ProcessInfo.processInfo.environment["WRANGLE_VNC_INPUT_DELAY"], let value = Double(raw) {
+            return max(0, value)
+        }
+        return username == nil ? 0 : 3.0
+    }
+
     static let usageText = """
-        wrangle-vnc [--endpoint HOST:PORT] [--password-file PATH] COMMAND ...
+        wrangle-vnc [--endpoint HOST:PORT] [--password-file PATH] [--username NAME] COMMAND ...
 
         A headless RFB/VNC client: screenshots come from the framebuffer, input goes as RFB
         pointer and key events. Endpoint defaults to $WRANGLE_VNC; password file to
-        $WRANGLE_VNC_PASSWORD_FILE (optional: None and Apple DH servers need none).
+        $WRANGLE_VNC_PASSWORD_FILE; username to $WRANGLE_VNC_USERNAME.
+        Without a username the password file holds a VNC password (QEMU, Tart --vnc); a server
+        offering no authentication needs none. With a username (a macOS guest's Screen Sharing)
+        the file holds that account's password, the login is Apple's (RFB security 30), and a
+        server that offers no authentication is refused.
 
         Commands:
           info                                  print "size WxH  name NAME"
@@ -35,8 +91,18 @@ struct WrangleVNC {
 
     static func main() async {
         let code: Int32
+        let arguments = Array(CommandLine.arguments.dropFirst())
         do {
-            code = try await run(Array(CommandLine.arguments.dropFirst()))
+            do {
+                code = try await run(arguments)
+            } catch RFBError.closed where !inputSent {
+                // wrangle: a Mac closes a session that starts the moment a previous one (which
+                // streamed frames) ended. Nothing was typed or clicked yet, so the whole command
+                // can safely run once more after a pause.
+                recordSessionEnd()
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+                code = try await run(arguments)
+            }
         } catch let error as VNCUsageError {
             fail(error.message)
             code = 2
@@ -53,6 +119,7 @@ struct WrangleVNC {
             fail("\(error)")
             code = 5
         }
+        recordSessionEnd()
         exit(code)
     }
 
@@ -64,6 +131,7 @@ struct WrangleVNC {
         var args = arguments
         var endpointString = ProcessInfo.processInfo.environment["WRANGLE_VNC"]
         var passwordPath = ProcessInfo.processInfo.environment["WRANGLE_VNC_PASSWORD_FILE"]
+        var usernameValue = ProcessInfo.processInfo.environment["WRANGLE_VNC_USERNAME"]
 
         while let first = args.first, first.hasPrefix("-") {
             if first == "--help" || first == "-h" {
@@ -76,10 +144,14 @@ struct WrangleVNC {
                 endpointString = try takeValue(name, inlineValue, from: &args)
             case "--password-file":
                 passwordPath = try takeValue(name, inlineValue, from: &args)
+            case "--username":
+                usernameValue = try takeValue(name, inlineValue, from: &args)
             default:
                 throw VNCUsageError("unknown option \(first)")
             }
         }
+        let trimmed = usernameValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        username = trimmed.isEmpty ? nil : trimmed
         guard let command = args.first else { throw VNCUsageError(usageText) }
         args.removeFirst()
         if command == "help" || command == "--help" || command == "-h" {
@@ -331,8 +403,17 @@ struct WrangleVNC {
             let (client, _, _) = try await open(endpoint, password)
             defer { client.close() }
             try await prepareShot(client, shot)
-            for keysym in keysyms { try client.key(keysym, down: true) }
-            for keysym in keysyms.reversed() { try client.key(keysym, down: false) }
+            // wrangle: press a chord the way a keyboard does: modifiers down a beat apart, a short
+            // hold, then release in reverse. macOS Screen Sharing missed a chord sent all at once.
+            for keysym in keysyms {
+                try client.key(keysym, down: true)
+                try await Task.sleep(nanoseconds: 30_000_000)
+            }
+            try await Task.sleep(nanoseconds: 60_000_000)
+            for keysym in keysyms.reversed() {
+                try client.key(keysym, down: false)
+                try await Task.sleep(nanoseconds: 30_000_000)
+            }
             try await finishInput(client, shot: shot, settle: settle)
             return 0
 
@@ -471,10 +552,42 @@ struct WrangleVNC {
     static func open(
         _ endpoint: VNCEndpoint, _ password: String?
     ) async throws -> (RFBClient, TCPTransport, RFBClient.ServerInit) {
+        do {
+            return try await openOnce(endpoint, password)
+        } catch RFBError.closed {
+            // wrangle: a Mac closes a login that follows the previous one too closely; one retry
+            // after a pause gets through.
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            return try await openOnce(endpoint, password)
+        }
+    }
+
+    static func openOnce(
+        _ endpoint: VNCEndpoint, _ password: String?
+    ) async throws -> (RFBClient, TCPTransport, RFBClient.ServerInit) {
+        if username != nil {
+            appleEndpoint = "\(endpoint.host):\(endpoint.port)"
+            try await waitForSessionGap(appleEndpoint!)
+        }
         let transport = try TCPTransport(host: endpoint.host, port: endpoint.port)
-        let client = RFBClient(transport: transport, vncPassword: password)
+        let client: RFBClient
+        if let username {
+            // wrangle: a macOS guest's Screen Sharing: Apple DH with the account's login, and the
+            // Mac limits, which refuse a server that offers no authentication (it could draw a fake
+            // login screen to type into).
+            guard let password else {
+                transport.close()
+                throw VNCUsageError("--username needs --password-file with that account's password")
+            }
+            client = RFBClient(
+                transport: transport, credentials: .init(username: username, password: password), limits: .mac,
+                availableMemory: nil)
+        } else {
+            client = RFBClient(transport: transport, vncPassword: password)
+        }
         do {
             let server = try await client.connect()
+            connectedAt = Date()
             return (client, transport, server)
         } catch {
             client.close()
@@ -493,8 +606,10 @@ struct WrangleVNC {
     /// With --shot, read the initial frame before acting so the stream is drained, then wait for a
     /// fresh full frame after the input and settle.
     static func prepareShot(_ client: RFBClient, _ shot: String?) async throws {
-        guard shot != nil else { return }
-        _ = try await waitForCompleteFrame(client)
+        if shot != nil { _ = try await waitForCompleteFrame(client) }
+        let remaining = inputDelay() - Date().timeIntervalSince(connectedAt)
+        if remaining > 0 { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
+        inputSent = true
     }
 
     static func finishInput(_ client: RFBClient, shot: String?, settle: Double) async throws {
@@ -506,10 +621,44 @@ struct WrangleVNC {
         if settle > 0 {
             try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
         }
-        try client.requestFullUpdate()
-        let frame = try await waitForCompleteFrame(client)
+        let frame = try await refreshAfterInput(client)
         try writePNG(frame, to: shot)
         print("shot \(shot) \(frame.width)x\(frame.height)")
+    }
+
+    /// wrangle: after input the framebuffer is already complete (prepareShot read a full frame), so
+    /// it only needs the changes. macOS Screen Sharing answers with just the regions that changed,
+    /// never a whole repaint, so waiting for every pixel again would never finish there. Ask for
+    /// incremental updates and apply them until the screen has been quiet for `quiet` seconds
+    /// (at least one update seen), or `limit` passes.
+    static func refreshAfterInput(
+        _ client: RFBClient, quiet: TimeInterval = 0.3, limit: TimeInterval = 3
+    ) async throws -> Framebuffer {
+        let size = client.withFramebuffer { ($0.width, $0.height) }
+        try client.requestUpdate(x: 0, y: 0, width: size.0, height: size.1)
+        let updates = UpdateCount()
+        let reader = Task {
+            while !Task.isCancelled {
+                guard case .framebufferUpdate = try await client.readMessage() else { continue }
+                updates.bump()
+                try client.requestUpdate(x: 0, y: 0, width: size.0, height: size.1)
+            }
+        }
+        defer { reader.cancel() }
+        let start = Date()
+        var seen = 0
+        var changed = Date()
+        while Date().timeIntervalSince(start) < limit {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            let now = updates.value
+            if now != seen {
+                seen = now
+                changed = Date()
+            } else if seen > 0, Date().timeIntervalSince(changed) >= quiet {
+                break
+            }
+        }
+        return client.withFramebuffer { $0 }
     }
 
     /// Reads updates until every pixel of the current screen has been painted since the last clear.
@@ -678,4 +827,12 @@ struct WrangleVNC {
         }
         try writePNG(image: output, to: path)
     }
+}
+
+/// wrangle: the number of framebuffer updates the post-input reader has applied.
+final class UpdateCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func bump() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }

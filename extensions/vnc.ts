@@ -53,12 +53,13 @@ export default function vnc(pi: ExtensionAPI) {
     description:
       "Drive a remote VM through a headless VNC connection: observe the screen as numbered OCR text refs, " +
       "click/scroll/drag by ref or pixel, type text and send key combos. Each input action returns the fresh " +
-      "refs and a screenshot of the result. The endpoint and password come from the environment.",
+      "refs and a screenshot of the result. The endpoint, password and optional macOS username come from the environment.",
     promptSnippet: "Drive a remote VM over VNC: observe numbered OCR refs, act by ref, key combos, screenshot",
     promptGuidelines: [
       "The screen is a remote VM, not this Mac: observe first to see what is on it, and act only on refs from the latest observe or input-action reply.",
       "Act by ref (click, scroll, drag) whenever the target is visible text; fall back to x/y only when there is no text to target. If a ref is refused as stale or out of range, observe again instead of guessing coordinates.",
       "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
+      "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
       "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
       "Use type only for plain text into an already focused field; finish commands with a literal \\n in the text or press Return with key.",
       "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",

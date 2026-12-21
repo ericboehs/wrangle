@@ -25,17 +25,19 @@ export type VncParams = {
   min_confidence?: number;
 };
 
-export type VncConfig = { endpoint: string; passwordFile: string };
+export type VncConfig = { endpoint: string; passwordFile: string; username?: string };
 
 export type VncEnv = {
   WRANGLE_VNC?: string;
   WRANGLE_VNC_PASSWORD_FILE?: string;
+  WRANGLE_VNC_USERNAME?: string;
 };
 
 // The model never passes or sees these: they come from the environment the tool runs in.
 export function vncConfig(env: VncEnv): VncConfig {
   const endpoint = env.WRANGLE_VNC?.trim();
   const passwordFile = env.WRANGLE_VNC_PASSWORD_FILE?.trim();
+  const username = env.WRANGLE_VNC_USERNAME?.trim();
   if (!endpoint || !passwordFile) {
     const missing = [
       !endpoint && "WRANGLE_VNC (the VNC endpoint, HOST:PORT)",
@@ -43,10 +45,11 @@ export function vncConfig(env: VncEnv): VncConfig {
     ].filter(Boolean).join(" and ");
     throw new Error(
       `The vnc tool is not configured: ${missing} ${missing.includes(" and ") ? "are" : "is"} not set. ` +
+        "(WRANGLE_VNC_USERNAME is optional, only for a macOS guest's Screen Sharing.) " +
         "Ask the user to set the environment variables; do not guess or pass them yourself."
     );
   }
-  return { endpoint, passwordFile };
+  return username ? { endpoint, passwordFile, username } : { endpoint, passwordFile };
 }
 
 export function typeSettle(text: string): number {
@@ -66,7 +69,9 @@ function coordinate(value: unknown, name: string): string {
 }
 
 function endpointArgs(config: VncConfig): string[] {
-  return ["vnc", "--endpoint", config.endpoint, "--password-file", config.passwordFile];
+  const args = ["vnc", "--endpoint", config.endpoint, "--password-file", config.passwordFile];
+  if (config.username) args.push("--username", config.username);
+  return args;
 }
 
 // Build one `wrangle vnc` argument list. `shot` is the output path for screenshot and the

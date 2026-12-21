@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shotPathFromOutput, vncArguments, vncConfig, type VncConfig } from "../extensions/lib/vnc.ts";
+import { shotPathFromOutput, vncArguments, vncConfig, type VncConfig, typeSettle } from "../extensions/lib/vnc.ts";
 
 const config: VncConfig = { endpoint: "127.0.0.1:5912", passwordFile: "/tmp/vm.pass" };
 const base = ["vnc", "--endpoint", "127.0.0.1:5912", "--password-file", "/tmp/vm.pass"];
@@ -81,4 +81,10 @@ test("the shot path is read from both shot line formats", () => {
   assert.equal(shotPathFromOutput("shot /tmp/shot.png 1920x1080"), "/tmp/shot.png");
   assert.equal(shotPathFromOutput("shot /tmp/a b.png 1920x1080"), "/tmp/a b.png");
   assert.equal(shotPathFromOutput("no shot here"), null);
+});
+
+test("typing waits longer before its picture for longer text, capped at 3 s", () => {
+  assert.equal(typeSettle(""), 0.5);
+  assert.equal(typeSettle("echo agent-was-here; uname -sr").toFixed(2), "1.40");
+  assert.equal(typeSettle("x".repeat(500)), 3);
 });

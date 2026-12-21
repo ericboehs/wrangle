@@ -49,6 +49,10 @@ export function vncConfig(env: VncEnv): VncConfig {
   return { endpoint, passwordFile };
 }
 
+export function typeSettle(text: string): number {
+  return Math.min(3, 0.5 + 0.03 * [...text].length);
+}
+
 function need(value: unknown, name: string): void {
   if (value === undefined || value === null || value === "") {
     throw new Error(`${name} is required for this vnc action`);
@@ -103,7 +107,10 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
     }
     case "type": {
       need(params.text, "text");
-      args.push("type", params.text!, ...shotArgs);
+      // The guest takes the keystrokes in slower than they are sent, so the picture after typing
+      // waits longer for longer text (a fixed 0.5 s caught a half-typed command line).
+      const settle = shot ? ["--settle", typeSettle(params.text!).toFixed(2)] : [];
+      args.push("type", params.text!, ...shotArgs, ...settle);
       return args;
     }
     case "key": {

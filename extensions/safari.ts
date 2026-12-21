@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { cdpEndpoint, cdpOpenArguments, cdpRefusal } from "./lib/cdp.ts";
 import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for Wrangle's Safari session, so an agent drives a real Safari window through one
@@ -138,6 +139,8 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       return ["windows", "--titles"];
     case "open": {
       if (!params.url) throw new Error("open needs a url");
+      const cdp = cdpEndpoint();
+      if (cdp) return cdpOpenArguments(params.url, session, settle, cdp);
       if (params.tab_of) return ["open", params.url, "--tab-of", params.tab_of, ...common, ...(settle.length ? settle : ["--settle", "3"])];
       const backend = params.backend === "mcp" ? ["--backend", "mcp"] : [];
       return ["open", params.url, ...backend, ...placement, ...common, ...(settle.length ? settle : ["--settle", "3"])];
@@ -246,6 +249,7 @@ export default function safari(pi: ExtensionAPI) {
   // A new window goes on the left half of the second monitor, out of the user's way. With no
   // second monitor the agent must ask rather than cover the screen the user is working on.
   async function placementFor(params: Params, command: string, prefix: string[], signal?: AbortSignal) {
+    if (cdpEndpoint()) return [];
     const opening = params.action === "open" && params.backend !== "mcp" && !params.tab_of;
     if (!opening && params.action !== "place") return [];
     // An explicit side wins; otherwise the left half, or the whole display for a recording (the VM
@@ -306,6 +310,8 @@ export default function safari(pi: ExtensionAPI) {
 
     async execute(_toolCallId, params: Params, signal) {
       const session = params.session || "pi";
+      const refusal = cdpRefusal(params.action, cdpEndpoint());
+      if (refusal) throw new Error(refusal);
       // A pinned session holds state the task would lose (a game tab, a half-filled form), so the
       // agent may open it once and drive it, but never close it; other sessions are new windows.
       const pinned = (process.env.WRANGLE_PINNED_SESSIONS || "").split(",").filter(Boolean);

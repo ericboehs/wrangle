@@ -1,0 +1,74 @@
+# Linux driver for wrangle (Chromium over CDP on the coop Omarchy VM)
+
+## Spike result (2026-12-20)
+
+**It already works.** With the bench Chromium in the Omarchy VM listening on the guest's loopback
+(`~/vms/omarchy/bench-chromium.sh` on coop) and two SSH hops to e14 (`127.0.0.1:9333`), today's
+`--backend cdp` ran `open` (1.2 s), `observe`, `act` fill, `text`, annotated `screenshot`, a `steps`
+batch with a contact sheet, and `color` against the Password Game unchanged. A pi agent using the
+safari tool with `WRANGLE_CDP=127.0.0.1:9333` (this branch) reached Rule 5 on its own.
+
+Because wrangle runs **on e14**, the macOS-only image work (annotate, mask, sheet, colors) keeps
+running on the pictures Chromium sends back. **The ImageOps phase below is not needed** unless
+wrangle itself moves into Linux. Still open: trusted CDP input, window and desktop screenshots, a
+pointer overlay for videos, and a QEMU guest driver for the bench.
+
+**Summary:** about **70% of today's code carries over as-is** for the browser path: the tool, session server, `page.js`, secrets and deciders. The DevTools transport is already built (`cdp_bridge.rb`, 887 lines). What's new is a thin Linux layer: input, screenshots, window placement, image operations and a QEMU guest driver. The macOS desktop (AX) stack (3,034 lines) doesn't carry over; it would need its own AT-SPI equivalent and isn't required for a browser bench.
+
+```mermaid
+flowchart LR
+  subgraph host["e14 (Mac): pi + wrangle"]
+    tool["safari tool / browser tool<br/>(extensions/*.ts)"] --> ss["SessionServer<br/>observe · act · steps · text · screenshot · color"]
+    ss --> sess["Session (safari.rb)<br/>tabs, scopes, secrets, fill guard"]
+    sess -->|backend=cdp| cdp["CdpBridge (exists)<br/>Runtime.evaluate page.js<br/>Page.captureScreenshot"]
+    sess --> linux["Linux layer (new)<br/>Input · Shots · Windows · ImageOps"]
+  end
+  subgraph coop["coop: ~/vms/vm, QEMU/KVM"]
+    qmp["QMP socket<br/>send-key · input-send-event"]
+    vnc["VNC :5912<br/>vm shot"]
+  end
+  subgraph guest["Omarchy guest (Hyprland)"]
+    chromium["Chromium<br/>--remote-debugging-port=127.0.0.1:9222"]
+    tools["grim · wl-copy · hyprctl · wtype"]
+  end
+  cdp -->|"ssh -L 9222 (coop → guest :2223)"| chromium
+  linux -->|ssh| tools
+  linux -->|ssh coop| qmp
+  linux -.->|fallback| vnc
+```
+
+### Layer by layer
+
+| Layer | Today (macOS / Safari) | Linux (Omarchy VM) | Reuse |
+|---|---|---|---|
+| Tool and ops | `extensions/safari.ts`, `SessionServer` ops (observe, act, steps, text, screenshot, color, place, copy_secret) | same tool, `backend: cdp`; maybe renamed `browser` | **as-is** (~820 lines + TS) |
+| Page model and actions | `page.js` / `bridge.js` / `snapshot.js` evaluated through Apple Events | the same JS through `Runtime.evaluate` (already done by `CdpBridge#evaluate`) | **as-is** (1,341) |
+| Transport | `JxaBridge` (Apple Events) | `CdpBridge`: TCP or Unix socket, deadlines, fragmented frames, target listing | **exists** (887) |
+| Tabs, scopes, secrets, fill guard, deciders, planner, skills | Ruby | unchanged | **as-is** (~3,700) |
+| **Trusted input** | synthetic DOM events from `page.js`; real drag via `drag.swift` | **CDP `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText`**: real, `isTrusted` events, including drag, without OS tools | new, small (~150); **better than Safari** |
+| Screenshot (page) | `screencapture` of the window plus masking | `Page.captureScreenshot` (exists), clip to the viewport | **exists** |
+| Screenshot (window or desktop) | macOS window capture | in guest: `grim -g` (wlr-screencopy, Hyprland supports it); from host: `vm shot` over VNC as fallback | new (~60) |
+| Annotate, mask, contact sheet, colors | Swift and CoreGraphics (`annotate`, `sheet`, `colors`) | **`ImageOps` interface**: Swift on macOS, ImageMagick (`magick`) or ruby-vips on Linux; secret rectangles still come from `page.js` | adapt (~250 new); the drawing logic is reused, the backend is new |
+| Agent pointer and captions | `overlay.swift` (native window) | v1: shadow-DOM overlay injected over CDP (`pointer-events: none`, isolated world); v2: a Hyprland layer-shell surface (Quickshell) | new (~120) |
+| Place / raise window | AppleScript bounds, raise before act | `hyprctl dispatch` (Hyprland 0.56 takes Lua: `hl.dispatch(...)`), or CDP `Browser.setWindowBounds`; Hyprland tiles, so `--side` maps to the split ratio | new (~80) |
+| Clipboard and `copy-secret` | `clipboard.swift` | **`Input.insertText` types the secret straight into the focused field**: no clipboard and nothing for the model to see; `wl-copy` only if something needs a real paste | adapt (~40) |
+| OCR | Vision (`ocr.swift`) | `tesseract` (optional; `text` covers most needs) | optional |
+| Desktop apps (non-browser) | AX via `helper.swift` plus the desktop stack (3,034) | **AT-SPI2 over D-Bus**, with `wtype`/`ydotool` or QMP input | **not reused**; separate project, not needed for the browser bench |
+| Bench guest | `TartGuestDriver` (251): start, exec, record | `QemuGuestDriver`: `vm use/start/stop`, `ssh -p 2223`, recording via `wf-recorder` in guest (or ffmpeg from VNC on coop), QMP input for lock screens | new (~250), same interface |
+
+### Decisions to make
+
+1. **Where wrangle runs.** Recommended: **on e14**, talking CDP through an SSH tunnel (`ssh -L 9222:127.0.0.1:9222 -J coop agent@127.0.0.1:2223`), so secrets and the pi session never touch the VM. Alternative: Ruby and wrangle inside the guest (closer to the Tart setup, more to install).
+2. **Input path.** CDP `Input.*` for everything inside the browser (trusted, precise, no compositor dependency). QMP input only for outside the browser (lock screen, the Hyprland menu); in-guest `wtype`/`ydotool` only if a native-app driver ever happens.
+3. **Image backend.** ImageMagick: simplest, already everywhere, slower. ruby-vips: fast and in-process, but adds a gem dependency. Start with `magick`, keep the interface swappable.
+4. **Chromium profile.** A dedicated `--user-data-dir` with first-run prompts, Memory Saver and translate turned off, plus an ad blocker or `--host-rules` for ad hosts, so screenshots are clean and runs comparable.
+
+### Phases
+
+1. **Spike (½ day):** launch the bench Chromium with `--remote-debugging-port`, open the tunnel, run `wrangle open --backend cdp --cdp 127.0.0.1:9222 https://neal.fun/password-game/`, then `observe` and `act fill`. This checks how much already works.
+2. **Trusted input (1 day):** route act and steps (click, fill, key, drag) through CDP `Input.*` when the backend is `cdp`; reuse the page.js targeting (rect, node) and the batch plumbing.
+3. ~~**ImageOps (1 day):**~~ *(not needed while wrangle runs on e14)* move annotate, mask, sheet and colors behind an interface; Swift on macOS, `magick` on Linux; same tests with golden images.
+4. **Linux shell bits (1 day):** `grim` window shots, `hyprctl` placement, an in-page pointer overlay, `insertText` for secrets.
+5. **Bench (1–2 days):** `QemuGuestDriver`, plus `bench/run.rb --vm qemu:omarchy`, recording, and a Safari-on-Tart vs Chromium-on-Omarchy comparison of the Password Game.
+
+**Risks:** Chromium and Safari differ in DOM and editing behavior (contenteditable, `execCommand`), so `page.js` paths tuned for WebKit may need branches. Wayland restricts global input and screenshots to compositor-approved tools (`grim` works on Hyprland; generic X11 tools don't). Updating to Hyprland 0.57 hits the virgl black-screen bug (hold it back).

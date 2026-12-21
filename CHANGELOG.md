@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- safari tool: `WRANGLE_CDP=host:port` (or a Unix socket) points every session at a Chromium over
+  the DevTools protocol, for example the bench Chromium in a Linux VM, instead of the Mac's Safari.
+  Window placement and auto-layout are skipped there, and `windows`, `attach` and `place` refuse so
+  an agent never reaches the host's Safari. Plan for a fuller Linux driver: docs/plans/linux-driver.md.
+
 - Tool habit: check anything that needs regular upkeep (a timer, a pet that must be fed, a draining
   meter) every few actions, not only when the page complains.
 - Bench `--learn`: the notes are a growing history; each attempt writes only its new notes, added

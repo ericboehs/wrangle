@@ -12,6 +12,7 @@ import {
   shotPathFromOutput,
   vncArguments,
   vncConfig,
+  vncGuidance,
   type VncParams,
 } from "./lib/vnc.ts";
 import { EXIT_HINTS, runWrangle, shotPath } from "./lib/wrangle.ts";
@@ -35,7 +36,7 @@ const Parameters = Type.Object({
       "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point, the " +
       "ref it landed on (if any) and a close-up image with a dot. Auto-escalates to a stronger model unless the first " +
       "point lands on a text ref matching the description (escalates on [icon] refs, no ref, or non-matching text) unless escalate is never. " +
-      "Every input action returns the fresh refs and an annotated screenshot taken after it.",
+      "Every input action returns the fresh refs and an annotated screenshot taken after it; by default the reply lists only changed refs and refs near the input (call observe for all refs, or pass match).",
   }),
   ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe" })),
   x: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer X pixel" })),
@@ -91,24 +92,10 @@ export default function vnc(pi: ExtensionAPI) {
     description:
       "Drive a remote VM through a headless VNC connection: observe the screen as numbered OCR text refs, " +
       "click/scroll/drag by ref or pixel, type text and send key combos. Each input action returns the fresh " +
-      "refs and a screenshot of the result. The endpoint, password and optional macOS username come from the environment.",
+      "refs and a screenshot of the result; by default the reply lists only changed refs and refs near the input " +
+      "(call observe for all refs, or pass match). The endpoint, password and optional macOS username come from the environment.",
     promptSnippet: "Drive a remote VM over VNC: observe numbered OCR refs, act by ref, key combos, screenshot",
-    promptGuidelines: [
-      "The screen is a remote VM, not this Mac: observe first to see what is on it, and act only on refs from the latest observe or input-action reply.",
-      "Act by ref (click, scroll, drag) whenever the target is visible text or an [icon] box; fall back to x/y only when there is no ref for the target. If a ref is refused as stale or out of range, observe again instead of guessing coordinates.",
-      "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
-      "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
-      "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
-      "On a long page or a screen with many refs, pass match (a case-insensitive regex) to observe or any input action so the reply lists only refs whose text matches (plus a 'refs N of M' count line). Refs keep their numbers, so click ref N still works for a ref the match hid.",
-      "Use type for text into an already focused field, including emoji and symbols outside Latin-1: type handles them itself by setting the guest clipboard and pasting, so never open the macOS emoji picker or type them by hand. Finish commands with a literal \\n in the text or press Return with key. Pasting replaces the guest clipboard (it is not restored).",
-      "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
-      "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
-      "Use ground for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar buttons, canvas controls); describe the target plainly, e.g. 'the Control Center icon in the menu bar' or 'the Calculator icon in the Dock'.",
-      "ground auto-escalates to a stronger model unless its first point lands on a text ref whose text matches the description: it escalates when the point hits an [icon] ref (unverifiable), no ref, or text that does not match (escalate: auto, the default); pass escalate 'always' for a hard target or 'never' to skip. The point line says which model answered and why it escalated or accepted; act on the final 'answer:' line (click that ref or x,y).",
-      "ground also saves the refs it observed, and prints the ref the final point landed on (number and text or [icon]) when there is one, so after ground you can click --ref N or the reported x/y.",
-      "After ground, check the close-up image to confirm the dot is on the target before clicking; then click the reported x/y (or its ref) with the click action.",
-      "ground needs WRANGLE_VNC_GROUNDER in the environment; if it is unavailable, ask the user to set it rather than guessing coordinates.",
-    ],
+    promptGuidelines: vncGuidance,
     parameters: Parameters,
     executionMode: "sequential",
 

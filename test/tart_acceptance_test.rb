@@ -8,13 +8,15 @@ class TartAcceptanceTest < Minitest::Test
 
   class FakeShell
     attr_reader :calls, :spawns
-    attr_accessor :alive, :fail_command, :guest_preflight, :stop_on_exec
+    attr_accessor :alive, :fail_command, :guest_preflight, :stop_on_exec, :share_present, :who_output
 
     def initialize(vms = [])
       @vms = vms
       @calls = []
       @spawns = []
       @alive = true
+      @share_present = true
+      @who_output = "admin console\n"
       @guest_preflight = {
         "setup_assistant_running" => false,
         "setup_assistant_persisted" => false
@@ -42,12 +44,9 @@ class TartAcceptanceTest < Minitest::Test
         @vms.reject! { |item| item["Name"] == argv[2] }
         result
       when "exec"
-        if stop_on_exec
-          selected = @vms.find { |item| item["Name"] == argv[2] }
-          selected.merge!("Running" => false, "State" => "stopped")
-        end
-        output = guest_preflight.is_a?(String) ? guest_preflight : JSON.generate(guest_preflight)
-        result(output)
+        exec_result(argv)
+      when "ip"
+        result("192.168.64.5\n")
       else
         result(success: false)
       end
@@ -55,7 +54,8 @@ class TartAcceptanceTest < Minitest::Test
 
     def spawn(*argv, log:)
       @spawns << [argv, log]
-      selected = @vms.find { |item| item["Name"] == argv.last }
+      @share_present = true if argv.any? { |arg| arg.start_with?("--dir=") }
+      selected = @vms.find { |item| argv.include?(item["Name"]) }
       selected.merge!("Running" => true, "State" => "running")
       42
     end
@@ -70,6 +70,18 @@ class TartAcceptanceTest < Minitest::Test
     end
 
     private
+
+    def exec_result(argv)
+      return result(@who_output) if argv.include?("/usr/bin/who")
+      return @share_present ? result("lib\n") : result("", success: false) if argv.include?("/bin/ls")
+
+      if stop_on_exec
+        selected = @vms.find { |item| item["Name"] == argv[2] }
+        selected.merge!("Running" => false, "State" => "stopped")
+      end
+      output = guest_preflight.is_a?(String) ? guest_preflight : JSON.generate(guest_preflight)
+      result(output)
+    end
 
     def result(stdout = "", success: true)
       Acceptance::Shell::Result.new(stdout:, stderr: "PRIVATE STDERR", success:)
@@ -323,5 +335,82 @@ class TartAcceptanceTest < Minitest::Test
     status = Acceptance::CLI.run(["unknown"], out:, err:, manager: @manager)
     assert_equal 2, status
     assert_match(/Unknown lifecycle command/, err.string)
+  end
+
+  def test_up_boots_a_stopped_vm_headless_with_the_repo_shared
+    @shell.vm("wrangle-bench", running: false).then { |vm| @shell.instance_variable_get(:@vms) << vm }
+    report = @manager.up
+
+    assert_equal "up", report["command"]
+    assert report.dig("vm", "changed")
+    assert report.dig("vm", "headless")
+    assert_equal "192.168.64.5", report.dig("vm", "ip")
+    assert_equal Acceptance::REPO_ROOT, report.dig("vm", "dir")
+    assert_equal true, report.dig("vm", "guest", "console_user")
+    argv, = @shell.spawns.first
+    assert_includes argv, "--no-graphics"
+    assert_includes argv, "--dir=wrangle:#{Acceptance::REPO_ROOT}"
+    refute(@shell.calls.any? { |call| call[1] == "stop" }, "no stop needed for a stopped VM")
+  end
+
+  def test_up_stops_and_reboots_a_running_vm_without_the_share
+    @shell.vm("wrangle-bench", running: true).then { |vm| @shell.instance_variable_get(:@vms) << vm }
+    @shell.share_present = false
+    report = @manager.up
+
+    assert report.dig("vm", "changed")
+    assert_includes @shell.calls, ["/fixture/tart", "stop", "wrangle-bench", "--timeout", "180"]
+    argv, = @shell.spawns.first
+    assert_includes argv, "--no-graphics"
+    assert_includes argv, "--dir=wrangle:#{Acceptance::REPO_ROOT}"
+  end
+
+  def test_up_leaves_a_running_vm_with_the_share_unchanged
+    @shell.vm("wrangle-bench", running: true).then { |vm| @shell.instance_variable_get(:@vms) << vm }
+    report = @manager.up
+
+    refute report.dig("vm", "changed")
+    assert_equal_unchanged(report)
+  end
+
+  def test_up_requires_an_existing_vm_and_never_clones_or_deletes
+    error = assert_raises(Acceptance::LifecycleError) { @manager.up(name: "missing") }
+    assert_match(/not available/, error.message)
+    assert_empty @shell.spawns
+    refute(@shell.calls.any? { |call| %w[clone delete reset].include?(call[1]) })
+  end
+
+  def test_up_refuses_a_missing_shared_directory
+    @shell.vm("wrangle-bench", running: false).then { |vm| @shell.instance_variable_get(:@vms) << vm }
+    error = assert_raises(Acceptance::LifecycleError) { @manager.up(dir: "/nonexistent/repo") }
+    assert_match(/does not exist/, error.message)
+    assert_empty @shell.spawns
+  end
+
+  def test_cli_up_defaults_to_wrangle_bench_and_accepts_name_and_dir
+    @shell.vm("wrangle-bench", running: true).then { |vm| @shell.instance_variable_get(:@vms) << vm }
+    out = StringIO.new
+    err = StringIO.new
+    status = Acceptance::CLI.run(["up"], out:, err:, manager: @manager)
+
+    assert_equal 0, status
+    assert_equal "wrangle-bench", JSON.parse(out.string).dig("vm", "name")
+    assert_empty err.string
+
+    @shell.vm("custom-bench", running: true).then { |vm| @shell.instance_variable_get(:@vms) << vm }
+    out = StringIO.new
+    status = Acceptance::CLI.run(["up", "--name", "custom-bench", "--dir", Acceptance::REPO_ROOT],
+                                 out:, err:, manager: @manager)
+    assert_equal 0, status
+    assert_equal "custom-bench", JSON.parse(out.string).dig("vm", "name")
+  end
+
+  private
+
+  def assert_equal_unchanged(report)
+    assert_equal "192.168.64.5", report.dig("vm", "ip")
+    assert_empty @shell.spawns
+    refute(@shell.calls.any? { |call| call[1] == "stop" })
+    refute(@shell.calls.any? { |call| %w[clone delete reset].include?(call[1]) })
   end
 end

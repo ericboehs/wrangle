@@ -16,6 +16,16 @@
   and adds a count line (`refs 12 of 104 (match Rule|password)`); refs keep their numbers, so
   `click --ref` still works for unlisted refs. The pi tool's input actions accept `match` and its
   guidance suggests it on long pages.
+- `--brief` on input `--observe` lists only refs whose text is new or changed since the previous
+  observe state (matched by normalized text plus box overlap/nearby position; `[icon]` refs count
+  as changed only when new) plus refs within 12% of the screen width of the input point (drag end
+  point; type/key use the last pointer position the session knows), capped at 40 with changed
+  first then nearest, and prints a header such as `refs 23 of 104 (brief: 15 changed, 8 near the
+  input; observe or match for the rest)`. No previous state falls back to the full list, explicit
+  `--match` wins, and the full state is still saved. Selection lives in the pure, unit-tested
+  `BriefRefs.select` in VNCCore. The pi tool's input actions pass `--brief` when no `match` is
+  given, and its guidance tells the model that input replies are brief (call `observe` or pass
+  `match` for more) and to edit text fields in place rather than selecting all and retyping.
 
 ## [0.7.0] - 2026-12-21
 
@@ -75,6 +85,12 @@ local grounding model, and a persistent session keeps each action to a few secon
   or three minutes and records "assisted at rule N". Fair-play runs are unchanged.
 - Password Game scoring counts rules only from the game's own session and falls back to the
   game's window when the runner's session is unreadable.
+- `script/tart_vm up` boots the bench VM (`--name`, default `wrangle-bench`) headless with the repo
+  shared as `wrangle:<repo root>` (`--dir PATH` overrides), so the guest sees
+  `/Volumes/My Shared Files/wrangle`. A running VM is checked from the guest and only stopped and
+  rebooted when the share is missing; otherwise nothing changes. It waits until `tart exec`
+  answers, `who` shows a console user and the share is visible, reports the guest IP, and never
+  clones, resets or deletes VMs.
 
 ## [0.6.0] - 2026-12-20
 

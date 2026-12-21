@@ -17,13 +17,14 @@ class RuleClock
   end
 
   # The highest "Rule N" in one tool result, counted only when the result came from the game's own
-  # session: a lookup page about the game names rules the run has not reached.
+  # session: a lookup page about the game names rules the run has not reached. The vnc tool has no
+  # wrangle session of its own: everything it reads is the remote screen, where the game is open.
   def self.rule_in(message, game: "pi")
     return 0 if message.nil? || message["role"] == "assistant"
 
     details = message["details"].is_a?(Hash) ? message["details"] : {}
     tool = message["toolName"]
-    return 0 if tool && tool != "safari"
+    return 0 if tool && !%w[safari vnc].include?(tool)
     return 0 if details["session"] && details["session"] != game
 
     content = message["content"]

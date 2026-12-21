@@ -46,6 +46,19 @@ class RuleClockTest < Minitest::Test
     assert_equal 21, clock.rule
   end
 
+  # The vnc tool's observe OCR text is the remote screen, so its "Rule N" lines move the clock too;
+  # other tools (a lookup through desktop or safari) still do not.
+  def test_vnc_results_move_the_rule_and_other_tools_do_not
+    clock = RuleClock.new(300, clock: -> { 0.0 })
+    vnc = { "role" => "toolResult", "toolName" => "vnc", "details" => { "action" => "observe" },
+            "content" => [{ "type" => "text", "text" => "Rule 5 Your password must include a number" }] }
+    other = { "role" => "toolResult", "toolName" => "desktop", "details" => { "session" => "pi-desktop" },
+              "content" => [{ "type" => "text", "text" => "Rule 30" }] }
+    [other, vnc].each { clock.line(JSON.generate({ "type" => "message_end", "message" => _1 })) }
+
+    assert_equal 5, clock.rule
+  end
+
   def test_no_limit_never_expires
     now = 0.0
     clock = RuleClock.new(nil, clock: -> { now })

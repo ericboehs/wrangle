@@ -882,6 +882,8 @@ struct ByteReader {
     mutating func readString(count: Int) async throws -> String {
         let bytes = try await read(count)
         // Xvnc's desktop name is ASCII; Latin-1 keeps a stray byte from failing the handshake.
+        // wrangle: a Mac sends UTF-8 ("Managed’s Virtual Machine"), so try that first.
+        if let text = String(data: bytes, encoding: .utf8) { return text }
         return String(bytes.map { Character(UnicodeScalar($0)) })
     }
 }

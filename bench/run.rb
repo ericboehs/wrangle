@@ -714,6 +714,25 @@ module Bench
     [base, ["-e", CODEX_FAST_EXTENSION], { "PI_CODEX_FAST" => "1" }]
   end
 
+  # The env var each API provider's key lives in. pi reads the key from its environment, which a
+  # login shell fills from fnox; a bench started from a non-login shell (a background job, a
+  # subagent) has none, and every run failed at rule 0. So when the key is missing, pi runs under
+  # `fnox exec`, which hands the key to pi alone.
+  PROVIDER_KEYS = { "baseten" => "BASETEN_API_KEY", "fireworks-nexus" => "FIREWORKS_API_KEY",
+                    "anthropic" => "ANTHROPIC_API_KEY", "openai" => "OPENAI_API_KEY", "xai" => "XAI_API_KEY",
+                    "opencode-go" => "OPENCODE_API_KEY" }.freeze
+
+  def pi_command(model, env: ENV, fnox: fnox_available?)
+    key = PROVIDER_KEYS[model.to_s.split("/").first]
+    return ["pi"] if key.nil? || !env[key].to_s.empty? || !fnox
+
+    %w[fnox exec -- pi]
+  end
+
+  def fnox_available?
+    system("command -v fnox >/dev/null 2>&1")
+  end
+
   def stepper_hud(task, model, clock, agent: StepperHud::DEFAULT_AGENT)
     StepperHud.new(machine: vm, task: task.fetch("title", task["id"]), model:, notes: task["hud"] || [],
                    clock:, attempt: task["attempt"], total: task["total"], agent:)
@@ -728,7 +747,7 @@ module Bench
     clock = RuleClock.new(task["rule_limit"])
     hud = record && vm ? stepper_hud(task, model, clock) : nil
     stop = -> { "Rule #{clock.rule} passed its #{clock.limit}s limit" if clock.expired? }
-    out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
+    out, code = sh(*pi_command(model), "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "safari.ts"), "-e", File.join(ROOT, "extensions", "desktop.ts"),
                    "-e", File.join(ROOT, "extensions", "youtube.ts"),
                    *fast_args, "--tools", "safari,desktop,youtube", "--model", model, stepper_prompt(task, site),
@@ -825,7 +844,7 @@ module Bench
     clock = RuleClock.new(task["rule_limit"])
     hud = record && vm ? stepper_hud(task, model, clock, agent: "pi · vnc tool") : nil
     stop = -> { "Rule #{clock.rule} passed its #{clock.limit}s limit" if clock.expired? }
-    out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
+    out, code = sh(*pi_command(model), "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "vnc.ts"),
                    *fast_args, "--tools", "vnc", "--model", model, stepper_vnc_prompt(task, site),
                    timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:, stop:,

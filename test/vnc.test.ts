@@ -131,6 +131,24 @@ test("screenshot writes to the given path", () => {
   assert.throws(() => vncArguments({ action: "screenshot" }, config), /output path/);
 });
 
+test("screenshot close-ups pass ref or region and scale", () => {
+  assert.deepEqual(vncArguments({ action: "screenshot", ref: 7 }, config, "/tmp/s.png"), [
+    ...base, "screenshot", "/tmp/s.png", "--ref", "7",
+  ]);
+  assert.deepEqual(vncArguments({ action: "screenshot", region: "10,20,300,80", scale: 3 }, config, "/tmp/s.png"), [
+    ...base, "screenshot", "/tmp/s.png", "--region", "10,20,300,80", "--scale", "3",
+  ]);
+  assert.throws(() => vncArguments({ action: "screenshot", ref: 7, region: "1,2,3,4" }, config, "/tmp/s.png"), /not both/);
+  assert.throws(() => vncArguments({ action: "screenshot", region: "1,2" }, config, "/tmp/s.png"), /X,Y,W,H/);
+  assert.throws(() => vncArguments({ action: "screenshot", scale: 2 }, config, "/tmp/s.png"), /needs ref or region/);
+});
+
+test("guidance says to take a close-up instead of zooming", () => {
+  const text = vncGuidance.join(" ");
+  assert.match(text, /screenshot with ref .* or region/);
+  assert.match(text, /Never zoom the page/);
+});
+
 test("click works by ref or x/y, with button, count and shot", () => {
   assert.deepEqual(
     vncArguments({ action: "click", ref: 7, button: "right", count: 2 }, config, "/tmp/after.png"),

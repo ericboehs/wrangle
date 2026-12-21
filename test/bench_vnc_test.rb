@@ -47,6 +47,16 @@ class BenchVncTest < Minitest::Test
     old.each_key { |key| ENV[key] = old[key] }
   end
 
+  def test_pi_runs_under_fnox_only_when_the_provider_key_is_missing
+    model = "baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast"
+
+    assert_equal %w[fnox exec -- pi], pi_command(model, env: {}, fnox: true)
+    assert_equal %w[pi], pi_command(model, env: { "BASETEN_API_KEY" => "x" }, fnox: true)
+    assert_equal %w[pi], pi_command(model, env: {}, fnox: false), "without fnox, pi runs as before"
+    assert_equal %w[pi], pi_command("openai-codex/gpt-6", env: {}, fnox: true), "subscription logins need no key"
+    assert_equal %w[fnox exec -- pi], pi_command("fireworks-nexus/accounts/x", env: {}, fnox: true)
+  end
+
   def test_zoom_reset_sends_cmd_0_to_the_guest_over_vnc
     sent = []
     define_singleton_method(:sh) { |*args, **opts| sent << [args, opts[:env]] and ["", 0] }

@@ -105,7 +105,10 @@ struct WrangleVNC {
 
         Commands:
           info                                  print "size WxH  name NAME"
-          screenshot OUT.png [--region X,Y,W,H] wait for a complete frame, write a PNG
+          screenshot OUT.png [--region X,Y,W,H | --ref N] [--scale F]
+                                                wait for a complete frame, write a PNG; a region
+                                                or ref is a close-up, enlarged up to 4x for
+                                                small text
           observe [--match RE] [--min-confidence F] [--shot OUT.png]
                                                 OCR the framebuffer into numbered refs, save them
           click X Y | click --ref N [--button left|middle|right] [--count N]
@@ -307,9 +310,11 @@ struct WrangleVNC {
 
         case "screenshot":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--region"], command: command)
-            guard positionals.count == 1 else {
-                throw VNCUsageError("usage: screenshot OUT.png [--region X,Y,W,H]")
+                args, valueFlags: ["--region", "--ref", "--scale"], command: command)
+            let usage = "usage: screenshot OUT.png [--region X,Y,W,H | --ref N] [--scale F]"
+            guard positionals.count == 1 else { throw VNCUsageError(usage) }
+            if options["--region"] != nil && options["--ref"] != nil {
+                throw VNCUsageError("screenshot takes --region or --ref, not both\n\(usage)")
             }
             let out = positionals[0]
             let region: VNCRegion? = try options["--region"].map { text in
@@ -322,15 +327,43 @@ struct WrangleVNC {
                 throw VNCUsageError(
                     "region \(region.x),\(region.y),\(region.width),\(region.height) is outside the \(server.width)x\(server.height) framebuffer")
             }
-            let frame = try await freshFrame(client)
-            let image: Framebuffer
-            if let region, let rect = region.rect(width: frame.width, height: frame.height) {
-                image = frame.cropped(to: rect)
-            } else {
-                image = frame
+            let requestedScale: Double? = try options["--scale"].map { text in
+                guard let value = Double(text), value > 0 else {
+                    throw VNCUsageError("--scale must be a positive number (1-\(Int(CloseUp.maxScale)))")
+                }
+                return value
             }
-            try writePNG(image, to: out)
-            output.out("shot \(out) \(image.width)x\(image.height)")
+            let refBox: ObservedBox? = try options["--ref"].map { text in
+                let ref = try VNCInput.parseInt(text, name: "--ref")
+                let state = try ObserveStateStore.load(endpoint: label, home: home)
+                return try RefResolver.box(for: ref, in: state, endpoint: label)
+            }
+            let frame = try await freshFrame(client)
+            var crop: Framebuffer.Rect?
+            if let region { crop = region.rect(width: frame.width, height: frame.height) }
+            if let refBox {
+                guard let rect = CloseUp.rect(for: refBox, width: frame.width, height: frame.height) else {
+                    throw VNCUsageError("ref \(refBox.ref) is outside the \(frame.width)x\(frame.height) framebuffer")
+                }
+                crop = rect
+            }
+            guard let crop else {
+                if requestedScale != nil { throw VNCUsageError("--scale needs --region or --ref\n\(usage)") }
+                try writePNG(frame, to: out)
+                output.out("shot \(out) \(frame.width)x\(frame.height)")
+                return 0
+            }
+            // A close-up: the crop enlarged so small text is legible without zooming the page.
+            let cropped = frame.cropped(to: crop)
+            let scale = CloseUp.scale(width: cropped.width, height: cropped.height, requested: requestedScale)
+            var image = try makeCGImage(cropped)
+            if scale > 1 {
+                image = try resizedImage(image, width: CloseUp.scaledWidth(cropped.width, scale: scale))
+            }
+            try writePNG(image: image, to: out)
+            let what = refBox.map { "ref \($0.ref)" } ?? "region"
+            output.out(
+                "shot \(out) \(image.width)x\(image.height)  (close-up of \(what) at \(crop.x),\(crop.y) \(crop.width)x\(crop.height), \(String(format: "%.1f", scale))x)")
             return 0
 
         case "click":

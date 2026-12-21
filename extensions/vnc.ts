@@ -30,7 +30,7 @@ const ACTIONS = (grounderConfigured(process.env)
 const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
     description:
-      "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image. " +
+      "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image, or with ref/region an enlarged close-up for small text. " +
       "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
       "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point, the " +
@@ -38,7 +38,9 @@ const Parameters = Type.Object({
       "point lands on a text ref matching the description (escalates on [icon] refs, no ref, or non-matching text) unless escalate is never. " +
       "Every input action returns the fresh refs and an annotated screenshot taken after it; by default the reply lists only changed refs and refs near the input (call observe for all refs, or pass match).",
   }),
-  ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe" })),
+  ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe; screenshot: a close-up of that ref" })),
+  region: Type.Optional(Type.String({ description: "screenshot: a close-up of X,Y,W,H in framebuffer pixels" })),
+  scale: Type.Optional(Type.Number({ minimum: 1, maximum: 4, description: "screenshot close-up: enlargement (default: up to 4x, to about 1400 px)" })),
   x: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer X pixel" })),
   y: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer Y pixel" })),
   button: Type.Optional(StringEnum(["left", "middle", "right"] as const, { description: "click: mouse button (default left)" })),

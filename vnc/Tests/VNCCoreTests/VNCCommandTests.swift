@@ -37,6 +37,27 @@ final class VNCCommandTests: XCTestCase {
         XCTAssertThrowsError(try VNCInput.parseTextKeysyms("\u{1}"))
     }
 
+    func testTypeSplitsTypableRunsFromPastedRuns() throws {
+        XCTAssertEqual(try VNCInput.splitTypeText("Hi!"), [.keys([0x48, 0x69, 0x21])])
+        XCTAssertEqual(
+            try VNCInput.splitTypeText("test 🥚 é"),
+            [.keys([0x74, 0x65, 0x73, 0x74, 0x20]), .paste("🥚"), .keys([0x20, 0xE9])])
+        XCTAssertEqual(
+            try VNCInput.splitTypeText("a\nb"), [.keys([0x61, Keysyms.return, 0x62])])
+        XCTAssertEqual(
+            try VNCInput.splitTypeText("👨‍👩‍👧!"), [.paste("👨‍👩‍👧"), .keys([0x21])])
+        XCTAssertEqual(
+            try VNCInput.splitTypeText("ok ✓ and €5"),
+            [.keys([0x6F, 0x6B, 0x20]), .paste("✓"), .keys([0x20, 0x61, 0x6E, 0x64, 0x20]), .paste("€"), .keys([0x35])])
+        XCTAssertThrowsError(try VNCInput.splitTypeText("a\u{1}b"))
+    }
+
+    func testPasteForcesTheWholeTextIntoOnePasteRun() throws {
+        XCTAssertEqual(try VNCInput.splitTypeText("plain ascii\n", paste: true), [.paste("plain ascii\n")])
+        XCTAssertEqual(try VNCInput.splitTypeText("", paste: true), [])
+        XCTAssertEqual(try VNCInput.splitTypeText("", paste: false), [])
+    }
+
     func testScrollButtonsMapDirectionAndCount() {
         XCTAssertEqual(VNCInput.scrollButtons(dy: 1, dx: 0), [5], "positive dy is down")
         XCTAssertEqual(VNCInput.scrollButtons(dy: -2, dx: 0), [4, 4])

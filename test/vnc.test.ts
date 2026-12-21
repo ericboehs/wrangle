@@ -73,6 +73,27 @@ test("observe passes the endpoint, match, confidence and annotated shot", () => 
   );
 });
 
+test("input actions pass match to --observe", () => {
+  assert.deepEqual(vncArguments({ action: "click", ref: 7, match: "Rule|password" }, config, "/tmp/a.png"), [
+    ...base, "click", "--ref", "7", "--shot", "/tmp/a.png", "--observe", "--match", "Rule|password",
+  ]);
+  assert.deepEqual(vncArguments({ action: "type", text: "abc", match: "egg" }, config, "/tmp/t.png"), [
+    ...base, "type", "abc", "--shot", "/tmp/t.png", "--observe", "--match", "egg", "--settle", "0.59",
+  ]);
+  assert.deepEqual(vncArguments({ action: "key", key: "Escape", match: "Focus" }, config, "/tmp/k.png"), [
+    ...base, "key", "Escape", "--shot", "/tmp/k.png", "--observe", "--match", "Focus",
+  ]);
+  assert.deepEqual(vncArguments({ action: "scroll", ref: 3, dy: 1, match: "Rule" }, config, "/tmp/s.png"), [
+    ...base, "scroll", "--ref", "3", "--dy", "1", "--shot", "/tmp/s.png", "--observe", "--match", "Rule",
+  ]);
+  assert.deepEqual(vncArguments({ action: "drag", from_ref: 2, to_ref: 5, match: "Rule" }, config, "/tmp/d.png"), [
+    ...base, "drag", "--from-ref", "2", "--to-ref", "5", "--shot", "/tmp/d.png", "--observe", "--match", "Rule",
+  ]);
+  assert.deepEqual(vncArguments({ action: "click", ref: 1 }, config, "/tmp/a.png"), [
+    ...base, "click", "--ref", "1", "--shot", "/tmp/a.png", "--observe",
+  ]);
+});
+
 test("screenshot writes to the given path", () => {
   assert.deepEqual(vncArguments({ action: "screenshot" }, config, "/tmp/shot.png"), [
     ...base, "screenshot", "/tmp/shot.png",

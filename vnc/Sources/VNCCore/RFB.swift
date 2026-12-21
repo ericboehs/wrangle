@@ -45,6 +45,8 @@ public enum RFB {
         /// Apple's DisplayInfo2: where each of the Mac's displays lies in the framebuffer, in its
         /// pixels (`DisplayCrop.parseDisplayInfo2`). Asked of a Mac only.
         case appleDisplayInfo2 = 1105
+        /// Extended Clipboard (TigerVNC/RealVNC): UTF-8 clipboard data in negative-length cut text.
+        case extendedClipboard = -1063131698
     }
 
     /// The `SetEncodings` order: ZRLE 16, CopyRect 1, Raw 0, Cursor -239, DesktopSize -223.
@@ -100,4 +102,6 @@ public enum RFB {
     /// round 1, P3 4). Both caps are far above what Xvnc or a real cut text sends.
     public static let maxName = 4096
     public static let maxCutText = 8192
+    /// Extended Clipboard payloads carry UTF-8 text; the same cap as a cut text, plus flags.
+    public static let maxExtendedCutText = maxCutText + 64
 }

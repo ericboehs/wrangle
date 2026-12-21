@@ -42,7 +42,7 @@ const Parameters = Type.Object({
   y: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer Y pixel" })),
   button: Type.Optional(StringEnum(["left", "middle", "right"] as const, { description: "click: mouse button (default left)" })),
   count: Type.Optional(Type.Integer({ minimum: 1, description: "click: number of clicks (default 1)" })),
-  text: Type.Optional(Type.String({ minLength: 1, description: "type: literal text; a literal \\n presses Return" })),
+  text: Type.Optional(Type.String({ minLength: 1, description: "type: literal text; a literal \\n presses Return; emoji and symbols outside Latin-1 are pasted via the guest clipboard automatically" })),
   key: Type.Optional(Type.String({ minLength: 1, description: "key: combo, e.g. super+return, ctrl+shift+t, Escape" })),
   dy: Type.Optional(Type.Integer({ description: "scroll: vertical notches; positive is down" })),
   dx: Type.Optional(Type.Integer({ description: "scroll: horizontal notches; positive is right" })),
@@ -52,7 +52,7 @@ const Parameters = Type.Object({
   from_y: Type.Optional(Type.Integer({ minimum: 0, description: "drag: start Y pixel" })),
   to_x: Type.Optional(Type.Integer({ minimum: 0, description: "drag: end X pixel" })),
   to_y: Type.Optional(Type.Integer({ minimum: 0, description: "drag: end Y pixel" })),
-  match: Type.Optional(Type.String({ description: "observe: case-insensitive regex filter over ref texts" })),
+  match: Type.Optional(Type.String({ description: "observe and input actions: case-insensitive regex filter over ref texts; refs keep their numbers" })),
   min_confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "observe: drop OCR lines below this confidence (default 0.3)" })),
   description: Type.Optional(
     Type.String({
@@ -99,7 +99,8 @@ export default function vnc(pi: ExtensionAPI) {
       "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
       "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
       "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
-      "Use type only for plain text into an already focused field; finish commands with a literal \\n in the text or press Return with key.",
+      "On a long page or a screen with many refs, pass match (a case-insensitive regex) to observe or any input action so the reply lists only refs whose text matches (plus a 'refs N of M' count line). Refs keep their numbers, so click ref N still works for a ref the match hid.",
+      "Use type for text into an already focused field, including emoji and symbols outside Latin-1: type handles them itself by setting the guest clipboard and pasting, so never open the macOS emoji picker or type them by hand. Finish commands with a literal \\n in the text or press Return with key. Pasting replaces the guest clipboard (it is not restored).",
       "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
       "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
       "Use ground for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar buttons, canvas controls); describe the target plainly, e.g. 'the Control Center icon in the menu bar' or 'the Calculator icon in the Dock'.",

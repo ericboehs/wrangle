@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### VNC surface (`wrangle vnc`, pi `vnc` tool)
+- `type` handles non-keyboard text: printable ASCII and Latin-1 are typed as before, while runs
+  with emoji or symbols outside Latin-1 are set on the guest clipboard and pasted (`cmd+v` on a
+  macOS guest, else `ctrl+v`; `--paste-key` overrides, `--paste` pastes the whole text). Clipboard
+  setting uses `WRANGLE_VNC_CLIPBOARD_CMD` (host command, text on stdin), else the Extended
+  Clipboard pseudo-encoding (UTF-8) when the server advertises it, else Latin-1 `ClientCutText`.
+  macOS Screen Sharing ignores RFB cut text (no Extended Clipboard caps, no `ClientCutText`), so a
+  macOS guest needs the hook (`tart exec -i VM env LANG=en_US.UTF-8 pbcopy`; the stepper-vnc bench
+  sets it). The previous clipboard is not restored. The pi tool guidance tells the model to let
+  `type` handle emoji instead of the macOS emoji picker.
+- `--match RE` on input commands' `--observe` lists only refs whose text matches (case-insensitive)
+  and adds a count line (`refs 12 of 104 (match Rule|password)`); refs keep their numbers, so
+  `click --ref` still works for unlisted refs. The pi tool's input actions accept `match` and its
+  guidance suggests it on long pages.
+
 ## [0.7.0] - 2026-12-21
 
 Wrangle can now drive any VM over VNC (Linux desktops and macOS guests) with no browser or

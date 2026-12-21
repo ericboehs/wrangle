@@ -149,6 +149,75 @@ public enum RefResolver {
         }
     }
 
+    /// What the first grounder point landed on, for the auto-escalation rule.
+    public enum EscalationCheck: Equatable, Sendable {
+        case noRef
+        case icon(ref: Int)
+        case textMatches(ref: Int, text: String)
+        case textMismatch(ref: Int, text: String)
+    }
+
+    /// Words that do not identify a target on their own: a ref like "the menu bar icon" should
+    /// match on "bar" or "menu" only when the description actually names it, not on filler.
+    public static let matchStopwords: Set<String> = [
+        "the", "and", "button", "icon", "menu", "for", "with", "from", "into", "that", "this", "its"
+    ]
+
+    /// Lowercased with punctuation turned into spaces and runs of whitespace collapsed.
+    public static func normalizeText(_ text: String) -> String {
+        let scalars = text.lowercased().unicodeScalars.map { scalar -> Character in
+            if CharacterSet.alphanumerics.contains(scalar) { return Character(scalar) }
+            return " "
+        }
+        return String(scalars).split(separator: " ").joined(separator: " ")
+    }
+
+    /// Quoted strings in a description, with straight or curly single/double quotes.
+    public static func quotedStrings(in text: String) -> [String] {
+        var out: [String] = []
+        let pattern = #"[\"\u201C\u2018']([^\"\u201D\u2019']+)[\"\u201D\u2019']"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return out }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        for match in matches where match.numberOfRanges > 1 {
+            let range = match.range(at: 1)
+            if range.location != NSNotFound { out.append(ns.substring(with: range)) }
+        }
+        return out
+    }
+
+    /// Whether a text ref matches the description: case-insensitive with punctuation normalized;
+    /// true when the trimmed ref text (>= 2 chars) is contained in the description, or any word of
+    /// 3+ letters (minus stopwords) appears as a word in the description, or a quoted string in
+    /// the description matches the ref text.
+    public static func textMatches(_ refText: String, description: String) -> Bool {
+        let trimmedRef = refText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedRef = normalizeText(trimmedRef)
+        let normalizedDescription = normalizeText(description)
+        guard !normalizedRef.isEmpty, !normalizedDescription.isEmpty else { return false }
+        if trimmedRef.count >= 2, normalizedDescription.contains(normalizedRef) { return true }
+        let descriptionWords = Set(normalizedDescription.split(separator: " ").map(String.init))
+        for word in normalizedRef.split(separator: " ").map(String.init)
+        where word.count >= 3 && !matchStopwords.contains(word) {
+            if descriptionWords.contains(word) { return true }
+        }
+        for quoted in quotedStrings(in: description) {
+            if normalizeText(quoted) == normalizedRef { return true }
+        }
+        return false
+    }
+
+    /// The auto-escalation check for the first point's hit ref. Only a text ref whose text
+    /// matches the description is accepted without escalation.
+    public static func checkEscalation(hit: ObservedBox?, description: String) -> EscalationCheck {
+        guard let hit else { return .noRef }
+        if hit.kind == .icon { return .icon(ref: hit.ref) }
+        if textMatches(hit.text, description: description) {
+            return .textMatches(ref: hit.ref, text: hit.text)
+        }
+        return .textMismatch(ref: hit.ref, text: hit.text)
+    }
+
     /// Finds the ref's box, refusing when there is no state or the number is out of range.
     public static func box(for ref: Int, in state: ObserveState?, endpoint: String) throws -> ObservedBox {
         guard let state else { throw VNCStateError.noState(endpoint) }

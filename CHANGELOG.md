@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- `wrangle vnc ground --escalate auto`: the first point is accepted without escalating only when it
+  lands on a TEXT ref whose text matches the description (`RefResolver.textMatches` /
+  `checkEscalation` in VNCCore, pure and unit-tested). Matching is case-insensitive with
+  punctuation normalized; it matches when the trimmed ref text (2+ chars) is contained in the
+  description, any 3+ letter word of the ref (minus stopwords like `the`, `and`, `button`, `icon`,
+  `menu`) appears as a word in the description, or a quoted string in the description matches the
+  ref text. Auto now escalates when the point lands on an `[icon]` ref (unverifiable), on no ref,
+  or on non-matching text, printing the reason (e.g. `holo4-35b escalated: holo-3.1-4b point hit
+  [icon] ref 44 (unverifiable)` or `... point hit text 'Wi-Fi' not in the description`) and the
+  acceptance (`holo-3.1-4b: point hit text ref 12 'Focus' matching the description`). Without an
+  escalation endpoint the behavior is unchanged. Updated the pi `vnc` tool guidelines, README and
+  docs.
+
 - `wrangle vnc` input commands (`click`, `type`, `key`, `scroll`, `drag`) accept `--observe`: after
   the input and the existing settle/quiet-screen wait, the post-action frame is OCR'd (plus the
   optional detector) in the same session with the same code `observe` uses, printing exactly what

@@ -120,8 +120,9 @@ struct WrangleVNC {
         endpoint WRANGLE_VNC_GROUNDER_ESCALATE (base URL), WRANGLE_VNC_GROUNDER_ESCALATE_MODEL
         (default mlx-community/Holo4-35B-A3B-4bit), WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH (default
         1600) and optional WRANGLE_VNC_GROUNDER_ESCALATE_KEY.
-        --escalate auto (default) asks the escalation endpoint when the first point hits no ref,
-        always asks it, never skips it.
+        --escalate auto (default) asks the escalation endpoint unless the first point lands on a
+        text ref whose text matches the description (it escalates on an [icon] ref, no ref, or
+        non-matching text); always asks it, never skips it.
         Exit codes: 0 ok, 2 usage, 3 no/stale observe state, 4 no point from grounder,
         5 connect/auth/protocol.
         """
@@ -540,10 +541,16 @@ struct WrangleVNC {
                 await escalate(why: "--escalate always")
             case .auto:
                 if escalation != nil {
-                    if firstHit == nil {
-                        await escalate(why: "\(Grounder.shortModelName(grounder.model)) point hit no ref")
-                    } else {
-                        reason = "point hit ref \(firstHit!.ref)"
+                    let base = Grounder.shortModelName(grounder.model)
+                    switch RefResolver.checkEscalation(hit: firstHit, description: request.description) {
+                    case .noRef:
+                        await escalate(why: "\(base) point hit no ref")
+                    case .icon(let ref):
+                        await escalate(why: "\(base) point hit [icon] ref \(ref) (unverifiable)")
+                    case .textMatches(let ref, let text):
+                        reason = "point hit text ref \(ref) '\(text)' matching the description"
+                    case .textMismatch(let ref, let text):
+                        await escalate(why: "\(base) point hit text '\(text)' not in the description")
                     }
                 }
             case .never:

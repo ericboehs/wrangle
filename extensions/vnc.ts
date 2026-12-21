@@ -31,8 +31,9 @@ const Parameters = Type.Object({
       "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
       "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point, the " +
-      "ref it landed on (if any) and a close-up image with a dot. It auto-escalates to a stronger model when the first " +
-      "point hits no observed ref unless escalate is never. Every input action returns the fresh refs and a screenshot taken after it.",
+      "ref it landed on (if any) and a close-up image with a dot. Auto-escalates to a stronger model unless the first " +
+      "point lands on a text ref matching the description (escalates on [icon] refs, no ref, or non-matching text) unless escalate is never. " +
+      "Every input action returns the fresh refs and an annotated screenshot taken after it.",
   }),
   ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe" })),
   x: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer X pixel" })),
@@ -59,7 +60,7 @@ const Parameters = Type.Object({
   ),
   escalate: Type.Optional(
     StringEnum(["auto", "always", "never"] as const, {
-      description: "ground: auto (default) escalates only when the first point hits no observed ref; always asks the stronger model; never skips it",
+      description: "ground: auto (default) accepts the first point only when it lands on a text ref matching the description, and escalates on an [icon] ref, no ref, or non-matching text; always asks the stronger model; never skips it",
     })
   ),
 });
@@ -90,7 +91,7 @@ export default function vnc(pi: ExtensionAPI) {
       "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
       "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
       "Use ground for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar buttons, canvas controls); describe the target plainly, e.g. 'the Control Center icon in the menu bar' or 'the Calculator icon in the Dock'.",
-      "ground auto-escalates to a stronger model when its first point lands on no observed ref (escalate: auto, the default); pass escalate 'always' for a hard target or 'never' to skip. Without the icon detector, icons often have no ref, so auto escalates more often. The point line says which model answered.",
+      "ground auto-escalates to a stronger model unless its first point lands on a text ref whose text matches the description: it escalates when the point hits an [icon] ref (unverifiable), no ref, or text that does not match (escalate: auto, the default); pass escalate 'always' for a hard target or 'never' to skip. The point line says which model answered and why it escalated or accepted.",
       "ground also saves the refs it observed, and prints the ref the final point landed on (number and text or [icon]) when there is one, so after ground you can click --ref N or the reported x/y.",
       "After ground, check the close-up image to confirm the dot is on the target before clicking; then click the reported x/y (or its ref) with the click action.",
       "ground needs WRANGLE_VNC_GROUNDER in the environment; if it is unavailable, ask the user to set it rather than guessing coordinates.",

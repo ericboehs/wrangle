@@ -53,7 +53,7 @@ flowchart LR
 | Place / raise window | AppleScript bounds, raise before act | `hyprctl dispatch` (Hyprland 0.56 takes Lua: `hl.dispatch(...)`), or CDP `Browser.setWindowBounds`; Hyprland tiles, so `--side` maps to the split ratio | new (~80) |
 | Clipboard and `copy-secret` | `clipboard.swift` | **`Input.insertText` types the secret straight into the focused field**: no clipboard and nothing for the model to see; `wl-copy` only if something needs a real paste | adapt (~40) |
 | OCR | Vision (`ocr.swift`) | `tesseract` (optional; `text` covers most needs) | optional |
-| Desktop apps (non-browser) | AX via `helper.swift` plus the desktop stack (3,034) | **AT-SPI2 over D-Bus**, with `wtype`/`ydotool` or QMP input | **not reused**; separate project, not needed for the browser bench |
+| Desktop apps (non-browser) | AX via `helper.swift` plus the desktop stack (3,034) | **AT-SPI2 over D-Bus** for reading, pressing and (GTK) setting text; VNC for keys and pointer. See [the probe](#at-spi-probe-on-omarchy-2026-12-21) | **not reused**; separate project, not needed for the browser bench |
 | Bench guest | `TartGuestDriver` (251): start, exec, record | `QemuGuestDriver`: `vm use/start/stop`, `ssh -p 2223`, recording via `wf-recorder` in guest (or ffmpeg from VNC on coop), QMP input for lock screens | new (~250), same interface |
 
 ### Decisions to make
@@ -154,13 +154,42 @@ in the same referenced bundle per VM. wrangle already does the equivalent (fnox 
 host, ⟦secret⟧ placeholders, `copy-secret`); keep model keys out of any guest-side process.
 
 ### Concrete borrow list
-1. AT-SPI provider for Omarchy, run over ssh in the session environment: budgets plus explicit
-   frontiers, opaque refs, 8 retained looks, protected-role redaction, native actions only.
+1. AT-SPI provider for Omarchy (reads **and** native actions, not a reader only), run over ssh in the
+   session environment: budgets plus explicit frontiers, opaque refs, 8 retained looks,
+   protected-role redaction, native actions only. Limits: [the probe](#at-spi-probe-on-omarchy-2026-12-21).
 2. Explicit coordinate spaces (`capture_px` vs `desktop_px`) in `wrangle vnc` and the vnc tool.
 3. Successor state ids returned by every action (wrangle's act already returns a fresh list; make the
    id explicit).
 4. A desktop discovery budget for macOS AX (1 s total, 50 ms per process).
 5. Bench reports with a per-task diff and an LLM failure category; an OSWorld smoke set on coop.
+
+## AT-SPI probe on Omarchy (2026-12-21)
+
+Eric's hands-on findings in the Omarchy VM (Hyprland, Wayland):
+
+| Capability | GTK3/4 | Chromium |
+|---|---|---|
+| Read the tree | works | works, with the setup below |
+| Press buttons (Action) | works | works, with the setup below |
+| Set text (EditableText) | works | **doesn't work** |
+| Read and press on a hidden workspace | works | works |
+| AT-SPI's synthetic key and mouse input | **reports success, does nothing** | same |
+| Screen coordinates | **wrong** | same |
+
+Chromium needs `ACCESSIBILITY_ENABLED=1` in its environment and `--force-renderer-accessibility`.
+
+What this means for the design:
+
+- **Semantic actions go through AT-SPI, raw input never does.** Don't offer its synthetic input at
+  all: a false success is worse than an error. Keys and pointer stay on VNC (or CDP in Chromium).
+- **Check every action by reading the state back**, not by the call's return value.
+- **Don't join AT-SPI bounds to VNC clicks.** The coordinates can't be trusted, so a ref is either
+  semantic (pressed through AT-SPI) or visual (clicked through VNC), never converted.
+- **Chromium text goes through CDP**, or is typed over VNC into a focused, visible field.
+- **Hidden workspaces are the gain over VNC**, which only reaches what is on screen.
+
+Untested: Qt and Electron apps, window-relative coordinates plus `hyprctl` window positions, and
+focusing a Chromium field through AT-SPI before typing.
 
 ## Observe: OCR plus an icon detector (evaluation, 2026-12-21)
 

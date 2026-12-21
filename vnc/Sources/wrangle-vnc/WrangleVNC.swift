@@ -83,9 +83,13 @@ struct WrangleVNC {
           scroll X Y | scroll --ref N [--dy N] [--dx N]   positive dy = down, positive dx = right
           type TEXT                             a literal \\n presses Return
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
+          ground DESCRIPTION [--shot OUT.png] [--click]
+                                                ask the local vision grounder for a point, optionally click it
 
         Every input command also takes [--shot OUT.png] [--settle SECONDS] (default 0.5).
-        Coordinates are framebuffer pixels. Exit codes: 0 ok, 2 usage, 3 no/stale observe state,
+        Coordinates are framebuffer pixels. ground reads WRANGLE_VNC_GROUNDER (OpenAI-compatible
+        base URL, required), WRANGLE_VNC_GROUNDER_MODEL and optional WRANGLE_VNC_GROUNDER_KEY.
+        Exit codes: 0 ok, 2 usage, 3 no/stale observe state, 4 no point from grounder,
         5 connect/auth/protocol.
         """
 
@@ -441,6 +445,47 @@ struct WrangleVNC {
             try await finishInput(client, shot: shot, settle: settle)
             return 0
 
+        case "ground":
+            let request = try parseGroundArguments(args)
+            let grounder = try grounderConfig()
+            let (client, _, server) = try await open(endpoint, password)
+            defer { client.close() }
+            let frame = try await waitForCompleteFrame(client)
+            let image = try makeCGImage(frame)
+            let reply = try await requestGroundPoint(
+                description: request.description, image: image, config: grounder)
+            guard let point = Grounder.parsePoint(reply.text) else {
+                print(reply.text.isEmpty ? "(empty model reply)" : reply.text)
+                fail("ground: no point in model reply")
+                return 4
+            }
+            guard let pixels = Grounder.pixelPoint(point, width: frame.width, height: frame.height) else {
+                throw VNCTransportError("cannot map the point onto the \(frame.width)x\(frame.height) framebuffer")
+            }
+            let modelX = Grounder.formatCoordinate(point.x)
+            let modelY = Grounder.formatCoordinate(point.y)
+            print(
+                "point \(pixels.x),\(pixels.y)  (model \(modelX),\(modelY) of 1000; \(String(format: "%.2f", reply.elapsed)) s)"
+            )
+            if let shot = request.shot {
+                guard let rect = Grounder.cropRect(
+                    pointX: pixels.x, pointY: pixels.y, width: frame.width, height: frame.height)
+                else {
+                    throw VNCTransportError("cannot crop the \(frame.width)x\(frame.height) framebuffer")
+                }
+                try writeGroundingPNG(frame, rect: rect, pointX: pixels.x, pointY: pixels.y, to: shot)
+                print("shot \(shot)")
+            }
+            if request.click {
+                try requirePoint(pixels.x, pixels.y, server)
+                try await prepareShot(client, nil)
+                try client.pointer(x: pixels.x, y: pixels.y, buttons: 0)
+                try client.pointer(x: pixels.x, y: pixels.y, buttons: 1)
+                try client.pointer(x: pixels.x, y: pixels.y, buttons: 0)
+                try await finishInput(client, shot: nil, settle: 0.5)
+            }
+            return 0
+
         default:
             throw VNCUsageError("unknown command \(command)\n\n\(usageText)")
         }
@@ -488,6 +533,46 @@ struct WrangleVNC {
             index += 1
         }
         return (positionals, options)
+    }
+
+    static func parseGroundArguments(_ args: [String]) throws -> (description: String, shot: String?, click: Bool) {
+        var description: String?
+        var shot: String?
+        var click = false
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            if arg == "--click" {
+                click = true
+                index += 1
+                continue
+            }
+            if arg == "--shot" || arg.hasPrefix("--shot=") {
+                let (name, inlineValue) = splitOption(arg)
+                guard name == "--shot" else { throw VNCUsageError("unknown option \(arg) for ground") }
+                if let inlineValue {
+                    shot = inlineValue
+                } else {
+                    guard index + 1 < args.count else { throw VNCUsageError("--shot needs a value") }
+                    index += 1
+                    shot = args[index]
+                }
+                index += 1
+                continue
+            }
+            if arg.hasPrefix("-") {
+                throw VNCUsageError("unknown option \(arg) for ground")
+            }
+            guard description == nil else {
+                throw VNCUsageError("usage: ground DESCRIPTION [--shot OUT.png] [--click]")
+            }
+            description = arg
+            index += 1
+        }
+        guard let description, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw VNCUsageError("usage: ground DESCRIPTION [--shot OUT.png] [--click]")
+        }
+        return (description, shot, click)
     }
 
     static func settleSeconds(_ text: String?) throws -> Double {
@@ -720,6 +805,159 @@ struct WrangleVNC {
                 return client.withFramebuffer { $0 }
             }
         }
+    }
+
+    // MARK: - Grounder
+
+    struct GrounderConfig {
+        var url: URL
+        var model: String
+        var key: String?
+    }
+
+    /// Grounder settings come only from the environment; the model never sees the URL or key.
+    static func grounderConfig() throws -> GrounderConfig {
+        let env = ProcessInfo.processInfo.environment
+        guard let raw = env["WRANGLE_VNC_GROUNDER"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        else {
+            throw VNCUsageError(
+                "no grounder: set WRANGLE_VNC_GROUNDER to the grounder's OpenAI-compatible base URL (for example http://127.0.0.1:8090/v1)"
+            )
+        }
+        var base = raw
+        while base.hasSuffix("/") { base.removeLast() }
+        let endpoint = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
+        guard let url = URL(string: endpoint), let scheme = url.scheme, !scheme.isEmpty, url.host != nil else {
+            throw VNCUsageError(
+                "WRANGLE_VNC_GROUNDER must be a base URL such as http://127.0.0.1:8090/v1, got \(raw)")
+        }
+        let modelValue = env["WRANGLE_VNC_GROUNDER_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyValue = env["WRANGLE_VNC_GROUNDER_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = (modelValue?.isEmpty == false ? modelValue! : Grounder.defaultModel)
+        let key = (keyValue?.isEmpty == false ? keyValue : nil)
+        return GrounderConfig(url: url, model: model, key: key)
+    }
+
+    static func resizedImage(_ image: CGImage, width targetWidth: Int) throws -> CGImage {
+        guard image.width > 0, image.height > 0, targetWidth > 0 else {
+            throw VNCTransportError("cannot resize an empty image")
+        }
+        let width = targetWidth
+        let height = max(1, Int((Double(image.height) * Double(width) / Double(image.width)).rounded()))
+        guard
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw VNCTransportError("cannot create an image for resizing") }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let resized = context.makeImage() else {
+            throw VNCTransportError("cannot create a resized image")
+        }
+        return resized
+    }
+
+    static func jpegData(_ image: CGImage, quality: Double) throws -> Data {
+        let data = NSMutableData()
+        guard
+            let destination = CGImageDestinationCreateWithData(
+                data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw VNCTransportError("cannot encode the framebuffer as JPEG") }
+        CGImageDestinationAddImage(
+            destination, image,
+            [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw VNCTransportError("cannot encode the framebuffer as JPEG")
+        }
+        return data as Data
+    }
+
+    static func requestGroundPoint(
+        description: String, image: CGImage, config: GrounderConfig
+    ) async throws -> (text: String, elapsed: TimeInterval) {
+        let started = Date()
+        let resized = try resizedImage(image, width: Grounder.resizeWidth)
+        let jpeg = try jpegData(resized, quality: 0.85)
+        let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
+        let body = Grounder.requestBody(
+            model: config.model, prompt: Grounder.prompt(for: description), imageDataURL: dataURL)
+        var request = URLRequest(url: config.url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let key = config.key {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        request.httpBody = body
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            throw VNCTransportError("grounder request failed: \(error.localizedDescription)")
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        guard let http = response as? HTTPURLResponse else {
+            throw VNCTransportError("grounder returned no HTTP response")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let detail = String(data: data, encoding: .utf8)?.prefix(300) ?? ""
+            throw VNCTransportError("grounder returned HTTP \(http.statusCode): \(detail)")
+        }
+        return (try extractGrounderText(data), elapsed)
+    }
+
+    static func extractGrounderText(_ data: Data) throws -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw VNCTransportError("grounder returned invalid JSON")
+        }
+        guard let choices = json["choices"] as? [[String: Any]], let first = choices.first else {
+            throw VNCTransportError("grounder reply had no choices")
+        }
+        if let message = first["message"] as? [String: Any] {
+            if let content = message["content"] as? String {
+                return content.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let parts = message["content"] as? [[String: Any]] {
+                let joined = parts.compactMap { $0["text"] as? String }.joined()
+                if !joined.isEmpty { return joined.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+        }
+        if let text = first["text"] as? String {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        throw VNCTransportError("grounder reply had no text")
+    }
+
+    /// The close-up crop with a red dot on the grounded point, written as a PNG.
+    static func writeGroundingPNG(
+        _ framebuffer: Framebuffer, rect: Framebuffer.Rect, pointX: Int, pointY: Int, to path: String
+    ) throws {
+        let crop = framebuffer.cropped(to: rect)
+        let image = try makeCGImage(crop)
+        let width = image.width, height = image.height
+        guard
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw VNCTransportError("cannot create an image for \(path)") }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let rx = CGFloat(pointX - rect.x)
+        let ry = CGFloat(height) - CGFloat(pointY - rect.y)
+        let radius = max(5.0, CGFloat(min(width, height)) * 0.015)
+        context.setFillColor(red: 1, green: 1, blue: 1, alpha: 0.95)
+        context.fillEllipse(
+            in: CGRect(x: rx - radius - 2, y: ry - radius - 2, width: (radius + 2) * 2, height: (radius + 2) * 2))
+        context.setFillColor(red: 1, green: 0.1, blue: 0.1, alpha: 1)
+        context.fillEllipse(
+            in: CGRect(x: rx - radius, y: ry - radius, width: radius * 2, height: radius * 2))
+        guard let output = context.makeImage() else {
+            throw VNCTransportError("cannot create an image for \(path)")
+        }
+        try writePNG(image: output, to: path)
     }
 
     // MARK: - OCR

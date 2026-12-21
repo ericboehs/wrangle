@@ -154,7 +154,7 @@ in the same referenced bundle per VM. wrangle already does the equivalent (fnox 
 host, ⟦secret⟧ placeholders, `copy-secret`); keep model keys out of any guest-side process.
 
 ### Concrete borrow list
-1. AT-SPI provider for Omarchy (reads **and** native actions, not a reader only), run over ssh in the
+1. *(first version built: `wrangle atspi`)* AT-SPI provider for Omarchy (reads **and** native actions, not a reader only), run over ssh in the
    session environment: budgets plus explicit frontiers, opaque refs, 8 retained looks,
    protected-role redaction, native actions only. Limits: [the probe](#at-spi-probe-on-omarchy-2026-12-21).
 2. Explicit coordinate spaces (`capture_px` vs `desktop_px`) in `wrangle vnc` and the vnc tool.
@@ -165,31 +165,55 @@ host, ⟦secret⟧ placeholders, `copy-secret`); keep model keys out of any gues
 
 ## AT-SPI probe on Omarchy (2026-12-21)
 
-Eric's hands-on findings in the Omarchy VM (Hyprland, Wayland):
+Eric's hands-on findings, then one small fixture per toolkit (a button that counts, a field) run in the
+Omarchy VM (Hyprland, Wayland). A press counts as working only when the counter moved:
 
-| Capability | GTK3/4 | Chromium |
-|---|---|---|
-| Read the tree | works | works, with the setup below |
-| Press buttons (Action) | works | works, with the setup below |
-| Set text (EditableText) | works | **doesn't work** |
-| Read and press on a hidden workspace | works | works |
-| AT-SPI's synthetic key and mouse input | **reports success, does nothing** | same |
-| Screen coordinates | **wrong** | same |
+| | GTK4 4.22 | GTK3 3.24 | Qt 6.11 | Chromium 151 | Electron 43 |
+|---|---|---|---|---|---|
+| Read the tree | yes | yes | yes | yes | yes |
+| Press (Action) | yes | yes | yes | yes | yes |
+| Set text (EditableText) | yes | yes | yes | **no** | **no** |
+| Focus a field (`grab_focus`) | **no, returns an error** | yes | yes | yes | yes |
+| Focus it, then type over VNC | no | yes | yes | yes | yes |
+| Window position + AT-SPI window coordinates → VNC click lands | yes | yes | yes | yes | yes |
+| Press on a hidden workspace | yes | yes | yes | yes, see below | yes |
+| Registers with accessibility off | yes | yes | no | no | no |
 
-Chromium needs `ACCESSIBILITY_ENABLED=1` in its environment and `--force-renderer-accessibility`.
+The clicks were tried tiled and floating (Electron on both X11 and Wayland) and all landed.
+
+**Setup.** Setting `org.a11y.Status IsEnabled` on the session bus makes running Qt apps register, with no
+restart. Chromium and Electron always need `--force-renderer-accessibility` (without it only the
+window frame shows), plus either `IsEnabled` already on at launch or `ACCESSIBILITY_ENABLED=1`.
+
+**Coordinates.** Screen coordinates are wrong: GTK4 reports 0,0 for everything, and the other Wayland
+apps repeat the window-relative ones. Only an X11 (XWayland) window reports real ones. Window-relative
+coordinates are right, so `hyprctl clients` position + window-relative centre is a real screen point.
+
+**AT-SPI's synthetic key and mouse input reports success and does nothing** (Eric).
+
+**Chromium on a hidden workspace freezes its tree.** It catches up only when asked for something, and
+then to the moment *before* that request: after press 2 the tree shows the result of press 1. A
+read-back would credit every press with the previous one's effect. A hit test on the page
+(`get_accessible_at_point`) changes nothing and brings the tree up to date, so it goes before each read.
+
+**GTK4 check boxes expose no action**, and GTK4 calls a password field plain `text` (its text reads as
+bullets).
+
+**LibreOffice** exposes its dialogs, toolbars and cells (name, text and bounds), but a Calc sheet
+claims 2,147,483,647 children and its cells offer neither an action nor editable text. Read the
+visible cells only; enter values over VNC.
 
 What this means for the design:
 
 - **Semantic actions go through AT-SPI, raw input never does.** Don't offer its synthetic input at
   all: a false success is worse than an error. Keys and pointer stay on VNC (or CDP in Chromium).
 - **Check every action by reading the state back**, not by the call's return value.
-- **Don't join AT-SPI bounds to VNC clicks.** The coordinates can't be trusted, so a ref is either
-  semantic (pressed through AT-SPI) or visual (clicked through VNC), never converted.
-- **Chromium text goes through CDP**, or is typed over VNC into a focused, visible field.
+- **An AT-SPI element can be clicked over VNC**, for controls with no action (Calc cells, Nautilus
+  files), by adding the `hyprctl` window position. Only while its workspace is showing.
+- **Text in Chromium and Electron:** focus the field through AT-SPI, confirm the `focused` state, then
+  type over VNC. Never type without that check: with GTK4 the focus call failed, so the text went to
+  the button that had focus and its space pressed it.
 - **Hidden workspaces are the gain over VNC**, which only reaches what is on screen.
-
-Untested: Qt and Electron apps, window-relative coordinates plus `hyprctl` window positions, and
-focusing a Chromium field through AT-SPI before typing.
 
 ## Observe: OCR plus an icon detector (evaluation, 2026-12-21)
 

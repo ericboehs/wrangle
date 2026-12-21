@@ -560,6 +560,36 @@ other guidelines tell the model that on a macOS guest `super`/`cmd` is Command, 
 takes about 3 s or more, and Retina screens may be 3200x2000 so refs from `observe` are safer than
 guessed coordinates. Load it with `pi -e extensions/vnc.ts` or from the package manifest.
 
+## Linux apps over AT-SPI
+
+`wrangle atspi` reads and acts on one app of a Linux desktop through its accessibility bus, over ssh.
+Unlike VNC it needs nothing on screen: an app on a hidden workspace works the same. The guest needs
+`python-gobject` and `at-spi2-core`; nothing is installed or left running there.
+
+```sh
+export WRANGLE_ATSPI_SSH="ssh vm"          # two hops work too: "ssh host ssh -p 2223 me@127.0.0.1"
+wrangle atspi enable                        # turn accessibility on in the guest's session
+wrangle atspi apps
+wrangle atspi observe calc --match 'bold|save'
+wrangle atspi press 56
+wrangle atspi set-text 12 "hello"           # "-" reads the text from stdin
+```
+
+- **Refs** are the elements themselves, so one keeps its number while it lives. An action refuses
+  (exit 3) when the element is gone, renamed or disabled; it never picks a similar one.
+- **Every action is checked by reading the app again.** `press` needs a change in the app: a check box
+  must have flipped, and a clock ticking by itself doesn't count. `set-text` needs the field to read
+  back exactly. Otherwise it prints `NOT CONFIRMED` and exits 1; the action may still have worked, so
+  look before repeating it.
+- **Password fields** are never read or offered, and keys and tokens in any text are masked.
+- **Chromium and Electron** apps must be started with `--force-renderer-accessibility`, and take no
+  `set-text`. GTK4 check boxes offer no press. `observe` still lists these; use `wrangle vnc` for them.
+- Set `ControlMaster` and `ControlPersist` in your ssh config to skip the login on each call (about
+  0.5 s per call through two hops with it).
+
+`script/atspi_acceptance` checks all of this on GTK3, GTK4, Qt, Chromium and Electron windows in a real
+Hyprland session.
+
 ## Interactive sessions
 
 A browser session is only useful if it survives between commands, and a shell gives you one process

@@ -105,6 +105,8 @@ module Wrangle
         wrangle vnc ARGS...              run the headless VNC client (info, observe, screenshot,
                                           click, move, drag, scroll, type, key, ground; refs from
                                           observe); ARGS pass straight through
+        wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,
+                                          enable, observe, press, set-text); see wrangle atspi --help
 
       Common options: --session NAME (default "default"), --json, --all, --settle SECONDS
 
@@ -118,6 +120,7 @@ module Wrangle
     def run(argv)
       command = argv.shift
       return vnc(argv) if command == "vnc"
+      return AtspiCommand.run(argv) if command == "atspi"
 
       dispatch(command, argv, parse(argv))
     rescue OptionParser::InvalidArgument => e

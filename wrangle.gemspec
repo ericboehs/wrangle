@@ -29,6 +29,7 @@ Gem::Specification.new do |spec|
   # The Agent Skill ships with the gem. It is the file that teaches an agent to drive the CLI rather
   # than write scripts against it, which is the whole point of installing this, and it is 4KB.
   spec.files = Dir["lib/**/*.rb", "lib/wrangle/*.jsonl", "lib/wrangle/js/*.js", "lib/wrangle/macos/*.swift",
+                   "lib/wrangle/linux/*.py",
                    "vnc/Package.swift", "vnc/Sources/**/*.swift",
                    "vnc/detector/detect.py", "vnc/detector/README.md", "vnc/grounder/README.md",
                    "vnc/grounder/serve.sh",

@@ -1,0 +1,585 @@
+"""Reads and acts on one Linux app through AT-SPI, inside the guest's desktop session.
+
+`wrangle atspi` sends this file to `python3 -` over ssh followed by one `main(...)` call, so the
+guest needs only python-gobject and at-spi2-core, and nothing is installed there. It prints one
+line: MARKER and a JSON reply.
+
+What the toolkits taught (docs/plans/linux-driver.md, "AT-SPI probe on Omarchy"):
+- An action's return value proves nothing, so every action is judged by reading the tree again.
+- AT-SPI's synthetic key and mouse input reports success and does nothing. It is never used here.
+- A LibreOffice Calc sheet claims 2147483647 children. Nothing is enumerated without a budget, and
+  whatever a budget cuts is reported in `limits` rather than silently missing.
+- Chromium on a hidden workspace freezes its tree, and each request shows the state before it: a press
+  looks like it did what the previous one did. A hit test first brings the tree up to date.
+- Clocks and progress bars change by themselves. A change there is no proof that a press worked.
+"""
+import glob
+import hashlib
+import json
+import os
+import subprocess
+import time
+
+MARKER = "WRANGLE-ATSPI "
+MAX_NODES = 2500
+MAX_CHILDREN = 250
+MAX_CELLS = 400
+MAX_DEPTH = 60
+READ_SECONDS = 6.0
+CONFIRM_SECONDS = 2.0
+RESTLESS_READS = 3 # changed in this many reads after one press: it moves by itself
+NAME_CHARS = 160
+TEXT_CHARS = 400
+MAX_SET_TEXT = 65536
+
+# Names toolkits give the action a click performs, best first. GTK4 also lists dotted actions
+# ("clipboard.cut", "view.zoom-in") on plain labels and panels; those are not presses.
+PRESSES = ("click", "press", "toggle", "jump", "open", "check", "uncheck", "select",
+           "expand or contract", "expand", "collapse", "activate")
+FLIPS = ("check box", "check menu item", "switch", "radio button", "radio menu item", "toggle button")
+ON = ("checked", "pressed") # LibreOffice's toggle buttons are "checked", GTK's own are "pressed"
+TABLES = ("table", "tree table")
+PROTECTED = ("password text",)
+MASK = set("●•∙*") # GTK4 calls a password field plain "text"; only its bullets give it away
+
+
+class Refused(Exception):
+    """An expected failure: `kind` picks the exit code (stale, usage, unavailable)."""
+
+    def __init__(self, kind, message):
+        super().__init__(message)
+        self.kind = kind
+
+
+def session_environment():
+    """An ssh login lacks the desktop session's variables."""
+    runtime = "/run/user/%d" % os.getuid()
+    os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
+    os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", "unix:path=%s/bus" % runtime)
+    if "HYPRLAND_INSTANCE_SIGNATURE" not in os.environ:
+        found = sorted(glob.glob(runtime + "/hypr/*/"), key=os.path.getmtime)
+        if found:
+            os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = os.path.basename(found[-1].rstrip("/"))
+
+
+def load_atspi():
+    global Atspi, Gio, GLib
+    try:
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi, Gio, GLib
+    except (ImportError, ValueError) as error:
+        raise Refused("unavailable", "the guest needs python-gobject and at-spi2-core: %s" % error)
+    import warnings
+    warnings.simplefilter("ignore")
+    if Atspi.init() not in (0, 1):
+        raise Refused("unavailable", "no accessibility bus in the guest's desktop session")
+    Atspi.set_timeout(800, 3000)
+
+
+def quiet(call, *args, default=None):
+    """One native read. An app may close a window, or the app itself, between two reads."""
+    try:
+        return call(*args)
+    except (GLib.Error, RuntimeError, TypeError):
+        return default
+
+
+# --- the session -----------------------------------------------------------------------------------
+
+def bus_status(value=None):
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    props = "org.freedesktop.DBus.Properties"
+    if value is None:
+        reply = bus.call_sync("org.a11y.Bus", "/org/a11y/bus", props, "Get",
+                              GLib.Variant("(ss)", ("org.a11y.Status", "IsEnabled")), None, 0, 2000, None)
+        return bool(reply.unpack()[0])
+    bus.call_sync("org.a11y.Bus", "/org/a11y/bus", props, "Set",
+                  GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled", GLib.Variant("b", value))),
+                  None, 0, 2000, None)
+    return bus_status()
+
+
+def windows():
+    """Hyprland's windows, or [] on another compositor: titles and workspaces are extras."""
+    try:
+        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, timeout=3).stdout
+        return [{"pid": w["pid"], "class": w["class"], "title": w["title"], "address": w["address"],
+                 "workspace": w["workspace"]["name"], "at": w["at"], "size": w["size"]}
+                for w in json.loads(out)]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return []
+
+
+def applications():
+    desktop = Atspi.get_desktop(0)
+    found = []
+    for index in range(quiet(desktop.get_child_count, default=0)):
+        app = quiet(desktop.get_child_at_index, index)
+        if app is None:
+            continue
+        found.append({"object": app, "name": quiet(app.get_name, default="") or "",
+                      "pid": quiet(app.get_process_id, default=0), "bus": app.app.bus_name,
+                      "toolkit": " ".join(filter(None, (quiet(app.get_toolkit_name), quiet(app.get_toolkit_version)))),
+                      "children": quiet(app.get_child_count, default=0)})
+    return found
+
+
+def find_application(wanted):
+    """The one app meant by a pid, or by part of its name, window class or window title."""
+    open_windows = windows()
+    rows = [row for row in applications() if row["children"] > 0]
+    needle = str(wanted).lower()
+
+    def names(row):
+        mine = [w for w in open_windows if w["pid"] == row["pid"]]
+        return [row["name"]] + [w["class"] for w in mine] + [w["title"] for w in mine]
+
+    if needle.isdigit():
+        hits = [row for row in rows if row["pid"] == int(needle)]
+    else:
+        hits = [row for row in rows if needle in [n.lower() for n in names(row)]] or \
+               [row for row in rows if any(needle in n.lower() for n in names(row))]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        listed = ", ".join("%s (pid %d)" % (row["name"], row["pid"]) for row in hits)
+        raise Refused("usage", "%r matches %d apps: %s; use the pid" % (wanted, len(hits), listed))
+    shown = [w for w in open_windows if needle in (w["class"] + " " + w["title"]).lower() or needle == str(w["pid"])]
+    raise Refused("unavailable", missing_message(wanted, shown))
+
+
+def missing_message(wanted, shown):
+    if not shown:
+        return "no app matches %r; run `wrangle atspi apps`" % (wanted,)
+    if not bus_status():
+        return ("%s is open but exposes nothing: accessibility is off in the guest; run "
+                "`wrangle atspi enable`" % shown[0]["class"])
+    return ("%s is open but exposes nothing; a Chromium or Electron app must be started with "
+            "--force-renderer-accessibility" % shown[0]["class"])
+
+
+# --- reading ---------------------------------------------------------------------------------------
+
+def state_names(states):
+    kinds = Atspi.StateType
+    named = (("checked", kinds.CHECKED), ("pressed", kinds.PRESSED), ("selected", kinds.SELECTED),
+             ("expanded", kinds.EXPANDED), ("focused", kinds.FOCUSED), ("mixed", kinds.INDETERMINATE))
+    found = [name for name, kind in named if states.contains(kind)]
+    if not (states.contains(kinds.SENSITIVE) or states.contains(kinds.ENABLED)):
+        found.append("disabled")
+    return found
+
+
+def press_action(node):
+    """[index, name] of the action a click would perform, or None."""
+    if quiet(node.get_action_iface) is None:
+        return None
+    names = [(quiet(Atspi.Action.get_action_name, node, i) or "")
+             for i in range(min(quiet(node.get_n_actions, default=0), 40))]
+    lowered = [name.lower() for name in names]
+    for wanted in PRESSES:
+        if wanted in lowered:
+            return [lowered.index(wanted), names[lowered.index(wanted)]]
+    return None
+
+
+def clip(text, limit):
+    """Cut at a space, so half a key cannot slip past the host's secret detection."""
+    if len(text) <= limit:
+        return text
+    head, space, _ = text[:limit].rpartition(" ")
+    return (head if space else text[:limit]) + "…"
+
+
+def name_digest(name):
+    return hashlib.sha256(name.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def text_of(node, limit=None):
+    if quiet(node.get_text_iface) is None:
+        return None
+    count = quiet(Atspi.Text.get_character_count, node, default=0)
+    text = quiet(Atspi.Text.get_text, node, 0, count if limit is None else min(count, limit + 1), default="")
+    text = (text or "").replace("\ufffc", "")
+    return text if limit is None else clip(text, limit)
+
+
+def box_of(node):
+    if quiet(node.get_component_iface) is None:
+        return None
+    rect = quiet(Atspi.Component.get_extents, node, Atspi.CoordType.WINDOW)
+    return [rect.x, rect.y, rect.width, rect.height] if rect and rect.width > 0 and rect.height > 0 else None
+
+
+def describe(node, depth, parent):
+    role = quiet(node.get_role_name, default="") or ""
+    states = quiet(node.get_state_set)
+    if states is None:
+        return None
+    named = state_names(states)
+    name = quiet(node.get_name, default="") or ""
+    record = {"path": node.path, "role": role, "name": clip(name, NAME_CHARS), "name_sha": name_digest(name),
+              "states": named, "depth": depth, "parent": parent, "ops": [], "box": box_of(node),
+              "showing": states.contains(Atspi.StateType.SHOWING)}
+    if role in PROTECTED:
+        record["protected"] = True
+        return record
+    text = text_of(node, TEXT_CHARS)
+    if text and states.contains(Atspi.StateType.EDITABLE) and set(text) <= MASK:
+        record["protected"] = True
+        return record
+    if text and text != record["name"]:
+        record["text"] = text
+    editable = states.contains(Atspi.StateType.EDITABLE)
+    record["editable"] = editable
+    if "disabled" in named:
+        return record
+    if editable and quiet(node.get_editable_text_iface) is not None:
+        record["ops"].append("set-text")
+    action = None if editable and role != "combo box" else press_action(node)
+    if action:
+        record["ops"].append("press")
+        record["action"] = action
+    return record
+
+
+class Reader:
+    """One bounded, depth-first read of an app's tree."""
+
+    def __init__(self, everything=False):
+        self.everything = everything
+        self.records = []
+        self.objects = {}
+        self.limits = []
+        self.count = 0
+        self.deadline = time.monotonic() + READ_SECONDS
+
+    def read(self, app):
+        for node in self.children(app, "the app"):
+            self.visit(node, 0, None)
+        for record in self.records:
+            record["look"] = name_digest(repr(fingerprint(record)))
+        return self
+
+    def spent(self):
+        return self.count >= MAX_NODES or time.monotonic() > self.deadline
+
+    def children(self, node, label):
+        count = quiet(node.get_child_count, default=0)
+        if count > MAX_CHILDREN:
+            self.limits.append("%s: read %d of %d children" % (label, MAX_CHILDREN, count))
+        for index in range(min(count, MAX_CHILDREN)):
+            if self.spent():
+                note = "stopped after %d elements; the rest of the app was not read" % self.count
+                if note not in self.limits:
+                    self.limits.append(note)
+                return
+            child = quiet(node.get_child_at_index, index)
+            if child is not None:
+                yield child
+
+    def visit(self, node, depth, parent):
+        self.count += 1
+        record = describe(node, depth, parent)
+        if record is None or record["path"] in self.objects:
+            return
+        # A window on a hidden workspace still counts as showing; a closed menu or tab does not.
+        if not record["showing"] and depth > 0 and not self.everything:
+            return
+        self.records.append(record)
+        self.objects[record["path"]] = node
+        label = "%s %r" % (record["role"], record["name"])
+        if depth >= MAX_DEPTH:
+            self.limits.append("%s: too deep, its children were not read" % label)
+        elif record["role"] in TABLES and quiet(node.get_child_count, default=0) > MAX_CELLS:
+            self.visit_cells(node, depth, label, record["path"])
+        else:
+            for child in self.children(node, label):
+                self.visit(child, depth + 1, record["path"])
+
+    def visit_cells(self, table, depth, label, path):
+        """Only the cells on screen, from the top left one. Off-screen rows can number a million."""
+        row, first = self.top_left(table)
+        read = 0
+        while read < MAX_CELLS and not self.spent():
+            column = first
+            while read < MAX_CELLS and not self.spent():
+                cell = quiet(Atspi.Table.get_accessible_at, table, row, column)
+                states = cell and quiet(cell.get_state_set)
+                if not states or not states.contains(Atspi.StateType.SHOWING):
+                    break
+                self.visit(cell, depth + 1, path)
+                read += 1
+                column += 1
+            if column == first:
+                break
+            row += 1
+        self.limits.append("%s: read %d visible cells; scroll for the rest" % (label, read))
+
+    def top_left(self, table):
+        rect = quiet(Atspi.Component.get_extents, table, Atspi.CoordType.WINDOW)
+        if rect:
+            cell = quiet(Atspi.Component.get_accessible_at_point, table, rect.x + 4, rect.y + 4,
+                         Atspi.CoordType.WINDOW)
+            place = cell and quiet(cell.get_table_cell) and quiet(Atspi.TableCell.get_position, cell)
+            if place and place[0]:
+                return place[1], place[2]
+        return 0, 0
+
+
+DOCUMENTS = {}
+
+
+def fresh_read(row, everything=False):
+    """Reads past libatspi's cache: it is only kept current by a main loop, which this has not got."""
+    app = row["object"]
+    app.set_cache_mask(Atspi.Cache.NONE)
+    app.clear_cache()
+    if not row["toolkit"].startswith("Chromium"):
+        return Reader(everything).read(app)
+    if row["pid"] not in DOCUMENTS:
+        remember_documents(row["pid"], Reader().read(app))
+    for document, box in DOCUMENTS[row["pid"]]:
+        quiet(Atspi.Component.get_accessible_at_point, document, box[0] + box[2] // 2, box[1] + box[3] // 2,
+              Atspi.CoordType.WINDOW)
+    time.sleep(0.12)
+    reader = Reader(everything).read(app)
+    remember_documents(row["pid"], reader)
+    return reader
+
+
+def remember_documents(pid, reader):
+    DOCUMENTS[pid] = [(reader.objects[r["path"]], r["box"]) for r in reader.records
+                      if r["role"].startswith("document") and r["box"]]
+
+
+# --- acting ----------------------------------------------------------------------------------------
+
+def fingerprint(record):
+    # Focus moves on nearly every action, so it is reported but never taken as proof.
+    return (record["role"], record["name"], record.get("text"),
+            tuple(s for s in record["states"] if s != "focused"))
+
+
+def restless(first, second, looks):
+    """Elements that change by themselves (a clock, a progress bar), judged before anything is pressed:
+    they differ between two reads now, or from the caller's last look."""
+    before = {r["path"]: fingerprint(r) for r in first}
+    after = {r["path"]: fingerprint(r) for r in second}
+    found = {path for path in set(before) | set(after) if before.get(path) != after.get(path)}
+    # Text the caller typed since then is not restless, so the host leaves editable fields out of `looks`.
+    return found | {r["path"] for r in second if looks.get(r["path"], r["look"]) != r["look"]}
+
+
+def shown_value(record):
+    parts = [record["name"], record.get("text")] + [s for s in record["states"] if s != "focused"]
+    return " ".join(repr(p) if i < 2 else "[%s]" % p for i, p in enumerate(parts) if p) or "(empty)"
+
+
+def tree_changes(before, after):
+    old = {r["path"]: r for r in before}
+    new = {r["path"]: r for r in after}
+
+    def change(kind, record, **values):
+        return dict(values, kind=kind, path=record["path"], parent=record["parent"], role=record["role"])
+
+    changes = []
+    for path, record in new.items():
+        if path not in old:
+            changes.append(change("new", record, to=shown_value(record)))
+        elif fingerprint(old[path]) != fingerprint(record):
+            changes.append(change("changed", record, **{"from": shown_value(old[path]), "to": shown_value(record)}))
+    return changes + [change("gone", record, **{"from": shown_value(record)})
+                      for path, record in old.items() if path not in new]
+
+
+def window_changes(before, after):
+    old = {w["address"]: w for w in before}
+    new = {w["address"]: w for w in after}
+    return [{"kind": "window opened", "role": "window", "to": "%s %r" % (w["class"], w["title"])}
+            for address, w in new.items() if address not in old] + \
+           [{"kind": "window closed", "role": "window", "from": "%s %r" % (w["class"], w["title"])}
+            for address, w in old.items() if address not in new]
+
+
+def locate(row, target):
+    """The very element that was observed. A different or renamed one is stale, never a near match."""
+    reader = fresh_read(row, everything=True)
+    node = reader.objects.get(target["path"])
+    if node is None:
+        raise Refused("stale", "that element is gone; observe again")
+    record = next(r for r in reader.records if r["path"] == target["path"])
+    if (record["role"], record["name_sha"]) != (target["role"], target["name_sha"]):
+        raise Refused("stale", "that element is now %s %r; observe again" % (record["role"], record["name"]))
+    return node, record
+
+
+def acting_app(request):
+    for row in applications():
+        if row["pid"] == request["pid"] and row["bus"] == request["bus"]:
+            return row
+    raise Refused("stale", "the app was closed or restarted; observe again")
+
+
+def press(request):
+    row = acting_app(request)
+    node, record = locate(row, request["target"])
+    if "press" not in record["ops"]:
+        reason = "is disabled" if "disabled" in record["states"] else "has no press action"
+        raise Refused("stale", "%s %r %s" % (record["role"], record["name"], reason))
+    windows_before = windows()
+    first = fresh_read(row).records
+    time.sleep(0.15)
+    before = fresh_read(row).records
+    watch = Watch(row, record, before, windows_before, restless(first, before, request.get("looks", {})))
+    if not quiet(Atspi.Action.do_action, node, record["action"][0], default=False):
+        raise Refused("unavailable", "the app refused %r on %s %r" % (record["action"][1], record["role"], record["name"]))
+    verdict, detail = watch.judge()
+    return dict(snapshot(row, watch.reader), verdict=verdict, detail=detail, changes=watch.changes)
+
+
+class Watch:
+    """Reads an app after a press until something proves the press worked, or time runs out."""
+
+    def __init__(self, row, target, before, windows_before, restless_paths):
+        self.row = row
+        self.target = target
+        self.before = before
+        self.windows_before = windows_before
+        self.restless = set(restless_paths) - {target["path"]}
+        self.seen = {}
+        self.reader = None
+        self.changes = []
+
+    def read(self):
+        self.reader = fresh_read(self.row)
+        self.changes = tree_changes(self.before, self.reader.records) + window_changes(self.windows_before, windows())
+        for change in self.changes:
+            values = self.seen.setdefault(change.get("path"), [])
+            if change.get("path") != self.target["path"] and change.get("to") not in values[-1:]:
+                values.append(change.get("to"))
+                if change["kind"] == "changed" and len(values) >= RESTLESS_READS:
+                    self.restless.add(change["path"])
+        for change in self.changes: # a page replaces a clock's text node each tick; its parent stays
+            change["restless"] = change.get("path") in self.restless or change.get("parent") in self.restless
+        self.changes.sort(key=lambda change: change["restless"])
+
+    def flipped(self):
+        """A control that flips proves itself: None for any other control, else what it did."""
+        now = next((r for r in self.reader.records if r["path"] == self.target["path"]), None)
+        if self.target["role"] not in FLIPS or now is None:
+            return None
+        was, is_now = ([s for s in ON if s in record["states"]] for record in (self.target, now))
+        return was != is_now and "%s: %s -> %s" % ((was + is_now)[0], "yes" if was else "no", "yes" if is_now else "no")
+
+    def other_menu(self):
+        """The menu that opened in place of the pressed one: LibreOffice opens File, whichever is pressed."""
+        if self.target["role"] != "menu":
+            return None
+        old = {r["path"] for r in self.before if "selected" in r["states"]}
+        opened = [r for r in self.reader.records if r["role"] == "menu" and "selected" in r["states"]
+                  and r["path"] not in old and r["parent"] == self.target["parent"]]
+        return next((r["name"] for r in opened if self.target["path"] not in [o["path"] for o in opened]), None)
+
+    def proof(self):
+        flip = self.flipped()
+        if flip is not None:
+            return flip
+        return "the app changed" if any(not change["restless"] for change in self.changes) else False
+
+    def judge(self):
+        deadline = time.monotonic() + CONFIRM_SECONDS
+        proof = False
+        while not proof and time.monotonic() < deadline:
+            time.sleep(0.12)
+            self.read()
+            proof = self.proof()
+        if proof: # let a dialog or a page finish appearing
+            time.sleep(0.25)
+            self.read()
+            wrong = self.other_menu()
+            if wrong:
+                return "unconfirmed", "the app opened the %r menu instead" % wrong
+            return "confirmed", self.proof() or proof
+        if self.flipped() is False:
+            return "unconfirmed", "the app accepted the press, but this %s did not flip" % self.target["role"]
+        if self.changes:
+            return "unconfirmed", "the app accepted the press, but only things that change by themselves changed"
+        return "unconfirmed", "the app accepted the press, but nothing in it changed within %g s" % CONFIRM_SECONDS
+
+
+def set_text(request):
+    wanted = request["text"]
+    if len(wanted) > MAX_SET_TEXT:
+        raise Refused("usage", "text is longer than %d characters" % MAX_SET_TEXT)
+    row = acting_app(request)
+    node, record = locate(row, request["target"])
+    if "set-text" not in record["ops"]:
+        raise Refused("stale", "%s %r does not take text through AT-SPI" % (record["role"], record["name"]))
+    before = fresh_read(row).records
+    if not quiet(Atspi.EditableText.set_text_contents, node, wanted, default=False):
+        raise Refused("unavailable", "the app refused text for %s %r" % (record["role"], record["name"]))
+    reads, deadline = None, time.monotonic() + CONFIRM_SECONDS
+    while reads != wanted and time.monotonic() < deadline:
+        time.sleep(0.1)
+        reads = text_of(node)
+    time.sleep(0.15) # a field may validate, format or clear itself just after
+    reads = text_of(node)
+    reader = fresh_read(row)
+    changes = [c for c in tree_changes(before, reader.records) if c["path"] != record["path"]]
+    if reads == wanted:
+        verdict, detail = "confirmed", "the field reads back exactly"
+    else:
+        shown = "nothing" if reads is None else repr(clip(reads, TEXT_CHARS))
+        verdict, detail = "unconfirmed", "the field reads %s instead" % shown
+    return dict(snapshot(row, reader), verdict=verdict, detail=detail, changes=changes)
+
+
+# --- replies ---------------------------------------------------------------------------------------
+
+def snapshot(row, reader):
+    mine = [w for w in windows() if w["pid"] == row["pid"]]
+    roles = {r["role"] for r in reader.records}
+    hint = None
+    if row["toolkit"].startswith("Chromium") and not any(role.startswith("document") for role in roles):
+        hint = "only the window frame is exposed: restart this app with --force-renderer-accessibility"
+    return {"app": {k: row[k] for k in ("name", "pid", "bus", "toolkit")}, "windows": mine,
+            "nodes": reader.records, "limits": reader.limits, "hint": hint}
+
+
+def list_apps():
+    open_windows = windows()
+    rows = [{k: v for k, v in row.items() if k != "object"} for row in applications()]
+    exposed = {row["pid"] for row in rows if row["children"] > 0}
+    for row in rows:
+        row["windows"] = [w for w in open_windows if w["pid"] == row["pid"]]
+    return {"enabled": bus_status(), "apps": rows, "silent": [w for w in open_windows if w["pid"] not in exposed]}
+
+
+def answer(request):
+    op = request["op"]
+    if op == "apps":
+        return list_apps()
+    if op == "enable":
+        return {"enabled": bus_status(True)}
+    if op == "observe":
+        row = find_application(request["app"])
+        return snapshot(row, fresh_read(row, request.get("all", False)))
+    if op == "press":
+        return press(request)
+    if op == "set-text":
+        return set_text(request)
+    raise Refused("usage", "unknown operation %r" % (op,))
+
+
+def main(text):
+    try:
+        session_environment()
+        load_atspi()
+        reply = answer(json.loads(text))
+    except Refused as refusal:
+        reply = {"error": str(refusal), "kind": refusal.kind}
+    except Exception as error: # one JSON line whatever happens, not a traceback in ssh's stderr
+        reply = {"error": "%s: %s" % (type(error).__name__, error), "kind": "unavailable"}
+    print(MARKER + json.dumps(reply), flush=True)

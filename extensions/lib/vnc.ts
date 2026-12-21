@@ -24,6 +24,7 @@ export type VncParams = {
   match?: string;
   min_confidence?: number;
   description?: string;
+  escalate?: "auto" | "always" | "never";
 };
 
 export type VncConfig = { endpoint: string; passwordFile: string; username?: string };
@@ -35,6 +36,10 @@ export type VncEnv = {
   WRANGLE_VNC_GROUNDER?: string;
   WRANGLE_VNC_GROUNDER_MODEL?: string;
   WRANGLE_VNC_GROUNDER_KEY?: string;
+  WRANGLE_VNC_GROUNDER_WIDTH?: string;
+  WRANGLE_VNC_GROUNDER_ESCALATE?: string;
+  WRANGLE_VNC_GROUNDER_ESCALATE_MODEL?: string;
+  WRANGLE_VNC_GROUNDER_ESCALATE_KEY?: string;
 };
 
 // The model never passes or sees these: they come from the environment the tool runs in.
@@ -60,6 +65,12 @@ export function vncConfig(env: VncEnv): VncConfig {
 // the URL, model name or key; they stay in the environment the wrangle-vnc child reads.
 export function grounderConfigured(env: VncEnv): boolean {
   return Boolean(env.WRANGLE_VNC_GROUNDER?.trim());
+}
+
+// The escalation grounder is optional too; the child wrangle-vnc reads its URL, model and key
+// straight from the inherited environment, so the model never sees them.
+export function escalationConfigured(env: VncEnv): boolean {
+  return Boolean(env.WRANGLE_VNC_GROUNDER_ESCALATE?.trim());
 }
 
 export function requireGrounder(env: VncEnv): string {
@@ -163,8 +174,12 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
     }
     case "ground": {
       need(params.description?.trim(), "description");
+      if (params.escalate !== undefined && !["auto", "always", "never"].includes(params.escalate)) {
+        throw new Error("escalate must be auto, always or never");
+      }
       args.push("ground", params.description!);
       if (shot) args.push("--shot", shot);
+      if (params.escalate) args.push("--escalate", params.escalate);
       return args;
     }
     case "drag": {

@@ -83,12 +83,17 @@ struct WrangleVNC {
           scroll X Y | scroll --ref N [--dy N] [--dx N]   positive dy = down, positive dx = right
           type TEXT                             a literal \\n presses Return
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
-          ground DESCRIPTION [--shot OUT.png] [--click]
+          ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]
                                                 ask the local vision grounder for a point, optionally click it
 
         Every input command also takes [--shot OUT.png] [--settle SECONDS] (default 0.5).
         Coordinates are framebuffer pixels. ground reads WRANGLE_VNC_GROUNDER (OpenAI-compatible
-        base URL, required), WRANGLE_VNC_GROUNDER_MODEL and optional WRANGLE_VNC_GROUNDER_KEY.
+        base URL, required), WRANGLE_VNC_GROUNDER_MODEL, optional WRANGLE_VNC_GROUNDER_KEY,
+        WRANGLE_VNC_GROUNDER_WIDTH (320-4096, default 1280, never upscaled) and the escalation
+        endpoint WRANGLE_VNC_GROUNDER_ESCALATE (base URL), WRANGLE_VNC_GROUNDER_ESCALATE_MODEL
+        (default mlx-community/Holo4-35B-A3B-4bit) and optional WRANGLE_VNC_GROUNDER_ESCALATE_KEY.
+        --escalate auto (default) asks the escalation endpoint when the first point hits no ref,
+        always asks it, never skips it.
         Exit codes: 0 ok, 2 usage, 3 no/stale observe state, 4 no point from grounder,
         5 connect/auth/protocol.
         """
@@ -209,38 +214,19 @@ struct WrangleVNC {
             let frame = try await waitForCompleteFrame(client)
             let frameSeconds = Date().timeIntervalSince(observeStarted)
             let image = try makeCGImage(frame)
-            let command = detectorCommand()
-            let detectorTask: Task<DetectorRun, Never>? = command.map { command in
-                Task.detached(priority: .userInitiated) {
-                    await runDetector(command: command, frame: frame)
-                }
-            }
-            let visionStarted = Date()
-            let lines = try recognizeLines(in: image).filter { $0.confidence >= minConfidence }
-            let visionSeconds = Date().timeIntervalSince(visionStarted)
-            var detectorBoxes: [DetectorBox] = []
-            var detectorRun: DetectorRun?
-            if let detectorTask {
-                let result = await detectorTask.value
-                detectorRun = result
-                if let note = result.note { fail(note) }
-                detectorBoxes = result.boxes
-            }
-            let mergeStarted = Date()
-            let numbered = ObservedText.numbered(
-                HybridMerge.merge(
-                    lines: lines, detector: detectorBoxes,
-                    screenWidth: server.width, screenHeight: server.height))
-            let mergeSeconds = Date().timeIntervalSince(mergeStarted)
+            let built = try await buildRefs(
+                frame: frame, image: image, screenWidth: server.width, screenHeight: server.height,
+                minConfidence: minConfidence)
             if ProcessInfo.processInfo.environment["WRANGLE_VNC_TIMING"] != nil {
                 let total = Date().timeIntervalSince(observeStarted)
-                let png = detectorRun?.pngSeconds ?? 0
-                let detector = detectorRun?.detectorSeconds ?? 0
+                let png = built.detectorRun?.pngSeconds ?? 0
+                let detector = built.detectorRun?.detectorSeconds ?? 0
                 fail(
                     String(
                         format: "timing: frame %.3fs vision %.3fs png %.3fs detector %.3fs merge %.3fs total %.3fs",
-                        frameSeconds, visionSeconds, png, detector, mergeSeconds, total))
+                        frameSeconds, built.visionSeconds, png, detector, built.mergeSeconds, total))
             }
+            let numbered = built.boxes
             let hash = FrameHash.shortHash(frame)
             let state = ObserveState(
                 endpoint: label, width: server.width, height: server.height, state: hash,
@@ -460,25 +446,113 @@ struct WrangleVNC {
         case "ground":
             let request = try parseGroundArguments(args)
             let grounder = try grounderConfig()
+            let escalation = try escalationConfig()
+            if request.escalate == .always && escalation == nil {
+                throw VNCUsageError(
+                    "--escalate always needs WRANGLE_VNC_GROUNDER_ESCALATE set to an OpenAI-compatible base URL")
+            }
+            let configuredWidth = try grounderWidth()
             let (client, _, server) = try await open(endpoint, password)
             defer { client.close() }
             let frame = try await waitForCompleteFrame(client)
             let image = try makeCGImage(frame)
-            let reply = try await requestGroundPoint(
-                description: request.description, image: image, config: grounder)
-            guard let point = Grounder.parsePoint(reply.text) else {
-                print(reply.text.isEmpty ? "(empty model reply)" : reply.text)
+            let prepared = try prepareGroundImage(image, configuredWidth: configuredWidth)
+            let firstReply = try await requestGroundPoint(
+                description: request.description, imageDataURL: prepared.dataURL, config: grounder)
+            guard let firstPoint = Grounder.parsePoint(firstReply.text) else {
+                print(firstReply.text.isEmpty ? "(empty model reply)" : firstReply.text)
                 fail("ground: no point in model reply")
                 return 4
             }
-            guard let pixels = Grounder.pixelPoint(point, width: frame.width, height: frame.height) else {
+            guard let firstPixels = Grounder.pixelPoint(
+                firstPoint, width: frame.width, height: frame.height)
+            else {
                 throw VNCTransportError("cannot map the point onto the \(frame.width)x\(frame.height) framebuffer")
             }
+            // The same OCR + optional detector ref building observe uses, on the same framebuffer.
+            let built = try await buildRefs(
+                frame: frame, image: image, screenWidth: server.width, screenHeight: server.height,
+                minConfidence: 0.3)
+            let refs = built.boxes
+            let tolerance = Double(frame.width) * RefResolver.defaultToleranceFraction
+            let firstHit = RefResolver.hit(
+                x: firstPixels.x, y: firstPixels.y, in: refs, tolerance: tolerance)
+
+            var point = firstPoint
+            var pixels = firstPixels
+            var elapsed = firstReply.elapsed
+            var answerModel = grounder.model
+            var reason: String?
+            var escalated = false
+
+            func escalate(why: String) async {
+                guard let escalation else { return }
+                do {
+                    let reply = try await requestGroundPoint(
+                        description: request.description, imageDataURL: prepared.dataURL,
+                        config: escalation)
+                    guard let escalatedPoint = Grounder.parsePoint(reply.text) else {
+                        fail("note: escalated grounder returned no point; using the first point")
+                        return
+                    }
+                    guard let escalatedPixels = Grounder.pixelPoint(
+                        escalatedPoint, width: frame.width, height: frame.height)
+                    else {
+                        fail("note: escalated grounder point is off the framebuffer; using the first point")
+                        return
+                    }
+                    point = escalatedPoint
+                    pixels = escalatedPixels
+                    elapsed = reply.elapsed
+                    answerModel = escalation.model
+                    reason = why
+                    escalated = true
+                } catch {
+                    fail("note: escalated grounder failed (\(error)); using the first point")
+                }
+            }
+
+            switch request.escalate {
+            case .always:
+                await escalate(why: "--escalate always")
+            case .auto:
+                if escalation != nil {
+                    if firstHit == nil {
+                        await escalate(why: "\(Grounder.shortModelName(grounder.model)) point hit no ref")
+                    } else {
+                        reason = "point hit ref \(firstHit!.ref)"
+                    }
+                }
+            case .never:
+                if escalation != nil { reason = "escalation off" }
+            }
+
+            let finalHit = RefResolver.hit(x: pixels.x, y: pixels.y, in: refs, tolerance: tolerance)
             let modelX = Grounder.formatCoordinate(point.x)
             let modelY = Grounder.formatCoordinate(point.y)
-            print(
-                "point \(pixels.x),\(pixels.y)  (model \(modelX),\(modelY) of 1000; \(String(format: "%.2f", reply.elapsed)) s)"
-            )
+            var detail = "model \(modelX),\(modelY) of 1000; width \(prepared.width)"
+            let name = Grounder.shortModelName(answerModel)
+            if escalated, let reason {
+                detail += "; \(name) escalated: \(reason)"
+            } else if let reason {
+                detail += "; \(name): \(reason)"
+            } else {
+                detail += "; \(name)"
+            }
+            detail += "; \(String(format: "%.2f", elapsed)) s"
+            print("point \(pixels.x),\(pixels.y)  (\(detail))")
+            if let box = finalHit {
+                if box.kind == .icon {
+                    print("ref \(box.ref)  [icon]  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                } else {
+                    print("ref \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                }
+            }
+            let state = ObserveState(
+                endpoint: label, width: server.width, height: server.height,
+                state: FrameHash.shortHash(frame),
+                timestamp: ISO8601DateFormatter().string(from: Date()), refs: refs)
+            try ObserveStateStore.save(state, home: home)
             if let shot = request.shot {
                 guard let rect = Grounder.cropRect(
                     pointX: pixels.x, pointY: pixels.y, width: frame.width, height: frame.height)
@@ -547,10 +621,20 @@ struct WrangleVNC {
         return (positionals, options)
     }
 
-    static func parseGroundArguments(_ args: [String]) throws -> (description: String, shot: String?, click: Bool) {
+    enum EscalateMode: String {
+        case auto
+        case always
+        case never
+    }
+
+    static func parseGroundArguments(
+        _ args: [String]
+    ) throws -> (description: String, shot: String?, click: Bool, escalate: EscalateMode) {
+        let usage = "usage: ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]"
         var description: String?
         var shot: String?
         var click = false
+        var escalate = EscalateMode.auto
         var index = 0
         while index < args.count {
             let arg = args[index]
@@ -572,19 +656,37 @@ struct WrangleVNC {
                 index += 1
                 continue
             }
+            if arg == "--escalate" || arg.hasPrefix("--escalate=") {
+                let (name, inlineValue) = splitOption(arg)
+                guard name == "--escalate" else { throw VNCUsageError("unknown option \(arg) for ground") }
+                let value: String
+                if let inlineValue {
+                    value = inlineValue
+                } else {
+                    guard index + 1 < args.count else { throw VNCUsageError("--escalate needs a value") }
+                    index += 1
+                    value = args[index]
+                }
+                guard let mode = EscalateMode(rawValue: value) else {
+                    throw VNCUsageError("--escalate must be auto, always or never, got \(value)")
+                }
+                escalate = mode
+                index += 1
+                continue
+            }
             if arg.hasPrefix("-") {
                 throw VNCUsageError("unknown option \(arg) for ground")
             }
             guard description == nil else {
-                throw VNCUsageError("usage: ground DESCRIPTION [--shot OUT.png] [--click]")
+                throw VNCUsageError(usage)
             }
             description = arg
             index += 1
         }
         guard let description, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw VNCUsageError("usage: ground DESCRIPTION [--shot OUT.png] [--click]")
+            throw VNCUsageError(usage)
         }
-        return (description, shot, click)
+        return (description, shot, click, escalate)
     }
 
     static func settleSeconds(_ text: String?) throws -> Double {
@@ -828,6 +930,23 @@ struct WrangleVNC {
     }
 
     /// Grounder settings come only from the environment; the model never sees the URL or key.
+    static func makeGrounderConfig(
+        raw: String, modelValue: String?, keyValue: String?, variable: String, defaultModel: String
+    ) throws -> GrounderConfig {
+        var base = raw
+        while base.hasSuffix("/") { base.removeLast() }
+        let endpoint = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
+        guard let url = URL(string: endpoint), let scheme = url.scheme, !scheme.isEmpty, url.host != nil else {
+            throw VNCUsageError(
+                "\(variable) must be a base URL such as http://127.0.0.1:8090/v1, got \(raw)")
+        }
+        let modelText = modelValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keyText = keyValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = (modelText?.isEmpty == false ? modelText! : defaultModel)
+        let key = (keyText?.isEmpty == false ? keyText : nil)
+        return GrounderConfig(url: url, model: model, key: key)
+    }
+
     static func grounderConfig() throws -> GrounderConfig {
         let env = ProcessInfo.processInfo.environment
         guard let raw = env["WRANGLE_VNC_GROUNDER"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -837,18 +956,35 @@ struct WrangleVNC {
                 "no grounder: set WRANGLE_VNC_GROUNDER to the grounder's OpenAI-compatible base URL (for example http://127.0.0.1:8090/v1)"
             )
         }
-        var base = raw
-        while base.hasSuffix("/") { base.removeLast() }
-        let endpoint = base.hasSuffix("/chat/completions") ? base : base + "/chat/completions"
-        guard let url = URL(string: endpoint), let scheme = url.scheme, !scheme.isEmpty, url.host != nil else {
+        return try makeGrounderConfig(
+            raw: raw, modelValue: env["WRANGLE_VNC_GROUNDER_MODEL"],
+            keyValue: env["WRANGLE_VNC_GROUNDER_KEY"], variable: "WRANGLE_VNC_GROUNDER",
+            defaultModel: Grounder.defaultModel)
+    }
+
+    /// The optional escalation grounder (WRANGLE_VNC_GROUNDER_ESCALATE); nil when unset.
+    static func escalationConfig() throws -> GrounderConfig? {
+        let env = ProcessInfo.processInfo.environment
+        guard let raw = env["WRANGLE_VNC_GROUNDER_ESCALATE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        else { return nil }
+        return try makeGrounderConfig(
+            raw: raw, modelValue: env["WRANGLE_VNC_GROUNDER_ESCALATE_MODEL"],
+            keyValue: env["WRANGLE_VNC_GROUNDER_ESCALATE_KEY"],
+            variable: "WRANGLE_VNC_GROUNDER_ESCALATE", defaultModel: Grounder.defaultEscalateModel)
+    }
+
+    /// WRANGLE_VNC_GROUNDER_WIDTH: an integer 320...4096, default Grounder.defaultWidth.
+    static func grounderWidth() throws -> Int {
+        let env = ProcessInfo.processInfo.environment
+        guard let raw = env["WRANGLE_VNC_GROUNDER_WIDTH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !raw.isEmpty
+        else { return Grounder.defaultWidth }
+        guard let value = Int(raw), Grounder.isValidWidth(value) else {
             throw VNCUsageError(
-                "WRANGLE_VNC_GROUNDER must be a base URL such as http://127.0.0.1:8090/v1, got \(raw)")
+                "WRANGLE_VNC_GROUNDER_WIDTH must be an integer from \(Grounder.minWidth) to \(Grounder.maxWidth), got \(raw)")
         }
-        let modelValue = env["WRANGLE_VNC_GROUNDER_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keyValue = env["WRANGLE_VNC_GROUNDER_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = (modelValue?.isEmpty == false ? modelValue! : Grounder.defaultModel)
-        let key = (keyValue?.isEmpty == false ? keyValue : nil)
-        return GrounderConfig(url: url, model: model, key: key)
+        return value
     }
 
     static func resizedImage(_ image: CGImage, width targetWidth: Int) throws -> CGImage {
@@ -886,15 +1022,27 @@ struct WrangleVNC {
         return data as Data
     }
 
+    struct PreparedGroundImage {
+        var dataURL: String
+        var width: Int
+    }
+
+    /// Resize the framebuffer to the configured width (never wider than native) and JPEG-encode it
+    /// once, so the base and escalation grounders get the same image.
+    static func prepareGroundImage(_ image: CGImage, configuredWidth: Int) throws -> PreparedGroundImage {
+        let width = Grounder.effectiveWidth(configured: configuredWidth, nativeWidth: image.width)
+        let resized = try resizedImage(image, width: width)
+        let jpeg = try jpegData(resized, quality: 0.85)
+        return PreparedGroundImage(
+            dataURL: "data:image/jpeg;base64," + jpeg.base64EncodedString(), width: width)
+    }
+
     static func requestGroundPoint(
-        description: String, image: CGImage, config: GrounderConfig
+        description: String, imageDataURL: String, config: GrounderConfig
     ) async throws -> (text: String, elapsed: TimeInterval) {
         let started = Date()
-        let resized = try resizedImage(image, width: Grounder.resizeWidth)
-        let jpeg = try jpegData(resized, quality: 0.85)
-        let dataURL = "data:image/jpeg;base64," + jpeg.base64EncodedString()
         let body = Grounder.requestBody(
-            model: config.model, prompt: Grounder.prompt(for: description), imageDataURL: dataURL)
+            model: config.model, prompt: Grounder.prompt(for: description), imageDataURL: imageDataURL)
         var request = URLRequest(url: config.url)
         request.httpMethod = "POST"
         request.timeoutInterval = 30
@@ -1014,6 +1162,46 @@ struct WrangleVNC {
                         detectorSeconds: detectorSeconds))
             }
         }
+    }
+
+    struct BuiltRefs {
+        var boxes: [ObservedBox]
+        var detectorRun: DetectorRun?
+        var visionSeconds: Double
+        var mergeSeconds: Double
+    }
+
+    /// The OCR + optional detector ref building shared by `observe` and `ground`'s escalation
+    /// check. Runs Vision OCR and the detector concurrently on the same framebuffer.
+    static func buildRefs(
+        frame: Framebuffer, image: CGImage, screenWidth: Int, screenHeight: Int, minConfidence: Double
+    ) async throws -> BuiltRefs {
+        let command = detectorCommand()
+        let detectorTask: Task<DetectorRun, Never>? = command.map { command in
+            Task.detached(priority: .userInitiated) {
+                await runDetector(command: command, frame: frame)
+            }
+        }
+        let visionStarted = Date()
+        let lines = try recognizeLines(in: image).filter { $0.confidence >= minConfidence }
+        let visionSeconds = Date().timeIntervalSince(visionStarted)
+        var detectorBoxes: [DetectorBox] = []
+        var detectorRun: DetectorRun?
+        if let detectorTask {
+            let result = await detectorTask.value
+            detectorRun = result
+            if let note = result.note { fail(note) }
+            detectorBoxes = result.boxes
+        }
+        let mergeStarted = Date()
+        let numbered = ObservedText.numbered(
+            HybridMerge.merge(
+                lines: lines, detector: detectorBoxes,
+                screenWidth: screenWidth, screenHeight: screenHeight))
+        let mergeSeconds = Date().timeIntervalSince(mergeStarted)
+        return BuiltRefs(
+            boxes: numbered, detectorRun: detectorRun, visionSeconds: visionSeconds,
+            mergeSeconds: mergeSeconds)
     }
 
     // MARK: - OCR

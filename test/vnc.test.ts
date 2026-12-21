@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  escalationConfigured,
   groundPointFromOutput,
   grounderConfigured,
   requireGrounder,
@@ -157,6 +158,40 @@ test("ground is configured only from WRANGLE_VNC_GROUNDER, and refusal says how 
   assert.equal(args.some((arg) => arg.includes("WRANGLE_VNC_GROUNDER")), false);
 });
 
+test("ground passes the escalate mode and rejects an unknown one", () => {
+  assert.deepEqual(
+    vncArguments({ action: "ground", description: "the Wi-Fi icon", escalate: "auto" }, config, "/tmp/c.png"),
+    [...base, "ground", "the Wi-Fi icon", "--shot", "/tmp/c.png", "--escalate", "auto"]
+  );
+  assert.deepEqual(
+    vncArguments({ action: "ground", description: "the Wi-Fi icon", escalate: "always" }, config),
+    [...base, "ground", "the Wi-Fi icon", "--escalate", "always"]
+  );
+  assert.deepEqual(
+    vncArguments({ action: "ground", description: "the Wi-Fi icon", escalate: "never" }, config),
+    [...base, "ground", "the Wi-Fi icon", "--escalate", "never"]
+  );
+  assert.throws(
+    () => vncArguments({ action: "ground", description: "x", escalate: "sometimes" as any }, config),
+    /escalate must be auto, always or never/
+  );
+});
+
+test("escalation and width env are recognized and never become arguments", () => {
+  const env = {
+    WRANGLE_VNC_GROUNDER: "http://127.0.0.1:8090/v1",
+    WRANGLE_VNC_GROUNDER_WIDTH: "1024",
+    WRANGLE_VNC_GROUNDER_ESCALATE: " http://127.0.0.1:8091/v1 ",
+    WRANGLE_VNC_GROUNDER_ESCALATE_MODEL: "mlx-community/Holo4-35B-A3B-4bit",
+    WRANGLE_VNC_GROUNDER_ESCALATE_KEY: "test-key",
+  };
+  assert.equal(escalationConfigured({}), false);
+  assert.equal(escalationConfigured({ WRANGLE_VNC_GROUNDER_ESCALATE: "  " }), false);
+  assert.equal(escalationConfigured(env), true);
+  const args = vncArguments({ action: "ground", description: "the Wi-Fi icon", escalate: "auto" }, config);
+  assert.equal(args.some((arg) => arg.includes("127.0.0.1:809") || arg.includes("test-key")), false);
+});
+
 test("the grounded point is read from the point line", () => {
   assert.deepEqual(
     groundPointFromOutput("point 1517,1840  (model 512,230 of 1000; 0.71 s)\nshot /tmp/c.png"),
@@ -165,4 +200,10 @@ test("the grounded point is read from the point line", () => {
   assert.deepEqual(groundPointFromOutput("point 0,0  (model 0,0 of 1000; 0.50 s)"), { x: 0, y: 0 });
   assert.equal(groundPointFromOutput("no point here"), null);
   assert.equal(groundPointFromOutput("point 12,nope"), null);
+  assert.deepEqual(
+    groundPointFromOutput(
+      "point 2830,35  (model 884,18 of 1000; width 1280; holo4-35b escalated: holo-3.1-4b point hit no ref; 0.96 s)\nref 7  [icon]  at 2810,5 70x60"
+    ),
+    { x: 2830, y: 35 }
+  );
 });

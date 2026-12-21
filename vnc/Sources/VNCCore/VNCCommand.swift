@@ -192,6 +192,52 @@ public enum VNCInput {
     }
 }
 
+/// Parses a subcommand's arguments into positionals and `--flag value` / boolean options.
+public enum VNCCommandParser {
+    public static func splitOption(_ option: String) -> (String, String?) {
+        if let equals = option.firstIndex(of: "=") {
+            return (String(option[..<equals]), String(option[option.index(after: equals)...]))
+        }
+        return (option, nil)
+    }
+
+    public static func parse(
+        _ args: [String], valueFlags: Set<String>, boolFlags: Set<String> = [], command: String
+    ) throws -> (positionals: [String], options: [String: String]) {
+        var positionals: [String] = []
+        var options: [String: String] = [:]
+        var index = 0
+        while index < args.count {
+            let arg = args[index]
+            if arg.hasPrefix("--") {
+                let (name, inlineValue) = splitOption(arg)
+                if boolFlags.contains(name) {
+                    guard inlineValue == nil else {
+                        throw VNCUsageError("\(name) takes no value for \(command)")
+                    }
+                    options[name] = "true"
+                    index += 1
+                    continue
+                }
+                guard valueFlags.contains(name) else {
+                    throw VNCUsageError("unknown option \(arg) for \(command)")
+                }
+                if let inlineValue {
+                    options[name] = inlineValue
+                } else {
+                    guard index + 1 < args.count else { throw VNCUsageError("\(name) needs a value") }
+                    index += 1
+                    options[name] = args[index]
+                }
+            } else {
+                positionals.append(arg)
+            }
+            index += 1
+        }
+        return (positionals, options)
+    }
+}
+
 extension String {
     var inspectable: String { "\"\(self)\"" }
 }

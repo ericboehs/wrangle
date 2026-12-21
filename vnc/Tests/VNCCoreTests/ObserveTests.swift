@@ -151,4 +151,36 @@ final class ObserveTests: XCTestCase {
         frame.set(x: 1, y: 1, color: 0x0012_3456)
         XCTAssertNotEqual(first, FrameHash.shortHash(frame))
     }
+
+    func testGroundEscalationTextMatchingRule() {
+        XCTAssertTrue(RefResolver.textMatches("Focus", description: "turn on Do Not Disturb (in Focus)"))
+        XCTAssertTrue(RefResolver.textMatches("Wi-Fi", description: "the Wi-Fi icon in the menu bar"))
+        XCTAssertTrue(RefResolver.textMatches("Control Center", description: "the Control Center icon in the menu bar"))
+        XCTAssertTrue(RefResolver.textMatches("  Battery  ", description: "battery status"))
+        XCTAssertTrue(RefResolver.textMatches("Focus Mode", description: "switch on mode"))
+        XCTAssertTrueStopwordOnly("the menu", description: "the Dock icon")
+        XCTAssertTrue(RefResolver.textMatches("Dock", description: "the 'Dock' icon"))
+        XCTAssertTrue(RefResolver.textMatches("Focus", description: "click \u{201C}Focus\u{201D}"))
+        XCTAssertFalse(RefResolver.textMatches("Wi-Fi", description: "the Bluetooth icon"))
+        XCTAssertFalse(RefResolver.textMatches("Focus", description: "the Control Center icon in the menu bar"))
+        XCTAssertFalse(RefResolver.textMatches("x", description: "xylophone"))
+        XCTAssertFalse(RefResolver.textMatches("the", description: "Dock icon"))
+        XCTAssertFalse(RefResolver.textMatches("", description: "anything"))
+        XCTAssertEqual(RefResolver.normalizeText("  Wi-Fi / Menu!! "), "wi fi menu")
+
+        let text = ObservedBox(ref: 12, kind: .text, text: "Focus", confidence: 0.9, x: 0, y: 0, w: 10, h: 10)
+        let icon = ObservedBox(ref: 44, kind: .icon, text: "icon", confidence: 0.8, x: 0, y: 0, w: 10, h: 10)
+        XCTAssertEqual(RefResolver.checkEscalation(hit: nil, description: "Focus"), .noRef)
+        XCTAssertEqual(RefResolver.checkEscalation(hit: icon, description: "the Focus icon"), .icon(ref: 44))
+        XCTAssertEqual(
+            RefResolver.checkEscalation(hit: text, description: "turn on Focus"),
+            .textMatches(ref: 12, text: "Focus"))
+        XCTAssertEqual(
+            RefResolver.checkEscalation(hit: text, description: "turn on Do Not Disturb"),
+            .textMismatch(ref: 12, text: "Focus"))
+    }
+
+    private func XCTAssertTrueStopwordOnly(_ ref: String, description: String) {
+        XCTAssertFalse(RefResolver.textMatches(ref, description: description), "only stopwords: \(ref)")
+    }
 }

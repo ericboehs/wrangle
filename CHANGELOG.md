@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+- `wrangle vnc session start|stop|status`: a persistent VNC session. `start` launches a detached
+  daemon (log `$WRANGLE_HOME/vnc/session-<id>.log`) holding one RFB connection and listening on a
+  mode-600 Unix socket `$WRANGLE_HOME/vnc/session-<id>.sock` (mode-700 directory, id = short hash
+  of endpoint + username); it exits after `WRANGLE_VNC_SESSION_IDLE` seconds idle (default 600) or
+  on `stop`, removing the socket. One-line JSON protocol: request `{"args":[...],"cwd":"...",
+  "env":{only WRANGLE_VNC_* keys except the password}}`, reply `{"stdout":"...","stderr":"...",
+  "exit":N}`; requests are serialized. The daemon runs the existing command handlers (refactored
+  to take an already-open client and captured output) against its live connection, keeps a
+  continuous update reader so the framebuffer stays fresh (requesting an update before each
+  command), applies the input delay once after connecting, and on a dropped connection reconnects
+  once (with the session gap and input delay again) and retries only if no input was sent. The CLI forwards commands to a live session socket and prints its
+  stdout/stderr/exit code, falls back to running directly when there is none, removes a stale
+  socket, and `WRANGLE_VNC_SESSION=0` disables forwarding. The pi `vnc` tool starts a session
+  automatically on the first call unless `WRANGLE_VNC_SESSION=0` (never exposing the endpoint or
+  password to the model). Swift tests cover protocol encode/decode, socket path/id, the idle timer
+  and the stale-socket check; Node tests cover session start on first call and disabling. TCP
+  receive now polls in short slices so cancelling an update reader unblocks cleanly.
+
+- `wrangle vnc ground --escalate auto`: the first point is accepted without escalating only when it
+  lands on a TEXT ref whose text matches the description (`RefResolver.textMatches` /
+  `checkEscalation` in VNCCore, pure and unit-tested). Matching is case-insensitive with
+  punctuation normalized; it matches when the trimmed ref text (2+ chars) is contained in the
+  description, any 3+ letter word of the ref (minus stopwords like `the`, `and`, `button`, `icon`,
+  `menu`) appears as a word in the description, or a quoted string in the description matches the
+  ref text. Auto now escalates when the point lands on an `[icon]` ref (unverifiable), on no ref,
+  or on non-matching text, printing the reason (e.g. `holo4-35b escalated: holo-3.1-4b point hit
+  [icon] box (unverifiable)` or `... point hit text 'Wi-Fi' not in the description`) and the
+  acceptance (`holo-3.1-4b: point hit text ref 12 'Focus' matching the description`). Without an
+  escalation endpoint the behavior is unchanged. Updated the pi `vnc` tool guidelines, README and
+  docs. Ground ends with an `answer: click ref N (or x,y X,Y)` line naming only the final point's
+  ref (an agent clicked the rejected first-model ref when the reason named it).
+- `wrangle vnc` input commands (`click`, `type`, `key`, `scroll`, `drag`) accept `--observe`: after
+  the input and the existing settle/quiet-screen wait, the post-action frame is OCR'd (plus the
+  optional detector) in the same session with the same code `observe` uses, printing exactly what
+  `observe` prints, saving the observe state for `--ref`, and writing the annotated PNG to
+  `--shot`. The pi `vnc` tool uses `--observe` for input actions instead of a second
+  `wrangle vnc observe` call, so a click/key pays one connection instead of two.
+
 - `wrangle vnc ground`: width override `WRANGLE_VNC_GROUNDER_WIDTH` (integer 320–4096, default
   `Grounder.defaultWidth` = 1280, never upscaled past the native framebuffer width), printed in the
   point/timing line as `width N`. The escalation model gets its own width,

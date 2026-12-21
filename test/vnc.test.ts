@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createSessionStarter,
   escalationConfigured,
   groundPointFromOutput,
   grounderConfigured,
   requireGrounder,
+  sessionEnabled,
+  sessionStartArguments,
   shotPathFromOutput,
   vncArguments,
   vncConfig,
@@ -80,7 +83,7 @@ test("screenshot writes to the given path", () => {
 test("click works by ref or x/y, with button, count and shot", () => {
   assert.deepEqual(
     vncArguments({ action: "click", ref: 7, button: "right", count: 2 }, config, "/tmp/after.png"),
-    [...base, "click", "--ref", "7", "--button", "right", "--count", "2", "--shot", "/tmp/after.png"]
+    [...base, "click", "--ref", "7", "--button", "right", "--count", "2", "--shot", "/tmp/after.png", "--observe"]
   );
   assert.deepEqual(vncArguments({ action: "click", x: 640, y: 360 }, config), [
     ...base, "click", "640", "360",
@@ -92,7 +95,7 @@ test("click works by ref or x/y, with button, count and shot", () => {
 
 test("type, key, scroll and drag build their arguments", () => {
   assert.deepEqual(vncArguments({ action: "type", text: "echo hi\\n" }, config, "/tmp/a.png"), [
-    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--settle", "0.77",
+    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--observe", "--settle", "0.77",
   ]);
   assert.throws(() => vncArguments({ action: "type", text: "" }, config), /text is required/);
   assert.deepEqual(vncArguments({ action: "key", key: "super+return" }, config), [
@@ -106,6 +109,15 @@ test("type, key, scroll and drag build their arguments", () => {
   ]);
   assert.deepEqual(vncArguments({ action: "drag", from_ref: 2, to_ref: 5 }, config), [
     ...base, "drag", "--from-ref", "2", "--to-ref", "5",
+  ]);
+  assert.deepEqual(vncArguments({ action: "key", key: "Escape" }, config, "/tmp/k.png"), [
+    ...base, "key", "Escape", "--shot", "/tmp/k.png", "--observe",
+  ]);
+  assert.deepEqual(vncArguments({ action: "scroll", x: 10, y: 20, dy: 3 }, config, "/tmp/s.png"), [
+    ...base, "scroll", "10", "20", "--dy", "3", "--shot", "/tmp/s.png", "--observe",
+  ]);
+  assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config, "/tmp/d.png"), [
+    ...base, "drag", "1", "2", "3", "4", "--shot", "/tmp/d.png", "--observe",
   ]);
   assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config), [
     ...base, "drag", "1", "2", "3", "4",
@@ -190,6 +202,39 @@ test("escalation and width env are recognized and never become arguments", () =>
   assert.equal(escalationConfigured(env), true);
   const args = vncArguments({ action: "ground", description: "the Wi-Fi icon", escalate: "auto" }, config);
   assert.equal(args.some((arg) => arg.includes("127.0.0.1:809") || arg.includes("test-key")), false);
+});
+
+
+test("persistent session starts once on the first call unless WRANGLE_VNC_SESSION=0", async () => {
+  assert.equal(sessionEnabled({}), true);
+  assert.equal(sessionEnabled({ WRANGLE_VNC_SESSION: "1" }), true);
+  assert.equal(sessionEnabled({ WRANGLE_VNC_SESSION: "0" }), false);
+  assert.equal(sessionEnabled({ WRANGLE_VNC_SESSION: " 0 " }), false);
+  assert.deepEqual(sessionStartArguments(config), [...base, "session", "start"]);
+  assert.deepEqual(sessionStartArguments({ ...config, username: "admin" }), [
+    ...base, "--username", "admin", "session", "start",
+  ]);
+
+  let calls = 0;
+  const ensure = createSessionStarter({}, async () => { calls += 1; });
+  await ensure();
+  await ensure();
+  assert.equal(calls, 1, "later vnc calls reuse the first session start");
+
+  let disabledCalls = 0;
+  const disabled = createSessionStarter({ WRANGLE_VNC_SESSION: "0" }, async () => { disabledCalls += 1; });
+  await disabled();
+  await disabled();
+  assert.equal(disabledCalls, 0, "WRANGLE_VNC_SESSION=0 disables session start");
+
+  let attempts = 0;
+  const retrying = createSessionStarter({}, async () => {
+    attempts += 1;
+    if (attempts === 1) throw new Error("boom");
+  });
+  await assert.rejects(retrying(), /boom/);
+  await retrying();
+  assert.equal(attempts, 2, "a failed start is retried on the next call");
 });
 
 test("the grounded point is read from the point line", () => {

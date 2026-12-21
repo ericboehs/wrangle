@@ -390,7 +390,9 @@ Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
 [--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses Return), `key COMBO` (for example
 `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`) and `ground DESCRIPTION [--shot OUT.png] [--click]`.
 Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture
-after acting. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
+after acting; `click`, `type`, `key`, `scroll` and `drag` also take `--observe`, which builds and
+prints the same refs as `observe` from the post-action frame in the same session, saves the
+observe state for `--ref`, and writes the annotated PNG to `--shot`. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
 codes: 0 ok, 2 usage or a bad argument, 3 no or stale observe state (observe again), 4 no point
 from the grounder (its reply is printed), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
@@ -403,6 +405,21 @@ server offering None is refused. macOS limits apply, and macOS ignores input sen
 1.5 s gap after the previous one ended (the Mac closes a session started sooner), and a command
 that fails that way before sending any input is retried once. Screenshots after input apply
 incremental updates until the screen is quiet, because a Mac never sends a full repaint.
+
+`wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
+(log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
+`$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of
+endpoint + username). While it is live, other `wrangle vnc` commands for that endpoint forward to
+it over a one-line JSON protocol (`{"args":[...],"cwd":"...","env":{WRANGLE_VNC_* minus the
+password}}` -> `{"stdout":"...","stderr":"...","exit":N}`), so the macOS input delay and connect
+cost are paid once; requests are serialized, the framebuffer is refreshed before each command,
+input delay applies once after connecting, and a dropped connection reconnects once (with the
+session gap and input delay again) and retries only when no input was sent. The daemon exits after
+`WRANGLE_VNC_SESSION_IDLE` seconds idle (default 600) or on `session stop`, removing the socket;
+`session start` returns once the socket is ready and tolerates an already running session.
+`WRANGLE_VNC_SESSION=0` disables forwarding; a stale socket is removed and the CLI runs directly.
+The pi `vnc` tool starts a session automatically on the first call unless `WRANGLE_VNC_SESSION=0`
+and never shows the endpoint or password to the model.
 
 `observe` reads the framebuffer with Apple's on-device Vision OCR and numbers the text boxes in
 reading order, printing one line per ref with its framebuffer-pixel box. With the optional icon
@@ -451,13 +468,19 @@ holo-3.1-4b; 0.71 s)`.
 
 After the first point, ground runs the same OCR + optional icon detector ref building as `observe`
 on the same framebuffer and checks whether the point falls inside any ref box (text or `[icon]`)
-within 1% of the screen width (`RefResolver.hit` in VNCCore). If it lands on nothing and
-`WRANGLE_VNC_GROUNDER_ESCALATE` is set, it asks that endpoint with the same image and prompt and
-uses its point; the point line then reads e.g. `point X,Y  (model 884,18 of 1000; width 1280;
-holo4-35b escalated: holo-3.1-4b point hit no ref; 0.96 s)`. `--escalate auto` (default)
-escalates only when the first point hits no ref, `always` always asks the escalation endpoint,
-`never` skips it. With no detector configured, icons often have no ref, so `auto` escalates more
-often. Ground prints the ref the final point landed on (number and text or `[icon]`) when there is
+within 1% of the screen width (`RefResolver.hit` in VNCCore). `--escalate auto` (default) accepts
+the first point without escalating only when it lands on a TEXT ref whose text matches the
+description (`RefResolver.textMatches`/`checkEscalation`, pure and unit-tested): case-insensitive
+with punctuation normalized, matching when the trimmed ref text (2+ chars) is contained in the
+description, or a 3+ letter word of the ref (minus stopwords such as `the`, `and`, `button`,
+`icon`, `menu`) appears as a word in the description, or a quoted string in the description
+matches the ref text. It escalates when the point lands on an `[icon]` ref (nothing to check),
+on no ref, or on text that does not match. With `WRANGLE_VNC_GROUNDER_ESCALATE` set, it asks that
+endpoint with the same image and prompt and uses its point; the point line then reads e.g. `point
+X,Y  (model 884,18 of 1000; width 1280; holo4-35b escalated: holo-3.1-4b point hit an [icon] box
+(unverifiable); 0.96 s)` or `... holo-3.1-4b: point hit text ref 12 'Focus' matching the
+description; ...`. `--escalate always` always asks the escalation endpoint, `never` skips it.
+Without an escalation endpoint the behavior is unchanged. Ground prints the ref the final point landed on (number and text or `[icon]`) when there is
 one and saves the refs to the observe state so `click --ref N` works afterwards; `--shot` (a
 close-up crop about 25% of the width with a dot on the point) and `--click` (same input path and
 Apple-session delay as `click`) use the final point. Settings come only from the environment:
@@ -484,16 +507,17 @@ The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated
 `screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
 with dy/dx), `drag` (refs or coordinates) and `ground` (description, optional `escalate`
 `auto|always|never`; returns the point, the ref it landed on and the close-up image). Every input
-action returns the fresh refs and a screenshot taken right after it, so the model sees the result
-without another call. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
+action passes `--observe` so the fresh refs and annotated screenshot come from the post-action
+frame in the same session, without a second connection. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
 and the optional `WRANGLE_VNC_USERNAME` (for a macOS guest's Screen Sharing, passed as
 `--username`) from the environment; the model never passes or sees them, and the tool refuses
 clearly when the endpoint or password file is unset. The `ground` action is only offered when
 `WRANGLE_VNC_GROUNDER` is set (otherwise it refuses with how to set it); the escalation URL, its
 model/key and the width override are read from the inherited environment and never shown to the
 model. Its guidelines say to use ground for icons and controls with no OCR text, that auto
-escalation asks the stronger model when the first point hits no ref (more often without the icon
-detector), to check the close-up before clicking, then click the reported x/y or its ref. Its
+escalation asks the stronger model unless the first point lands on a matching text ref (escalating
+on an [icon] ref, no ref, or non-matching text), to check the close-up before clicking, then click
+the reported x/y or its ref. Its
 other guidelines tell the model that on a macOS guest `super`/`cmd` is Command, each input action
 takes about 3 s or more, and Retina screens may be 3200x2000 so refs from `observe` are safer than
 guessed coordinates. Load it with `pi -e extensions/vnc.ts` or from the package manifest.

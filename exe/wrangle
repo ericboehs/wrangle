@@ -102,8 +102,9 @@ module Wrangle
         wrangle status
         wrangle stop                     emergency-stop without application focus
         wrangle close                    release control; attached app windows stay open
-        wrangle vnc ARGS...              run the headless VNC client (info, screenshot, click,
-                                          move, drag, scroll, type, key); ARGS pass straight through
+        wrangle vnc ARGS...              run the headless VNC client (info, observe, screenshot,
+                                          click, move, drag, scroll, type, key; refs from observe);
+                                          ARGS pass straight through
 
       Common options: --session NAME (default "default"), --json, --all, --settle SECONDS
 

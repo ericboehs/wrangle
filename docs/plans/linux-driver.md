@@ -243,3 +243,46 @@ AGPL-3.0 and are deliberately avoided; OmniParser's Python code is CC-BY-4.0 (at
 OmniParser; Vision-only stays the default. This keeps the Swift binary Python-free, observe fast
 (~1 s detector+Vision warm plus process/model load per call), and the text accurate while making
 Dock/tray/toolbar/menu-bar/window-button targets clickable by ref.
+
+## A five-minute deterministic bench from OSWorld (pilot, 2026-12-21)
+
+The Password Game varies too much to compare changes: rules, CAPTCHAs and puzzles are random, and runs
+of one build ended anywhere from rule 14 to 20. OSWorld 1.0 (Apache-2.0) has what is missing: a fixed
+start file, a one-line instruction and a checker that compares the saved file with a reference.
+NOCA runs all 360 tasks (about 7 h) or a 2 to 3 task smoke test, on AWS VMs. Neither its VMs nor
+OSWorld's runner is needed here: the task files and OSWorld's own checkers are.
+
+**What was checked**
+
+- Of OSWorld's 117 LibreOffice tasks, 85 score 0 on the untouched file and 1 on the reference with its
+  checkers running on this Mac.
+- 17 of those were opened and saved by the Omarchy VM's LibreOffice 26.2 with no agent. 14 still scored
+  0 and 1; three Impress references did not survive the re-save (73c99fb9, 9cf05d24, 08aced46).
+- Setup is about 4 s a task (new LibreOffice profile, new file, one window alone on a workspace),
+  saving over UNO and grading about 1 s. No network, dates or logins.
+
+**Pilot**, `vnc` tool only, DeepSeek V4.1 Flash 1214 Fast, 120 s limit, two runs each:
+
+| Task | App | Passed | Agent time | Calls |
+|---|---|---|---|---|
+| 51b11269 sort by amount | Calc | 2/2 | 43, 43 s | 15, 15 |
+| 1e8df695 add a Profit column | Calc | 2/2 | 35, 53 s | 14, 17 |
+| 1273e544 copy a column to a new sheet | Calc | 2/2 | 42, 47 s | 14, 16 |
+| 0b17a146 subscript the 2 in H2O | Writer | 1/2 | 58, 36 s | 16, 12 |
+| 72b810ef strike through the last paragraph | Writer | 2/2 | 39, 41 s | 14, 14 |
+| edb61b14 font on the last slide | Impress | 2/2 | 38, 45 s | 11, 14 |
+| *spare:* 1334ca3e zoom out | Calc | 2/2 | 18, 48 s | 6, 16 |
+| *spare:* e528b65e capitalize each word | Writer | 2/2 | 35, 35 s | 12, 13 |
+| *spare:* 0810415c double line spacing | Writer | 2/2 | 58, 56 s | 20, 19 |
+| *spare:* 4188d3a4 freeze A1:B1 | Calc | 1/2 | 72, 120 s (limit) | 19, 31 |
+
+The first six make the short set: about 4.8 minutes one after another. The one miss was real (the dash
+was subscripted, and the agent said it was done).
+
+Left out: 66399b0d (table "at the cursor", which this LibreOffice opens elsewhere) and 39be0d19 (a
+correct table in a position the checker does not accept).
+
+**Limits.** The start and the score are deterministic; the agent is not. With 11 of 12 passes, the short
+set is close to its ceiling: it catches breakage, and time and calls show improvements, but a better
+pass rate needs harder tasks (the rest of the 85, nightly). From NOCA, take the per-task comparison
+with the last run.

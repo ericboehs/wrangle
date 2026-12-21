@@ -437,21 +437,39 @@ warm observes stay close to Vision-only; the server exits after
 `$WRANGLE_VNC_DETECTOR_IDLE` seconds (default 900) and falls back in-process if it cannot answer.
 See `vnc/detector/README.md` for the uv venv setup, weight download, server details and tests.
 
-`ground DESCRIPTION [--shot OUT.png] [--click]` asks a local GUI-grounding vision model where an
-icon or control with no OCR text is (Dock icons, menu-bar status items, toolbar buttons). It
-grabs the framebuffer, resizes it to 1280 px wide, encodes it as a JPEG data URL, and POSTs it to
-an OpenAI-compatible `/chat/completions` endpoint with the Holo localization prompt (0–1000 point
-grid, temperature 0, `max_tokens` 32, thinking off, 30 s timeout). The point is parsed robustly
-(`(512, 230)`, `[512,230]`, `x=512 y=230`, `{"point_2d":[512,230]}`, `click(x, y)`,
-`{"x":512,"y":230}`; outside 0–1000 is rejected), mapped to framebuffer pixels, and printed as
-`point X,Y  (model 512,230 of 1000; 0.71 s)`. `--shot` writes a close-up crop (about 25% of the
-width) with a dot on the point; `--click` clicks it with the same input path and Apple-session
-delay as `click`. Settings come only from the environment: `WRANGLE_VNC_GROUNDER` (required,
-base URL such as `http://127.0.0.1:8090/v1`), `WRANGLE_VNC_GROUNDER_MODEL` (default
-`mlx-community/Holo-3.1-4B-4bit`) and optional `WRANGLE_VNC_GROUNDER_KEY` (Bearer header). The
-model never sees the URL or key. If no point is parsed, the model's text is printed and the
-command exits 4. `vnc/grounder/README.md` covers the mlx-vlm server setup, `vnc/grounder/serve.sh`
-and reaching it over an SSH tunnel; moving to another Mac is one endpoint change.
+`ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]` asks a local
+GUI-grounding vision model where an icon or control with no OCR text is (Dock icons, menu-bar
+status items, toolbar buttons). It grabs the framebuffer, resizes it to 1280 px wide by default
+(`WRANGLE_VNC_GROUNDER_WIDTH`, an integer 320–4096; never upscaled past the native width;
+the escalation model defaults to 1600 px, `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH`),
+encodes it as a JPEG data URL, and POSTs it to an OpenAI-compatible `/chat/completions` endpoint
+with the Holo localization prompt (0–1000 point grid, temperature 0, `max_tokens` 32, thinking
+off, 30 s timeout). The point is parsed robustly (`(512, 230)`, `[512,230]`, `x=512 y=230`,
+`{"point_2d":[512,230]}`, `click(x, y)`, `{"x":512,"y":230}`; outside 0–1000 is rejected), mapped
+to framebuffer pixels, and printed as `point X,Y  (model 512,230 of 1000; width 1280;
+holo-3.1-4b; 0.71 s)`.
+
+After the first point, ground runs the same OCR + optional icon detector ref building as `observe`
+on the same framebuffer and checks whether the point falls inside any ref box (text or `[icon]`)
+within 1% of the screen width (`RefResolver.hit` in VNCCore). If it lands on nothing and
+`WRANGLE_VNC_GROUNDER_ESCALATE` is set, it asks that endpoint with the same image and prompt and
+uses its point; the point line then reads e.g. `point X,Y  (model 884,18 of 1000; width 1280;
+holo4-35b escalated: holo-3.1-4b point hit no ref; 0.96 s)`. `--escalate auto` (default)
+escalates only when the first point hits no ref, `always` always asks the escalation endpoint,
+`never` skips it. With no detector configured, icons often have no ref, so `auto` escalates more
+often. Ground prints the ref the final point landed on (number and text or `[icon]`) when there is
+one and saves the refs to the observe state so `click --ref N` works afterwards; `--shot` (a
+close-up crop about 25% of the width with a dot on the point) and `--click` (same input path and
+Apple-session delay as `click`) use the final point. Settings come only from the environment:
+`WRANGLE_VNC_GROUNDER` (required, base URL such as `http://127.0.0.1:8090/v1`),
+`WRANGLE_VNC_GROUNDER_MODEL` (default `mlx-community/Holo-3.1-4B-4bit`), optional
+`WRANGLE_VNC_GROUNDER_KEY`, `WRANGLE_VNC_GROUNDER_WIDTH`, and the escalation
+`WRANGLE_VNC_GROUNDER_ESCALATE` (base URL such as `http://127.0.0.1:8091/v1`),
+`WRANGLE_VNC_GROUNDER_ESCALATE_MODEL` (default `mlx-community/Holo4-35B-A3B-4bit`) and optional
+`WRANGLE_VNC_GROUNDER_ESCALATE_KEY`. The model never sees the URL or key. If no point is parsed,
+the model's text is printed and the command exits 4. `vnc/grounder/README.md` covers the two
+mlx-vlm servers (4B on port 8090, 35B on 8091; ~4.4 GB + ~21.7 GB), `vnc/grounder/serve.sh` and
+reaching them over an SSH tunnel; moving to another Mac is just changing the URLs.
 
 The refs, framebuffer size, frame hash and timestamp are saved atomically (mode 600) under
 `$WRANGLE_HOME/vnc/` (default `~/.wrangle/vnc/`), keyed by endpoint. `--match RE` filters the
@@ -464,18 +482,21 @@ they refuse with "observe again" and exit 3.
 
 The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated image),
 `screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
-with dy/dx), `drag` (refs or coordinates) and `ground` (description; returns the point and the
-close-up image). Every input action returns the fresh refs and a screenshot taken right after
-it, so the model sees the result without another call. It reads `WRANGLE_VNC` (endpoint,
-`HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE` and the optional `WRANGLE_VNC_USERNAME` (for a macOS
-guest's Screen Sharing, passed as `--username`) from the environment; the model never passes or
-sees them, and the tool refuses clearly when the endpoint or password file is unset. The `ground`
-action is only offered when `WRANGLE_VNC_GROUNDER` is set (otherwise it refuses with how to set
-it), and its guidelines say to use it for icons and controls with no OCR text, check the close-up
-before clicking, then click the reported x/y. Its other guidelines tell the model that on a macOS
-guest `super`/`cmd` is Command, each input action takes about 3 s or more, and Retina screens may
-be 3200x2000 so refs from `observe` are safer than guessed coordinates. Load it with
-`pi -e extensions/vnc.ts` or from the package manifest.
+with dy/dx), `drag` (refs or coordinates) and `ground` (description, optional `escalate`
+`auto|always|never`; returns the point, the ref it landed on and the close-up image). Every input
+action returns the fresh refs and a screenshot taken right after it, so the model sees the result
+without another call. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
+and the optional `WRANGLE_VNC_USERNAME` (for a macOS guest's Screen Sharing, passed as
+`--username`) from the environment; the model never passes or sees them, and the tool refuses
+clearly when the endpoint or password file is unset. The `ground` action is only offered when
+`WRANGLE_VNC_GROUNDER` is set (otherwise it refuses with how to set it); the escalation URL, its
+model/key and the width override are read from the inherited environment and never shown to the
+model. Its guidelines say to use ground for icons and controls with no OCR text, that auto
+escalation asks the stronger model when the first point hits no ref (more often without the icon
+detector), to check the close-up before clicking, then click the reported x/y or its ref. Its
+other guidelines tell the model that on a macOS guest `super`/`cmd` is Command, each input action
+takes about 3 s or more, and Retina screens may be 3200x2000 so refs from `observe` are safer than
+guessed coordinates. Load it with `pi -e extensions/vnc.ts` or from the package manifest.
 
 ## Interactive sessions
 

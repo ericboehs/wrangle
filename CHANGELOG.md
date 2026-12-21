@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+- `wrangle vnc ground`: width override `WRANGLE_VNC_GROUNDER_WIDTH` (integer 320–4096, default
+  `Grounder.defaultWidth` = 1280, never upscaled past the native framebuffer width), printed in the
+  point/timing line as `width N`. The escalation model gets its own width,
+  `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH` (default 1600): a 59-target sweep found Holo4-35B-A3B at
+  94.9% with 1600 px vs 86.4% at 1280, while Holo3.1-4B tied at 1280 and 1600 (so 1280 stays). Ground now runs the same Vision OCR + optional detector ref
+  building as `observe` on the same framebuffer and checks whether the first point falls inside a
+  ref box (text or icon) with 1% of the width tolerance (`RefResolver.hit`, pure and unit-tested
+  in VNCCore). If it hits nothing and `WRANGLE_VNC_GROUNDER_ESCALATE` is set, it asks that second
+  OpenAI-compatible endpoint (model `WRANGLE_VNC_GROUNDER_ESCALATE_MODEL`, default
+  `mlx-community/Holo4-35B-A3B-4bit`, optional `WRANGLE_VNC_GROUNDER_ESCALATE_KEY`) with the same
+  image and prompt and uses its point. New `--escalate auto|always|never` (default auto); the point
+  line names the answering model and reason (e.g. `holo4-35b escalated: holo-3.1-4b point hit no
+  ref`). Ground prints the ref the final point landed on (number and text or `[icon]`) when there
+  is one and saves refs to the observe state so `click --ref` works afterwards; `--shot` and
+  `--click` use the final point. With no detector configured, icons often have no ref, so auto
+  escalates more often. `vnc/grounder/README.md` now documents both servers (4B on port 8090,
+  35B on 8091; ~4.4 GB + ~21.7 GB memory) and that moving to an M5 Ultra is just changing the
+  URLs.
+
+- pi `vnc` tool: `ground` takes an optional `escalate` (`auto|always|never`) passed through as
+  `--escalate`; the escalation env (`WRANGLE_VNC_GROUNDER_ESCALATE*`, `WRANGLE_VNC_GROUNDER_WIDTH`)
+  is inherited by the child and never shown to the model. Guidelines mention auto escalation and
+  that ground saves refs and prints the ref it landed on. Added Node tests.
+
 - `wrangle vnc ground DESCRIPTION [--shot OUT.png] [--click]`: asks a local GUI-grounding vision
   model (Holo3.1-4B via an OpenAI-compatible `/chat/completions` endpoint) where an icon or
   control is. Grabs the framebuffer, resizes to 1280 px wide, sends a JPEG data URL with the Holo

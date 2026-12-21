@@ -87,6 +87,31 @@ final class GrounderTests: XCTestCase {
         XCTAssertEqual(image["url"] as? String, "data:image/jpeg;base64,AAAA")
     }
 
+    func testWidthOverrideIsClampedAndNeverUpscales() {
+        XCTAssertEqual(Grounder.defaultWidth, 1280)
+        XCTAssertTrue(Grounder.isValidWidth(320))
+        XCTAssertTrue(Grounder.isValidWidth(4096))
+        XCTAssertFalse(Grounder.isValidWidth(319))
+        XCTAssertFalse(Grounder.isValidWidth(4097))
+        XCTAssertEqual(Grounder.effectiveWidth(configured: nil, nativeWidth: 3200), 1280)
+        XCTAssertEqual(Grounder.effectiveWidth(configured: 640, nativeWidth: 3200), 640)
+        XCTAssertEqual(Grounder.effectiveWidth(configured: 1280, nativeWidth: 1024), 1024, "never upscale")
+        XCTAssertEqual(
+            Grounder.effectiveWidth(
+                configured: nil, nativeWidth: 3200, fallback: Grounder.defaultEscalateWidth), 1600,
+            "the escalation model defaults to 1600 px")
+        XCTAssertEqual(
+            Grounder.effectiveWidth(
+                configured: nil, nativeWidth: 1920, fallback: Grounder.defaultEscalateWidth), 1600)
+        XCTAssertEqual(Grounder.effectiveWidth(configured: 4096, nativeWidth: 3200), 3200)
+    }
+
+    func testShortModelNameForThePointLine() {
+        XCTAssertEqual(Grounder.shortModelName("mlx-community/Holo-3.1-4B-4bit"), "holo-3.1-4b")
+        XCTAssertEqual(Grounder.shortModelName("mlx-community/Holo4-35B-A3B-4bit"), "holo4-35b")
+        XCTAssertEqual(Grounder.defaultEscalateModel, "mlx-community/Holo4-35B-A3B-4bit")
+    }
+
     func testFormatsModelCoordinates() {
         XCTAssertEqual(Grounder.formatCoordinate(512), "512")
         XCTAssertEqual(Grounder.formatCoordinate(12.5), "12.5")

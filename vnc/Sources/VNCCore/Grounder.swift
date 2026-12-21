@@ -16,7 +16,16 @@ public struct GroundPoint: Equatable, Sendable {
 /// body. Kept here so they can be tested without a VNC connection or a running server.
 public enum Grounder {
     public static let defaultModel = "mlx-community/Holo-3.1-4B-4bit"
-    public static let resizeWidth = 1280
+    public static let defaultEscalateModel = "mlx-community/Holo4-35B-A3B-4bit"
+    /// The width the framebuffer is resized to before it is sent to the grounder. One constant so
+    /// a sweep can change the default in one place; WRANGLE_VNC_GROUNDER_WIDTH overrides it per call.
+    public static let defaultWidth = 1280
+    /// The escalation model's default width. A sweep on 59 targets (Dec 2026) found Holo4-35B-A3B
+    /// at 94.9% with 1600 px against 86.4% at 1280 px (Holo3.1-4B tied at 1280 and 1600), so the
+    /// escalation gets more pixels; WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH overrides it.
+    public static let defaultEscalateWidth = 1600
+    public static let minWidth = 320
+    public static let maxWidth = 4096
     public static let schema =
         #"{"properties":{"x":{"description":"X coordinate as integer in [0, 1000]","maximum":1000,"minimum":0,"type":"integer"},"y":{"description":"Y coordinate as integer in [0, 1000]","maximum":1000,"minimum":0,"type":"integer"}},"required":["x","y"],"type":"object"}"#
 
@@ -132,6 +141,31 @@ public enum Grounder {
         let x0 = min(max(pointX - side / 2, 0), width - side)
         let y0 = min(max(pointY - side / 2, 0), height - side)
         return Framebuffer.Rect(x: x0, y: y0, width: side, height: side)
+    }
+
+    /// Whether a width override is an allowed integer (320...4096).
+    public static func isValidWidth(_ width: Int) -> Bool {
+        width >= minWidth && width <= maxWidth
+    }
+
+    /// The width actually sent: the configured width (default `defaultWidth`), never wider than the
+    /// native framebuffer so a small screen is never upscaled.
+    public static func effectiveWidth(
+        configured: Int?, nativeWidth: Int, fallback: Int = defaultWidth
+    ) -> Int {
+        let wanted = configured ?? fallback
+        return max(1, min(wanted, nativeWidth))
+    }
+
+    /// A short name for a model id, for the point line: `mlx-community/Holo-3.1-4B-4bit` becomes
+    /// `holo-3.1-4b` and `mlx-community/Holo4-35B-A3B-4bit` becomes `holo4-35b`.
+    public static func shortModelName(_ model: String) -> String {
+        var name = model.split(separator: "/").last.map(String.init) ?? model
+        name = name.lowercased()
+        for suffix in ["-4bit", "-a3b"] where name.hasSuffix(suffix) {
+            name.removeLast(suffix.count)
+        }
+        return name
     }
 
     /// Print whole model coordinates without a trailing `.0`, keeping a decimal when present.

@@ -120,6 +120,29 @@ final class ObserveTests: XCTestCase {
         XCTAssertEqual(point?.y, 35)
     }
 
+    func testRefHitFindsTextAndIconBoxesWithTolerance() {
+        let text = ObservedBox(ref: 1, kind: .text, text: "File", confidence: 0.9, x: 100, y: 50, w: 40, h: 20)
+        let icon = ObservedBox(ref: 2, kind: .icon, text: "icon", confidence: 0.8, x: 300, y: 10, w: 30, h: 30)
+        let boxes = [text, icon]
+
+        XCTAssertEqual(RefResolver.hit(x: 120, y: 60, in: boxes, tolerance: 0)?.ref, 1)
+        XCTAssertEqual(RefResolver.hit(x: 315, y: 25, in: boxes, tolerance: 0)?.ref, 2)
+        XCTAssertNil(RefResolver.hit(x: 150, y: 60, in: boxes, tolerance: 0))
+
+        // A 10 px tolerance counts a point 10 px past the edge as on the box, but not 11 px past.
+        XCTAssertEqual(RefResolver.hit(x: 150, y: 60, in: boxes, tolerance: 10)?.ref, 1)
+        XCTAssertEqual(RefResolver.hit(x: 90, y: 40, in: boxes, tolerance: 10)?.ref, 1)
+        XCTAssertNil(RefResolver.hit(x: 151, y: 60, in: boxes, tolerance: 10))
+        XCTAssertNil(RefResolver.hit(x: 89, y: 60, in: boxes, tolerance: 10))
+        XCTAssertEqual(RefResolver.hit(x: 340, y: 25, in: boxes, tolerance: 10)?.ref, 2)
+        XCTAssertNil(RefResolver.hit(x: 341, y: 25, in: boxes, tolerance: 10))
+
+        // Negative tolerance is treated as no padding; an empty list hits nothing.
+        XCTAssertNil(RefResolver.hit(x: 150, y: 60, in: boxes, tolerance: -5))
+        XCTAssertNil(RefResolver.hit(x: 120, y: 60, in: [], tolerance: 10))
+        XCTAssertEqual(RefResolver.defaultToleranceFraction, 0.01)
+    }
+
     func testFrameHashIsStableAndTracksPixels() {
         var frame = Framebuffer(width: 4, height: 4)
         let first = FrameHash.shortHash(frame)

@@ -134,6 +134,21 @@ public enum FrameHash {
 }
 
 public enum RefResolver {
+    /// How far outside a ref box a point may fall and still count as on it: 1% of the screen width.
+    public static let defaultToleranceFraction = 0.01
+
+    /// The first ref whose box contains the point, padded by `tolerance` pixels on every side.
+    /// Pure, so the escalation check can be unit-tested without a framebuffer or model.
+    public static func hit(
+        x: Int, y: Int, in boxes: [ObservedBox], tolerance: Double = 0
+    ) -> ObservedBox? {
+        let pad = tolerance.isFinite && tolerance > 0 ? tolerance : 0
+        return boxes.first { box in
+            Double(x) >= Double(box.x) - pad && Double(x) <= Double(box.x + box.w) + pad
+                && Double(y) >= Double(box.y) - pad && Double(y) <= Double(box.y + box.h) + pad
+        }
+    }
+
     /// Finds the ref's box, refusing when there is no state or the number is out of range.
     public static func box(for ref: Int, in state: ObserveState?, endpoint: String) throws -> ObservedBox {
         guard let state else { throw VNCStateError.noState(endpoint) }

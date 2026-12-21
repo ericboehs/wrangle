@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+- `wrangle vnc ground DESCRIPTION [--shot OUT.png] [--click]`: asks a local GUI-grounding vision
+  model (Holo3.1-4B via an OpenAI-compatible `/chat/completions` endpoint) where an icon or
+  control is. Grabs the framebuffer, resizes to 1280 px wide, sends a JPEG data URL with the Holo
+  prompt (temperature 0, `max_tokens` 32, thinking off, 30 s timeout), parses the 0–1000 point
+  robustly in VNCCore (rejecting outside 0–1000), maps it to framebuffer pixels, and prints
+  `point X,Y  (model 512,230 of 1000; 0.71 s)`. `--shot` writes a dotted close-up crop (about 25%
+  of the width); `--click` clicks it with the `click` input path and Apple-session delay. Config
+  only from `WRANGLE_VNC_GROUNDER` (required base URL), `WRANGLE_VNC_GROUNDER_MODEL` (default
+  `mlx-community/Holo-3.1-4B-4bit`) and optional `WRANGLE_VNC_GROUNDER_KEY`; exit 4 with the
+  model's text when no point parses. Ships `vnc/grounder/README.md` and `vnc/grounder/serve.sh`
+  (mlx-vlm server, SSH tunnel, moving to another Mac by changing the endpoint).
+
+- pi `vnc` tool: `ground` action (description required) returning the point and the close-up
+  image, offered only when `WRANGLE_VNC_GROUNDER` is set (otherwise refused with how to set it);
+  guidelines say to use ground for icons and controls with no OCR text, check the close-up before
+  clicking, then click the reported x/y. The model never sees the URL or key.
+
 - `wrangle vnc --username NAME` (or `WRANGLE_VNC_USERNAME`) drives a macOS guest's Screen Sharing:
   the password file holds that account's password, the login uses Apple DH (RFB security 30), and a
   server offering no authentication is refused. macOS drops input in a session's first 2–3 s, so

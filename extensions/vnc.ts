@@ -3,14 +3,26 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { existsSync, readFileSync } from "node:fs";
-import { shotPathFromOutput, vncArguments, vncConfig, type VncParams } from "./lib/vnc.ts";
-import { runWrangle, shotPath } from "./lib/wrangle.ts";
+import {
+  groundPointFromOutput,
+  grounderConfigured,
+  requireGrounder,
+  shotPathFromOutput,
+  vncArguments,
+  vncConfig,
+  type VncParams,
+} from "./lib/vnc.ts";
+import { EXIT_HINTS, runWrangle, shotPath } from "./lib/wrangle.ts";
 
 // A typed front for `wrangle vnc`: observe the remote VM's framebuffer as numbered OCR refs, then
 // click, type, key, scroll and drag by ref. Every input action returns the fresh refs and a
 // screenshot of the result so the model never needs an extra call to see what changed.
 
-const ACTIONS = ["observe", "screenshot", "click", "type", "key", "scroll", "drag"] as const;
+const ALL_ACTIONS = ["observe", "screenshot", "click", "type", "key", "scroll", "drag", "ground"] as const;
+// ground is only offered when a local grounder is configured; the model never sees its URL or key.
+const ACTIONS = (grounderConfigured(process.env)
+  ? [...ALL_ACTIONS]
+  : ALL_ACTIONS.filter((action) => action !== "ground")) as unknown as typeof ALL_ACTIONS;
 
 const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
@@ -18,7 +30,8 @@ const Parameters = Type.Object({
       "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image. " +
       "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
-      "Every input action returns the fresh refs and a screenshot taken after it.",
+      "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point and a " +
+      "close-up image with a dot. Every input action returns the fresh refs and a screenshot taken after it.",
   }),
   ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe" })),
   x: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer X pixel" })),
@@ -37,6 +50,12 @@ const Parameters = Type.Object({
   to_y: Type.Optional(Type.Integer({ minimum: 0, description: "drag: end Y pixel" })),
   match: Type.Optional(Type.String({ description: "observe: case-insensitive regex filter over ref texts" })),
   min_confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "observe: drop OCR lines below this confidence (default 0.3)" })),
+  description: Type.Optional(
+    Type.String({
+      minLength: 1,
+      description: "ground: what to find on the remote screen, e.g. 'the Calculator icon in the Dock'",
+    })
+  ),
 });
 
 type Params = VncParams;
@@ -64,11 +83,29 @@ export default function vnc(pi: ExtensionAPI) {
       "Use type only for plain text into an already focused field; finish commands with a literal \\n in the text or press Return with key.",
       "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
       "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
+      "Use ground for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar buttons, canvas controls); describe the target plainly, e.g. 'the Calculator icon in the Dock'.",
+      "After ground, check the close-up image to confirm the dot is on the target before clicking; then click the reported x/y with the click action.",
+      "ground needs WRANGLE_VNC_GROUNDER in the environment; if it is unavailable, ask the user to set it rather than guessing coordinates.",
     ],
     parameters: Parameters,
     executionMode: "sequential",
 
     async execute(_toolCallId, params: Params, signal) {
+      if (params.action === "ground") {
+        requireGrounder(process.env);
+        const config = vncConfig(process.env);
+        const shot = shotPath();
+        const output = await runWrangle(pi, vncArguments(params, config, shot), signal, 120_000, {
+          ...EXIT_HINTS,
+          4: "The grounder returned no point; its reply is above. Check the description or observe the screen.",
+        });
+        const image = imageFor(shotPathFromOutput(output) ?? shot);
+        const point = groundPointFromOutput(output);
+        return {
+          content: [{ type: "text" as const, text: output }, ...(image ? [image] : [])],
+          details: { action: params.action, ...(point ? { point } : {}) },
+        };
+      }
       const config = vncConfig(process.env);
       const shot = shotPath();
       const output = await runWrangle(pi, vncArguments(params, config, shot), signal);
@@ -94,13 +131,15 @@ export default function vnc(pi: ExtensionAPI) {
 
     renderCall(args: Params, theme) {
       let text = theme.fg("toolTitle", theme.bold(`VNC ${args.action}`));
-      const detail = args.ref !== undefined
-        ? `#${args.ref}`
-        : args.from_ref !== undefined
-          ? `#${args.from_ref}→#${args.to_ref}`
-          : args.x !== undefined
-            ? `${args.x},${args.y}`
-            : args.key ?? args.text ?? args.match;
+      const detail = args.description !== undefined
+        ? args.description
+        : args.ref !== undefined
+          ? `#${args.ref}`
+          : args.from_ref !== undefined
+            ? `#${args.from_ref}→#${args.to_ref}`
+            : args.x !== undefined
+              ? `${args.x},${args.y}`
+              : args.key ?? args.text ?? args.match;
       if (detail !== undefined) text += ` ${theme.fg("dim", String(detail).slice(0, 100))}`;
       return new Text(text, 0, 0);
     },

@@ -388,8 +388,9 @@ wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass obs
 Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
 `screenshot OUT.png [--region X,Y,W,H]`, `click X Y | click --ref N`, `move X Y | move --ref N`,
 `drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N]`, `scroll X Y | scroll --ref N
-[--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses Return), `key COMBO` (for example
-`ctrl+shift+t`, `alt+f4`, `Escape`, `F5`) and `ground DESCRIPTION [--shot OUT.png] [--click]`.
+[--dy N] [--dx N]`, `type TEXT [--paste] [--paste-key COMBO]` (a literal `\n` presses Return),
+`key COMBO` (for example `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`) and
+`ground DESCRIPTION [--shot OUT.png] [--click]`.
 Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture
 after acting; `click`, `type`, `key`, `scroll` and `drag` also take `--observe`, which builds and
 prints the same refs as `observe` from the post-action frame in the same session, saves the
@@ -397,6 +398,19 @@ observe state for `--ref`, and writes the annotated PNG to `--shot`. Coordinates
 codes: 0 ok, 2 usage or a bad argument, 3 no or stale observe state (observe again), 4 no point
 from the grounder (its reply is printed), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
+
+`type` splits its text into runs: printable ASCII and Latin-1 (and newline or a literal `\n`) are
+typed as key events as before; runs with other characters (emoji, symbols outside Latin-1) are set
+on the guest clipboard and pasted with the paste shortcut (`cmd+v` on a macOS guest, which
+`--username` implies; `ctrl+v` otherwise; `--paste-key COMBO` overrides it). `--paste` pastes the
+whole text instead of typing any of it. The previous clipboard is not restored. Clipboard setting
+prefers `WRANGLE_VNC_CLIPBOARD_CMD`, a host command that receives the text on stdin and sets the
+guest clipboard (for a Tart VM: `tart exec -i wrangle-bench env LANG=en_US.UTF-8 pbcopy`; `LANG`
+keeps `pbcopy` from decoding UTF-8 as MacRoman); otherwise it uses the Extended Clipboard
+pseudo-encoding (UTF-8, TigerVNC/RealVNC) when the server advertises it, or Latin-1
+`ClientCutText` for a Latin-1 run. macOS Screen Sharing supports neither RFB path — probed
+2026-12-21: it sends no Extended Clipboard caps and ignores `ClientCutText`, while `pbcopy` over
+`tart exec -i` pastes emoji correctly — so a macOS guest needs `WRANGLE_VNC_CLIPBOARD_CMD`.
 
 For a macOS guest's Screen Sharing, pass `--username NAME` (or set `WRANGLE_VNC_USERNAME`): the
 password file then holds that account's password, the login is Apple's (RFB security 30), and a

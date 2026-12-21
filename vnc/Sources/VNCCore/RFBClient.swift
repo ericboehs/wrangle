@@ -10,6 +10,8 @@ public enum RFBMessage: Sendable, Equatable {
     case framebufferUpdate([Framebuffer.Rect])
     case bell
     case serverCutText(String)
+    /// Extended Clipboard caps: the actions and formats the server supports (TigerVNC/RealVNC).
+    case clipboardCaps(UInt32, UInt32)
     /// A colour map: harmless, and ignored (the client asked for true colour, so Xvnc sends none).
     case colourMap
     /// Apple's MiscStatus: a command number (2, the pasteboard changed, is answered here with a
@@ -163,6 +165,14 @@ public final class RFBClient: @unchecked Sendable {
     /// Apple's own messages (the pasteboard): only after an Apple DH login, and only while the
     /// caller leaves this on. Set before `connect`.
     public var applePasteboard = true
+    /// Ask for the Extended Clipboard pseudo-encoding (UTF-8 clipboard, TigerVNC/RealVNC). Set
+    /// before `connect`; a server that does not support it never sends its caps.
+    public var extendedClipboard = false
+    private var clipboardActions: UInt32 = 0
+    private var clipboardFormats: UInt32 = 0
+    /// The server's Extended Clipboard caps once it has sent them: action bits and format bits.
+    public var clipboardServerActions: UInt32 { lock.withLock { clipboardActions } }
+    public var clipboardServerFormats: UInt32 { lock.withLock { clipboardFormats } }
     private var apple = false
     private var fetches: UInt32 = 0
     public let limits: Limits
@@ -237,7 +247,10 @@ public final class RFBClient: @unchecked Sendable {
         try setPixelFormat()
         // A Mac is also asked where its displays lie: the host's NSScreen guess put a display in
         // the wrong place when the two have different heights (Eric, build 1415).
-        try setEncodings(apple ? RFB.encodings + [.appleDisplayInfo2] : RFB.encodings)
+        var encodings = RFB.encodings
+        if extendedClipboard { encodings.append(.extendedClipboard) }
+        if apple { encodings.append(.appleDisplayInfo2) }
+        try setEncodings(encodings)
         try requestFullUpdate()
         if apple, applePasteboard {
             // The Mac's clipboard, the way Apple's viewer gets it (`ApplePasteboard`).
@@ -478,6 +491,44 @@ public final class RFBClient: @unchecked Sendable {
         try send(message)
     }
 
+    /// Extended Clipboard (pseudo-encoding 0xC0A1E5CE): flags are action bits in the top byte and
+    /// format bits in the low 16 bits; a caps message carries a u32 max size per format bit.
+    private func handleExtendedClipboard(_ payload: Data) throws -> RFBMessage {
+        let bytes = [UInt8](payload)
+        guard bytes.count >= 4 else { throw RFBError.protocolError("a short extended clipboard") }
+        let flags = UInt32(bytes[0]) << 24 | UInt32(bytes[1]) << 16 | UInt32(bytes[2]) << 8 | UInt32(bytes[3])
+        let actions = flags & 0xFF00_0000
+        let formats = flags & 0x0000_FFFF
+        if actions & ExtendedClipboard.actionCaps != 0 {
+            lock.withLock {
+                clipboardActions = actions
+                clipboardFormats = formats
+            }
+            try send(ExtendedClipboard.caps())
+            return .clipboardCaps(actions, formats)
+        }
+        if actions & ExtendedClipboard.actionProvide != 0, formats & ExtendedClipboard.formatText != 0 {
+            let archive = Data(bytes[4...])
+            guard let inflated = try? ApplePasteboard.inflate(archive, limit: ApplePasteboard.maxArchive) else {
+                return .status(0)
+            }
+            let text = ExtendedClipboard.parseProvidedText(inflated)
+            return .serverCutText(text ?? "")
+        }
+        return .status(0)
+    }
+
+    /// Set the desktop's clipboard over Extended Clipboard (UTF-8), when the server negotiated it.
+    @discardableResult
+    public func clientCutTextExtended(_ text: String) throws -> Bool {
+        let (actions, formats) = lock.withLock { (clipboardActions, clipboardFormats) }
+        guard isReady, actions & ExtendedClipboard.actionProvide != 0,
+            formats & ExtendedClipboard.formatText != 0
+        else { return false }
+        try send(ExtendedClipboard.provide(text))
+        return true
+    }
+
     /// Cut text as the wire sends it: Latin-1, `?` for every scalar outside it (the protocol has no
     /// encoding for them), and never more than `RFB.maxCutText` bytes — a long paste is cut to the
     /// cap rather than refused, because a selection is not a protocol error.
@@ -512,8 +563,18 @@ public final class RFBClient: @unchecked Sendable {
             return .bell
         case RFB.ServerMessage.serverCutText.rawValue:
             _ = try await reader.read(3) // padding
-            let length = Int(try await reader.readUInt32())
-            return .serverCutText(try await readText(length, cap: RFB.maxCutText, what: "cut text"))
+            let rawLength = try await reader.readUInt32()
+            if rawLength & 0x8000_0000 != 0 {
+                // Extended Clipboard: a negative length, then 4-byte flags and a payload.
+                let length = Int(rawLength & 0x7FFF_FFFF)
+                guard length >= 4, length <= RFB.maxExtendedCutText else {
+                    throw RFBError.protocolError("a \(length)-byte extended cut text")
+                }
+                let payload = try await reader.read(length)
+                return try handleExtendedClipboard(payload)
+            }
+            return .serverCutText(
+                try await readText(Int(rawLength), cap: RFB.maxCutText, what: "cut text"))
         case ApplePasteboard.miscStatus where apple:
             // u8 pad, u16 size, then a u16 version and the u16 command.
             _ = try await reader.readUInt8()
@@ -589,6 +650,7 @@ public final class RFBClient: @unchecked Sendable {
             let pseudo =
                 encoding == RFB.Encoding.cursor.rawValue || encoding == RFB.Encoding.desktopSize.rawValue
                 || encoding == RFB.Encoding.appleDisplayInfo2.rawValue
+                || encoding == RFB.Encoding.extendedClipboard.rawValue
             // Counted once the rect is known to lie on the screen (the switch below refuses one
             // that doesn't, with the message that says so).
             if !pseudo, area.inside(width: size.0, height: size.1) {
@@ -711,7 +773,7 @@ public final class RFBClient: @unchecked Sendable {
                         screen.putImage(x: x, y: y, width: width, height: height, pixels: pixels)
                     }
                     rects.append(area)
-                case .cursor, .desktopSize, .appleDisplayInfo2:
+                case .cursor, .desktopSize, .appleDisplayInfo2, .extendedClipboard:
                     break // Handled above; only here because the switch must be exhaustive.
                 }
             case nil:

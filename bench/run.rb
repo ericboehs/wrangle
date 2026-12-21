@@ -758,7 +758,7 @@ module Bench
     WRANGLE_VNC_GROUNDER WRANGLE_VNC_GROUNDER_MODEL WRANGLE_VNC_GROUNDER_KEY WRANGLE_VNC_GROUNDER_WIDTH
     WRANGLE_VNC_GROUNDER_ESCALATE WRANGLE_VNC_GROUNDER_ESCALATE_MODEL WRANGLE_VNC_GROUNDER_ESCALATE_KEY
     WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH WRANGLE_VNC_DETECTOR WRANGLE_VNC_DETECTOR_WEIGHTS
-    WRANGLE_VNC_DETECTOR_IDLE WRANGLE_VNC_INPUT_DELAY WRANGLE_VNC_TIMING
+    WRANGLE_VNC_DETECTOR_IDLE WRANGLE_VNC_INPUT_DELAY WRANGLE_VNC_TIMING WRANGLE_VNC_CLIPBOARD_CMD
   ].freeze
 
   def vnc_env(task, no_text)
@@ -770,6 +770,9 @@ module Bench
     }
     env["WRANGLE_DESKTOP_NO_TEXT"] = "1" if no_text
     VNC_PASSTHROUGH.each { |key| env[key] = ENV[key] if ENV[key] }
+    # macOS Screen Sharing ignores RFB cut text; pbcopy over tart exec sets the guest clipboard.
+    # LANG makes pbcopy read stdin as UTF-8 (without it the guest decodes it as MacRoman).
+    env["WRANGLE_VNC_CLIPBOARD_CMD"] ||= "tart exec -i #{vm} env LANG=en_US.UTF-8 pbcopy"
     env.merge(task["env"] || {})
   end
 

@@ -156,6 +156,78 @@ public enum VNCInput {
         return keysyms
     }
 
+    /// One run of `type`: keysyms to press, or text to set on the guest clipboard and paste.
+    public enum TypeRun: Equatable, Sendable {
+        case keys([UInt32])
+        case paste(String)
+    }
+
+    /// Splits `type` text into runs. Printable ASCII and Latin-1 (plus newline and a literal `\n`)
+    /// are typed as key events, as before; everything else (emoji, symbols outside Latin-1, a
+    /// composed grapheme) goes to the clipboard in one run. `paste` forces the whole text to be
+    /// pasted. An unsupported control character is still a usage error.
+    public static func splitTypeText(_ text: String, paste: Bool = false) throws -> [TypeRun] {
+        if paste { return text.isEmpty ? [] : [.paste(text)] }
+        var runs: [TypeRun] = []
+        var keys: [UInt32] = []
+        var pasted = ""
+        func flushKeys() {
+            if !keys.isEmpty {
+                runs.append(.keys(keys))
+                keys.removeAll()
+            }
+        }
+        func flushPaste() {
+            if !pasted.isEmpty {
+                runs.append(.paste(pasted))
+                pasted.removeAll()
+            }
+        }
+        let characters = Array(text)
+        var index = 0
+        while index < characters.count {
+            let character = characters[index]
+            if character == "\\", index + 1 < characters.count, characters[index + 1] == "n" {
+                flushPaste()
+                keys.append(Keysyms.return)
+                index += 2
+                continue
+            }
+            if character == "\n" || character == "\r" {
+                flushPaste()
+                keys.append(Keysyms.return)
+                index += 1
+                continue
+            }
+            let scalars = character.unicodeScalars
+            if scalars.count == 1, let scalar = scalars.first, isTypable(scalar) {
+                flushPaste()
+                keys.append(Keysyms.forScalar(scalar)!)
+                index += 1
+                continue
+            }
+            if scalars.contains(where: isControl) {
+                throw VNCUsageError("text contains an unsupported control character")
+            }
+            flushKeys()
+            pasted.append(character)
+            index += 1
+        }
+        flushKeys()
+        flushPaste()
+        return runs
+    }
+
+    /// A scalar `type` sends as a keysym: the printable range up to Latin-1 (what has always
+    /// worked on both Xvnc and a Mac's Screen Sharing).
+    static func isTypable(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value >= 0x20 && scalar.value <= 0xFF && scalar.value != 0x7F
+    }
+
+    static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        (scalar.value < 0x20 && scalar.value != 0x0A && scalar.value != 0x0D) || scalar.value == 0x7F
+    }
+
     /// Printable text as keysyms. A literal `\n` (backslash then n) or a real newline presses
     /// Return.
     public static func parseTextKeysyms(_ text: String) throws -> [UInt32] {

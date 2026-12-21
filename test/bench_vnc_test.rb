@@ -29,7 +29,7 @@ class BenchVncTest < Minitest::Test
     define_singleton_method(:vm) { "wrangle-bench" }
     define_singleton_method(:sh) { |*_args, **_opts| ["192.168.64.62\n", 0] }
     old = ENV.to_h.slice("WRANGLE_VNC_GROUNDER", "WRANGLE_VNC_GROUNDER_ESCALATE", "WRANGLE_VNC_DETECTOR",
-                         "WRANGLE_VNC_DETECTOR_WEIGHTS")
+                         "WRANGLE_VNC_DETECTOR_WEIGHTS", "WRANGLE_VNC_CLIPBOARD_CMD")
     ENV["WRANGLE_VNC_GROUNDER"] = "http://127.0.0.1:8090/v1"
     ENV["WRANGLE_VNC_GROUNDER_ESCALATE"] = "http://127.0.0.1:8091/v1"
     ENV["WRANGLE_VNC_DETECTOR"] = "python detect.py"
@@ -41,6 +41,7 @@ class BenchVncTest < Minitest::Test
     assert_equal File.expand_path("~/.wrangle/vnc/tart-bench.pass"), env["WRANGLE_VNC_PASSWORD_FILE"]
     assert_equal "http://127.0.0.1:8090/v1", env["WRANGLE_VNC_GROUNDER"]
     assert_equal "python detect.py", env["WRANGLE_VNC_DETECTOR"]
+    assert_equal "tart exec -i wrangle-bench env LANG=en_US.UTF-8 pbcopy", env["WRANGLE_VNC_CLIPBOARD_CMD"]
     refute env.key?("WRANGLE_BIN"), "the vnc tool runs on the host, not through vm-wrangle"
   ensure
     old.each_key { |key| ENV[key] = old[key] }

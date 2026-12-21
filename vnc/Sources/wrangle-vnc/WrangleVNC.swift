@@ -112,7 +112,14 @@ struct WrangleVNC {
           move X Y | move --ref N
           drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N] [--button left]
           scroll X Y | scroll --ref N [--dy N] [--dx N]   positive dy = down, positive dx = right
-          type TEXT                             a literal \\n presses Return
+          type TEXT [--paste] [--paste-key COMBO]
+                                                a literal \\n presses Return; text keysyms cannot
+                                                type (emoji, symbols outside Latin-1) is set on the
+                                                guest clipboard and pasted (default cmd+v on a macOS
+                                                guest, else ctrl+v); the previous clipboard is not
+                                                restored. --paste pastes the whole text. A macOS guest
+                                                needs WRANGLE_VNC_CLIPBOARD_CMD (stdin -> clipboard)
+                                                because Screen Sharing ignores RFB cut text.
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
           --observe on click/type/key/scroll/drag: build and print observe refs from the post-action frame in the same session
           ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]
@@ -283,16 +290,7 @@ struct WrangleVNC {
             } else {
                 minConfidence = 0.3
             }
-            let match: NSRegularExpression?
-            if let pattern = options["--match"] {
-                do {
-                    match = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
-                } catch {
-                    throw VNCUsageError("--match is not a valid regular expression: \(pattern)")
-                }
-            } else {
-                match = nil
-            }
+            let match = try parseMatchOption(options["--match"])
             let shot = options["--shot"]
             let observeStarted = Date()
             let frame = try await freshFrame(client)
@@ -459,16 +457,34 @@ struct WrangleVNC {
 
         case "type":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--shot", "--settle"], boolFlags: ["--observe"], command: command)
-            guard positionals.count == 1 else { throw VNCUsageError("usage: type TEXT") }
-            let keysyms = try VNCInput.parseTextKeysyms(positionals[0])
+                args, valueFlags: ["--shot", "--settle", "--paste-key"],
+                boolFlags: ["--observe", "--paste"], command: command)
+            guard positionals.count == 1 else {
+                throw VNCUsageError("usage: type TEXT [--paste] [--paste-key COMBO]")
+            }
+            let runs = try VNCInput.splitTypeText(positionals[0], paste: options["--paste"] != nil)
+            let pasteKey: [UInt32]
+            if let combo = options["--paste-key"] {
+                pasteKey = try VNCInput.parseKeyCombo(combo)
+            } else {
+                pasteKey = username != nil ? [Keysyms.meta, 0x76] : [Keysyms.control, 0x76]
+            }
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
             try await prepareShot(client, shot, observe: observe)
-            for keysym in keysyms {
-                try client.key(keysym, down: true)
-                try client.key(keysym, down: false)
+            for run in runs {
+                switch run {
+                case .keys(let keysyms):
+                    for keysym in keysyms {
+                        try client.key(keysym, down: true)
+                        try client.key(keysym, down: false)
+                    }
+                case .paste(let text):
+                    try await setGuestClipboard(text, client: client)
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                    try await sendChord(client, keysyms: pasteKey)
+                }
             }
             try await finishInput(
                 client, server: server, label: label, home: home,
@@ -484,17 +500,7 @@ struct WrangleVNC {
             let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
             try await prepareShot(client, shot, observe: observe)
-            // wrangle: press a chord the way a keyboard does: modifiers down a beat apart, a short
-            // hold, then release in reverse. macOS Screen Sharing missed a chord sent all at once.
-            for keysym in keysyms {
-                try client.key(keysym, down: true)
-                try await Task.sleep(nanoseconds: 30_000_000)
-            }
-            try await Task.sleep(nanoseconds: 60_000_000)
-            for keysym in keysyms.reversed() {
-                try client.key(keysym, down: false)
-                try await Task.sleep(nanoseconds: 30_000_000)
-            }
+            try await sendChord(client, keysyms: keysyms)
             try await finishInput(
                 client, server: server, label: label, home: home,
                 shot: shot, settle: settle, observe: observe)
@@ -788,6 +794,92 @@ struct WrangleVNC {
         return (description, shot, click, escalate)
     }
 
+    static func parseMatchOption(_ pattern: String?) throws -> NSRegularExpression? {
+        guard let pattern else { return nil }
+        do {
+            return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+        } catch {
+            throw VNCUsageError("--match is not a valid regular expression: \(pattern)")
+        }
+    }
+
+    /// Presses a chord the way a keyboard does: modifiers down a beat apart, a short hold, then
+    /// release in reverse. macOS Screen Sharing missed a chord sent all at once.
+    static func sendChord(_ client: RFBClient, keysyms: [UInt32]) async throws {
+        for keysym in keysyms {
+            try client.key(keysym, down: true)
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        try await Task.sleep(nanoseconds: 60_000_000)
+        for keysym in keysyms.reversed() {
+            try client.key(keysym, down: false)
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+    }
+
+    /// Sets the guest clipboard for a paste run: the host hook when configured, else the RFB
+    /// Extended Clipboard (UTF-8), else Latin-1 ClientCutText. A macOS Screen Sharing server
+    /// supports neither RFB path (probed 2026-12-21), so it needs the hook.
+    static func setGuestClipboard(_ text: String, client: RFBClient) async throws {
+        if let command = environmentValue("WRANGLE_VNC_CLIPBOARD_CMD"),
+            !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            try runClipboardCommand(command, text: text)
+            return
+        }
+        if !preFramed, client.clipboardServerActions == 0 {
+            // Let a server that answered SetEncodings with its caps deliver them before deciding.
+            _ = try await waitForCompleteFrame(client)
+        }
+        if try client.clientCutTextExtended(text) { return }
+        if username != nil {
+            throw VNCUsageError(
+                "a macOS Screen Sharing guest ignores RFB cut text; set WRANGLE_VNC_CLIPBOARD_CMD to a host command that sets the guest clipboard from stdin (for a Tart VM: tart exec -i NAME env LANG=en_US.UTF-8 pbcopy)")
+        }
+        let latin1 = text.unicodeScalars.allSatisfy { $0.value <= 0xFF }
+        guard latin1 else {
+            throw VNCUsageError(
+                "the server has no Extended Clipboard (UTF-8) support, so this text cannot be set on its clipboard; set WRANGLE_VNC_CLIPBOARD_CMD")
+        }
+        try client.clientCutText(text)
+    }
+
+    static func runClipboardCommand(_ command: String, text: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        let input = Pipe()
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        let errors = Pipe()
+        process.standardError = errors
+        do {
+            try process.run()
+        } catch {
+            throw VNCTransportError("cannot run WRANGLE_VNC_CLIPBOARD_CMD: \(error)")
+        }
+        let payload = Data(text.utf8)
+        DispatchQueue.global().async {
+            input.fileHandleForWriting.write(payload)
+            try? input.fileHandleForWriting.close()
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while process.isRunning && Date() < deadline { usleep(20_000) }
+        if process.isRunning {
+            process.terminate()
+            process.waitUntilExit()
+            throw VNCTransportError("WRANGLE_VNC_CLIPBOARD_CMD timed out")
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            let message = String(
+                data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            throw VNCTransportError(
+                "WRANGLE_VNC_CLIPBOARD_CMD failed (exit \(process.terminationStatus))\(message.isEmpty ? "" : ": \(message)")")
+        }
+    }
+
     static func settleSeconds(_ text: String?) throws -> Double {
         guard let text else { return 0.5 }
         guard let value = Double(text), value >= 0, value.isFinite else {
@@ -908,6 +1000,7 @@ struct WrangleVNC {
             client = RFBClient(transport: transport, vncPassword: password)
         }
         do {
+            client.extendedClipboard = true
             let server = try await client.connect()
             connectedAt = Date()
             return (client, transport, server)

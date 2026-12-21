@@ -17,6 +17,9 @@ module Wrangle
     PI_PROVISIONED = "wrangle-pi-base"
     PROTECTED_BASES = [DEFAULT_BASE, ORIGINAL_PROVISIONED, DEFAULT_PROVISIONED, PI_PROVISIONED].freeze
     DEFAULT_VM = "wrangle-acceptance"
+    UP_DEFAULT_VM = "wrangle-bench"
+    REPO_ROOT = File.expand_path("../..", __dir__)
+    SHARED_LIB_PATH = "/Volumes/My Shared Files/wrangle/lib"
     DEFAULT_LOG_ROOT = File.expand_path("~/.wrangle/tart")
     NAME = /\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\z/
     PREFLIGHT_CONFIRMATIONS = 3
@@ -153,6 +156,37 @@ module Wrangle
                                                    "log" => log, "preflight" => checks))
       end
 
+      # Boots a VM headless with the repo shared at /Volumes/My Shared Files/wrangle and waits
+      # until the guest answers exec, a user is logged in at the console and the share is visible.
+      # Never clones, resets or deletes a VM.
+      def up(name: UP_DEFAULT_VM, dir: REPO_ROOT, timeout: 180)
+        validate_name!(name)
+        seconds = positive_integer(timeout, "timeout")
+        shared_dir = File.expand_path(dir.to_s)
+        raise LifecycleError, "Shared directory is required" if dir.to_s.empty?
+        raise LifecycleError, "Shared directory #{shared_dir} does not exist" unless File.directory?(shared_dir)
+
+        vm = find!(name)
+        changed = false
+        if vm["Running"] == true
+          unless shared_folder_present?(name)
+            stop(name:, timeout: seconds)
+            boot_with_share(name, shared_dir, timeout: seconds)
+            changed = true
+          end
+        else
+          boot_with_share(name, shared_dir, timeout: seconds)
+          changed = true
+        end
+
+        checks = wait_for_guest_ready(name, timeout: seconds)
+        report("up", safe_vm(find!(name)).merge(
+                       "changed" => changed, "headless" => true, "dir" => shared_dir,
+                       "shared_folder" => "/Volumes/My Shared Files/wrangle", "ip" => guest_ip(name),
+                       "log" => File.join(@log_root, "#{name}.log"), "guest" => checks
+                     ))
+      end
+
       def stop(name: DEFAULT_VM, timeout: 60)
         validate_name!(name)
         vm = find!(name)
@@ -277,6 +311,50 @@ module Wrangle
               "VM #{name.inspect} preflight refused: Setup Assistant is persisted for login restoration"
       end
 
+      def shared_folder_present?(name)
+        @shell.call(@tart, "exec", name, "/bin/ls", SHARED_LIB_PATH).success
+      end
+
+      def boot_with_share(name, shared_dir, timeout:)
+        log = File.join(@log_root, "#{name}.log")
+        argv = [@tart, "run", name, "--no-graphics", "--dir=wrangle:#{shared_dir}"]
+        pid = begin
+          @shell.spawn(*argv, log:)
+        rescue SystemCallError
+          raise LifecycleError, "Could not start Tart"
+        end
+        wait_for(name, timeout:, desired: true, pid:)
+      end
+
+      def wait_for_guest_ready(name, timeout:)
+        deadline = @monotonic.call + timeout
+        loop do
+          vm = find(name)
+          unless vm && vm["Running"] == true
+            raise LifecycleError, "VM #{name.inspect} stopped while waiting for its guest"
+          end
+
+          who = @shell.call(@tart, "exec", name, "/usr/bin/who")
+          share = @shell.call(@tart, "exec", name, "/bin/ls", SHARED_LIB_PATH)
+          if who.success && who.stdout.include?("console") && share.success
+            return { "exec" => true, "console_user" => true, "shared_folder" => true }
+          end
+          raise LifecycleError, "Timed out waiting for #{name.inspect} guest" if @monotonic.call >= deadline
+
+          @sleeper.call(1)
+        end
+      end
+
+      def guest_ip(name)
+        result = @shell.call(@tart, "ip", name)
+        raise LifecycleError, "Tart ip failed" unless result.success
+
+        ip = result.stdout.lines.first.to_s.strip
+        raise LifecycleError, "Tart ip returned no address" if ip.empty?
+
+        ip
+      end
+
       def stop_after_failed_start(name, timeout:)
         stop(name:, timeout:)
       rescue LifecycleError
@@ -332,17 +410,24 @@ module Wrangle
       end
 
       # OptionParser necessarily writes every supported option into a shared result hash.
-      # rubocop:disable Metrics/AbcSize
+      # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
       def self.parse(argv, out)
         options = {
-          name: DEFAULT_VM, source: nil, target: DEFAULT_PROVISIONED,
-          timeout: 60, cpu: 8, memory: 16_384, display: "1440x900", headless: false, replace: false
+          name: DEFAULT_VM, name_given: false, source: nil, target: DEFAULT_PROVISIONED,
+          timeout: 60, cpu: 8, memory: 16_384, display: "1440x900", headless: false, replace: false,
+          dir: nil
         }
         parser = OptionParser.new do |opts|
           opts.banner = "Usage: tart_vm COMMAND [options]"
-          opts.separator "Commands: status, bootstrap, clone, preflight, snapshot, start, stop, reset"
+          opts.separator "Commands: status, bootstrap, clone, preflight, snapshot, start, stop, reset, up"
           opts.separator "Default provisioned source: #{DEFAULT_PROVISIONED}"
-          opts.on("--name NAME", "working VM name") { |value| options[:name] = value }
+          opts.on("--name NAME", "working VM name") do |value|
+            options[:name] = value
+            options[:name_given] = true
+          end
+          opts.on("--dir PATH", "host repo directory shared as wrangle for up (default: this checkout)") do |value|
+            options[:dir] = value
+          end
           opts.on("--source NAME", "source VM or OCI image") { |value| options[:source] = value }
           opts.on("--target NAME", "snapshot target VM") { |value| options[:target] = value }
           opts.on("--timeout SECONDS", Integer) { |value| options[:timeout] = value }
@@ -360,10 +445,10 @@ module Wrangle
         options
       end
       private_class_method :parse
-      # rubocop:enable Metrics/AbcSize
+      # rubocop:enable Metrics/AbcSize, Metrics/MethodLength
 
       # Dispatch keeps CLI defaults and keyword mapping visible in one bounded place.
-      # rubocop:disable Metrics/AbcSize
+      # rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity
       def self.dispatch(manager, command, options)
         case command
         when "status" then manager.status(name: options[:name])
@@ -376,6 +461,9 @@ module Wrangle
         when "snapshot"
           manager.snapshot(source: options[:name], target: options[:target], timeout: options[:timeout])
         when "start" then manager.start(name: options[:name], headless: options[:headless], timeout: options[:timeout])
+        when "up"
+          manager.up(name: options[:name_given] ? options[:name] : UP_DEFAULT_VM,
+                     dir: options[:dir] || REPO_ROOT, timeout: options[:timeout])
         when "stop" then manager.stop(name: options[:name], timeout: options[:timeout])
         when "reset"
           manager.reset(source: options[:source] || DEFAULT_PROVISIONED, name: options[:name],
@@ -385,7 +473,7 @@ module Wrangle
         end
       end
       private_class_method :dispatch
-      # rubocop:enable Metrics/AbcSize
+      # rubocop:enable Metrics/AbcSize, Metrics/CyclomaticComplexity
     end
   end
 end

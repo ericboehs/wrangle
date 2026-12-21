@@ -85,6 +85,12 @@ local grounding model, and a persistent session keeps each action to a few secon
   or three minutes and records "assisted at rule N". Fair-play runs are unchanged.
 - Password Game scoring counts rules only from the game's own session and falls back to the
   game's window when the runner's session is unreadable.
+- `script/tart_vm up` boots the bench VM (`--name`, default `wrangle-bench`) headless with the repo
+  shared as `wrangle:<repo root>` (`--dir PATH` overrides), so the guest sees
+  `/Volumes/My Shared Files/wrangle`. A running VM is checked from the guest and only stopped and
+  rebooted when the share is missing; otherwise nothing changes. It waits until `tart exec`
+  answers, `who` shows a console user and the share is visible, reports the guest IP, and never
+  clones, resets or deletes VMs.
 
 ## [0.6.0] - 2026-12-20
 

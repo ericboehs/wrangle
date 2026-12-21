@@ -285,7 +285,14 @@ Clone and reset default to the validated `wrangle-provisioned-base-v2`; it, the 
 The guest preflight rejects a
 running or login-restored Setup Assistant. `start` must pass that check
 before returning a fixture as ready, and `snapshot` preflights and stops its running source before
-preserving it. The experimental read-only guest backend requires both scopes explicitly:
+preserving it. `script/tart_vm up` boots the bench VM (`--name`, default `wrangle-bench`) headless
+with the repo shared as `wrangle:<repo root>` (`--dir PATH` overrides the checkout the script lives
+in, for example `--dir ~/Code/github.com/ericboehs/wrangle`), so the guest sees
+`/Volumes/My Shared Files/wrangle`. If the VM is already running it checks that share from the
+guest and only stops and reboots when it is missing; it waits (default `--timeout 180`) until the
+guest answers `tart exec`, `who` shows a console user and the share is visible, then reports the
+guest IP (`tart ip`). It never clones, resets or deletes VMs. The experimental read-only guest
+backend requires both scopes explicitly:
 
 ```bash
 wrangle tart-observe --vm wrangle-acceptance --app Finder
@@ -980,7 +987,10 @@ ruby bench/run.rb --runner stepper --vm wrangle-bench --only password-game --rec
 `stepper` is pi driving the `safari` and `desktop` tools (the wrangler setup); `jev` is Wrangle's
 own loop; a `hybrid-` prefix adds the planner. `--vm` runs in a disposable Tart VM (reset between
 tasks), `--record` saves each task's screen with the pointer, ripples and captions to
-`bench/results/videos/`, and `--task-timeout` caps each task.
+`bench/results/videos/`, and `--task-timeout` caps each task. For the VNC bench VM, boot it with
+the repo shared and wait for the guest console with
+`script/tart_vm up --dir /Users/ericboehs/Code/github.com/ericboehs/wrangle` (the bench guest reads
+the main checkout's `lib/` through `/Volumes/My Shared Files/wrangle`).
 
 `--learn N` repeats each VM stepper task N times with a fresh setup and a shared TextEdit
 notes document. Notes start empty for each task. The agent can use what earlier attempts showed
@@ -1060,6 +1070,7 @@ script/macos_accept --list                # macOS compatibility profiles, no app
 script/macos_accept finder --runs 5       # read-only exact-window probes
 script/tart_vm status                     # sanitized disposable-VM lifecycle state
 script/tart_vm preflight                  # reject active/persisted Setup Assistant state
+script/tart_vm up --dir PATH              # boot wrangle-bench headless with the repo shared, wait for console
 wrangle tart-observe --vm VM --app APP    # exact read-only guest application observation
 wrangle attach --vm VM --app APP          # read-only guest observe/drill/inspect session
 ```

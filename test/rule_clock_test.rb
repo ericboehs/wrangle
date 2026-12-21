@@ -32,6 +32,20 @@ class RuleClockTest < Minitest::Test
     assert_predicate clock, :expired?
   end
 
+  # A lookup page about the game names rules the run has not reached: only the game's session counts.
+  def test_only_the_game_session_moves_the_rule
+    clock = RuleClock.new(300, clock: -> { 0.0 })
+    lookup = { "role" => "toolResult", "toolName" => "safari", "details" => { "session" => "lookup" },
+               "content" => [{ "type" => "text", "text" => "Rule 32 answers..." }] }
+    notes = { "role" => "toolResult", "toolName" => "desktop", "details" => { "session" => "pi-desktop" },
+              "content" => [{ "type" => "text", "text" => "R24 Rule 30" }] }
+    game = { "role" => "toolResult", "toolName" => "safari", "details" => { "session" => "pi" },
+             "content" => [{ "type" => "text", "text" => "Rule 21 not strong enough" }] }
+    [lookup, notes, game].each { clock.line(JSON.generate({ "type" => "message_end", "message" => _1 })) }
+
+    assert_equal 21, clock.rule
+  end
+
   def test_no_limit_never_expires
     now = 0.0
     clock = RuleClock.new(nil, clock: -> { now })

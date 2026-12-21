@@ -3,6 +3,8 @@
 require "json"
 require "open3"
 
+require_relative "rule_clock"
+
 # The on-screen panel for a recorded stepper run: it reads pi's JSON event stream as it arrives and
 # shows the model, elapsed time, tool calls and what the agent is doing in the guest overlay's `hud`
 # line. It never touches the page: the rule reached comes from the agent's own tool results.
@@ -40,7 +42,7 @@ class StepperHud
 
     message = event["message"] || {}
     content = message["content"].is_a?(Array) ? message["content"] : []
-    message["role"] == "assistant" ? tool_calls(content) : results(content)
+    message["role"] == "assistant" ? tool_calls(content) : results(message)
   rescue JSON::ParserError
     nil
   end
@@ -67,9 +69,8 @@ class StepperHud
     end
   end
 
-  def results(content)
-    text = content.filter_map { _1["text"] }.join(" ")
-    rule = text.scan(/\bRule (\d+)\b/).flatten.map(&:to_i).max.to_i
+  def results(message)
+    rule = RuleClock.rule_in(message)
     return unless rule > @rule
 
     @rule = rule

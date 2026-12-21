@@ -16,14 +16,27 @@ class RuleClock
     @since = clock.call
   end
 
+  # The highest "Rule N" in one tool result, counted only when the result came from the game's own
+  # session: a lookup page about the game names rules the run has not reached.
+  def self.rule_in(message, game: "pi")
+    return 0 if message.nil? || message["role"] == "assistant"
+
+    details = message["details"].is_a?(Hash) ? message["details"] : {}
+    tool = message["toolName"]
+    return 0 if tool && tool != "safari"
+    return 0 if details["session"] && details["session"] != game
+
+    content = message["content"]
+    text = content.is_a?(Array) ? content.filter_map { _1["text"] }.join(" ") : content.to_s
+    text.scan(/\bRule (\d+)\b/).flatten.map(&:to_i).max.to_i
+  end
+
   # One line of pi's --mode json output.
   def line(text)
     event = JSON.parse(text)
-    return unless event["type"] == "message_end" && event.dig("message", "role") != "assistant"
+    return unless event["type"] == "message_end"
 
-    content = event.dig("message", "content")
-    text = content.is_a?(Array) ? content.filter_map { _1["text"] }.join(" ") : content.to_s
-    reached = text.scan(/\bRule (\d+)\b/).flatten.map(&:to_i).max.to_i
+    reached = RuleClock.rule_in(event["message"])
     return unless reached > @rule
 
     @rule = reached

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Bench: the rule timer, the panel and assisted-rule attribution count "Rule N" only from the game's
+  own session, so a lookup page naming later rules no longer moves them (learning run 3 reported
+  "assisted at rule 32" while on rule 24).
+
 - Tool habit: after an edit, check the result with `text` (or the act reply) before taking a
   screenshot, and screenshot only for what is visual.
 - Desktop SET_TEXT accepts line breaks and tabs (a multi-line note); other control characters are

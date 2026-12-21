@@ -2,6 +2,8 @@
 
 require "uri"
 
+require_relative "rule_clock"
+
 # Assisted runs (`--assisted`, implied by `--learn`): after five failed tries or three minutes on one
 # rule, the agent may look that rule up, this game included. Fair-play runs never may. Either way
 # the result says which rules were looked up, from the agent's own calls and from its declaration,
@@ -29,12 +31,10 @@ module Bench
 
       message = event["message"] || {}
       Array(message["content"]).each do |part|
-        if message["role"] == "assistant" && part["type"] == "toolCall"
-          looked << rule if game_lookup?(part["arguments"] || {})
-        elsif message["role"] != "assistant"
-          rule = [rule, part["text"].to_s.scan(/\bRule (\d+)\b/).flatten.map(&:to_i).max.to_i].max
-        end
+        looked << rule if message["role"] == "assistant" && part["type"] == "toolCall" &&
+                          game_lookup?(part["arguments"] || {})
       end
+      rule = [rule, RuleClock.rule_in(message)].max
     end
     declared = final.to_s.scan(/ASSISTED:\s*rules?\s*((?:\d+|,|\s|and)+)/i).flatten.join(" ").scan(/\d+/).map(&:to_i)
     (looked + declared).reject(&:zero?).uniq.sort

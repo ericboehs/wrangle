@@ -59,8 +59,8 @@ class VncToolTest < Minitest::Test
 
   def test_build_command_is_the_release_swiftpm_product_build
     assert_equal [
-      "/usr/bin/swift", "build", "-c", "release", "--package-path", "/tmp/pkg", "--scratch-path", "/tmp/cache/.build-vnc",
-      "--product", "wrangle-vnc"
+      "/usr/bin/swift", "build", "-c", "release", "--package-path", "/tmp/pkg",
+      "--scratch-path", "/tmp/cache/.build-vnc", "--product", "wrangle-vnc"
     ], Wrangle::VncTool.build_command("/tmp/pkg", "/tmp/cache/.build-vnc")
   end
 

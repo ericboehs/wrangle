@@ -440,7 +440,8 @@ See `vnc/detector/README.md` for the uv venv setup, weight download, server deta
 `ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]` asks a local
 GUI-grounding vision model where an icon or control with no OCR text is (Dock icons, menu-bar
 status items, toolbar buttons). It grabs the framebuffer, resizes it to 1280 px wide by default
-(`WRANGLE_VNC_GROUNDER_WIDTH`, an integer 320–4096; never upscaled past the native width),
+(`WRANGLE_VNC_GROUNDER_WIDTH`, an integer 320–4096; never upscaled past the native width;
+the escalation model defaults to 1600 px, `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH`),
 encodes it as a JPEG data URL, and POSTs it to an OpenAI-compatible `/chat/completions` endpoint
 with the Holo localization prompt (0–1000 point grid, temperature 0, `max_tokens` 32, thinking
 off, 30 s timeout). The point is parsed robustly (`(512, 230)`, `[512,230]`, `x=512 y=230`,

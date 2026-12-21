@@ -96,6 +96,13 @@ final class GrounderTests: XCTestCase {
         XCTAssertEqual(Grounder.effectiveWidth(configured: nil, nativeWidth: 3200), 1280)
         XCTAssertEqual(Grounder.effectiveWidth(configured: 640, nativeWidth: 3200), 640)
         XCTAssertEqual(Grounder.effectiveWidth(configured: 1280, nativeWidth: 1024), 1024, "never upscale")
+        XCTAssertEqual(
+            Grounder.effectiveWidth(
+                configured: nil, nativeWidth: 3200, fallback: Grounder.defaultEscalateWidth), 1600,
+            "the escalation model defaults to 1600 px")
+        XCTAssertEqual(
+            Grounder.effectiveWidth(
+                configured: nil, nativeWidth: 1920, fallback: Grounder.defaultEscalateWidth), 1600)
         XCTAssertEqual(Grounder.effectiveWidth(configured: 4096, nativeWidth: 3200), 3200)
     }
 

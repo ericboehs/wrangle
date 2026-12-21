@@ -4,7 +4,9 @@
 
 - `wrangle vnc ground`: width override `WRANGLE_VNC_GROUNDER_WIDTH` (integer 320–4096, default
   `Grounder.defaultWidth` = 1280, never upscaled past the native framebuffer width), printed in the
-  point/timing line as `width N`. Ground now runs the same Vision OCR + optional detector ref
+  point/timing line as `width N`. The escalation model gets its own width,
+  `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH` (default 1600): a 59-target sweep found Holo4-35B-A3B at
+  94.9% with 1600 px vs 86.4% at 1280, while Holo3.1-4B tied at 1280 and 1600 (so 1280 stays). Ground now runs the same Vision OCR + optional detector ref
   building as `observe` on the same framebuffer and checks whether the first point falls inside a
   ref box (text or icon) with 1% of the width tolerance (`RefResolver.hit`, pure and unit-tested
   in VNCCore). If it hits nothing and `WRANGLE_VNC_GROUNDER_ESCALATE` is set, it asks that second

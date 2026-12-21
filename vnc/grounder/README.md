@@ -53,6 +53,7 @@ printed), 5 connect/auth/protocol failure.
 | `WRANGLE_VNC_GROUNDER_MODEL` | Optional. Default `mlx-community/Holo-3.1-4B-4bit` |
 | `WRANGLE_VNC_GROUNDER_KEY` | Optional. Sent as `Authorization: Bearer KEY` when set |
 | `WRANGLE_VNC_GROUNDER_WIDTH` | Optional. Integer 320–4096; default 1280 (`Grounder.defaultWidth`); never upscaled past the native framebuffer width |
+| `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH` | Optional. Width for the escalation model; default 1600 (`Grounder.defaultEscalateWidth`): Holo4-35B-A3B scored 94.9% at 1600 px vs 86.4% at 1280 in the sweep |
 | `WRANGLE_VNC_GROUNDER_ESCALATE` | Optional. Second OpenAI-compatible base URL, e.g. `http://127.0.0.1:8091/v1`; enables escalation |
 | `WRANGLE_VNC_GROUNDER_ESCALATE_MODEL` | Optional. Default `mlx-community/Holo4-35B-A3B-4bit` |
 | `WRANGLE_VNC_GROUNDER_ESCALATE_KEY` | Optional. Sent as `Authorization: Bearer KEY` to the escalation endpoint when set |

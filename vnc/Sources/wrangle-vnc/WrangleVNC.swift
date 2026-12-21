@@ -91,7 +91,8 @@ struct WrangleVNC {
         base URL, required), WRANGLE_VNC_GROUNDER_MODEL, optional WRANGLE_VNC_GROUNDER_KEY,
         WRANGLE_VNC_GROUNDER_WIDTH (320-4096, default 1280, never upscaled) and the escalation
         endpoint WRANGLE_VNC_GROUNDER_ESCALATE (base URL), WRANGLE_VNC_GROUNDER_ESCALATE_MODEL
-        (default mlx-community/Holo4-35B-A3B-4bit) and optional WRANGLE_VNC_GROUNDER_ESCALATE_KEY.
+        (default mlx-community/Holo4-35B-A3B-4bit), WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH (default
+        1600) and optional WRANGLE_VNC_GROUNDER_ESCALATE_KEY.
         --escalate auto (default) asks the escalation endpoint when the first point hits no ref,
         always asks it, never skips it.
         Exit codes: 0 ok, 2 usage, 3 no/stale observe state, 4 no point from grounder,
@@ -452,6 +453,8 @@ struct WrangleVNC {
                     "--escalate always needs WRANGLE_VNC_GROUNDER_ESCALATE set to an OpenAI-compatible base URL")
             }
             let configuredWidth = try grounderWidth()
+            let escalateWidth = try grounderWidth(
+                variable: "WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH", fallback: Grounder.defaultEscalateWidth)
             let (client, _, server) = try await open(endpoint, password)
             defer { client.close() }
             let frame = try await waitForCompleteFrame(client)
@@ -484,12 +487,17 @@ struct WrangleVNC {
             var answerModel = grounder.model
             var reason: String?
             var escalated = false
+            var sentWidth = prepared.width
 
             func escalate(why: String) async {
                 guard let escalation else { return }
                 do {
+                    // The escalation model sees more pixels (its own width), from the same frame.
+                    let escalateImage =
+                        escalateWidth == configuredWidth
+                        ? prepared : try prepareGroundImage(image, configuredWidth: escalateWidth)
                     let reply = try await requestGroundPoint(
-                        description: request.description, imageDataURL: prepared.dataURL,
+                        description: request.description, imageDataURL: escalateImage.dataURL,
                         config: escalation)
                     guard let escalatedPoint = Grounder.parsePoint(reply.text) else {
                         fail("note: escalated grounder returned no point; using the first point")
@@ -507,6 +515,7 @@ struct WrangleVNC {
                     answerModel = escalation.model
                     reason = why
                     escalated = true
+                    sentWidth = escalateImage.width
                 } catch {
                     fail("note: escalated grounder failed (\(error)); using the first point")
                 }
@@ -530,7 +539,7 @@ struct WrangleVNC {
             let finalHit = RefResolver.hit(x: pixels.x, y: pixels.y, in: refs, tolerance: tolerance)
             let modelX = Grounder.formatCoordinate(point.x)
             let modelY = Grounder.formatCoordinate(point.y)
-            var detail = "model \(modelX),\(modelY) of 1000; width \(prepared.width)"
+            var detail = "model \(modelX),\(modelY) of 1000; width \(sentWidth)"
             let name = Grounder.shortModelName(answerModel)
             if escalated, let reason {
                 detail += "; \(name) escalated: \(reason)"
@@ -974,15 +983,18 @@ struct WrangleVNC {
             variable: "WRANGLE_VNC_GROUNDER_ESCALATE", defaultModel: Grounder.defaultEscalateModel)
     }
 
-    /// WRANGLE_VNC_GROUNDER_WIDTH: an integer 320...4096, default Grounder.defaultWidth.
-    static func grounderWidth() throws -> Int {
+    /// WRANGLE_VNC_GROUNDER_WIDTH (default Grounder.defaultWidth) or, for the escalation,
+    /// WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH (default Grounder.defaultEscalateWidth): 320...4096.
+    static func grounderWidth(
+        variable: String = "WRANGLE_VNC_GROUNDER_WIDTH", fallback: Int = Grounder.defaultWidth
+    ) throws -> Int {
         let env = ProcessInfo.processInfo.environment
-        guard let raw = env["WRANGLE_VNC_GROUNDER_WIDTH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard let raw = env[variable]?.trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
-        else { return Grounder.defaultWidth }
+        else { return fallback }
         guard let value = Int(raw), Grounder.isValidWidth(value) else {
             throw VNCUsageError(
-                "WRANGLE_VNC_GROUNDER_WIDTH must be an integer from \(Grounder.minWidth) to \(Grounder.maxWidth), got \(raw)")
+                "\(variable) must be an integer from \(Grounder.minWidth) to \(Grounder.maxWidth), got \(raw)")
         }
         return value
     }

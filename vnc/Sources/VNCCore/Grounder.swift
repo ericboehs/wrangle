@@ -20,6 +20,10 @@ public enum Grounder {
     /// The width the framebuffer is resized to before it is sent to the grounder. One constant so
     /// a sweep can change the default in one place; WRANGLE_VNC_GROUNDER_WIDTH overrides it per call.
     public static let defaultWidth = 1280
+    /// The escalation model's default width. A sweep on 59 targets (Dec 2026) found Holo4-35B-A3B
+    /// at 94.9% with 1600 px against 86.4% at 1280 px (Holo3.1-4B tied at 1280 and 1600), so the
+    /// escalation gets more pixels; WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH overrides it.
+    public static let defaultEscalateWidth = 1600
     public static let minWidth = 320
     public static let maxWidth = 4096
     public static let schema =
@@ -146,8 +150,10 @@ public enum Grounder {
 
     /// The width actually sent: the configured width (default `defaultWidth`), never wider than the
     /// native framebuffer so a small screen is never upscaled.
-    public static func effectiveWidth(configured: Int?, nativeWidth: Int) -> Int {
-        let wanted = configured ?? defaultWidth
+    public static func effectiveWidth(
+        configured: Int?, nativeWidth: Int, fallback: Int = defaultWidth
+    ) -> Int {
+        let wanted = configured ?? fallback
         return max(1, min(wanted, nativeWidth))
     }
 

@@ -714,9 +714,9 @@ module Bench
     [base, ["-e", CODEX_FAST_EXTENSION], { "PI_CODEX_FAST" => "1" }]
   end
 
-  def stepper_hud(task, model, clock)
+  def stepper_hud(task, model, clock, agent: StepperHud::DEFAULT_AGENT)
     StepperHud.new(machine: vm, task: task.fetch("title", task["id"]), model:, notes: task["hud"] || [],
-                   clock:, attempt: task["attempt"], total: task["total"])
+                   clock:, attempt: task["attempt"], total: task["total"], agent:)
   end
 
   # A recorded VM run fills the screen and shows the live panel.
@@ -789,6 +789,13 @@ module Bench
     warn "stepper-vnc: open failed: #{out.strip[0, 200]}" unless code.zero?
   end
 
+  # Safari keeps page zoom between runs, and a VNC agent may zoom to read small text (run 4 zoomed
+  # the Password Game to about 200% to read its CAPTCHA). Each run starts at actual size.
+  def reset_vnc_zoom(env)
+    out, code = sh(*WRANGLE, "vnc", "key", "cmd+0", env:, timeout: 60)
+    warn "stepper-vnc: zoom reset failed: #{out.strip[0, 200]}" unless code.zero?
+  end
+
   def stepper_vnc_prompt(task, site)
     url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
     prompt = <<~PROMPT
@@ -814,8 +821,9 @@ module Bench
     model, fast_args, fast_env = fast_model(model)
     env = vnc_env(task, no_text).merge(fast_env)
     open_vnc_task(task, site)
+    reset_vnc_zoom(env)
     clock = RuleClock.new(task["rule_limit"])
-    hud = record && vm ? stepper_hud(task, model, clock) : nil
+    hud = record && vm ? stepper_hud(task, model, clock, agent: "pi · vnc tool") : nil
     stop = -> { "Rule #{clock.rule} passed its #{clock.limit}s limit" if clock.expired? }
     out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
                    "-e", File.join(ROOT, "extensions", "vnc.ts"),

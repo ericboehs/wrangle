@@ -19,7 +19,10 @@ class StepperHud
                 "anthropic" => "Anthropic", "opencode-go" => "OpenCode Go", "fireworks-nexus" => "Fireworks",
                 "github-copilot" => "GitHub Copilot", "xai" => "xAI" }.freeze
 
-  def initialize(machine:, task:, model:, notes: [], clock: nil, attempt: nil, total: nil)
+  DEFAULT_AGENT = "pi · safari + desktop + youtube tools"
+
+  def initialize(machine:, task:, model:, notes: [], clock: nil, attempt: nil, total: nil, agent: DEFAULT_AGENT)
+    @agent = agent
     @attempt = "attempt\t#{attempt} of #{total}" if attempt
     @vm = machine
     @clock = clock
@@ -63,10 +66,17 @@ class StepperHud
       args = part["arguments"] || {}
       @calls[:all] += 1
       @calls[:shots] += 1 if args["action"] == "screenshot"
-      @calls[:lookups] += 1 if args["action"] == "open" && (args["tab_of"] || args["session"].to_s =~ /lookup/)
+      @calls[:lookups] += 1 if lookup?(part["name"], args)
       @now = describe(part["name"], args)
       @dirty = true
     end
+  end
+
+  # A lookup opens its own window: a safari lookup session, or a new Safari window over VNC (cmd+n).
+  def lookup?(tool, args)
+    return args["action"] == "key" && args["key"].to_s.downcase == "cmd+n" if tool == "vnc"
+
+    args["action"] == "open" && (args["tab_of"] || args["session"].to_s =~ /lookup/) ? true : false
   end
 
   def results(message)
@@ -108,7 +118,7 @@ class StepperHud
       "## Model",
       "provider\t#{provider}",
       "model\t#{name}",
-      "agent\tpi · safari + desktop + youtube tools",
+      "agent\t#{@agent}",
       "## Run",
       *Array(@attempt),
       "rule\t#{@rule}#{rule_time}",

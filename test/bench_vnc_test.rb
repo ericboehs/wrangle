@@ -47,6 +47,17 @@ class BenchVncTest < Minitest::Test
     old.each_key { |key| ENV[key] = old[key] }
   end
 
+  def test_zoom_reset_sends_cmd_0_to_the_guest_over_vnc
+    sent = []
+    define_singleton_method(:sh) { |*args, **opts| sent << [args, opts[:env]] and ["", 0] }
+    reset_vnc_zoom({ "WRANGLE_VNC" => "192.168.64.62:5900" })
+
+    args, env = sent.first
+
+    assert_equal %w[vnc key cmd+0], args.last(3)
+    assert_equal "192.168.64.62:5900", env["WRANGLE_VNC"]
+  end
+
   def test_run_stepper_vnc_counts_vnc_actions_and_ground_escalations
     events = [
       { "type" => "tool_execution_start", "args" => { "action" => "observe" } },

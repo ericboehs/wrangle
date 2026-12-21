@@ -201,30 +201,42 @@ struct WrangleVNC {
             let shot = options["--shot"]
             let (client, _, server) = try await open(endpoint, password)
             defer { client.close() }
+            let observeStarted = Date()
             let frame = try await waitForCompleteFrame(client)
+            let frameSeconds = Date().timeIntervalSince(observeStarted)
             let image = try makeCGImage(frame)
-            let lines = try recognizeLines(in: image).filter { $0.confidence >= minConfidence }
-            var detectorBoxes: [DetectorBox] = []
-            if let command = detectorCommand() {
-                let temp = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("wrangle-vnc-observe-\(UUID().uuidString).png")
-                defer { try? FileManager.default.removeItem(at: temp) }
-                do {
-                    guard FileManager.default.createFile(
-                        atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600])
-                    else { throw VNCTransportError("cannot create temporary PNG") }
-                    try writePNG(frame, to: temp.path)
-                    try? FileManager.default.setAttributes(
-                        [.posixPermissions: 0o600], ofItemAtPath: temp.path)
-                    let result = IconDetector.runOrFallback(command: command, imagePath: temp.path)
-                    if let note = result.note { fail(note) }
-                    detectorBoxes = result.boxes
-                } catch {
-                    let reason = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
-                    fail("note: icon detector failed (\(reason)); using Vision only")
+            let command = detectorCommand()
+            let detectorTask: Task<DetectorRun, Never>? = command.map { command in
+                Task.detached(priority: .userInitiated) {
+                    await runDetector(command: command, frame: frame)
                 }
             }
-            let numbered = ObservedText.numbered(HybridMerge.merge(lines: lines, detector: detectorBoxes))
+            let visionStarted = Date()
+            let lines = try recognizeLines(in: image).filter { $0.confidence >= minConfidence }
+            let visionSeconds = Date().timeIntervalSince(visionStarted)
+            var detectorBoxes: [DetectorBox] = []
+            var detectorRun: DetectorRun?
+            if let detectorTask {
+                let result = await detectorTask.value
+                detectorRun = result
+                if let note = result.note { fail(note) }
+                detectorBoxes = result.boxes
+            }
+            let mergeStarted = Date()
+            let numbered = ObservedText.numbered(
+                HybridMerge.merge(
+                    lines: lines, detector: detectorBoxes,
+                    screenWidth: server.width, screenHeight: server.height))
+            let mergeSeconds = Date().timeIntervalSince(mergeStarted)
+            if ProcessInfo.processInfo.environment["WRANGLE_VNC_TIMING"] != nil {
+                let total = Date().timeIntervalSince(observeStarted)
+                let png = detectorRun?.pngSeconds ?? 0
+                let detector = detectorRun?.detectorSeconds ?? 0
+                fail(
+                    String(
+                        format: "timing: frame %.3fs vision %.3fs png %.3fs detector %.3fs merge %.3fs total %.3fs",
+                        frameSeconds, visionSeconds, png, detector, mergeSeconds, total))
+            }
             let hash = FrameHash.shortHash(frame)
             let state = ObserveState(
                 endpoint: label, width: server.width, height: server.height, state: hash,
@@ -718,6 +730,50 @@ struct WrangleVNC {
             }
             if !covered.contains(0) {
                 return client.withFramebuffer { $0 }
+            }
+        }
+    }
+
+    struct DetectorRun: Sendable {
+        var boxes: [DetectorBox]
+        var note: String?
+        var pngSeconds: Double
+        var detectorSeconds: Double
+    }
+
+    /// Writes the framebuffer PNG and runs the external detector on a background thread, so it can
+    /// overlap Vision OCR running on the calling thread.
+    static func runDetector(command: String, frame: Framebuffer) async -> DetectorRun {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let temp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("wrangle-vnc-observe-\(UUID().uuidString).png")
+                defer { try? FileManager.default.removeItem(at: temp) }
+                let pngStarted = Date()
+                do {
+                    guard FileManager.default.createFile(
+                        atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                    else { throw VNCTransportError("cannot create temporary PNG") }
+                    try writePNG(frame, to: temp.path)
+                    try? FileManager.default.setAttributes(
+                        [.posixPermissions: 0o600], ofItemAtPath: temp.path)
+                } catch {
+                    let reason = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
+                    continuation.resume(
+                        returning: DetectorRun(
+                            boxes: [],
+                            note: "note: icon detector failed (\(reason)); using Vision only",
+                            pngSeconds: Date().timeIntervalSince(pngStarted), detectorSeconds: 0))
+                    return
+                }
+                let pngSeconds = Date().timeIntervalSince(pngStarted)
+                let detectorStarted = Date()
+                let result = IconDetector.runOrFallback(command: command, imagePath: temp.path)
+                let detectorSeconds = Date().timeIntervalSince(detectorStarted)
+                continuation.resume(
+                    returning: DetectorRun(
+                        boxes: result.boxes, note: result.note, pngSeconds: pngSeconds,
+                        detectorSeconds: detectorSeconds))
             }
         }
     }

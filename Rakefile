@@ -8,6 +8,11 @@ Rake::TestTask.new(:test) do |t|
   t.warning = true
 end
 
+desc "Run the VNC detector client/server Python tests (standard library only)"
+task :detector_test do
+  sh "python3", "-m", "unittest", "discover", "-s", "vnc/detector", "-p", "test_*.py"
+end
+
 desc "Syntax-check the JavaScript that runs in the bridge and the page"
 task :jscheck do
   Dir["lib/wrangle/js/*.js"].each do |file|
@@ -19,7 +24,7 @@ end
 begin
   require "rubocop/rake_task"
   RuboCop::RakeTask.new
-  task default: %i[test jscheck rubocop]
+  task default: %i[test jscheck rubocop detector_test]
 rescue LoadError
-  task default: %i[test jscheck]
+  task default: %i[test jscheck detector_test]
 end

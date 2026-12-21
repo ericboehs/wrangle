@@ -19,6 +19,18 @@
   guidelines say to use ground for icons and controls with no OCR text, check the close-up before
   clicking, then click the reported x/y. The model never sees the URL or key.
 
+- `wrangle vnc observe` icon detector: `vnc/detector/detect.py` now runs as a resident Unix-socket
+  server (`$WRANGLE_HOME/vnc/detector.sock`, directory 700, socket 600). Client mode imports only
+  the standard library, starts `detect.py --serve` detached (log at `$WRANGLE_HOME/vnc/detector.log`)
+  when needed, replaces a stale socket or a server loaded with different weights, and falls back
+  in-process if the server fails. Serve mode loads torch and `icon_detect_v3` once, answers one
+  request at a time, exits after `$WRANGLE_VNC_DETECTOR_IDLE` (default 900 s), and removes its
+  socket. Swift runs Vision OCR and the detector concurrently (writing the PNG on a background
+  thread) and `WRANGLE_VNC_TIMING=1` prints the frame/Vision/PNG/detector/merge breakdown. Detector
+  boxes with no OCR text inside that cover more than 8% of the screen are dropped as noise
+  (configurable in `HybridMerge`). Added Python client/server tests (`bundle exec rake
+  detector_test`, fake model without torch) and Swift filter tests.
+
 - `wrangle vnc --username NAME` (or `WRANGLE_VNC_USERNAME`) drives a macOS guest's Screen Sharing:
   the password file holds that account's password, the login uses Apple DH (RFB security 30), and a
   server offering no authentication is refused. macOS drops input in a session's first 2–3 s, so

@@ -133,6 +133,51 @@ final class HybridMergeTests: XCTestCase {
         XCTAssertEqual(failing.note?.split(whereSeparator: \.isNewline).count, 1)
     }
 
+    func testLargeEmptyDetectorBoxesAreDropped() {
+        // 1000x1000 screen, 8% = 80,000 px. A 300x300 empty pane (9%) is noise; 280x280 (7.84%) stays.
+        let empty = detector(0, 0, 300, 300)
+        let underLimit = detector(0, 0, 280, 280)
+        let filtered = HybridMerge.filterEmptyLargeBoxes(
+            [empty, underLimit], lines: [], screenWidth: 1000, screenHeight: 1000)
+        XCTAssertEqual(filtered, [underLimit])
+
+        let merged = ObservedText.numbered(
+            HybridMerge.merge(
+                lines: [], detector: [empty, underLimit], screenWidth: 1000, screenHeight: 1000))
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged[0].x, 0)
+        XCTAssertEqual(merged[0].w, 280)
+    }
+
+    func testLargeDetectorBoxWithTextInsideIsKept() {
+        let textLine = line("Inside", 10, 10, 80, 20, words: [word("Inside", 10, 10, 80, 20)])
+        let big = detector(0, 0, 500, 500)
+        let filtered = HybridMerge.filterEmptyLargeBoxes(
+            [big], lines: [textLine], screenWidth: 1000, screenHeight: 1000)
+        XCTAssertEqual(filtered, [big])
+
+        let wordless = line("Centre", 240, 240, 20, 20)
+        let withWordlessLine = HybridMerge.filterEmptyLargeBoxes(
+            [big], lines: [wordless], screenWidth: 1000, screenHeight: 1000)
+        XCTAssertEqual(withWordlessLine, [big])
+    }
+
+    func testLargeEmptyBoxAreaFractionIsConfigurable() {
+        let box = detector(0, 0, 300, 300)  // 9% of 1000x1000
+        XCTAssertEqual(
+            HybridMerge.filterEmptyLargeBoxes(
+                [box], lines: [], screenWidth: 1000, screenHeight: 1000, maxAreaFraction: 0.08),
+            [])
+        XCTAssertEqual(
+            HybridMerge.filterEmptyLargeBoxes(
+                [box], lines: [], screenWidth: 1000, screenHeight: 1000, maxAreaFraction: 0.10),
+            [box])
+        XCTAssertEqual(
+            HybridMerge.filterEmptyLargeBoxes(
+                [box], lines: [], screenWidth: 0, screenHeight: 0),
+            [box])
+    }
+
     func testIconKindSurvivesStateRoundTrip() throws {
         let home = NSTemporaryDirectory() + "wrangle-observe-kind-\(UUID().uuidString)"
         defer { try? FileManager.default.removeItem(atPath: home) }

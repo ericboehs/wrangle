@@ -420,16 +420,22 @@ shot /tmp/obs.png
 
 Set `WRANGLE_VNC_DETECTOR` to a command to add icon and control boxes from an external detector
 (Apple Vision alone misses Dock, tray and toolbar icons, window buttons and the individual macOS
-menu-bar items). `observe` writes the framebuffer PNG to a mode-600 temp file (deleted after),
-runs `<command> <png>` with a 10 s timeout, and parses a JSON list of
+menu-bar items). `observe` writes the framebuffer PNG to a mode-600 temp file (deleted after) and
+runs `<command> <png>` with a 10 s timeout concurrently with Vision OCR, then parses a JSON list of
 `{"bbox":[x,y,w,h],"score":float}` in pixels from stdout. If the command fails or times out,
 observe prints one note to stderr and falls back to Vision-only; unset means Vision-only,
 unchanged. A Vision line overlapping two or more detector boxes is split into those boxes, each
 labelled with the words whose centres fall inside it (or `icon`); a line that does not is kept and
-drops the detector boxes it fully contains; leftover detector boxes become `[icon]` refs. Refs
-keep their reading-order numbers, state and `click --ref` work the same for both kinds. The repo
-ships a small detector CLI at `vnc/detector/detect.py` (OmniParser's MIT `icon_detect_v3` weights,
-run at `imgsz 1280`); see `vnc/detector/README.md` for the uv venv setup and weight download.
+drops the detector boxes it fully contains; leftover detector boxes become `[icon]` refs, except
+detector boxes with no OCR text inside that cover more than 8% of the screen (big empty panes),
+which are dropped as noise. Refs keep their reading-order numbers, state and `click --ref` work the
+same for both kinds. `WRANGLE_VNC_TIMING=1` prints a per-stage timing line to stderr. The repo
+ships a resident detector at `vnc/detector/detect.py` (OmniParser's MIT `icon_detect_v3` weights,
+run at `imgsz 1280`): client mode uses only the standard library and talks to a detached
+`--serve` process over `$WRANGLE_HOME/vnc/detector.sock`, so torch and the weights load once and
+warm observes stay close to Vision-only; the server exits after
+`$WRANGLE_VNC_DETECTOR_IDLE` seconds (default 900) and falls back in-process if it cannot answer.
+See `vnc/detector/README.md` for the uv venv setup, weight download, server details and tests.
 
 `ground DESCRIPTION [--shot OUT.png] [--click]` asks a local GUI-grounding vision model where an
 icon or control with no OCR text is (Dock icons, menu-bar status items, toolbar buttons). It

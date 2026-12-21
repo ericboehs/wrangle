@@ -5,11 +5,12 @@
 # Settings, each checked against real state — the fixture site's request log, the filesystem,
 # window titles, the accessibility tree, or Notes itself — never against what the agent claims.
 #
-#   ruby bench/run.rb --runner jev|stepper [--only ID,ID] [--skip-surface desktop] [--model M]
+#   ruby bench/run.rb --runner jev|stepper|stepper-vnc [--only ID,ID] [--skip-surface desktop] [--model M]
 #
 # Runners:
-#   jev      Wrangle's own loop: `wrangle run` (Safari) and `wrangle task` (desktop), Jev deciding.
-#   stepper  pi driving the safari, desktop and youtube tools, a frontier model choosing every step.
+#   jev          Wrangle's own loop: `wrangle run` (Safari) and `wrangle task` (desktop), Jev deciding.
+#   stepper      pi driving the safari, desktop and youtube tools, a frontier model choosing every step.
+#   stepper-vnc  pi driving only the vnc tool against the guest's screen, a frontier model choosing every step.
 #
 # Answer tasks: the stepper must state the answer; Jev cannot write prose, so for Jev the answer
 # counts when it is visible in the window at the end (the run surfaced it).
@@ -751,14 +752,92 @@ module Bench
     code.to_i.zero? ? "done" : "stopped (exit #{code})"
   end
 
-  def run_stepper(task, site, model, no_text: false, record: false)
-    out, code = stepper_pi(task, site, model, no_text, record)
-    save_transcript(task, out)
-    events = out.lines.filter_map do |line|
+  # Env for a stepper-vnc run: the pi process and the vnc tool stay on this Mac and talk to the
+  # guest's Screen Sharing; the grounder and detector variables pass through from the bench.
+  VNC_PASSTHROUGH = %w[
+    WRANGLE_VNC_GROUNDER WRANGLE_VNC_GROUNDER_MODEL WRANGLE_VNC_GROUNDER_KEY WRANGLE_VNC_GROUNDER_WIDTH
+    WRANGLE_VNC_GROUNDER_ESCALATE WRANGLE_VNC_GROUNDER_ESCALATE_MODEL WRANGLE_VNC_GROUNDER_ESCALATE_KEY
+    WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH WRANGLE_VNC_DETECTOR WRANGLE_VNC_DETECTOR_WEIGHTS
+    WRANGLE_VNC_DETECTOR_IDLE WRANGLE_VNC_INPUT_DELAY WRANGLE_VNC_TIMING
+  ].freeze
+
+  def vnc_env(task, no_text)
+    endpoint = sh("tart", "ip", vm).first.to_s.strip
+    env = {
+      "WRANGLE_VNC" => "#{endpoint}:5900",
+      "WRANGLE_VNC_USERNAME" => "admin",
+      "WRANGLE_VNC_PASSWORD_FILE" => File.expand_path("~/.wrangle/vnc/tart-bench.pass")
+    }
+    env["WRANGLE_DESKTOP_NO_TEXT"] = "1" if no_text
+    VNC_PASSTHROUGH.each { |key| env[key] = ENV[key] if ENV[key] }
+    env.merge(task["env"] || {})
+  end
+
+  def vnc_session_stop(env)
+    out, code = sh(*WRANGLE, "vnc", "session", "stop", env:, timeout: 60)
+    warn "stepper-vnc: vnc session stop failed: #{out.strip[0, 200]}" unless code.zero?
+  end
+
+  # The task page is opened by the bench in the guest's Safari under the "pi" session, so the
+  # existing password-game check reads it the same way it reads a Safari-driver run.
+  def open_vnc_task(task, site)
+    url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
+    out, code = wrangle("open", url, "--session", "pi", "--settle", "2", timeout: 60)
+    warn "stepper-vnc: open failed: #{out.strip[0, 200]}" unless code.zero?
+  end
+
+  def stepper_vnc_prompt(task, site)
+    url = task["url"].to_s.start_with?("http") ? task["url"] : "#{site}#{task["url"]}"
+    prompt = <<~PROMPT
+      You are being benchmarked on one computer-use task. Work only through the tools you have.
+      The task page is already open in Safari on the remote macOS screen (#{url}). Use only the vnc tool
+      to play it: observe the screen first, then act on refs from the latest reply with click, type, key,
+      scroll, drag or ground. The safari, desktop and youtube tools are not available in this run.
+      Over VNC, a "session" or "side" in the task means this: do any lookup the task allows in a NEW Safari
+      window (key cmd+n first, then cmd+l in that new window), and close it with cmd+w once you have the
+      fact. Never press cmd+l, cmd+w or cmd+r while the game window is in front: that navigates, closes or
+      reloads the game and loses all progress. Apps the task names (such as Clock) open through Spotlight
+      (cmd+space).
+      Task: #{task["goal"]}
+      Rules: do not ask questions; never send messages or change settings beyond the task; if the task
+      authorises confirming a dialog, you may. #{task["keep_open"] ? "Leave the session open when you stop" : "Close the session when done"}. Then reply with one final
+      line starting "ANSWER:" giving the answer if the task asks a question, or "ANSWER: done" otherwise.
+    PROMPT
+    prompt += ASSIST_PROMPT if task["assisted"]
+    task["attempt"] ? prompt + learning_prompt(task) : prompt
+  end
+
+  def stepper_vnc_pi(task, site, model, no_text, record)
+    model, fast_args, fast_env = fast_model(model)
+    env = vnc_env(task, no_text).merge(fast_env)
+    open_vnc_task(task, site)
+    clock = RuleClock.new(task["rule_limit"])
+    hud = record && vm ? stepper_hud(task, model, clock) : nil
+    stop = -> { "Rule #{clock.rule} passed its #{clock.limit}s limit" if clock.expired? }
+    out, code = sh("pi", "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
+                   "-e", File.join(ROOT, "extensions", "vnc.ts"),
+                   *fast_args, "--tools", "vnc", "--model", model, stepper_vnc_prompt(task, site),
+                   timeout: [task.fetch("timeout", 420), @task_timeout].compact.min, env:, stop:,
+                   on_line: lambda { |line|
+                     clock.line(line)
+                     hud&.line(line)
+                   })
+    hud&.finish(stepper_outcome(clock, code))
+    [out, code]
+  ensure
+    vnc_session_stop(env) if env
+  end
+
+  def stepper_events(out)
+    out.lines.filter_map do |line|
       JSON.parse(line)
     rescue StandardError
       nil
     end
+  end
+
+  def stepper_summary(out, code)
+    events = stepper_events(out)
     calls = events.select { _1["type"] == "tool_execution_start" }
     replies = events.select { |event| event["type"] == "message_end" && event.dig("message", "role") == "assistant" }
     texts = replies.flat_map do |event|
@@ -768,13 +847,38 @@ module Bench
     answer = final[/ANSWER:\s*(.+)$/, 1] || final.strip.lines.last.to_s
     acts = calls.count { |call| call.dig("args", "action") == "act" }
     assisted = assisted_rules(events, final)
-    { "exit" => code, "answer" => answer.strip, "tool_calls" => calls.length, "actions" => acts,
-      "detail" => (code.zero? ? "answered #{answer.strip[0, 60].inspect}" : out[-300..]),
-      "assisted" => (assisted if assisted.any?) }.compact
+    [{ "exit" => code, "answer" => answer.strip, "tool_calls" => calls.length, "actions" => acts,
+       "detail" => (code.zero? ? "answered #{answer.strip[0, 60].inspect}" : out[-300..]),
+       "assisted" => (assisted if assisted.any?) }.compact, calls, events]
+  end
+
+  def run_stepper(task, site, model, no_text: false, record: false)
+    out, code = stepper_pi(task, site, model, no_text, record)
+    save_transcript(task, out)
+    row, = stepper_summary(out, code)
+    row
   ensure
     # A keep_open task is scored from the live page, so its session closes after the check.
     wrangle("close", "--session", "pi") unless task["keep_open"]
     wrangle("close", "--session", "pi-desktop")
+  end
+
+  def run_stepper_vnc(task, site, model, no_text: false, record: false)
+    out, code = stepper_vnc_pi(task, site, model, no_text, record)
+    save_transcript(task, out)
+    row, calls, events = stepper_summary(out, code)
+    actions = calls.map { _1.dig("args", "action") }.compact.tally
+    ground = calls.count { _1.dig("args", "action") == "ground" }
+    escalations = events.count do |event|
+      next false unless event["type"] == "message_end" && event.dig("message", "role") != "assistant"
+
+      content = event.dig("message", "content")
+      text = content.is_a?(Array) ? content.filter_map { _1["text"] }.join(" ") : content.to_s
+      text.match?(/\bescalated:/)
+    end
+    row.merge("vnc_actions" => actions, "ground_calls" => ground, "ground_escalations" => escalations)
+  ensure
+    wrangle("close", "--session", "pi") unless task["keep_open"]
   end
 
   # --- main ------------------------------------------------------------------------------------
@@ -813,6 +917,9 @@ module Bench
       return run_jev(task, site, vision: vision == "vision", provider:, planner:)
     end
 
+    return run_stepper_vnc(task, site, options[:model], no_text: options[:no_text], record: options[:record]) if
+      options[:runner] == "stepper-vnc"
+
     run_stepper(task, site, options[:model], no_text: options[:no_text], record: options[:record])
   end
 
@@ -845,6 +952,7 @@ module Bench
     if options[:learn] && !(options[:learn].positive? && options[:runner] == "stepper" && vm)
       raise OptionParser::InvalidArgument, "--learn needs a positive count, --runner stepper and --vm"
     end
+    raise OptionParser::InvalidArgument, "--runner stepper-vnc needs --vm" if options[:runner] == "stepper-vnc" && !vm
 
     with_run_skills(keep: options[:keep_skills]) { run_suite(options) }
   end

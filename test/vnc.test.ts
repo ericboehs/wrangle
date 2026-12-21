@@ -51,7 +51,7 @@ test("click works by ref or x/y, with button, count and shot", () => {
 
 test("type, key, scroll and drag build their arguments", () => {
   assert.deepEqual(vncArguments({ action: "type", text: "echo hi\\n" }, config, "/tmp/a.png"), [
-    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png",
+    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--settle", "0.77",
   ]);
   assert.throws(() => vncArguments({ action: "type", text: "" }, config), /text is required/);
   assert.deepEqual(vncArguments({ action: "key", key: "super+return" }, config), [

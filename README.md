@@ -387,11 +387,12 @@ wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass obs
 Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
 `screenshot OUT.png [--region X,Y,W,H]`, `click X Y | click --ref N`, `move X Y | move --ref N`,
 `drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N]`, `scroll X Y | scroll --ref N
-[--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses Return) and `key COMBO` (for example
-`ctrl+shift+t`, `alt+f4`, `Escape`, `F5`). Every input command also accepts `--shot OUT.png` and
-`--settle SECONDS` (default 0.5) to capture after acting. Coordinates are framebuffer pixels;
-values outside the framebuffer exit 2. Exit codes: 0 ok, 2 usage or a bad argument, 3 no or stale
-observe state (observe again), 5 connect, auth or protocol failure. VNC password authentication
+[--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses Return), `key COMBO` (for example
+`ctrl+shift+t`, `alt+f4`, `Escape`, `F5`) and `ground DESCRIPTION [--shot OUT.png] [--click]`.
+Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture
+after acting. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
+codes: 0 ok, 2 usage or a bad argument, 3 no or stale observe state (observe again), 4 no point
+from the grounder (its reply is printed), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
 
 For a macOS guest's Screen Sharing, pass `--username NAME` (or set `WRANGLE_VNC_USERNAME`): the
@@ -430,6 +431,22 @@ keep their reading-order numbers, state and `click --ref` work the same for both
 ships a small detector CLI at `vnc/detector/detect.py` (OmniParser's MIT `icon_detect_v3` weights,
 run at `imgsz 1280`); see `vnc/detector/README.md` for the uv venv setup and weight download.
 
+`ground DESCRIPTION [--shot OUT.png] [--click]` asks a local GUI-grounding vision model where an
+icon or control with no OCR text is (Dock icons, menu-bar status items, toolbar buttons). It
+grabs the framebuffer, resizes it to 1280 px wide, encodes it as a JPEG data URL, and POSTs it to
+an OpenAI-compatible `/chat/completions` endpoint with the Holo localization prompt (0–1000 point
+grid, temperature 0, `max_tokens` 32, thinking off, 30 s timeout). The point is parsed robustly
+(`(512, 230)`, `[512,230]`, `x=512 y=230`, `{"point_2d":[512,230]}`, `click(x, y)`,
+`{"x":512,"y":230}`; outside 0–1000 is rejected), mapped to framebuffer pixels, and printed as
+`point X,Y  (model 512,230 of 1000; 0.71 s)`. `--shot` writes a close-up crop (about 25% of the
+width) with a dot on the point; `--click` clicks it with the same input path and Apple-session
+delay as `click`. Settings come only from the environment: `WRANGLE_VNC_GROUNDER` (required,
+base URL such as `http://127.0.0.1:8090/v1`), `WRANGLE_VNC_GROUNDER_MODEL` (default
+`mlx-community/Holo-3.1-4B-4bit`) and optional `WRANGLE_VNC_GROUNDER_KEY` (Bearer header). The
+model never sees the URL or key. If no point is parsed, the model's text is printed and the
+command exits 4. `vnc/grounder/README.md` covers the mlx-vlm server setup, `vnc/grounder/serve.sh`
+and reaching it over an SSH tunnel; moving to another Mac is one endpoint change.
+
 The refs, framebuffer size, frame hash and timestamp are saved atomically (mode 600) under
 `$WRANGLE_HOME/vnc/` (default `~/.wrangle/vnc/`), keyed by endpoint. `--match RE` filters the
 printed lines (case-insensitive) while keeping the original ref numbers; `--min-confidence F`
@@ -441,15 +458,18 @@ they refuse with "observe again" and exit 3.
 
 The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated image),
 `screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
-with dy/dx) and `drag` (refs or coordinates). Every input action returns the fresh refs and a
-screenshot taken right after it, so the model sees the result without another call. It reads
-`WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE` and the optional
-`WRANGLE_VNC_USERNAME` (for a macOS guest's Screen Sharing, passed as `--username`) from the
-environment; the model never passes or sees them, and the tool refuses clearly when the endpoint
-or password file is unset. Its guidelines tell the model that on a macOS guest `super`/`cmd` is
-Command, each input action takes about 3 s or more, and Retina screens may be 3200x2000 so refs
-from `observe` are safer than guessed coordinates. Load it with `pi -e extensions/vnc.ts` or from
-the package manifest.
+with dy/dx), `drag` (refs or coordinates) and `ground` (description; returns the point and the
+close-up image). Every input action returns the fresh refs and a screenshot taken right after
+it, so the model sees the result without another call. It reads `WRANGLE_VNC` (endpoint,
+`HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE` and the optional `WRANGLE_VNC_USERNAME` (for a macOS
+guest's Screen Sharing, passed as `--username`) from the environment; the model never passes or
+sees them, and the tool refuses clearly when the endpoint or password file is unset. The `ground`
+action is only offered when `WRANGLE_VNC_GROUNDER` is set (otherwise it refuses with how to set
+it), and its guidelines say to use it for icons and controls with no OCR text, check the close-up
+before clicking, then click the reported x/y. Its other guidelines tell the model that on a macOS
+guest `super`/`cmd` is Command, each input action takes about 3 s or more, and Retina screens may
+be 3200x2000 so refs from `observe` are safer than guessed coordinates. Load it with
+`pi -e extensions/vnc.ts` or from the package manifest.
 
 ## Interactive sessions
 

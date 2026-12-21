@@ -25,11 +25,17 @@ export const EXIT_HINTS: Record<number, string> = {
 
 export type Content = Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 
-export async function runWrangle(pi: ExtensionAPI, args: string[], signal?: AbortSignal, timeout = 120_000) {
+export async function runWrangle(
+  pi: ExtensionAPI,
+  args: string[],
+  signal?: AbortSignal,
+  timeout = 120_000,
+  hints: Record<number, string> = EXIT_HINTS
+) {
   const [command, ...prefix] = wrangleCommand();
   const run = await pi.exec(command, [...prefix, ...args], { signal, timeout });
   const output = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join("\n");
-  if (run.code !== 0) throw new Error(`${output || "no output"}\n${EXIT_HINTS[run.code] ?? "Wrangle failed."}`);
+  if (run.code !== 0) throw new Error(`${output || "no output"}\n${hints[run.code] ?? "Wrangle failed."}`);
   return output;
 }
 

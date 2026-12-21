@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shotPathFromOutput, vncArguments, vncConfig, type VncConfig, typeSettle } from "../extensions/lib/vnc.ts";
+import {
+  groundPointFromOutput,
+  grounderConfigured,
+  requireGrounder,
+  shotPathFromOutput,
+  vncArguments,
+  vncConfig,
+  type VncConfig,
+  typeSettle,
+} from "../extensions/lib/vnc.ts";
 
 const config: VncConfig = { endpoint: "127.0.0.1:5912", passwordFile: "/tmp/vm.pass" };
 const base = ["vnc", "--endpoint", "127.0.0.1:5912", "--password-file", "/tmp/vm.pass"];
@@ -118,4 +127,42 @@ test("typing waits longer before its picture for longer text, capped at 3 s", ()
   assert.equal(typeSettle(""), 0.5);
   assert.equal(typeSettle("echo agent-was-here; uname -sr").toFixed(2), "1.40");
   assert.equal(typeSettle("x".repeat(500)), 3);
+});
+
+test("ground passes the description and close-up path, and requires a description", () => {
+  assert.deepEqual(
+    vncArguments({ action: "ground", description: "the Calculator icon in the Dock" }, config, "/tmp/close.png"),
+    [...base, "ground", "the Calculator icon in the Dock", "--shot", "/tmp/close.png"]
+  );
+  assert.deepEqual(vncArguments({ action: "ground", description: "the trash in the Dock" }, config), [
+    ...base, "ground", "the trash in the Dock",
+  ]);
+  assert.throws(() => vncArguments({ action: "ground" }, config), /description is required/);
+  assert.throws(() => vncArguments({ action: "ground", description: "   " }, config), /description is required/);
+});
+
+test("ground is configured only from WRANGLE_VNC_GROUNDER, and refusal says how to set it", () => {
+  assert.equal(grounderConfigured({}), false);
+  assert.equal(grounderConfigured({ WRANGLE_VNC_GROUNDER: "   " }), false);
+  assert.equal(grounderConfigured({ WRANGLE_VNC_GROUNDER: " http://127.0.0.1:8090/v1 " }), true);
+  assert.equal(requireGrounder({ WRANGLE_VNC_GROUNDER: " http://127.0.0.1:8090/v1 " }), "http://127.0.0.1:8090/v1");
+  assert.throws(() => requireGrounder({}), /WRANGLE_VNC_GROUNDER is not set.*http:\/\/127\.0\.0\.1:8090\/v1.*vnc\/grounder\/README\.md/);
+  // The model is never given the URL or key by the tool arguments.
+  const args = vncArguments(
+    { action: "ground", description: "the Wi-Fi icon" },
+    config,
+    "/tmp/c.png"
+  );
+  assert.equal(args.includes("http://127.0.0.1:8090/v1"), false);
+  assert.equal(args.some((arg) => arg.includes("WRANGLE_VNC_GROUNDER")), false);
+});
+
+test("the grounded point is read from the point line", () => {
+  assert.deepEqual(
+    groundPointFromOutput("point 1517,1840  (model 512,230 of 1000; 0.71 s)\nshot /tmp/c.png"),
+    { x: 1517, y: 1840 }
+  );
+  assert.deepEqual(groundPointFromOutput("point 0,0  (model 0,0 of 1000; 0.50 s)"), { x: 0, y: 0 });
+  assert.equal(groundPointFromOutput("no point here"), null);
+  assert.equal(groundPointFromOutput("point 12,nope"), null);
 });

@@ -2,7 +2,7 @@
 // turn one tool call into `wrangle vnc` arguments, and pull the screenshot path out of its reply.
 // Kept free of pi packages so Node can test it without the agent harness.
 
-export type VncAction = "observe" | "screenshot" | "click" | "type" | "key" | "scroll" | "drag";
+export type VncAction = "observe" | "screenshot" | "click" | "type" | "key" | "scroll" | "drag" | "ground";
 
 export type VncParams = {
   action: VncAction;
@@ -23,6 +23,7 @@ export type VncParams = {
   to_y?: number;
   match?: string;
   min_confidence?: number;
+  description?: string;
 };
 
 export type VncConfig = { endpoint: string; passwordFile: string; username?: string };
@@ -31,6 +32,9 @@ export type VncEnv = {
   WRANGLE_VNC?: string;
   WRANGLE_VNC_PASSWORD_FILE?: string;
   WRANGLE_VNC_USERNAME?: string;
+  WRANGLE_VNC_GROUNDER?: string;
+  WRANGLE_VNC_GROUNDER_MODEL?: string;
+  WRANGLE_VNC_GROUNDER_KEY?: string;
 };
 
 // The model never passes or sees these: they come from the environment the tool runs in.
@@ -50,6 +54,26 @@ export function vncConfig(env: VncEnv): VncConfig {
     );
   }
   return username ? { endpoint, passwordFile, username } : { endpoint, passwordFile };
+}
+
+// The grounder is optional: only offered when WRANGLE_VNC_GROUNDER is set. The model never sees
+// the URL, model name or key; they stay in the environment the wrangle-vnc child reads.
+export function grounderConfigured(env: VncEnv): boolean {
+  return Boolean(env.WRANGLE_VNC_GROUNDER?.trim());
+}
+
+export function requireGrounder(env: VncEnv): string {
+  const url = env.WRANGLE_VNC_GROUNDER?.trim();
+  if (!url) {
+    throw new Error(
+      "The vnc ground action is not configured: WRANGLE_VNC_GROUNDER is not set. " +
+        "Ask the user to set WRANGLE_VNC_GROUNDER to the local grounder's OpenAI-compatible base URL " +
+        "(for example http://127.0.0.1:8090/v1); WRANGLE_VNC_GROUNDER_MODEL " +
+        "(default mlx-community/Holo-3.1-4B-4bit) and WRANGLE_VNC_GROUNDER_KEY are optional. " +
+        "See vnc/grounder/README.md."
+    );
+  }
+  return url;
 }
 
 export function typeSettle(text: string): number {
@@ -137,6 +161,12 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       args.push(...shotArgs);
       return args;
     }
+    case "ground": {
+      need(params.description?.trim(), "description");
+      args.push("ground", params.description!);
+      if (shot) args.push("--shot", shot);
+      return args;
+    }
     case "drag": {
       const hasRefs = params.from_ref !== undefined || params.to_ref !== undefined;
       const hasCoords = [params.from_x, params.from_y, params.to_x, params.to_y].some((v) => v !== undefined);
@@ -162,6 +192,12 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       return args;
     }
   }
+}
+
+// `wrangle vnc ground` prints `point X,Y  (model ...)`; pull the framebuffer point out for details.
+export function groundPointFromOutput(output: string): { x: number; y: number } | null {
+  const match = output.match(/^point[ \t]+(-?\d+),(-?\d+)\b/m);
+  return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
 }
 
 // `wrangle vnc` prints `shot PATH` for observe and `shot PATH WxH` for screenshot. Return the path.

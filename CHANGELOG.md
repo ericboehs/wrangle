@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `wrangle vnc` input commands (`click`, `type`, `key`, `scroll`, `drag`) accept `--observe`: after
+  the input and the existing settle/quiet-screen wait, the post-action frame is OCR'd (plus the
+  optional detector) in the same session with the same code `observe` uses, printing exactly what
+  `observe` prints, saving the observe state for `--ref`, and writing the annotated PNG to
+  `--shot`. The pi `vnc` tool uses `--observe` for input actions instead of a second
+  `wrangle vnc observe` call, so a click/key pays one connection instead of two.
+
 - `wrangle vnc ground`: width override `WRANGLE_VNC_GROUNDER_WIDTH` (integer 320–4096, default
   `Grounder.defaultWidth` = 1280, never upscaled past the native framebuffer width), printed in the
   point/timing line as `width N`. The escalation model gets its own width,

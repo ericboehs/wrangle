@@ -129,11 +129,11 @@ export default function vnc(pi: ExtensionAPI) {
         return { content: [{ type: "text" as const, text: output || "(no screenshot)" }, ...(image ? [image] : [])], details };
       }
 
-      // An input action took its own screenshot; observe again so the refs in the reply are the
-      // ones the next action can use.
-      const refs = await runWrangle(pi, vncArguments({ action: "observe" }, config), signal);
-      const image = imageFor(shot);
-      const text = `${refs}\n(screenshot taken right after the ${params.action}; call observe for the annotated image.)`;
+      // The input action observed in the same session, so its output already has the fresh refs
+      // and its shot is the annotated post-action image.
+      const refs = output.replace(/^shot[ \t]+.*\n?/m, "").trimEnd();
+      const image = imageFor(shotPathFromOutput(output) ?? shot);
+      const text = `${refs}\n(screenshot taken right after the ${params.action}; each box in the image is labelled with its ref from the list above.)`;
       return { content: [{ type: "text" as const, text }, ...(image ? [image] : [])], details };
     },
 

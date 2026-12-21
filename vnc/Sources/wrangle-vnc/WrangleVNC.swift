@@ -7,8 +7,34 @@ import UniformTypeIdentifiers
 import VNCCore
 import Vision
 
+/// Where command output goes: straight to the process streams for a direct CLI call, or into
+/// buffers for a session daemon request.
+final class CommandOutput: @unchecked Sendable {
+    var capture = false
+    var stdout = ""
+    var stderr = ""
+    func out(_ line: String) {
+        if capture { stdout += line + "\n" } else { print(line) }
+    }
+    func err(_ line: String) {
+        if capture { stderr += line + "\n" } else { WrangleVNC.fail(line) }
+    }
+    func clear() {
+        stdout = ""
+        stderr = ""
+    }
+}
+
 @main
 struct WrangleVNC {
+    static let output = CommandOutput()
+    nonisolated(unsafe) static var commandEnvironment: [String: String]?
+
+    static func environmentValue(_ key: String) -> String? {
+        if let value = commandEnvironment?[key] { return value }
+        return ProcessInfo.processInfo.environment[key]
+    }
+
     // wrangle: set once from --username / $WRANGLE_VNC_USERNAME before any connection opens.
     nonisolated(unsafe) static var username: String?
     // wrangle: when the current connection's login finished, for the Mac's input delay.
@@ -55,7 +81,7 @@ struct WrangleVNC {
     /// therefore waits until the session is this old; $WRANGLE_VNC_INPUT_DELAY overrides it, and
     /// sets a wait for other servers too (default 0).
     static func inputDelay() -> Double {
-        if let raw = ProcessInfo.processInfo.environment["WRANGLE_VNC_INPUT_DELAY"], let value = Double(raw) {
+        if let raw = environmentValue("WRANGLE_VNC_INPUT_DELAY"), let value = Double(raw) {
             return max(0, value)
         }
         return username == nil ? 0 : 3.0
@@ -83,6 +109,7 @@ struct WrangleVNC {
           scroll X Y | scroll --ref N [--dy N] [--dx N]   positive dy = down, positive dx = right
           type TEXT                             a literal \\n presses Return
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
+          --observe on click/type/key/scroll/drag: build and print observe refs from the post-action frame in the same session
           ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]
                                                 ask the local vision grounder for a point, optionally click it
 
@@ -215,41 +242,10 @@ struct WrangleVNC {
             let frame = try await waitForCompleteFrame(client)
             let frameSeconds = Date().timeIntervalSince(observeStarted)
             let image = try makeCGImage(frame)
-            let built = try await buildRefs(
-                frame: frame, image: image, screenWidth: server.width, screenHeight: server.height,
-                minConfidence: minConfidence)
-            if ProcessInfo.processInfo.environment["WRANGLE_VNC_TIMING"] != nil {
-                let total = Date().timeIntervalSince(observeStarted)
-                let png = built.detectorRun?.pngSeconds ?? 0
-                let detector = built.detectorRun?.detectorSeconds ?? 0
-                fail(
-                    String(
-                        format: "timing: frame %.3fs vision %.3fs png %.3fs detector %.3fs merge %.3fs total %.3fs",
-                        frameSeconds, built.visionSeconds, png, detector, built.mergeSeconds, total))
-            }
-            let numbered = built.boxes
-            let hash = FrameHash.shortHash(frame)
-            let state = ObserveState(
-                endpoint: label, width: server.width, height: server.height, state: hash,
-                timestamp: ISO8601DateFormatter().string(from: Date()), refs: numbered)
-            try ObserveStateStore.save(state, home: home)
-            print("screen \(server.width)x\(server.height)  refs \(numbered.count)  state \(hash)")
-            for box in numbered {
-                if let match {
-                    let range = NSRange(box.text.startIndex..., in: box.text)
-                    if match.firstMatch(in: box.text, range: range) == nil { continue }
-                }
-                if box.kind == .icon {
-                    print("  \(box.ref)  [icon]  at \(box.x),\(box.y) \(box.w)x\(box.h)")
-                } else {
-                    print("  \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
-                }
-            }
-            if let shot {
-                try writeAnnotatedPNG(frame, boxes: numbered, to: shot)
-                print("shot \(shot)")
-            }
-            return 0
+            return try await emitObserve(
+                frame: frame, image: image, server: server, label: label, home: home,
+                minConfidence: minConfidence, match: match, shot: shot,
+                timing: (started: observeStarted, frameSeconds: frameSeconds))
 
         case "screenshot":
             let (positionals, options) = try parseCommand(
@@ -278,16 +274,18 @@ struct WrangleVNC {
                 image = frame
             }
             try writePNG(image, to: out)
-            print("shot \(out) \(image.width)x\(image.height)")
+            output.out("shot \(out) \(image.width)x\(image.height)")
             return 0
 
         case "click":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref"], command: command)
+                args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref"],
+                boolFlags: ["--observe"], command: command)
             let button = try VNCInput.button(named: options["--button"] ?? "left")
             let count = try VNCInput.parseInt(options["--count"] ?? "1", name: "--count")
             guard count >= 1 else { throw VNCUsageError("--count must be at least 1") }
             let shot = options["--shot"]
+            let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "click")
@@ -295,13 +293,15 @@ struct WrangleVNC {
             defer { client.close() }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
-            try await prepareShot(client, shot)
+            try await prepareShot(client, shot, observe: observe)
             try client.pointer(x: x, y: y, buttons: 0)
             for _ in 0..<count {
                 try client.pointer(x: x, y: y, buttons: button)
                 try client.pointer(x: x, y: y, buttons: 0)
             }
-            try await finishInput(client, shot: shot, settle: settle)
+            try await finishInput(
+                client, server: server, label: label, home: home,
+                shot: shot, settle: settle, observe: observe)
             return 0
 
         case "move":
@@ -317,17 +317,19 @@ struct WrangleVNC {
             try requirePoint(x, y, server)
             try await prepareShot(client, shot)
             try client.pointer(x: x, y: y, buttons: 0)
-            try await finishInput(client, shot: shot, settle: settle)
+            try await finishInput(
+                client, server: server, label: label, home: home, shot: shot, settle: settle)
             return 0
 
         case "drag":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--steps", "--button", "--shot", "--settle", "--from-ref", "--to-ref"],
-                command: command)
+                boolFlags: ["--observe"], command: command)
             let steps = try VNCInput.parseInt(options["--steps"] ?? "10", name: "--steps")
             guard steps >= 1 else { throw VNCUsageError("--steps must be at least 1") }
             let button = try VNCInput.button(named: options["--button"] ?? "left")
             let shot = options["--shot"]
+            let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
             let fromRef = options["--from-ref"]
             let toRef = options["--to-ref"]
@@ -364,7 +366,7 @@ struct WrangleVNC {
             let (x2, y2) = try finish.point(server)
             try requirePoint(x1, y1, server)
             try requirePoint(x2, y2, server)
-            try await prepareShot(client, shot)
+            try await prepareShot(client, shot, observe: observe)
             try client.pointer(x: x1, y: y1, buttons: 0)
             try client.pointer(x: x1, y: y1, buttons: button)
             for step in 1...steps {
@@ -374,18 +376,22 @@ struct WrangleVNC {
                 try await Task.sleep(nanoseconds: 15_000_000)
             }
             try client.pointer(x: x2, y: y2, buttons: 0)
-            try await finishInput(client, shot: shot, settle: settle)
+            try await finishInput(
+                client, server: server, label: label, home: home,
+                shot: shot, settle: settle, observe: observe)
             return 0
 
         case "scroll":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref"], command: command)
+                args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref"],
+                boolFlags: ["--observe"], command: command)
             let dyText = options["--dy"]
             let dxText = options["--dx"]
             let dy = try dyText.map { try VNCInput.parseInt($0, name: "--dy") } ?? (dxText == nil ? 1 : 0)
             let dx = try dxText.map { try VNCInput.parseInt($0, name: "--dx") } ?? 0
             let buttons = VNCInput.scrollButtons(dy: dy, dx: dx)
             let shot = options["--shot"]
+            let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
             let resolved = try resolveTarget(
                 positionals, options, label: label, home: home, kind: "scroll")
@@ -393,43 +399,49 @@ struct WrangleVNC {
             defer { client.close() }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
-            try await prepareShot(client, shot)
+            try await prepareShot(client, shot, observe: observe)
             try client.pointer(x: x, y: y, buttons: 0)
             for button in buttons {
                 try client.pointer(x: x, y: y, buttons: button)
                 try client.pointer(x: x, y: y, buttons: 0)
                 try await Task.sleep(nanoseconds: 10_000_000)
             }
-            try await finishInput(client, shot: shot, settle: settle)
+            try await finishInput(
+                client, server: server, label: label, home: home,
+                shot: shot, settle: settle, observe: observe)
             return 0
 
         case "type":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--shot", "--settle"], command: command)
+                args, valueFlags: ["--shot", "--settle"], boolFlags: ["--observe"], command: command)
             guard positionals.count == 1 else { throw VNCUsageError("usage: type TEXT") }
             let keysyms = try VNCInput.parseTextKeysyms(positionals[0])
             let shot = options["--shot"]
+            let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let (client, _, _) = try await open(endpoint, password)
+            let (client, _, server) = try await open(endpoint, password)
             defer { client.close() }
-            try await prepareShot(client, shot)
+            try await prepareShot(client, shot, observe: observe)
             for keysym in keysyms {
                 try client.key(keysym, down: true)
                 try client.key(keysym, down: false)
             }
-            try await finishInput(client, shot: shot, settle: settle)
+            try await finishInput(
+                client, server: server, label: label, home: home,
+                shot: shot, settle: settle, observe: observe)
             return 0
 
         case "key":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--shot", "--settle"], command: command)
+                args, valueFlags: ["--shot", "--settle"], boolFlags: ["--observe"], command: command)
             guard positionals.count == 1 else { throw VNCUsageError("usage: key COMBO") }
             let keysyms = try VNCInput.parseKeyCombo(positionals[0])
             let shot = options["--shot"]
+            let observe = options["--observe"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let (client, _, _) = try await open(endpoint, password)
+            let (client, _, server) = try await open(endpoint, password)
             defer { client.close() }
-            try await prepareShot(client, shot)
+            try await prepareShot(client, shot, observe: observe)
             // wrangle: press a chord the way a keyboard does: modifiers down a beat apart, a short
             // hold, then release in reverse. macOS Screen Sharing missed a chord sent all at once.
             for keysym in keysyms {
@@ -441,7 +453,9 @@ struct WrangleVNC {
                 try client.key(keysym, down: false)
                 try await Task.sleep(nanoseconds: 30_000_000)
             }
-            try await finishInput(client, shot: shot, settle: settle)
+            try await finishInput(
+                client, server: server, label: label, home: home,
+                shot: shot, settle: settle, observe: observe)
             return 0
 
         case "ground":
@@ -463,8 +477,8 @@ struct WrangleVNC {
             let firstReply = try await requestGroundPoint(
                 description: request.description, imageDataURL: prepared.dataURL, config: grounder)
             guard let firstPoint = Grounder.parsePoint(firstReply.text) else {
-                print(firstReply.text.isEmpty ? "(empty model reply)" : firstReply.text)
-                fail("ground: no point in model reply")
+                output.out(firstReply.text.isEmpty ? "(empty model reply)" : firstReply.text)
+                output.err("ground: no point in model reply")
                 return 4
             }
             guard let firstPixels = Grounder.pixelPoint(
@@ -500,13 +514,13 @@ struct WrangleVNC {
                         description: request.description, imageDataURL: escalateImage.dataURL,
                         config: escalation)
                     guard let escalatedPoint = Grounder.parsePoint(reply.text) else {
-                        fail("note: escalated grounder returned no point; using the first point")
+                        output.err("note: escalated grounder returned no point; using the first point")
                         return
                     }
                     guard let escalatedPixels = Grounder.pixelPoint(
                         escalatedPoint, width: frame.width, height: frame.height)
                     else {
-                        fail("note: escalated grounder point is off the framebuffer; using the first point")
+                        output.err("note: escalated grounder point is off the framebuffer; using the first point")
                         return
                     }
                     point = escalatedPoint
@@ -517,7 +531,7 @@ struct WrangleVNC {
                     escalated = true
                     sentWidth = escalateImage.width
                 } catch {
-                    fail("note: escalated grounder failed (\(error)); using the first point")
+                    output.err("note: escalated grounder failed (\(error)); using the first point")
                 }
             }
 
@@ -549,12 +563,12 @@ struct WrangleVNC {
                 detail += "; \(name)"
             }
             detail += "; \(String(format: "%.2f", elapsed)) s"
-            print("point \(pixels.x),\(pixels.y)  (\(detail))")
+            output.out("point \(pixels.x),\(pixels.y)  (\(detail))")
             if let box = finalHit {
                 if box.kind == .icon {
-                    print("ref \(box.ref)  [icon]  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                    output.out("ref \(box.ref)  [icon]  at \(box.x),\(box.y) \(box.w)x\(box.h)")
                 } else {
-                    print("ref \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                    output.out("ref \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
                 }
             }
             let state = ObserveState(
@@ -569,7 +583,7 @@ struct WrangleVNC {
                     throw VNCTransportError("cannot crop the \(frame.width)x\(frame.height) framebuffer")
                 }
                 try writeGroundingPNG(frame, rect: rect, pointX: pixels.x, pointY: pixels.y, to: shot)
-                print("shot \(shot)")
+                output.out("shot \(shot)")
             }
             if request.click {
                 try requirePoint(pixels.x, pixels.y, server)
@@ -577,13 +591,59 @@ struct WrangleVNC {
                 try client.pointer(x: pixels.x, y: pixels.y, buttons: 0)
                 try client.pointer(x: pixels.x, y: pixels.y, buttons: 1)
                 try client.pointer(x: pixels.x, y: pixels.y, buttons: 0)
-                try await finishInput(client, shot: nil, settle: 0.5)
+                try await finishInput(
+                    client, server: server, label: label, home: home,
+                    shot: nil, settle: 0.5)
             }
             return 0
 
         default:
             throw VNCUsageError("unknown command \(command)\n\n\(usageText)")
         }
+    }
+
+    /// Builds refs from a frame and prints exactly what `observe` prints, saving the observe state
+    /// and writing the annotated PNG when asked. Shared by `observe` and input `--observe`.
+    static func emitObserve(
+        frame: Framebuffer, image: CGImage, server: RFBClient.ServerInit, label: String, home: String,
+        minConfidence: Double, match: NSRegularExpression?, shot: String?,
+        timing: (started: Date, frameSeconds: Double)? = nil
+    ) async throws -> Int32 {
+        let built = try await buildRefs(
+            frame: frame, image: image, screenWidth: server.width, screenHeight: server.height,
+            minConfidence: minConfidence)
+        if let timing, environmentValue("WRANGLE_VNC_TIMING") != nil {
+            let total = Date().timeIntervalSince(timing.started)
+            let png = built.detectorRun?.pngSeconds ?? 0
+            let detector = built.detectorRun?.detectorSeconds ?? 0
+            output.err(
+                String(
+                    format: "timing: frame %.3fs vision %.3fs png %.3fs detector %.3fs merge %.3fs total %.3fs",
+                    timing.frameSeconds, built.visionSeconds, png, detector, built.mergeSeconds, total))
+        }
+        let numbered = built.boxes
+        let hash = FrameHash.shortHash(frame)
+        let state = ObserveState(
+            endpoint: label, width: server.width, height: server.height, state: hash,
+            timestamp: ISO8601DateFormatter().string(from: Date()), refs: numbered)
+        try ObserveStateStore.save(state, home: home)
+        output.out("screen \(server.width)x\(server.height)  refs \(numbered.count)  state \(hash)")
+        for box in numbered {
+            if let match {
+                let range = NSRange(box.text.startIndex..., in: box.text)
+                if match.firstMatch(in: box.text, range: range) == nil { continue }
+            }
+            if box.kind == .icon {
+                output.out("  \(box.ref)  [icon]  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+            } else {
+                output.out("  \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+            }
+        }
+        if let shot {
+            try writeAnnotatedPNG(frame, boxes: numbered, to: shot)
+            output.out("shot \(shot)")
+        }
+        return 0
     }
 
     // MARK: - arguments
@@ -603,31 +663,9 @@ struct WrangleVNC {
     }
 
     static func parseCommand(
-        _ args: [String], valueFlags: Set<String>, command: String
+        _ args: [String], valueFlags: Set<String>, boolFlags: Set<String> = [], command: String
     ) throws -> (positionals: [String], options: [String: String]) {
-        var positionals: [String] = []
-        var options: [String: String] = [:]
-        var index = 0
-        while index < args.count {
-            let arg = args[index]
-            if arg.hasPrefix("--") {
-                let (name, inlineValue) = splitOption(arg)
-                guard valueFlags.contains(name) else {
-                    throw VNCUsageError("unknown option \(arg) for \(command)")
-                }
-                if let inlineValue {
-                    options[name] = inlineValue
-                } else {
-                    guard index + 1 < args.count else { throw VNCUsageError("\(name) needs a value") }
-                    index += 1
-                    options[name] = args[index]
-                }
-            } else {
-                positionals.append(arg)
-            }
-            index += 1
-        }
-        return (positionals, options)
+        try VNCCommandParser.parse(args, valueFlags: valueFlags, boolFlags: boolFlags, command: command)
     }
 
     enum EscalateMode: String {
@@ -707,7 +745,7 @@ struct WrangleVNC {
     }
 
     static func wrangleHome() -> String {
-        if let home = ProcessInfo.processInfo.environment["WRANGLE_HOME"], !home.isEmpty { return home }
+        if let home = environmentValue("WRANGLE_HOME"), !home.isEmpty { return home }
         return NSHomeDirectory() + "/.wrangle"
     }
 
@@ -837,14 +875,28 @@ struct WrangleVNC {
 
     /// With --shot, read the initial frame before acting so the stream is drained, then wait for a
     /// fresh full frame after the input and settle.
-    static func prepareShot(_ client: RFBClient, _ shot: String?) async throws {
-        if shot != nil { _ = try await waitForCompleteFrame(client) }
+    static func prepareShot(_ client: RFBClient, _ shot: String?, observe: Bool = false) async throws {
+        if shot != nil || observe { _ = try await waitForCompleteFrame(client) }
         let remaining = inputDelay() - Date().timeIntervalSince(connectedAt)
         if remaining > 0 { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
         inputSent = true
     }
 
-    static func finishInput(_ client: RFBClient, shot: String?, settle: Double) async throws {
+    static func finishInput(
+        _ client: RFBClient, server: RFBClient.ServerInit, label: String, home: String,
+        shot: String?, settle: Double, observe: Bool = false
+    ) async throws {
+        if observe {
+            if settle > 0 {
+                try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
+            }
+            let frame = try await refreshAfterInput(client)
+            let image = try makeCGImage(frame)
+            _ = try await emitObserve(
+                frame: frame, image: image, server: server, label: label, home: home,
+                minConfidence: 0.3, match: nil, shot: shot)
+            return
+        }
         guard let shot else {
             // Give the kernel a moment to deliver the events before the socket closes.
             try await Task.sleep(nanoseconds: 150_000_000)
@@ -855,7 +907,7 @@ struct WrangleVNC {
         }
         let frame = try await refreshAfterInput(client)
         try writePNG(frame, to: shot)
-        print("shot \(shot) \(frame.width)x\(frame.height)")
+        output.out("shot \(shot) \(frame.width)x\(frame.height)")
     }
 
     /// wrangle: after input the framebuffer is already complete (prepareShot read a full frame), so
@@ -957,7 +1009,7 @@ struct WrangleVNC {
     }
 
     static func grounderConfig() throws -> GrounderConfig {
-        let env = ProcessInfo.processInfo.environment
+        let env = commandEnvironment ?? ProcessInfo.processInfo.environment
         guard let raw = env["WRANGLE_VNC_GROUNDER"]?.trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
         else {
@@ -973,7 +1025,7 @@ struct WrangleVNC {
 
     /// The optional escalation grounder (WRANGLE_VNC_GROUNDER_ESCALATE); nil when unset.
     static func escalationConfig() throws -> GrounderConfig? {
-        let env = ProcessInfo.processInfo.environment
+        let env = commandEnvironment ?? ProcessInfo.processInfo.environment
         guard let raw = env["WRANGLE_VNC_GROUNDER_ESCALATE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
         else { return nil }
@@ -988,7 +1040,7 @@ struct WrangleVNC {
     static func grounderWidth(
         variable: String = "WRANGLE_VNC_GROUNDER_WIDTH", fallback: Int = Grounder.defaultWidth
     ) throws -> Int {
-        let env = ProcessInfo.processInfo.environment
+        let env = commandEnvironment ?? ProcessInfo.processInfo.environment
         guard let raw = env[variable]?.trimmingCharacters(in: .whitespacesAndNewlines),
             !raw.isEmpty
         else { return fallback }
@@ -1202,7 +1254,7 @@ struct WrangleVNC {
         if let detectorTask {
             let result = await detectorTask.value
             detectorRun = result
-            if let note = result.note { fail(note) }
+            if let note = result.note { output.err(note) }
             detectorBoxes = result.boxes
         }
         let mergeStarted = Date()
@@ -1219,7 +1271,7 @@ struct WrangleVNC {
     // MARK: - OCR
 
     static func detectorCommand() -> String? {
-        guard let raw = ProcessInfo.processInfo.environment["WRANGLE_VNC_DETECTOR"] else { return nil }
+        guard let raw = environmentValue("WRANGLE_VNC_DETECTOR") else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }

@@ -80,7 +80,7 @@ test("screenshot writes to the given path", () => {
 test("click works by ref or x/y, with button, count and shot", () => {
   assert.deepEqual(
     vncArguments({ action: "click", ref: 7, button: "right", count: 2 }, config, "/tmp/after.png"),
-    [...base, "click", "--ref", "7", "--button", "right", "--count", "2", "--shot", "/tmp/after.png"]
+    [...base, "click", "--ref", "7", "--button", "right", "--count", "2", "--shot", "/tmp/after.png", "--observe"]
   );
   assert.deepEqual(vncArguments({ action: "click", x: 640, y: 360 }, config), [
     ...base, "click", "640", "360",
@@ -92,7 +92,7 @@ test("click works by ref or x/y, with button, count and shot", () => {
 
 test("type, key, scroll and drag build their arguments", () => {
   assert.deepEqual(vncArguments({ action: "type", text: "echo hi\\n" }, config, "/tmp/a.png"), [
-    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--settle", "0.77",
+    ...base, "type", "echo hi\\n", "--shot", "/tmp/a.png", "--observe", "--settle", "0.77",
   ]);
   assert.throws(() => vncArguments({ action: "type", text: "" }, config), /text is required/);
   assert.deepEqual(vncArguments({ action: "key", key: "super+return" }, config), [
@@ -106,6 +106,15 @@ test("type, key, scroll and drag build their arguments", () => {
   ]);
   assert.deepEqual(vncArguments({ action: "drag", from_ref: 2, to_ref: 5 }, config), [
     ...base, "drag", "--from-ref", "2", "--to-ref", "5",
+  ]);
+  assert.deepEqual(vncArguments({ action: "key", key: "Escape" }, config, "/tmp/k.png"), [
+    ...base, "key", "Escape", "--shot", "/tmp/k.png", "--observe",
+  ]);
+  assert.deepEqual(vncArguments({ action: "scroll", x: 10, y: 20, dy: 3 }, config, "/tmp/s.png"), [
+    ...base, "scroll", "10", "20", "--dy", "3", "--shot", "/tmp/s.png", "--observe",
+  ]);
+  assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config, "/tmp/d.png"), [
+    ...base, "drag", "1", "2", "3", "4", "--shot", "/tmp/d.png", "--observe",
   ]);
   assert.deepEqual(vncArguments({ action: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, config), [
     ...base, "drag", "1", "2", "3", "4",

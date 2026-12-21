@@ -114,6 +114,9 @@ function endpointArgs(config: VncConfig): string[] {
 export function vncArguments(params: VncParams, config: VncConfig, shot?: string | null): string[] {
   const args = endpointArgs(config);
   const shotArgs = shot ? ["--shot", shot] : [];
+  // Input actions with a shot observe in the same session, so the refs and annotated image come
+  // from the post-action frame without a second connection.
+  const observeArg = shot ? ["--observe"] : [];
   switch (params.action) {
     case "observe": {
       args.push("observe");
@@ -142,7 +145,7 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
         if (!Number.isInteger(params.count) || params.count < 1) throw new Error("count must be at least 1");
         args.push("--count", String(params.count));
       }
-      args.push(...shotArgs);
+      args.push(...shotArgs, ...observeArg);
       return args;
     }
     case "type": {
@@ -150,12 +153,12 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       // The guest takes the keystrokes in slower than they are sent, so the picture after typing
       // waits longer for longer text (a fixed 0.5 s caught a half-typed command line).
       const settle = shot ? ["--settle", typeSettle(params.text!).toFixed(2)] : [];
-      args.push("type", params.text!, ...shotArgs, ...settle);
+      args.push("type", params.text!, ...shotArgs, ...observeArg, ...settle);
       return args;
     }
     case "key": {
       need(params.key, "key");
-      args.push("key", params.key!, ...shotArgs);
+      args.push("key", params.key!, ...shotArgs, ...observeArg);
       return args;
     }
     case "scroll": {
@@ -169,7 +172,7 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       }
       if (params.dy !== undefined) args.push("--dy", String(params.dy));
       if (params.dx !== undefined) args.push("--dx", String(params.dx));
-      args.push(...shotArgs);
+      args.push(...shotArgs, ...observeArg);
       return args;
     }
     case "ground": {
@@ -203,7 +206,7 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
           coordinate(params.to_y, "to_y")
         );
       }
-      args.push(...shotArgs);
+      args.push(...shotArgs, ...observeArg);
       return args;
     }
   }

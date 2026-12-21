@@ -390,7 +390,9 @@ Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
 [--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses Return), `key COMBO` (for example
 `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`) and `ground DESCRIPTION [--shot OUT.png] [--click]`.
 Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture
-after acting. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
+after acting; `click`, `type`, `key`, `scroll` and `drag` also take `--observe`, which builds and
+prints the same refs as `observe` from the post-action frame in the same session, saves the
+observe state for `--ref`, and writes the annotated PNG to `--shot`. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
 codes: 0 ok, 2 usage or a bad argument, 3 no or stale observe state (observe again), 4 no point
 from the grounder (its reply is printed), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
@@ -484,8 +486,8 @@ The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated
 `screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
 with dy/dx), `drag` (refs or coordinates) and `ground` (description, optional `escalate`
 `auto|always|never`; returns the point, the ref it landed on and the close-up image). Every input
-action returns the fresh refs and a screenshot taken right after it, so the model sees the result
-without another call. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
+action passes `--observe` so the fresh refs and annotated screenshot come from the post-action
+frame in the same session, without a second connection. It reads `WRANGLE_VNC` (endpoint, `HOST:PORT`), `WRANGLE_VNC_PASSWORD_FILE`
 and the optional `WRANGLE_VNC_USERNAME` (for a macOS guest's Screen Sharing, passed as
 `--username`) from the environment; the model never passes or sees them, and the tool refuses
 clearly when the endpoint or password file is unset. The `ground` action is only offered when

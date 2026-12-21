@@ -88,4 +88,18 @@ final class VNCCommandTests: XCTestCase {
         XCTAssertEqual(crop.pixel(x: 2, y: 1), 0xFF00_0024)
         XCTAssertEqual(crop.pixels.count, 6)
     }
+
+    func testParserAcceptsBooleanFlagsLikeObserve() throws {
+        let parsed = try VNCCommandParser.parse(
+            ["--ref", "7", "--observe", "--shot", "/tmp/a.png"], valueFlags: ["--ref", "--shot"],
+            boolFlags: ["--observe"], command: "click")
+        XCTAssertEqual(parsed.positionals, [])
+        XCTAssertEqual(parsed.options["--ref"], "7")
+        XCTAssertEqual(parsed.options["--shot"], "/tmp/a.png")
+        XCTAssertEqual(parsed.options["--observe"], "true")
+        XCTAssertThrowsError(
+            try VNCCommandParser.parse(["--observe=1"], valueFlags: [], boolFlags: ["--observe"], command: "click"))
+        XCTAssertThrowsError(
+            try VNCCommandParser.parse(["--observe"], valueFlags: [], boolFlags: [], command: "click"))
+    }
 }

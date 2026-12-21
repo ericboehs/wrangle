@@ -2,44 +2,40 @@
 
 ## [Unreleased]
 
-- `wrangle vnc` works with QEMU guests again: the Extended Clipboard reply's negative length was
-  misread as 2 GB and closed the connection (broken since the clipboard paste change, unreleased).
-- `wrangle vnc` input on a guest without `--username` (QEMU and other Linux servers) is paced, holds
-  Shift for capitals and shifted symbols, and pastes accented letters. Sent back to back, QEMU
-  dropped events: "aB9 test" arrived as "a st" and clicks were lost.
-- Bench: `--runner stepper-vnc --vm qemu:omarchy` plays the Password Game on the Omarchy VM on coop
-  (`bench/omarchy_guest.rb`): page and score over CDP, clipboard and recording over ssh.
-- `wrangle vnc screenshot --ref N | --region X,Y,W,H [--scale F]` takes a close-up: the ref's box
-  (padded 16 px) or the region, cropped and enlarged up to 4x (to about 1400 px on the long side).
-  The pi `vnc` tool's screenshot takes `ref`, `region` and `scale`, and its guidance says to take a
-  close-up instead of zooming the page (a Password Game run zoomed Safari to about 200% to read a
-  CAPTCHA, and the zoom stayed).
-- Bench: when the model's provider key (for example `BASETEN_API_KEY`) is not in the environment,
-  pi runs under `fnox exec`, so a bench started from a non-login shell no longer fails at rule 0.
+## [0.7.1] - 2026-12-21
+
+`wrangle vnc` now works properly on Linux guests, types emoji, takes close-ups and sends much
+shorter replies.
+
 ### VNC surface (`wrangle vnc`, pi `vnc` tool)
-- `type` handles non-keyboard text: printable ASCII and Latin-1 are typed as before, while runs
-  with emoji or symbols outside Latin-1 are set on the guest clipboard and pasted (`cmd+v` on a
-  macOS guest, else `ctrl+v`; `--paste-key` overrides, `--paste` pastes the whole text). Clipboard
-  setting uses `WRANGLE_VNC_CLIPBOARD_CMD` (host command, text on stdin), else the Extended
-  Clipboard pseudo-encoding (UTF-8) when the server advertises it, else Latin-1 `ClientCutText`.
-  macOS Screen Sharing ignores RFB cut text (no Extended Clipboard caps, no `ClientCutText`), so a
-  macOS guest needs the hook (`tart exec -i VM env LANG=en_US.UTF-8 pbcopy`; the stepper-vnc bench
-  sets it). The previous clipboard is not restored. The pi tool guidance tells the model to let
-  `type` handle emoji instead of the macOS emoji picker.
-- `--match RE` on input commands' `--observe` lists only refs whose text matches (case-insensitive)
-  and adds a count line (`refs 12 of 104 (match Rule|password)`); refs keep their numbers, so
-  `click --ref` still works for unlisted refs. The pi tool's input actions accept `match` and its
-  guidance suggests it on long pages.
-- `--brief` on input `--observe` lists only refs whose text is new or changed since the previous
-  observe state (matched by normalized text plus box overlap/nearby position; `[icon]` refs count
-  as changed only when new) plus refs within 12% of the screen width of the input point (drag end
-  point; type/key use the last pointer position the session knows), capped at 40 with changed
-  first then nearest, and prints a header such as `refs 23 of 104 (brief: 15 changed, 8 near the
-  input; observe or match for the rest)`. No previous state falls back to the full list, explicit
-  `--match` wins, and the full state is still saved. Selection lives in the pure, unit-tested
-  `BriefRefs.select` in VNCCore. The pi tool's input actions pass `--brief` when no `match` is
-  given, and its guidance tells the model that input replies are brief (call `observe` or pass
-  `match` for more) and to edit text fields in place rather than selecting all and retyping.
+- Linux guests (QEMU and other servers used without `--username`): input is paced, Shift is held
+  for capitals and shifted symbols, and accented letters are pasted. Sent back to back, QEMU dropped
+  events: "aB9 test" arrived as "a st" and clicks were lost.
+- `type` handles any text: emoji and symbols outside the keyboard's range are set on the guest
+  clipboard and pasted (`cmd+v` on a macOS guest, else `ctrl+v`; `--paste-key` overrides, `--paste`
+  pastes the whole text). The clipboard is set with `WRANGLE_VNC_CLIPBOARD_CMD` (a host command that
+  gets the text on stdin), else the Extended Clipboard encoding (UTF-8) when the server offers it,
+  else Latin-1 cut text. macOS Screen Sharing ignores clipboard messages, so a macOS guest needs the
+  command (for Tart, `tart exec -i VM env LANG=en_US.UTF-8 pbcopy`). The previous guest clipboard is
+  not restored.
+- `screenshot --ref N | --region X,Y,W,H [--scale F]` takes a close-up: the ref's box (padded 16 px)
+  or the region, enlarged up to 4x (to about 1400 px on the long side). The pi tool takes `ref`,
+  `region` and `scale`, and its guidance prefers this to zooming the page.
+- `--brief` on an input command's `--observe` lists only the refs that are new or changed plus those
+  near the input point, 40 at most, with a header that counts them (about 100 refs down to 20 on the
+  Password Game). The full state is still saved, so every ref stays clickable. The pi tool uses it by
+  default.
+- `--match RE` on an input command's `--observe` lists only refs whose text matches, and wins over
+  `--brief`. Refs keep their numbers.
+- The pi tool's guidance says to edit text fields in place rather than select all and retype.
+
+### Bench
+- `--runner stepper-vnc`: the agent gets only the `vnc` tool; the bench opens the page and scores it.
+- `--vm qemu:omarchy` runs it on the Omarchy VM on coop (`bench/omarchy_guest.rb`): page and score
+  over CDP, clipboard and recording over ssh.
+- pi runs under `fnox exec` when the model's provider key is not in the environment.
+- `script/tart_vm up [--dir PATH]` starts the Tart guest with the repo shared, and
+  `script/worktree_done PATH` keeps a worktree's transcripts and videos before removing it.
 
 ## [0.7.0] - 2026-12-21
 

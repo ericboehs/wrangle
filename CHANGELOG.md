@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `wrangle atspi`: read and act on one app of a Linux desktop through AT-SPI over ssh, even on a hidden
+  workspace. `apps`, `enable`, `observe APP`, `press REF` and `set-text REF TEXT`. Each action is judged
+  by reading the app again, never by what the app reported: exit 0 is confirmed, 1 is not confirmed, 3
+  is a stale ref. `script/atspi_acceptance` checks it on GTK3, GTK4, Qt, Chromium and Electron.
+
 ## [0.7.1] - 2026-12-21
 
 `wrangle vnc` now works properly on Linux guests, types emoji, takes close-ups and sends much

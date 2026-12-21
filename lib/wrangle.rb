@@ -41,6 +41,8 @@ require_relative "wrangle/desktop_session_server"
 require_relative "wrangle/desktop_task"
 require_relative "wrangle/desktop_task_host"
 require_relative "wrangle/vnc_tool"
+require_relative "wrangle/atspi"
+require_relative "wrangle/atspi_command"
 
 # Scoped computer use for macOS: one Safari window or one app window, and no more than that.
 #

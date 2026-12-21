@@ -1,0 +1,16 @@
+<!doctype html>
+<title>atspi-web</title>
+<!-- The AT-SPI acceptance fixture for Chromium and Electron. -->
+<p id="count">count 0</p>
+<p id="tick">tick 0</p>
+<p><button onclick="count.textContent = 'count ' + ++n">Add one</button>
+<button>Do nothing</button>
+<button onclick="this.remove()">Remove me</button></p>
+<p><label><input type="checkbox"> Option</label></p>
+<p><input aria-label="Field"></p>
+<p><input type="password" aria-label="Password" value="hunter2-not-real"></p>
+<script>
+  let n = 0, t = 0
+  const count = document.getElementById("count"), tick = document.getElementById("tick")
+  setInterval(() => { tick.textContent = "tick " + ++t }, 100)
+</script>

@@ -1,0 +1,180 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Runs `wrangle atspi` against one fixture window per toolkit in a real Linux desktop (Hyprland), and
+# checks what must succeed as well as what must be refused or reported as unconfirmed.
+#
+#   WRANGLE_ATSPI_SSH="ssh vm" script/atspi_acceptance [gtk4 gtk3 qt chromium electron]
+#
+# The fixtures run on workspace 9 while another one is showing: AT-SPI does not need to be on screen.
+# Chromium behaves differently there, so each run ends by checking that 9 stayed hidden.
+require "json"
+require "open3"
+require "shellwords"
+require "tmpdir"
+require_relative "../lib/wrangle"
+
+FIXTURES = File.expand_path("../test/fixtures/atspi", __dir__)
+DIR = "/tmp/wrangle-atspi-fixtures"
+FLAG = "--force-renderer-accessibility"
+TOOLKITS = {
+  "gtk4" => ["atspi-gtk4", "python3 #{DIR}/gtk.py 4.0"],
+  "gtk3" => ["atspi-gtk3", "python3 #{DIR}/gtk.py 3.0"],
+  "qt" => ["atspi-qt", "qml6 #{DIR}/window.qml"],
+  "chromium" => ["atspi-web", "chromium --user-data-dir=#{DIR}/profile --no-first-run --password-store=basic " \
+                              "#{FLAG} --app=file://#{DIR}/electron/window.html"],
+  "electron" => ["atspi-web", "$(ls /usr/bin/electron* | sort -V | tail -1) #{DIR}/electron #{FLAG}"]
+}.freeze
+SESSION = <<~SH
+  export XDG_RUNTIME_DIR=/run/user/$(id -u) DISPLAY=:0
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+  export WAYLAND_DISPLAY=$(ls $XDG_RUNTIME_DIR | grep -E '^wayland-[0-9]+$' | head -1)
+  export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t $XDG_RUNTIME_DIR/hypr | head -1)
+SH
+
+def guest(script)
+  out, status = Open3.capture2e(*Shellwords.split(ENV.fetch("WRANGLE_ATSPI_SSH")), "sh", "-s",
+                                stdin_data: "#{SESSION}#{script}")
+  abort("guest command failed: #{out}") unless status.success?
+  out
+end
+
+# Every fixture file, written through the same stdin, so nothing but ssh is needed.
+def install
+  files = Dir[File.join(FIXTURES, "**/*")].select { File.file?(_1) }
+  guest(files.map do |path|
+    name = path.delete_prefix("#{FIXTURES}/")
+    "mkdir -p #{DIR}/#{File.dirname(name)}\ncat > #{DIR}/#{name} <<'WRANGLE_EOF'\n#{File.read(path)}WRANGLE_EOF\n"
+  end.join)
+end
+
+def windows(title)
+  JSON.parse(guest("hyprctl clients -j")).select { _1["title"].start_with?(title) }
+end
+
+def showing = JSON.parse(guest("hyprctl activeworkspace -j"))["name"]
+
+def launch(title, command)
+  guest("hyprctl dispatch 'hl.dsp.focus({ workspace = \"1\" })'")
+  guest("cd #{DIR}; ACCESSIBILITY_ENABLED=1 setsid -f #{command} >#{DIR}/log 2>&1 </dev/null")
+  40.times do
+    window = windows(title).first
+    return hide(window) if window
+
+    sleep 0.25
+  end
+  abort("#{title} did not open")
+end
+
+def close(title, pid)
+  guest("kill #{pid} 2>/dev/null; true")
+  20.times { windows(title).empty? ? return : sleep(0.25) }
+  warn("#{title} is still open")
+end
+
+def hide(window)
+  guest("hyprctl dispatch 'hl.dsp.window.move({ window = \"address:#{window["address"]}\", " \
+        "workspace = \"9\", follow = false })'")
+  sleep 1.5
+  window["pid"]
+end
+
+class Check
+  attr_reader :failures
+
+  def initialize(name, atspi, pid)
+    @name = name
+    @atspi = atspi
+    @pid = pid
+    @failures = 0
+  end
+
+  def expect(what, passed, detail = nil)
+    @failures += 1 unless passed
+    puts "  #{passed ? "ok  " : "FAIL"}  #{@name}: #{what}#{"  (#{detail})" if detail && !passed}"
+  end
+
+  def node(name) = @seen["nodes"].find { _1["name"] == name && (_1["ref"] || _1["protected"]) }
+  def says?(words, reply = @seen) = reply["nodes"].any? { [_1["name"], _1["text"]].include?(words) }
+
+  def look
+    @seen = @atspi.observe(@pid.to_s)
+  end
+
+  def refusal
+    yield
+    nil
+  rescue Wrangle::Atspi::Refusal => e
+    e.kind
+  end
+
+  def run
+    look
+    expect("lists its window on workspace 9", @seen["windows"].map { _1["workspace"] } == ["9"])
+    presses
+    fields
+    expect("the window stayed hidden", showing != "9", showing)
+    # Qt withholds a password field's name too, so any protected element will do.
+    expect("never reads a password field",
+           !@seen.to_json.include?("hunter2") && @seen["nodes"].any? { _1["protected"] && _1["ops"].empty? })
+  end
+
+  def presses
+    reply = @atspi.press(node("Add one")["ref"])
+    counted = reply["verdict"] == "confirmed" && says?("count 1", reply)
+    expect("press is confirmed by the counter", counted, reply["detail"])
+    reply = @atspi.press(node("Do nothing")["ref"])
+    expect("a press that does nothing is not confirmed", reply["verdict"] == "unconfirmed", reply["changes"])
+    expect("the ticking label is reported as changing by itself",
+           reply["changes"].any? { _1["restless"] && _1["to"].to_s.include?("tick") }, reply["changes"])
+    check_box
+    ref = node("Remove me")["ref"]
+    @atspi.press(ref)
+    expect("a vanished button is stale", refusal { @atspi.press(ref) } == "stale")
+  end
+
+  # GTK4's check button exposes no action, so there is nothing to press and nothing may be offered.
+  def check_box
+    option = node("Option")
+    return expect("offers no press where the toolkit has none", @name == "gtk4") unless option
+
+    reply = @atspi.press(option["ref"])
+    expect("a check box reports its flip", reply["detail"] == "checked: no -> yes", reply["detail"])
+  end
+
+  def fields
+    field = node("Field")
+    unless field && field["ops"].include?("set-text")
+      return expect("offers no set-text where the toolkit has none", %w[chromium electron].include?(@name))
+    end
+
+    reply = @atspi.set_text(field["ref"], "héllo 🥚 \"quoted\" $HOME")
+    expect("text is set and read back exactly", reply["verdict"] == "confirmed", reply["detail"])
+    reply = @atspi.set_text(node("Shout")["ref"], "quiet")
+    expect("a field that rewrites its text is not confirmed",
+           reply["verdict"] == "unconfirmed" && reply["detail"].include?("QUIET"), reply["detail"])
+  end
+end
+
+wanted = ARGV.empty? ? TOOLKITS.keys : ARGV
+abort("unknown toolkit: #{(wanted - TOOLKITS.keys).join(", ")}") unless (wanted - TOOLKITS.keys).empty?
+failures = 0
+Dir.mktmpdir do |home|
+  atspi = Wrangle::Atspi.new(home: home)
+  install
+  abort("accessibility would not turn on") unless atspi.enable["enabled"]
+  wanted.each do |name|
+    title, command = TOOLKITS.fetch(name)
+    abort("a window titled #{title} is already open") if windows(title).any?
+    pid = launch(title, command)
+    begin
+      check = Check.new(name, atspi, pid)
+      check.run
+      failures += check.failures
+    ensure
+      close(title, pid)
+    end
+  end
+end
+puts failures.zero? ? "all passed" : "#{failures} failed"
+exit(failures.zero? ? 0 : 1)

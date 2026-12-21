@@ -12,6 +12,10 @@
   macOS guest needs the hook (`tart exec -i VM env LANG=en_US.UTF-8 pbcopy`; the stepper-vnc bench
   sets it). The previous clipboard is not restored. The pi tool guidance tells the model to let
   `type` handle emoji instead of the macOS emoji picker.
+- `--match RE` on input commands' `--observe` lists only refs whose text matches (case-insensitive)
+  and adds a count line (`refs 12 of 104 (match Rule|password)`); refs keep their numbers, so
+  `click --ref` still works for unlisted refs. The pi tool's input actions accept `match` and its
+  guidance suggests it on long pages.
 
 ## [0.7.0] - 2026-12-21
 

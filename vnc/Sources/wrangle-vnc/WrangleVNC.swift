@@ -203,8 +203,28 @@ struct WrangleVNC {
             defer { client.close() }
             let frame = try await waitForCompleteFrame(client)
             let image = try makeCGImage(frame)
-            let boxes = try recognizeText(in: image).filter { $0.confidence >= minConfidence }
-            let numbered = ObservedText.numbered(boxes)
+            let lines = try recognizeLines(in: image).filter { $0.confidence >= minConfidence }
+            var detectorBoxes: [DetectorBox] = []
+            if let command = detectorCommand() {
+                let temp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("wrangle-vnc-observe-\(UUID().uuidString).png")
+                defer { try? FileManager.default.removeItem(at: temp) }
+                do {
+                    guard FileManager.default.createFile(
+                        atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600])
+                    else { throw VNCTransportError("cannot create temporary PNG") }
+                    try writePNG(frame, to: temp.path)
+                    try? FileManager.default.setAttributes(
+                        [.posixPermissions: 0o600], ofItemAtPath: temp.path)
+                    let result = IconDetector.runOrFallback(command: command, imagePath: temp.path)
+                    if let note = result.note { fail(note) }
+                    detectorBoxes = result.boxes
+                } catch {
+                    let reason = "\(error)".split(whereSeparator: \.isNewline).joined(separator: " ")
+                    fail("note: icon detector failed (\(reason)); using Vision only")
+                }
+            }
+            let numbered = ObservedText.numbered(HybridMerge.merge(lines: lines, detector: detectorBoxes))
             let hash = FrameHash.shortHash(frame)
             let state = ObserveState(
                 endpoint: label, width: server.width, height: server.height, state: hash,
@@ -216,7 +236,11 @@ struct WrangleVNC {
                     let range = NSRange(box.text.startIndex..., in: box.text)
                     if match.firstMatch(in: box.text, range: range) == nil { continue }
                 }
-                print("  \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                if box.kind == .icon {
+                    print("  \(box.ref)  [icon]  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                } else {
+                    print("  \(box.ref)  \"\(box.text)\"  at \(box.x),\(box.y) \(box.w)x\(box.h)")
+                }
             }
             if let shot {
                 try writeAnnotatedPNG(frame, boxes: numbered, to: shot)
@@ -700,7 +724,15 @@ struct WrangleVNC {
 
     // MARK: - OCR
 
-    static func recognizeText(in image: CGImage) throws -> [ObservedBox] {
+    static func detectorCommand() -> String? {
+        guard let raw = ProcessInfo.processInfo.environment["WRANGLE_VNC_DETECTOR"] else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Vision's text lines with each word's box, so the hybrid merge can label the detector boxes
+    /// a line is split into.
+    static func recognizeLines(in image: CGImage) throws -> [OCRLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -710,21 +742,41 @@ struct WrangleVNC {
             throw VNCTransportError("text recognition failed: \(error.localizedDescription)")
         }
         let width = Double(image.width), height = Double(image.height)
-        var boxes: [ObservedBox] = []
+        var lines: [OCRLine] = []
         for observation in request.results ?? [] {
             guard let best = observation.topCandidates(1).first else { continue }
-            let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawText = best.string
+            let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { continue }
+            let confidence = (Double(best.confidence) * 100).rounded() / 100
             let box = observation.boundingBox
-            boxes.append(
-                ObservedBox(
-                    text: text, confidence: (Double(best.confidence) * 100).rounded() / 100,
+            var words: [OCRWord] = []
+            rawText.enumerateSubstrings(
+                in: rawText.startIndex..<rawText.endIndex, options: .byWords
+            ) { substring, range, _, _ in
+                guard let substring, !substring.isEmpty, let wordBox = try? best.boundingBox(for: range)
+                else { return }
+                let rect = wordBox.boundingBox
+                let w = Int((rect.width * width).rounded())
+                let h = Int((rect.height * height).rounded())
+                guard w > 0, h > 0 else { return }
+                words.append(
+                    OCRWord(
+                        text: substring, confidence: confidence,
+                        x: Int((rect.minX * width).rounded()),
+                        y: Int(((1 - rect.maxY) * height).rounded()),
+                        w: w, h: h))
+            }
+            lines.append(
+                OCRLine(
+                    text: text, confidence: confidence,
                     x: Int((box.minX * width).rounded()),
                     y: Int(((1 - box.maxY) * height).rounded()),
                     w: Int((box.width * width).rounded()),
-                    h: Int((box.height * height).rounded())))
+                    h: Int((box.height * height).rounded()),
+                    words: words))
         }
-        return boxes
+        return lines
     }
 
     // MARK: - PNG

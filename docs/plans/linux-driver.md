@@ -161,3 +161,32 @@ host, ⟦secret⟧ placeholders, `copy-secret`); keep model keys out of any gues
    id explicit).
 4. A desktop discovery budget for macOS AX (1 s total, 50 ms per process).
 5. Bench reports with a per-task diff and an LLM failure category; an OSWorld smoke set on coop.
+
+## Observe: OCR plus an icon detector (evaluation, 2026-12-21)
+
+Evaluated on Apple Silicon against the Omarchy VM and macOS Tart screenshots
+(`/Users/ericboehs/tmp/omniparser`, report in `REPORT.md`):
+
+| Approach | Warm time | Peak RSS | Finds |
+|---|---:|---:|---|
+| Apple Vision OCR only | 0.60–0.67 s | Swift process only | Best line-level text; merges the macOS menu bar into one line; no Dock, tray, toolbar or traffic-light targets |
+| Full OmniParser v2 (icon_detect_v3 + EasyOCR + Florence-2 captions) | 2–9 s typical, 21 s outlier; 11 s cold | ~2.5 GB MPS, ~19.7 GB CPU | All targets and menu items, but icon captions are not click-by-name reliable (`Safari` → "A thermometer…") and 2–7 large false-positive boxes appear |
+| Detector + Vision hybrid | 0.92–1.05 s (Vision ~0.65 s + detector ~0.33 s; 1.8 s cold incl. 1.0 s load) | ~1.34 GB | Dock 24/24, tray, Chromium toolbar, window buttons at 1280; Vision's text accuracy retained. Vision's line boxes swallowed per-item menu-bar and traffic-light boxes until the merge rule was changed |
+
+The shipped design is the **hybrid**: `wrangle vnc observe` keeps Vision in Swift and calls an
+optional external detector command (`$WRANGLE_VNC_DETECTOR`) with a 10 s timeout and Vision-only
+fallback. The merge rule splits any OCR line overlapping two or more detector boxes into one ref
+per box (labelled with the words whose centres fall inside, else `[icon]`), keeps other lines and
+drops boxes they fully contain, and emits leftover boxes as `[icon]` refs. `vnc/detector/detect.py`
+runs `icon_detect_v3` at `imgsz 1280` (at 640 it misses traffic lights and small toolbar icons);
+weights are downloaded separately, never vendored.
+
+**Licences:** `icon_detect_v3` weights (YOLOv9-E TorchScript) are MIT, as is `icon_caption`
+(Florence-2, not used here). The older `icon_detect` weights and the `ultralytics` package are
+AGPL-3.0 and are deliberately avoided; OmniParser's Python code is CC-BY-4.0 (attribution kept in
+`detect.py`). Apple Vision is an on-device framework with no download.
+
+**Decision:** ship the detector + Vision hybrid as an opt-in external command, not full
+OmniParser; Vision-only stays the default. This keeps the Swift binary Python-free, observe fast
+(~1 s detector+Vision warm plus process/model load per call), and the text accurate while making
+Dock/tray/toolbar/menu-bar/window-button targets clickable by ref.

@@ -1,9 +1,16 @@
 import Foundation
 
-/// One line of text read off the framebuffer by Vision, in framebuffer pixels with the origin at
-/// the top-left, the way screens count. `ref` is its 1-based number in reading order.
+/// What an observed ref is: a line of OCR text or a detector box with no readable text.
+public enum RefKind: String, Codable, Sendable {
+    case text
+    case icon
+}
+
+/// One ref read off the framebuffer, in framebuffer pixels with the origin at the top-left, the
+/// way screens count. `ref` is its 1-based number in reading order.
 public struct ObservedBox: Codable, Equatable, Sendable {
     public var ref: Int
+    public var kind: RefKind
     public var text: String
     public var confidence: Double
     public var x: Int
@@ -11,14 +18,35 @@ public struct ObservedBox: Codable, Equatable, Sendable {
     public var w: Int
     public var h: Int
 
-    public init(ref: Int = 0, text: String, confidence: Double, x: Int, y: Int, w: Int, h: Int) {
+    public init(
+        ref: Int = 0, kind: RefKind = .text, text: String, confidence: Double,
+        x: Int, y: Int, w: Int, h: Int
+    ) {
         self.ref = ref
+        self.kind = kind
         self.text = text
         self.confidence = confidence
         self.x = x
         self.y = y
         self.w = w
         self.h = h
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ref, kind, text, confidence, x, y, w, h
+    }
+
+    /// State files written before refs had a kind decode as text.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ref = try container.decode(Int.self, forKey: .ref)
+        kind = try container.decodeIfPresent(RefKind.self, forKey: .kind) ?? .text
+        text = try container.decode(String.self, forKey: .text)
+        confidence = try container.decode(Double.self, forKey: .confidence)
+        x = try container.decode(Int.self, forKey: .x)
+        y = try container.decode(Int.self, forKey: .y)
+        w = try container.decode(Int.self, forKey: .w)
+        h = try container.decode(Int.self, forKey: .h)
     }
 
     /// The point a ref click lands on: the centre of its box, in whole pixels.

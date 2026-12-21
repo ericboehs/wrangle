@@ -15,7 +15,7 @@ const ACTIONS = ["observe", "screenshot", "click", "type", "key", "scroll", "dra
 const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
     description:
-      "observe: OCR the remote screen into numbered refs (with an annotated image). screenshot: plain image. " +
+      "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image. " +
       "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
       "Every input action returns the fresh refs and a screenshot taken after it.",
@@ -57,7 +57,7 @@ export default function vnc(pi: ExtensionAPI) {
     promptSnippet: "Drive a remote VM over VNC: observe numbered OCR refs, act by ref, key combos, screenshot",
     promptGuidelines: [
       "The screen is a remote VM, not this Mac: observe first to see what is on it, and act only on refs from the latest observe or input-action reply.",
-      "Act by ref (click, scroll, drag) whenever the target is visible text; fall back to x/y only when there is no text to target. If a ref is refused as stale or out of range, observe again instead of guessing coordinates.",
+      "Act by ref (click, scroll, drag) whenever the target is visible text or an [icon] box; fall back to x/y only when there is no ref for the target. If a ref is refused as stale or out of range, observe again instead of guessing coordinates.",
       "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
       "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
       "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",

@@ -1,0 +1,115 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { StringEnum } from "@earendil-works/pi-ai";
+import { Text } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
+import { existsSync, readFileSync } from "node:fs";
+import { shotPathFromOutput, vncArguments, vncConfig, type VncParams } from "./lib/vnc.ts";
+import { runWrangle, shotPath } from "./lib/wrangle.ts";
+
+// A typed front for `wrangle vnc`: observe the remote VM's framebuffer as numbered OCR refs, then
+// click, type, key, scroll and drag by ref. Every input action returns the fresh refs and a
+// screenshot of the result so the model never needs an extra call to see what changed.
+
+const ACTIONS = ["observe", "screenshot", "click", "type", "key", "scroll", "drag"] as const;
+
+const Parameters = Type.Object({
+  action: StringEnum(ACTIONS, {
+    description:
+      "observe: OCR the remote screen into numbered refs (with an annotated image). screenshot: plain image. " +
+      "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
+      "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
+      "Every input action returns the fresh refs and a screenshot taken after it.",
+  }),
+  ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe" })),
+  x: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer X pixel" })),
+  y: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer Y pixel" })),
+  button: Type.Optional(StringEnum(["left", "middle", "right"] as const, { description: "click: mouse button (default left)" })),
+  count: Type.Optional(Type.Integer({ minimum: 1, description: "click: number of clicks (default 1)" })),
+  text: Type.Optional(Type.String({ minLength: 1, description: "type: literal text; a literal \\n presses Return" })),
+  key: Type.Optional(Type.String({ minLength: 1, description: "key: combo, e.g. super+return, ctrl+shift+t, Escape" })),
+  dy: Type.Optional(Type.Integer({ description: "scroll: vertical notches; positive is down" })),
+  dx: Type.Optional(Type.Integer({ description: "scroll: horizontal notches; positive is right" })),
+  from_ref: Type.Optional(Type.Integer({ minimum: 1, description: "drag: ref to start at" })),
+  to_ref: Type.Optional(Type.Integer({ minimum: 1, description: "drag: ref to end at" })),
+  from_x: Type.Optional(Type.Integer({ minimum: 0, description: "drag: start X pixel" })),
+  from_y: Type.Optional(Type.Integer({ minimum: 0, description: "drag: start Y pixel" })),
+  to_x: Type.Optional(Type.Integer({ minimum: 0, description: "drag: end X pixel" })),
+  to_y: Type.Optional(Type.Integer({ minimum: 0, description: "drag: end Y pixel" })),
+  match: Type.Optional(Type.String({ description: "observe: case-insensitive regex filter over ref texts" })),
+  min_confidence: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "observe: drop OCR lines below this confidence (default 0.3)" })),
+});
+
+type Params = VncParams;
+
+function imageFor(path: string | null) {
+  if (!path || !existsSync(path)) return null;
+  return { type: "image" as const, data: readFileSync(path).toString("base64"), mimeType: "image/png" };
+}
+
+export default function vnc(pi: ExtensionAPI) {
+  pi.registerTool({
+    name: "vnc",
+    label: "VNC",
+    description:
+      "Drive a remote VM through a headless VNC connection: observe the screen as numbered OCR text refs, " +
+      "click/scroll/drag by ref or pixel, type text and send key combos. Each input action returns the fresh " +
+      "refs and a screenshot of the result. The endpoint and password come from the environment.",
+    promptSnippet: "Drive a remote VM over VNC: observe numbered OCR refs, act by ref, key combos, screenshot",
+    promptGuidelines: [
+      "The screen is a remote VM, not this Mac: observe first to see what is on it, and act only on refs from the latest observe or input-action reply.",
+      "Act by ref (click, scroll, drag) whenever the target is visible text; fall back to x/y only when there is no text to target. If a ref is refused as stale or out of range, observe again instead of guessing coordinates.",
+      "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
+      "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
+      "Use type only for plain text into an already focused field; finish commands with a literal \\n in the text or press Return with key.",
+      "Never type passwords or secrets. Stop and ask before anything consequential on the remote machine.",
+      "Use screenshot only when layout, images or the annotated view matters; observe already returns the text list and annotated image.",
+    ],
+    parameters: Parameters,
+    executionMode: "sequential",
+
+    async execute(_toolCallId, params: Params, signal) {
+      const config = vncConfig(process.env);
+      const shot = shotPath();
+      const output = await runWrangle(pi, vncArguments(params, config, shot), signal);
+      const details = { action: params.action };
+
+      if (params.action === "observe") {
+        const image = imageFor(shotPathFromOutput(output) ?? shot);
+        const text = `${output}\nEach box in the image is labelled with its ref from the list above.`;
+        return { content: [{ type: "text" as const, text }, ...(image ? [image] : [])], details };
+      }
+      if (params.action === "screenshot") {
+        const image = imageFor(shotPathFromOutput(output) ?? shot);
+        return { content: [{ type: "text" as const, text: output || "(no screenshot)" }, ...(image ? [image] : [])], details };
+      }
+
+      // An input action took its own screenshot; observe again so the refs in the reply are the
+      // ones the next action can use.
+      const refs = await runWrangle(pi, vncArguments({ action: "observe" }, config), signal);
+      const image = imageFor(shot);
+      const text = `${refs}\n(screenshot taken right after the ${params.action}; call observe for the annotated image.)`;
+      return { content: [{ type: "text" as const, text }, ...(image ? [image] : [])], details };
+    },
+
+    renderCall(args: Params, theme) {
+      let text = theme.fg("toolTitle", theme.bold(`VNC ${args.action}`));
+      const detail = args.ref !== undefined
+        ? `#${args.ref}`
+        : args.from_ref !== undefined
+          ? `#${args.from_ref}→#${args.to_ref}`
+          : args.x !== undefined
+            ? `${args.x},${args.y}`
+            : args.key ?? args.text ?? args.match;
+      if (detail !== undefined) text += ` ${theme.fg("dim", String(detail).slice(0, 100))}`;
+      return new Text(text, 0, 0);
+    },
+
+    renderResult(result, { isPartial, expanded }, theme) {
+      if (isPartial) return new Text(theme.fg("warning", "Working…"), 0, 0);
+      const first = result.content?.find((item: any) => item.type === "text") as { text?: string } | undefined;
+      const lines = (first?.text ?? "").split("\n");
+      const shown = expanded ? lines : lines.slice(0, 4);
+      return new Text(theme.fg("dim", shown.join("\n")), 0, 0);
+    },
+  });
+}

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- `wrangle vnc observe [--match RE] [--min-confidence F] [--shot OUT.png]`: OCR the remote
+  framebuffer with Vision into reading-order numbered refs, save them atomically (mode 600) under
+  `$WRANGLE_HOME/vnc/` keyed by endpoint, and optionally write an annotated PNG. `click --ref N`,
+  `move --ref N`, `scroll --ref N` and `drag --from-ref A --to-ref B` act on the centre of a ref;
+  missing or stale state (out-of-range ref, changed framebuffer size) refuses with "observe again"
+  and exits 3. New pi `vnc` tool (`extensions/vnc.ts`, pure logic in `extensions/lib/vnc.ts`) for
+  observe, screenshot, click, type, key, scroll and drag over a remote VM, configured by
+  `WRANGLE_VNC` and `WRANGLE_VNC_PASSWORD_FILE`; each input action returns the fresh refs and a
+  screenshot.
+
 - `wrangle vnc`: a headless RFB/VNC surface for any VM. `wrangle-vnc` (built and cached by
   `lib/wrangle/vnc_tool.rb`) takes screenshots from the framebuffer and sends input as RFB pointer
   and key events, with VNC password authentication (type 2) for QEMU and Tart servers. Commands:

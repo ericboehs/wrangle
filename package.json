@@ -20,7 +20,8 @@
     "extensions": [
       "./extensions/safari.ts",
       "./extensions/desktop.ts",
-      "./extensions/youtube.ts"
+      "./extensions/youtube.ts",
+      "./extensions/vnc.ts"
     ]
   },
   "repository": {

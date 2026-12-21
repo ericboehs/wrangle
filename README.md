@@ -381,15 +381,47 @@ wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass scr
 wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass click 640 360 --button right
 wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass key super+return
 wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass type "echo hi\n"
+wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass observe --shot /tmp/obs.png
 ```
 
-Commands: `info`, `screenshot OUT.png [--region X,Y,W,H]`, `click X Y`, `move X Y`,
-`drag X1 Y1 X2 Y2 [--steps N]`, `scroll X Y [--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses
-Return) and `key COMBO` (for example `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`). Every input
-command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture after acting.
-Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit codes: 0 ok,
-2 usage or a bad argument, 5 connect, auth or protocol failure. VNC password authentication
+Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
+`screenshot OUT.png [--region X,Y,W,H]`, `click X Y | click --ref N`, `move X Y | move --ref N`,
+`drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N]`, `scroll X Y | scroll --ref N
+[--dy N] [--dx N]`, `type TEXT` (a literal `\n` presses Return) and `key COMBO` (for example
+`ctrl+shift+t`, `alt+f4`, `Escape`, `F5`). Every input command also accepts `--shot OUT.png` and
+`--settle SECONDS` (default 0.5) to capture after acting. Coordinates are framebuffer pixels;
+values outside the framebuffer exit 2. Exit codes: 0 ok, 2 usage or a bad argument, 3 no or stale
+observe state (observe again), 5 connect, auth or protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
+
+`observe` reads the framebuffer with Apple's on-device Vision OCR and numbers the text boxes in
+reading order, printing one line per ref with its framebuffer-pixel box:
+
+```
+$ wrangle vnc ... observe --shot /tmp/obs.png
+screen 1920x1080  refs 10  state 24c69e4d
+  1  "0 • 2 3 4 5"  at 14,6 120x17
+  2  "* Sunday 20:42 * C"  at 887,3 167x20
+  5  "Update System"  at 1599,44 106x20
+shot /tmp/obs.png
+```
+
+The refs, framebuffer size, frame hash and timestamp are saved atomically (mode 600) under
+`$WRANGLE_HOME/vnc/` (default `~/.wrangle/vnc/`), keyed by endpoint. `--match RE` filters the
+printed lines (case-insensitive) while keeping the original ref numbers; `--min-confidence F`
+drops lines Vision doubts (default 0.3). With `--shot`, the PNG has every box outlined and
+labelled with its ref, like the Safari screenshots. `click --ref N`, `move --ref N`, `scroll --ref
+N` and `drag --from-ref A --to-ref B` act on the centre of a ref from the latest observe for that
+endpoint. With no state, an out-of-range ref, or a framebuffer that changed size since observe,
+they refuse with "observe again" and exit 3.
+
+The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated image),
+`screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
+with dy/dx) and `drag` (refs or coordinates). Every input action returns the fresh refs and a
+screenshot taken right after it, so the model sees the result without another call. It reads
+`WRANGLE_VNC` (endpoint, `HOST:PORT`) and `WRANGLE_VNC_PASSWORD_FILE` from the environment; the
+model never passes or sees them, and the tool refuses clearly when either is unset. Load it with
+`pi -e extensions/vnc.ts` or from the package manifest.
 
 ## Interactive sessions
 

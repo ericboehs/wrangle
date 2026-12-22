@@ -33,7 +33,8 @@ module Wrangle
 
   # Keep the app at a stable path with the same signature between launches for macOS privacy grants.
   module VoiceCommand
-    include VoiceSigning
+    include VoiceSigning # for objects that extend this module
+    extend VoiceSigning # for VoiceCommand.run, which module_function does not give included methods
 
     ROOT = File.expand_path("../../voice", __dir__)
     EXE = File.expand_path("../../exe/wrangle", __dir__)

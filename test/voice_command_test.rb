@@ -92,4 +92,12 @@ class VoiceCommandTest < Minitest::Test
       assert_path_exists File.join(app, "Contents/Resources/AppIcon.icns")
     end
   end
+
+  def test_the_command_line_can_sign_the_app_too
+    %i[sign signing_identity].each { assert_respond_to_private Wrangle::VoiceCommand, _1 }
+  end
+
+  private
+
+  def assert_respond_to_private(receiver, name) = assert(receiver.respond_to?(name, true), "no #{name}")
 end

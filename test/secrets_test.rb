@@ -182,6 +182,7 @@ class SecretsTest < Minitest::Test
   end
 
   def test_ocr_unavailable_masks_nothing_rather_than_failing_the_picture
+    needs_swift
     masker = Masker.new(Wrangle::Secrets::Vault.new)
 
     assert_equal 0, masker.send(:mask_by_ocr, "/nonexistent.png")

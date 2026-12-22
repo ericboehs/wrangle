@@ -26,6 +26,12 @@ require "fileutils"
 ENV["WRANGLE_SKILLS_DIR"] = File.join(Dir.tmpdir, "wrangle-empty-skills-#{Process.pid}")
 FileUtils.mkdir_p(ENV.fetch("WRANGLE_SKILLS_DIR", nil))
 
+# Pictures are read, cut and blacked out by small Swift programs, which only a Mac can run. The rest of
+# the suite talks to fakes and runs anywhere.
+def needs_swift
+  skip "needs Apple's Swift" unless File.executable?("/usr/bin/swift")
+end
+
 # No test may reach the network. The session server builds a Jev client from the environment when it
 # is not given one, so a test that forgets to pass a fake quietly spends real money against the real
 # endpoint — which is exactly how this was found. Unsetting the keys turns that mistake into a

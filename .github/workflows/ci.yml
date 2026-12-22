@@ -1,16 +1,20 @@
 name: CI
 
+# Everything that needs no Mac, on Linux: its runners start at once, while GitHub's Macs are often
+# queued for so long that the job is cancelled. macos.yml runs what only a Mac can.
 on:
   push:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     # Wrangle drives Safari through Apple Events, and every test runs against a fake bridge that
-    # speaks that protocol. macOS is where it has to be green, because macOS is the only place it
-    # runs at all.
-    runs-on: macos-latest
+    # speaks that protocol, so nearly all of them pass without a Mac. The few that run Swift skip here.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -37,8 +41,18 @@ jobs:
       # where the error surfaces a long way from the cause.
       - run: bundle exec rake jscheck
 
+  extensions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: node --test test/*.test.ts
+      - run: python3 -m unittest discover -s vnc/detector -p "test_*.py"
+
   lint:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: ruby/setup-ruby@v1

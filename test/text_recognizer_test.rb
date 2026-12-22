@@ -21,7 +21,7 @@ class TextRecognizerTest < Minitest::Test
   end
 
   def test_a_real_screenshot_is_read_with_refs_in_order
-    skip "needs Swift" unless File.executable?("/usr/bin/swift")
+    needs_swift
     image = File.expand_path("fixtures/reach-window.png", __dir__)
     skip "no fixture screenshot" unless File.exist?(image)
 

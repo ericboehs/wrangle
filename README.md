@@ -1177,6 +1177,9 @@ wrangle tart-observe --vm VM --app APP    # exact read-only guest application ob
 wrangle attach --vm VM --app APP          # read-only guest observe/drill/inspect session
 ```
 
+CI runs on Linux, where the few tests that need Swift skip; a separate macOS workflow runs those, the whole
+Ruby suite and the VNC client's Swift tests.
+
 Coverage is measured with Ruby's own `Coverage` module rather than a gem: adding a dependency to
 check that Wrangle has none would be a strange way to keep the claim. CI enforces 90% of lines
 (`COVERAGE_FLOOR`) and 85% of branches (`COVERAGE_BRANCH_FLOOR`). Branches get a floor of their own

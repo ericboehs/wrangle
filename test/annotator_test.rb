@@ -39,7 +39,7 @@ class AnnotatorTest < Minitest::Test
   end
 
   def test_annotating_writes_a_picture_the_same_size
-    skip "needs Swift" unless File.executable?("/usr/bin/swift")
+    needs_swift
 
     Dir.mktmpdir do |dir|
       input = File.join(dir, "in.png")

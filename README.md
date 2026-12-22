@@ -566,30 +566,46 @@ screen changed within a second, on a VM too; it says nothing when the screen was
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 
-**Push to talk (macOS 26+, Swift 6.2+).** Start `wrangle voice --dry-run` to see steps without sending them.
+**Push to talk (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
 Quit from the microphone menu, then start `wrangle voice` to act. Hold **Control–Option–Space**, speak, and
 release; a small panel at the bottom of the screen shows what happens. Try “new tab” or “open Calculator, then type 12 plus 7”. Recognition uses Apple's installed US English
 model on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
-Clicks like Send or Delete and Command–Q, Command–Delete or Command–Backspace need a second tap within eight
-seconds. Esc cancels listening or confirmation. Everything else runs at once, typing and pressing Return
-included, so mind what is in front. Use **Stop** in the menu to
-interrupt a request; it can't undo steps already sent.
+The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
+front. Clicks like Send, Delete, Archive or Log Out and Command–Q, Command–Delete or Command–Backspace need a short
+tap within eight seconds; the question names the app. Holding the key instead drops the question and starts a new
+recording, so retrying never approves. Esc cancels listening or confirmation. Everything else runs at once, typing
+and pressing Return included, so mind what is in front. Tap the talk key or use **Stop** in the menu to interrupt
+a request; it can't undo steps already sent. Stopping lets go of any key or button the request was holding.
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
-request. Read the transcript, then tap the talk key again within eight seconds to approve, or press Esc to
-cancel. During the run, tap the talk key or choose **Stop** to interrupt it. `--dry-run` never starts pi.
-Use `--agent-model M` to override pi's model. From a terminal, `wrangle agent "REQUEST" [--model M]` starts
-immediately, without confirmation. Install and configure pi on your PATH or set `WRANGLE_PI` to its executable.
+request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
+Esc to cancel; holding the key drops it. During the run, tap the talk key or choose **Stop** to interrupt it. What
+the agent says shows marked `Agent ›`, so it cannot pass for one of these questions. `--dry-run` never starts pi.
+Use `--agent-model M` to override pi's model. From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]`
+starts immediately, without confirmation, in the app in front (which must be NAME, if given). Install and configure pi on your PATH or set `WRANGLE_PI` to its executable.
 
 **The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
 That can include private text, other windows of the same app and any apps the agent opens. The agent can look
 and make up to 20 action requests in 150 seconds. Each action uses the `wrangle do` grammar. Before running
 any part of it, Wrangle checks
-for risky click labels and shortcuts, and again reads the line of text a click lands on. It refuses Return in chat and
-mail apps, and in a browser unless it only ends an address. It touches nothing in terminals, editors with a
-terminal, password stores, System Settings or automation apps, and takes no picture of a password store. **This is
-not a sandbox.** A button may be an icon or say only "OK", text on a page can try to steer the model, and no check
-knows what every click or shortcut will do. Watch it work. These extra checks do not apply to ordinary `wrangle do` requests, even with `--agent` enabled.
+for risky words (Send, Delete, OK, Continue, Archive and more) in click labels, and again reads the line of text a
+click lands on and the control under the pointer just before the button goes down. What the agent does:
+
+- It stays in the app that was in front when you confirmed, plus the apps and pages it opens itself. Any other app
+  in front stops it.
+- Return and typed newlines work only in TextEdit and Notes. In every other app, browsers included, they are
+  refused: pages are reached with `open ADDRESS`, never by typing into the address bar.
+- It opens only `http(s)` addresses whose site you named ("github" for github.com), with no `?`, `#` or user name.
+- Before Return, Space, Delete or Backspace it reads what has the keyboard, and a highlighted menu item, and refuses a
+  risky one. Delete, Backspace and typed text go only to a text field or text area; if that can't be read, it refuses.
+- No right click, no Control–F-key (menu bar and Dock), no Option–Space or Command–Space (launchers), no Force Quit.
+- It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
+  Settings or automation apps, matched by name and by bundle identifier, and takes no picture of a password store.
+
+What it does **not** do: **this is not a sandbox.** A button may be only an icon, an app may report no label for what
+has the keyboard, text on a page can steer the model, and a site you named can still receive what is typed into
+it. No check knows what every click or shortcut will do. Watch it work. These extra checks do not apply to ordinary
+`wrangle do` requests, even with `--agent` enabled.
 
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen Recording** for clicks by name
 in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`

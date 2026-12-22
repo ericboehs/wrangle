@@ -9,6 +9,15 @@
   on-device recognition, a dry run and a second tap to confirm risky clicks and shortcuts.
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
+- The voice and agent guard closes gaps found in a security review: the agent no longer types into an address bar
+  (a typed `javascript:` ran in the page); Return and newlines work only in TextEdit and Notes; addresses must name a
+  site the user said, with no query, fragment or user name; Return, Space, Delete and typed text check what has the
+  keyboard; apps match by bundle identifier as well as name, with more terminals, editors, launchers and password
+  stores; a run stays in the app confirmed and the ones it opened; right click, Control–F-keys, Option–Space and
+  Force Quit are refused. Voice settles the app during the preview, names it, and runs only there; only a short tap
+  confirms, and holding the key starts a new recording instead. Stop sends TERM first and the Mac tool lets go of
+  held keys and buttons; a tap stops a plain command too; agent text is marked. `wrangle voice` and
+  `script/gem_check` say so on macOS older than 26.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
 

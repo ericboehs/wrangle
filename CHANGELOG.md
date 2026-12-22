@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
+  open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
+
 ## [0.9.1] - 2026-12-22
 
 **Upgrade from any gem since 0.7.0:** in those, `wrangle vnc` could not start from the installed gem.

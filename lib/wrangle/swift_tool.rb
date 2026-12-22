@@ -4,6 +4,8 @@ require "digest"
 require "fileutils"
 require "open3"
 
+require_relative "errors"
+
 module Wrangle
   # Runs one of Wrangle's small Swift programs. Each is compiled once and cached under the digest of
   # its source, so an edit rebuilds it and nothing else does. Without swiftc it falls back to
@@ -18,6 +20,8 @@ module Wrangle
       name = File.basename(source, ".swift")
       binary = File.join(cache_dir, "#{name}-#{Digest::SHA256.file(source).hexdigest[0, 16]}")
       return [binary] if File.executable?(binary)
+      raise Unsupported, "this needs Swift at #{SWIFT}, so it works on macOS only for now" unless
+        File.executable?(SWIFT) || File.executable?(SWIFTC)
       return [SWIFT, source] unless File.executable?(SWIFTC)
 
       FileUtils.mkdir_p(cache_dir)

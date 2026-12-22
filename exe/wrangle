@@ -418,6 +418,8 @@ module Wrangle
     end
 
     def doctor(options)
+      return linux_doctor(options) if Wrangle::Platform.linux?
+
       driver = Wrangle::MacOSDriver.new
       report = driver.doctor
       return emit(report) if options[:json]
@@ -435,9 +437,22 @@ module Wrangle
       driver&.close
     end
 
+    def linux_doctor(options)
+      report = Wrangle::LinuxDoctor.new(cdp: cdp_endpoint(options)).report
+      if options[:json]
+        emit(report)
+      else
+        report["checks"].each do |c|
+          puts format("%-14s %-4s %s", *c.values_at("name", "state", "note"))
+        end
+      end
+      report["ready"] ? OK : UNAVAILABLE
+    end
+
     BACKENDS = %w[jxa mcp cdp].freeze
 
-    def backend(options) = (options[:backend] || "jxa").to_s
+    # Safari is only on a Mac, so on Linux a page means Chromium.
+    def backend(options) = (options[:backend] || (Wrangle::Platform.linux? ? "cdp" : "jxa")).to_s
 
     # The endpoint, from the flag or the environment, and never from anywhere else.
     def cdp_endpoint(options)
@@ -459,7 +474,8 @@ module Wrangle
       end
       return nil unless name == "cdp" && cdp_endpoint(options).nil?
 
-      "--backend cdp needs --cdp ENDPOINT (a Unix socket or host:port), or WRANGLE_CDP."
+      "--backend cdp needs --cdp ENDPOINT (a Unix socket or host:port), or WRANGLE_CDP. Chromium has one " \
+        "when started with --remote-debugging-port=9222: then it is 127.0.0.1:9222."
     end
 
     DEFAULT_TASK_PROVIDER = "jev"

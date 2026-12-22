@@ -31,16 +31,16 @@ const Parameters = Type.Object({
 });
 
 export default function atspi(pi: ExtensionAPI) {
-  // Without an ssh command there is no guest to reach, so the tool is not offered at all.
+  // With neither a Linux desktop here nor an ssh command to one, the tool is not offered at all.
   if (!atspiConfigured(process.env)) return;
 
   pi.registerTool({
     name: "atspi",
     label: "AT-SPI",
     description:
-      "Read and act on one app of the remote Linux desktop through its accessibility interface: list its controls and text as " +
+      "Read and act on one app of the Linux desktop through its accessibility interface: list its controls and text as " +
       "numbered refs, press buttons, menu items and drop-down items (closed menus too) and set field text. Each action is checked by reading the app again.",
-    promptSnippet: "Read and press a remote Linux app's controls and menu items by name, with each action verified",
+    promptSnippet: "Read and press a Linux app's controls and menu items by name, with each action verified",
     promptGuidelines: atspiGuidance,
     parameters: Parameters,
     executionMode: "sequential",

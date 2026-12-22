@@ -18,8 +18,8 @@ reports what changed. Use as much of the computer as the job needs:
 
 It works with the real thing. Safari is the browser you are already signed in to, not a test copy like the
 one `safaridriver` opens, and a window you hand over stays yours to watch, keep or take back. The core
-is Ruby with **no gem dependencies**. Wrangle itself runs on macOS; Linux is something it drives, not
-somewhere it has been run.
+is Ruby with **no gem dependencies**. Wrangle runs on macOS; on a Linux desktop its first parts
+[work too](#running-on-linux).
 
 **How much it holds back depends on the tool.** On this Mac, a session stays in the one window you gave it
 and [refuses to guess](#what-it-refuses-to-do), and app actions that look consequential wait for approval.
@@ -691,9 +691,28 @@ other guidelines tell the model that on a macOS guest `super`/`cmd` is Command, 
 takes about 3 s or more, and Retina screens may be 3200x2000 so refs from `observe` are safer than
 guessed coordinates. Load it with `pi -e extensions/vnc.ts` or from the package manifest.
 
+## Running on Linux
+
+Tried on Omarchy (Arch, Hyprland) with its own Ruby 3.4. `wrangle doctor` says what can be driven there:
+
+```sh
+wrangle doctor
+wrangle atspi enable                                   # once per session, if doctor says it is off
+wrangle atspi apps                                     # this desktop: no ssh, no WRANGLE_ATSPI_SSH
+chromium --remote-debugging-port=9222 --user-data-dir="$HOME/.cache/wrangle-chromium" &
+export WRANGLE_CDP=127.0.0.1:9222
+wrangle open https://example.com                       # Chromium is the default backend there
+```
+
+Anyone on the machine who can reach that port can drive that Chromium, so it gets a profile of its own.
+
+Not there yet: `wrangle vnc`, `wrangle do`, page screenshots and the agent pointer. They need Swift and Apple's
+frameworks, and say so.
+
 ## Linux apps over AT-SPI
 
-`wrangle atspi` reads and acts on one app of a Linux desktop through its accessibility bus, over ssh.
+`wrangle atspi` reads and acts on one app of a Linux desktop through its accessibility bus: over ssh, or right
+there when [wrangle runs on Linux](#running-on-linux).
 Unlike VNC it needs nothing on screen: an app on a hidden workspace works the same. The guest needs
 `python-gobject` and `at-spi2-core`; nothing is installed or left running there.
 

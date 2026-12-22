@@ -20,8 +20,7 @@ module Wrangle
       name = File.basename(source, ".swift")
       binary = File.join(cache_dir, "#{name}-#{Digest::SHA256.file(source).hexdigest[0, 16]}")
       return [binary] if File.executable?(binary)
-      raise Unsupported, "this needs Swift at #{SWIFT}, so it works on macOS only for now" unless
-        File.executable?(SWIFT) || File.executable?(SWIFTC)
+      raise Unsupported, "this needs Swift at #{SWIFT}, so it works on macOS only for now" unless available?
       return [SWIFT, source] unless File.executable?(SWIFTC)
 
       FileUtils.mkdir_p(cache_dir)
@@ -33,6 +32,8 @@ module Wrangle
       File.rename(staged, binary)
       [binary]
     end
+
+    def available? = File.executable?(SWIFT) || File.executable?(SWIFTC)
 
     def cache_dir = File.join(ENV["WRANGLE_HOME"] || File.join(Dir.home, ".wrangle"), "bin")
   end

@@ -33,7 +33,8 @@ Gem::Specification.new do |spec|
                    "vnc/Package.swift", "vnc/Sources/**/*.swift",
                    "vnc/detector/detect.py", "vnc/detector/README.md", "vnc/grounder/README.md",
                    "vnc/grounder/serve.sh",
-                   "exe/*", "skills/**/*.md", "README.md", "LICENSE.txt", "CHANGELOG.md"]
+                   "exe/*", "skills/**/*.md", "README.md", "LICENSE.txt", "THIRD_PARTY_NOTICES.md",
+                   "CHANGELOG.md"]
   spec.bindir = "exe"
   spec.executables = ["wrangle"]
   spec.require_paths = ["lib"]

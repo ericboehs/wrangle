@@ -5,6 +5,8 @@
 ### Added
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
+- `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk and rootshell-vnc, whose work on Apple's messages the VNC client
+  builds on.
 
 ## [0.9.1] - 2026-12-22
 

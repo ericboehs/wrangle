@@ -38,6 +38,7 @@
     "extensions",
     "README.md",
     "LICENSE.txt",
+    "THIRD_PARTY_NOTICES.md",
     "CHANGELOG.md"
   ]
 }

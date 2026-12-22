@@ -15,17 +15,39 @@ import {
   vncGuidance,
   type VncParams,
 } from "./lib/vnc.ts";
-import { EXIT_HINTS, runWrangle, shotPath } from "./lib/wrangle.ts";
+import { EXIT_HINTS, runWrangle, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for `wrangle vnc`: observe the remote VM's framebuffer as numbered OCR refs, then
 // click, type, key, scroll and drag by ref. Every input action returns the fresh refs and a
 // screenshot of the result so the model never needs an extra call to see what changed.
 
-const ALL_ACTIONS = ["observe", "screenshot", "click", "type", "key", "scroll", "drag", "ground"] as const;
+const ALL_ACTIONS = ["observe", "screenshot", "click", "type", "key", "scroll", "drag", "steps", "ground"] as const;
 // ground is only offered when a local grounder is configured; the model never sees its URL or key.
 const ACTIONS = (grounderConfigured(process.env)
   ? [...ALL_ACTIONS]
   : ALL_ACTIONS.filter((action) => action !== "ground")) as unknown as typeof ALL_ACTIONS;
+
+const Step = Type.Object({
+  action: StringEnum(["click", "type", "key", "scroll", "drag"] as const, {
+    description: "the input action for this step",
+  }),
+  ref: Type.Optional(Type.Integer({ minimum: 1 })),
+  x: Type.Optional(Type.Integer({ minimum: 0 })),
+  y: Type.Optional(Type.Integer({ minimum: 0 })),
+  button: Type.Optional(StringEnum(["left", "middle", "right"] as const)),
+  count: Type.Optional(Type.Integer({ minimum: 1 })),
+  text: Type.Optional(Type.String()),
+  key: Type.Optional(Type.String({ minLength: 1 })),
+  dy: Type.Optional(Type.Integer()),
+  dx: Type.Optional(Type.Integer()),
+  from_ref: Type.Optional(Type.Integer({ minimum: 1 })),
+  to_ref: Type.Optional(Type.Integer({ minimum: 1 })),
+  from_x: Type.Optional(Type.Integer({ minimum: 0 })),
+  from_y: Type.Optional(Type.Integer({ minimum: 0 })),
+  to_x: Type.Optional(Type.Integer({ minimum: 0 })),
+  to_y: Type.Optional(Type.Integer({ minimum: 0 })),
+  wait: Type.Optional(Type.Number({ minimum: 0, maximum: 5, description: "seconds to wait after this step" })),
+});
 
 const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
@@ -33,6 +55,7 @@ const Parameters = Type.Object({
       "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image, or with ref/region an enlarged close-up for small text. " +
       "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
+      "steps: run 1 to 16 click/type/key/scroll/drag steps in one call, with refs from the last observe; stops before a later ref if the screen changed there. " +
       "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point, the " +
       "ref it landed on (if any) and a close-up image with a dot. Auto-escalates to a stronger model unless the first " +
       "point lands on a text ref matching the description (escalates on [icon] refs, no ref, or non-matching text) unless escalate is never. " +
@@ -41,6 +64,7 @@ const Parameters = Type.Object({
   ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe; screenshot: a close-up of that ref" })),
   region: Type.Optional(Type.String({ description: "screenshot: a close-up of X,Y,W,H in framebuffer pixels" })),
   scale: Type.Optional(Type.Number({ minimum: 1, maximum: 4, description: "screenshot close-up: enlargement (default: up to 4x, to about 1400 px)" })),
+  steps: Type.Optional(Type.Array(Step, { minItems: 1, maxItems: 16, description: "steps: the sequence of actions to run in one call" })),
   x: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer X pixel" })),
   y: Type.Optional(Type.Integer({ minimum: 0, description: "click/scroll: framebuffer Y pixel" })),
   button: Type.Optional(StringEnum(["left", "middle", "right"] as const, { description: "click: mouse button (default left)" })),
@@ -103,6 +127,21 @@ export default function vnc(pi: ExtensionAPI) {
 
     async execute(_toolCallId, params: Params, signal) {
       await ensureSession();
+      if (params.action === "steps") {
+        const config = vncConfig(process.env);
+        const shot = shotPath();
+        const [command, ...prefix] = wrangleCommand();
+        const run = await pi.exec(command, [...prefix, ...vncArguments(params, config, shot)], { signal, timeout: 180_000 });
+        const output = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join("\n");
+        const hint = run.code !== 0 && run.code !== 1 ? EXIT_HINTS[run.code] : undefined;
+        const text = [output, hint].filter(Boolean).join("\n");
+        const image = imageFor(shotPathFromOutput(output) ?? shot);
+        const suffix = "\n(screenshot taken right after the steps; each box in the image is labelled with its ref from the list above.)";
+        return {
+          content: [{ type: "text" as const, text: text ? `${text}${suffix}` : suffix.trim() }, ...(image ? [image] : [])],
+          details: { action: params.action, stopped: run.code === 1, exit: run.code },
+        };
+      }
       if (params.action === "ground") {
         requireGrounder(process.env);
         const config = vncConfig(process.env);
@@ -143,7 +182,9 @@ export default function vnc(pi: ExtensionAPI) {
 
     renderCall(args: Params, theme) {
       let text = theme.fg("toolTitle", theme.bold(`VNC ${args.action}`));
-      const detail = args.description !== undefined
+      const detail = args.action === "steps"
+        ? `${args.steps?.length ?? 0} steps`
+        : args.description !== undefined
         ? args.description
         : args.ref !== undefined
           ? `#${args.ref}`

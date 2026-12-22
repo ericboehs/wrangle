@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- `wrangle vnc steps --batch JSON` runs 1 to 16 click/type/key/scroll/drag steps in one command. It
+  checks the whole batch before sending anything, uses refs from the last observe, and stops before
+  a later ref step if the screen changed there, still returning the refs and shot (exit 1). The pi
+  `vnc` tool has a `steps` action, and its guidance says when to batch a visible sequence and where
+  to stop.
 - Radio buttons, checkboxes, switches and menu-item checks now show their real state in the listing
   (`[selected]` / `[not selected]`, `[checked]` / `[not checked]`, `[mixed]`) instead of the form value
   `"on"`, and clicking one radio reports the radios whose state changed. Unknown states show nothing.

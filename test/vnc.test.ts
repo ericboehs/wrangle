@@ -331,3 +331,41 @@ test("guidance covers brief input replies and in-place text editing", () => {
   assert.match(text, /do not select all and retype the whole field/);
   assert.match(text, /empties it for a moment/);
 });
+
+test("steps passes the batch JSON with observe, brief and shot", () => {
+  const steps = [
+    { action: "click" as const, ref: 4 },
+    { action: "type" as const, text: "hello", wait: 0.4 },
+    { action: "key" as const, key: "cmd+return" },
+  ];
+  assert.deepEqual(vncArguments({ action: "steps", steps }, config, "/tmp/s.png"), [
+    ...base,
+    "steps",
+    "--batch",
+    JSON.stringify(steps),
+    "--shot",
+    "/tmp/s.png",
+    "--observe",
+    "--brief",
+  ]);
+  assert.deepEqual(vncArguments({ action: "steps", steps, match: "Rule" }, config, "/tmp/s.png"), [
+    ...base,
+    "steps",
+    "--batch",
+    JSON.stringify(steps),
+    "--shot",
+    "/tmp/s.png",
+    "--observe",
+    "--match",
+    "Rule",
+  ]);
+  assert.throws(() => vncArguments({ action: "steps" }, config), /steps is required/);
+  assert.throws(() => vncArguments({ action: "steps", steps: [] }, config), /steps is required/);
+});
+
+test("guidance says when to send one steps call and where to stop", () => {
+  const text = vncGuidance.join(" ");
+  assert.match(text, /send it as one steps call/);
+  assert.match(text, /Refs all come from the last look/);
+  assert.match(text, /never batch past something consequential/);
+});

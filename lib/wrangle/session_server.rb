@@ -353,10 +353,12 @@ module Wrangle
       range = request["select_range"]
       result = { "executed" => label(action), "kind" => action["kind"] }
       outcome = deliver(action, result, text: request["text"], select_range: range,
-                                        direction: request["direction"], amount: request["amount"])
+                                        direction: request["direction"], amount: request["amount"],
+                                        files: requested_files(request))
       @acted += 1
       @page = settled(settle.to_f, before, expect)
-      result.merge!(outcome.except("executed")).merge!("kind" => "select_range") if range
+      result.merge!(outcome.except("executed")) if outcome.is_a?(Hash)
+      result["kind"] = "select_range" if range
       result
     end
 

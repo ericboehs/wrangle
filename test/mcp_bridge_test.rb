@@ -156,6 +156,15 @@ class McpBridgeTest < Minitest::Test
 
   # Each of these is a real capability gap rather than a missing feature, and the message has to say
   # which, because the caller's next move is to switch backends.
+  def test_file_uploads_are_plainly_unsupported
+    made = bridge
+
+    error = assert_raises(Wrangle::BridgeCallError) { made.refuse_uploads }
+
+    assert_equal "unsupported", error.code
+    assert_match(/does not support file uploads/, error.message)
+  end
+
   def test_unsupported_operations_explain_themselves_and_name_the_alternative
     made = bridge
     made.start

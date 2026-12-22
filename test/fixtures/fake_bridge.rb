@@ -64,6 +64,7 @@ class Page
     @act = nil
     @pressed = []
     @released = false
+    @uploads = {}
   end
 
   # The whole page, for a reader paging through it: the viewport text and a long tail below it.
@@ -135,6 +136,7 @@ class FakeBridge
   def initialize(config)
     @config = config
     @safari = FakeSafari.new(config)
+    @uploads = {}
     @reads = 0
     @drifts = config["drifts"].to_i
     @drifted = 0
@@ -345,11 +347,7 @@ class FakeBridge
     end
 
     @reads += 1
-    forget = @config["forget_epoch_after"]
-    page.epoch = nil if forget.is_a?(Integer) && @reads > forget
-    # The document survived, but it is not the one that was observed: a reload between the read and
-    # the dispatch. Nothing has been mutated yet, and nothing should be.
-    page.epoch = "e-reloaded" if @config["reload_before_act"] && request["op"] == "act"
+    prepare_epoch(page, request)
     return { "status" => "epoch_lost" } if page.epoch.nil? || page.epoch != request["epoch"]
 
     # A page mid-load answers its own ops with something other than "ok", and a freshness check that
@@ -362,7 +360,34 @@ class FakeBridge
     when "guard" then { "status" => "ok", "guard" => guard_reply(page, request["node"]) }
     when "probe" then { "status" => "ok", "act" => page.act }
     when "act" then act(page, request)
+    when "upload_begin", "upload_chunk", "upload_finish", "upload_abort" then upload_request(request)
     else reading(page, request)
+    end
+  end
+
+  def prepare_epoch(page, request)
+    forget = @config["forget_epoch_after"]
+    page.epoch = nil if forget.is_a?(Integer) && @reads > forget
+    # The document survived, but it is not the one that was observed: a reload between the read and
+    # the dispatch. Nothing has been mutated yet, and nothing should be.
+    page.epoch = "e-reloaded" if @config["reload_before_act"] && request["op"] == "act"
+  end
+
+  def upload_request(request)
+    case request["op"]
+    when "upload_begin"
+      @uploads[request["upload_id"]] = Array(request["files"]).map(&:dup)
+      { "status" => "ok" }
+    when "upload_chunk"
+      @config["upload_fail_chunk"] ? { "status" => "blocked" } : { "status" => "ok" }
+    when "upload_finish"
+      files = @uploads.delete(request["upload_id"]) || []
+      { "status" => "executed",
+        "upload" => { "accepted" => true,
+                      "files" => files.map { |f| { "name" => f["name"], "size" => f["size"] } } } }
+    when "upload_abort"
+      @uploads.delete(request["upload_id"])
+      { "status" => "ok" }
     end
   end
 

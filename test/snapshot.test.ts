@@ -57,6 +57,10 @@ class FakeElement extends FakeNode {
     this.tagName = tag.toUpperCase();
   }
 
+  get isConnected() {
+    return true;
+  }
+
   getAttribute(name: string): string | null {
     if (name === "id") return this.attrs.id ?? null;
     return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null;
@@ -338,4 +342,60 @@ test("custom role radios in a shadow root show aria-checked, and unknown states 
   assert.ok(afterLabels.includes("Private [selected]"));
   assert.ok(afterLabels.includes("Unlisted [not selected]"));
   assert.notDeepEqual(afterLabels, beforeLabels);
+});
+
+test("file inputs are listed as upload actions, hidden ones included, disabled ones skipped", () => {
+  const doc = new FakeDocument();
+  const visible = doc.createElement("input");
+  visible.type = "file";
+  visible.setAttribute("accept", "video/*");
+  const visibleLabel = radio(doc, "label", "Upload video");
+  visible.labels = [visibleLabel];
+  doc.body.append(visibleLabel, visible);
+
+  const wrapper = doc.createElement("div");
+  const hidden = doc.createElement("input");
+  hidden.type = "file";
+  hidden.style.display = "none";
+  hidden.rect = { x: 0, y: 0, width: 0, height: 0 };
+  const button = radio(doc, "button", "Choose cover");
+  wrapper.append(hidden, button);
+  doc.body.append(wrapper);
+
+  const multiple = doc.createElement("input");
+  multiple.type = "file";
+  multiple.multiple = true;
+  multiple.setAttribute("accept", ".pdf,image/*");
+  multiple.setAttribute("aria-label", "Attach files");
+  doc.body.append(multiple);
+
+  const disabled = doc.createElement("input");
+  disabled.type = "file";
+  disabled.disabled = true;
+  disabled.setAttribute("aria-label", "Disabled upload");
+  doc.body.append(disabled);
+
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  const shadow = new FakeShadowRoot(host, doc);
+  host.shadowRoot = shadow;
+  const inner = doc.createElement("input");
+  inner.type = "file";
+  inner.setAttribute("aria-label", "Shadow upload");
+  shadow.append(inner);
+
+  const state = runSnapshot(doc) as { actions: Array<Record<string, unknown>>; guards: Record<string, unknown> };
+  const uploads = state.actions.filter((action) => action.kind === "upload");
+  const labels = uploads.map((action) => action.label);
+  assert.ok(labels.includes("Upload video [accept: video/*]"));
+  assert.ok(labels.includes("Choose cover"));
+  assert.ok(labels.includes("Attach files [accept: .pdf,image/*] [multiple]"));
+  assert.ok(labels.includes("Shadow upload"));
+  assert.ok(!labels.includes("Disabled upload"));
+  const attach = uploads.find((action) => action.label === "Attach files [accept: .pdf,image/*] [multiple]");
+  assert.equal(attach?.multiple, true);
+  assert.equal(attach?.accept, ".pdf,image/*");
+  // A hidden file input still has a guard, or a stale check would call it gone.
+  const hiddenUpload = uploads.find((action) => action.label === "Choose cover");
+  assert.ok(hiddenUpload?.node !== undefined && state.guards[String(hiddenUpload.node)]);
 });

@@ -53,6 +53,37 @@ class SessionServerTest < Minitest::Test
     assert_equal 3, client.call("status")["value"]["actions_taken"]
   end
 
+  def test_upload_result_is_reported_in_the_act_reply
+    path = File.join(@tmpdir, "clip.mp4")
+    File.binwrite(path, "data")
+    upload = { "id" => "u1", "kind" => "upload", "node" => 1, "role" => "file",
+               "label" => "Upload clip", "accept" => "video/*" }
+    client = serving(extra_actions: [upload])
+    observed = client.call("observe").fetch("value")
+    ref = observed["actions"].find { |action| action["kind"] == "upload" }.fetch("ref")
+
+    value = client.call("act", ref:, files: [path], settle: 0).fetch("value")
+
+    assert_equal "clip.mp4", value.dig("upload", "files", 0, "name")
+    assert_equal 4, value.dig("upload", "files", 0, "size")
+    assert value.dig("upload", "accepted")
+  end
+
+  def test_steps_can_upload_a_file
+    path = File.join(@tmpdir, "clip.mp4")
+    File.binwrite(path, "data")
+    upload = { "id" => "u1", "kind" => "upload", "node" => 1, "role" => "file",
+               "label" => "Upload clip", "accept" => "video/*" }
+    client = serving(extra_actions: [upload])
+    observed = client.call("observe").fetch("value")
+    ref = observed["actions"].find { |action| action["kind"] == "upload" }.fetch("ref")
+
+    value = client.call("steps", steps: [{ ref:, file: path }], settle: 0).fetch("value")
+
+    assert_equal 1, value["completed"]
+    assert_equal "clip.mp4", value.dig("steps", 0, "upload", "files", 0, "name")
+  end
+
   def test_steps_validate_every_ref_before_delivery
     client = serving
     client.call("observe")

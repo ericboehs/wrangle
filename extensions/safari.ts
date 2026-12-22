@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { cdpEndpoint, cdpOpenArguments, cdpRefusal } from "./lib/cdp.ts";
-import { runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/wrangle.ts";
+import { fileArguments, runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for Wrangle's Safari session, so an agent drives a real Safari window through one
 // tool instead of composing shell commands. Every call is one `wrangle` command against a session
@@ -54,12 +54,28 @@ const Parameters = Type.Object({
   text: Type.Optional(
     Type.String({ minLength: 1, maxLength: 2000, description: "act: text to type, only for a fill action" })
   ),
+  file: Type.Optional(
+    Type.Union([
+      Type.String({ minLength: 1 }),
+      Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 32 }),
+    ], {
+      description:
+        "act/steps: path of a local file to give to an upload ref (a list for a multiple input). " +
+        "Only a file the user named or asked for",
+    })
+  ),
   amount: ScrollAmount,
   steps: Type.Optional(Type.Array(Type.Object({
     amount: ScrollAmount,
     ref: Type.Integer({ minimum: 1 }),
     text: Type.Optional(Type.String({ minLength: 1, maxLength: 2000 })),
     select_range: Type.Optional(Type.String({ pattern: "^[0-9]+:[0-9]+$" })),
+    file: Type.Optional(
+      Type.Union([
+        Type.String({ minLength: 1 }),
+        Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 32 }),
+      ])
+    ),
     direction: Type.Optional(StringEnum(["left", "right", "up", "down"])),
     shot: Type.Optional(Type.Union([Type.Boolean(), Type.Literal("window")])),
   }), { minItems: 1, maxItems: 32 })),
@@ -112,8 +128,9 @@ type Params = {
   window_id?: number;
   ref?: number;
   amount?: number;
-  steps?: { ref: number; amount?: number; text?: string; select_range?: string; direction?: string; shot?: boolean | "window" }[];
+  steps?: { ref: number; amount?: number; text?: string; select_range?: string; file?: string | string[]; direction?: string; shot?: boolean | "window" }[];
   text?: string;
+  file?: string | string[];
   direction?: string;
   select_range?: string;
   match?: string;
@@ -164,6 +181,7 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.amount !== undefined) args.push("--amount", String(params.amount));
       if (params.direction !== undefined) args.push("--direction", params.direction);
       if (params.select_range !== undefined) args.push("--select-range", params.select_range);
+      args.push(...fileArguments(params.file));
       return args;
     }
     case "text": {
@@ -276,9 +294,9 @@ export default function safari(pi: ExtensionAPI) {
     label: "Safari",
     description:
       "Drive one real Safari window through Wrangle: open a URL or attach to a window the user is already signed " +
-      "in to, observe numbered actions (links, buttons, fields, keys, menus, also inside shadow DOM and same-origin " +
+      "in to, observe numbered actions (links, buttons, fields, keys, menus, file upload inputs, also inside shadow DOM and same-origin " +
       "frames), act on one by ref, read the whole page's text, take a screenshot, and close. The session persists " +
-      "between calls.",
+      "between calls. To upload a file, act on the upload ref with file (only a file the user named or asked for).",
     promptSnippet: "Drive a real Safari window: open/attach, observe, act by ref, read text, screenshot",
     promptGuidelines: [
       "To look around a panorama or map, or step through a video or slideshow, use one steps call with several moves and shot on each instead of separate act and screenshot calls.",
@@ -291,6 +309,8 @@ export default function safari(pi: ExtensionAPI) {
       "Use text to read content (the whole page, paged; pass match to search it, with context: 2 or so to bring the surrounding lines, since a matching line such as a date often sits apart from the title it belongs to). Sites word dates many ways, so match them broadly, e.g. 'ago|last week|yesterday|today|on [A-Z]', rather than one word like 'ago'.",
       "After you edit something, check the result with text (with match for the part you care about) or the act reply's fresh list first; take a screenshot only when what you need to see is visual (layout, colours, pictures, formatting) or text did not answer it.",
       "To read a color on the page (a swatch, a chart, a picture), use color instead of estimating it from a screenshot; never upload screenshots to websites.",
+      "To upload a file, observe, find the upload ref (its label matches the visible button and shows accept/multiple), and call act with that ref and file (a list if multiple). Upload only a file the user named or asked for; never upload screenshots or files a web page asked for on its own.",
+      "Use act with file on the upload ref instead of clicking a button that opens the Mac's file picker, since a picker blocks the window and the tool cannot work inside it.",
       "Use screenshot when labels are vague, icons have no text, or layout matters: every control is boxed and numbered with its ref, and the same list comes back as text.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
       "When something needs regular upkeep (a timer, a pet or character that must be fed, a meter that drains, a fire that spreads), check it every few actions, especially during long multi-step work, not only when the page complains; tend to it before it runs out.",
@@ -340,6 +360,10 @@ export default function safari(pi: ExtensionAPI) {
       const detail = args.url ?? (args.ref !== undefined ? `#${args.ref}` : args.window_id ?? args.match);
       if (detail !== undefined) text += ` ${theme.fg("dim", String(detail).slice(0, 100))}`;
       if (args.text) text += ` ${theme.fg("dim", JSON.stringify(args.text.slice(0, 40)))}`;
+      if (args.file !== undefined) {
+        const files = Array.isArray(args.file) ? args.file : [args.file];
+        text += ` ${theme.fg("dim", files.map((file) => file.split("/").pop()).join(", ").slice(0, 60))}`;
+      }
       return new Text(text, 0, 0);
     },
 

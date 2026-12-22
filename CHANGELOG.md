@@ -5,6 +5,14 @@
 - Radio buttons, checkboxes, switches and menu-item checks now show their real state in the listing
   (`[selected]` / `[not selected]`, `[checked]` / `[not checked]`, `[mixed]`) instead of the form value
   `"on"`, and clicking one radio reports the radios whose state changed. Unknown states show nothing.
+- File uploads: `input[type=file]` controls (including hidden ones, shadow roots and same-origin frames)
+  appear as `upload` actions with their label, `accept` and `multiple`. `wrangle act REF --file PATH`
+  (repeatable for multiple), the pi `safari` tool's `file`, and `steps` give the input the file
+  directly without the macOS file picker or bringing Safari forward, and report what the input took.
+  It works with Safari and `--backend cdp`, also when Chromium runs on another machine; the MCP
+  backend refuses. Uploads are capped at 128 MiB and refuse hidden paths, `~/Library`
+  (except Mobile Documents), and key or credential file types. Only the file name and size are
+  reported.
 - README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
 - Bench: `--suite quick --record` films a run on the Omarchy guest, with an overlay of what the agent does.
 - Wrangle is now described as full computer use, with what each tool does and does not hold back.

@@ -5,7 +5,8 @@ require_relative "wayland_connection"
 
 module Wrangle
   # Presses a key, alone or with modifiers, through the compositor's virtual keyboard
-  # (zwp_virtual_keyboard_v1), with the desktop's own layout and the keycodes of a real keyboard.
+  # (zwp_virtual_keyboard_v1), with the keycodes of a real keyboard under the US layout they are the
+  # places of: under the desktop's own layout ctrl+a would be ctrl+q on AZERTY.
   # wtype makes up its own keycodes, and apps that look shortcuts up by keycode, as GTK 3 does, then
   # ignore Home, ctrl+a and the rest.
   class WaylandKeyboard < WaylandConnection
@@ -39,26 +40,22 @@ module Wrangle
       [held, code]
     end
 
-    def self.keymap(layout, variant)
-      layout = "us" unless layout.to_s.match?(/\A[a-z]{2,8}\z/)
-      variant = "(#{variant})" if variant.to_s.match?(/\A[A-Za-z0-9_-]+\z/)
-      <<~XKB
-        xkb_keymap {
-          xkb_keycodes { include "evdev+aliases(qwerty)" };
-          xkb_types { include "complete" };
-          xkb_compat { include "complete" };
-          xkb_symbols { include "pc+#{layout}#{variant if variant.to_s.start_with?("(")}+inet(evdev)" };
-        };
-      XKB
-    end
+    KEYMAP = <<~XKB
+      xkb_keymap {
+        xkb_keycodes { include "evdev+aliases(qwerty)" };
+        xkb_types { include "complete" };
+        xkb_compat { include "complete" };
+        xkb_symbols { include "pc+us+inet(evdev)" };
+      };
+    XKB
 
-    def initialize(socket, layout: "us", variant: nil, timeout: 3)
-      super(socket, timeout:)
+    def initialize(socket, timeout: 3)
+      super
       seat = bind("wl_seat")
       manager = bind(INTERFACE)
       @keyboard = new_id
       send_message(manager, 0, [seat, @keyboard].pack("LL")) # create_virtual_keyboard
-      upload(self.class.keymap(layout, variant))
+      upload(KEYMAP)
     end
 
     # Holds the modifiers, taps the key, lets go.

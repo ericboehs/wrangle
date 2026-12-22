@@ -6,6 +6,7 @@ require "open3"
 require "time"
 require "tmpdir"
 require_relative "comparison"
+require_relative "film"
 require_relative "office_desk"
 
 # `--suite quick`: six OSWorld tasks in LibreOffice on the Omarchy guest, about five minutes in all.
@@ -40,9 +41,11 @@ class QuickSuite
 
     check_setup!
     started = Time.now
+    start_film(started) if @options[:record]
     results = with_grader { (1..@options.fetch(:repeat, 1)).flat_map { |try| tasks.map { |task| attempt(task, try) } } }
     finish(results, started)
   ensure
+    @film&.stop
     @bench.vnc_session_stop(env) if @ready
     @desk.leave if @ready
   end
@@ -56,16 +59,34 @@ class QuickSuite
     File.write(path, "#{JSON.pretty_generate(report)}\n")
     @out.puts("#{report["passed"]}/#{report["total"]} passed in #{report["minutes"]} min → #{path}")
     compare(report, path)
+    film(report) if @film
     report
+  end
+
+  def film(report)
+    @film.stop
+    video = File.join(RESULTS, "videos", "#{@film_name}.mp4")
+    @out.puts("", "drawing the film…")
+    report["video"] = @film.render(video)
   end
 
   # Everything that changes a run's speed or success other than wrangle itself.
   def settings
     { "model" => @options[:model], "guest" => OmarchyGuest::NAME, "tools" => @tools, "limit" => limit,
       "detector" => env.key?("WRANGLE_VNC_DETECTOR"), "grounder" => env.key?("WRANGLE_VNC_GROUNDER") }
+      .merge(@options[:record] ? { "recorded" => true } : {})
   end
 
   private
+
+  def python = File.join(@home, "venv/bin/python")
+
+  def start_film(started)
+    @film_name = "quick-#{started.strftime("%Y%m%d-%H%M%S")}"
+    @film = Film.new(File.join(RESULTS, "videos", @film_name), python:,
+                                                               capture: @desk.capture_command(Film::CAPTURE))
+    @film.note("run", model: @options.fetch(:model_name, @options[:model].split("/").last), tools: @tools.join(" + "))
+  end
 
   def compare(report, path)
     before = @options[:against] || [Comparison.last_run(RESULTS, report, except: path)].compact
@@ -96,11 +117,15 @@ class QuickSuite
     source = JSON.parse(File.read(File.join(@home, "OSWorld/evaluation_examples/examples/#{task["osworld"]}.json")))
     setup = seconds { @desk.open(start_file(source), accessibility: @tools.include?("atspi")) }
     out = code = nil
+    @film&.note("task", id: task["id"], title: task["title"], app: task["app"], try:,
+                        instruction: source["instruction"])
     spent = seconds { out, code = play(task, source["instruction"]) }
+    @film&.note("played")
     @bench.save_transcript({ "id" => "quick-#{task["id"]}" }, out)
     row = { "id" => task["id"], "title" => task["title"], "app" => task["app"], "try" => try,
             "seconds" => spent, "setup_seconds" => setup, "ended" => code&.zero? ? "done" : "stopped" }
     row = row.merge(grade(task), measures(out))
+    @film&.note("result", passed: row["passed"], seconds: spent, check: row["check"])
     @out.puts(format("%<mark>-4s %<id>-17s %<seconds>6.1fs %<calls>3d calls  %<check>s",
                      mark: row["passed"] ? "PASS" : "FAIL", id: task["id"], seconds: spent,
                      calls: row["tool_calls"], check: row["check"]))
@@ -131,7 +156,7 @@ class QuickSuite
     @bench.sh(*@bench.pi_command(model), "-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp",
               "--no-context-files", "--no-skills", # one person's AGENTS.md must not change the score
               *extensions, *fast, "--tools", @tools.join(","), "--model", model, prompt(task, instruction),
-              timeout: limit, env: env.merge(fast_env))
+              timeout: limit, env: env.merge(fast_env), on_line: @film&.method(:line))
   end
 
   def prompt(task, instruction)
@@ -160,7 +185,7 @@ class QuickSuite
 
   # Its checkers take seconds to import, so one process grades the whole run.
   def with_grader
-    IO.popen([File.join(@home, "venv/bin/python"), GRADER, "serve", @home, { err: grader_log }], "r+") do |io|
+    IO.popen([python, GRADER, "serve", @home, { err: grader_log }], "r+") do |io|
       @grader = io
       yield
     end

@@ -49,6 +49,9 @@ class OfficeDesk
   # The ssh command `wrangle atspi` reaches this guest with.
   def atspi_ssh = [*SSH, @host, *Shellwords.split(OmarchyGuest::GUEST_SSH)].shelljoin
 
+  # A command that streams the guest's screen to its output, for Film.
+  def capture_command(script) = [*SSH, @host, "#{OmarchyGuest::GUEST_SSH} #{(SESSION + script).shellescape}"]
+
   # Opens `path` (a local file) in a fresh LibreOffice. `accessibility` sets the session's switch, so a run
   # does not depend on what the last one left.
   def open(path, accessibility:)

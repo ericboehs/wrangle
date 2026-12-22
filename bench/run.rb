@@ -1027,6 +1027,7 @@ module Bench
       parser.on("--suite NAME", ["quick"], "quick: six office tasks, compared with the last run") do |name|
         options[:suite] = name
       end
+      parser.on("--model-name NAME", "quick --record: what the film calls the model") { options[:model_name] = _1 }
       parser.on("--tools LIST", "quick: vnc (default) or vnc,atspi") { options[:tools] = _1 }
       parser.on("--repeat N", Integer, "quick: run every task N times") { options[:repeat] = _1 }
       parser.on("--against FILES", Array, "compare with these reports, not the last run") { options[:against] = _1 }

@@ -1075,6 +1075,10 @@ ruby bench/run.rb --suite quick --tools vnc,atspi --repeat 3 --model MODEL
 ruby bench/run.rb --compare NEW.json,NEW2.json --against OLD.json,OLD2.json
 ```
 
+`--record` also films the run: the guest's screen beside the task, a clock, each action in plain words and
+the score, drawn afterwards so it cannot affect the run. The video goes to `bench/results/videos/`; its
+raw frames stay beside it (about 200 MB a minute) and can be deleted.
+
 It ends with each task beside the last run made with the same model and tools: passes, median time and
 calls. One agent varies a lot between runs, so a time counts as changed only from 25% (and 8 s); pool a few
 runs with `--repeat` before believing a small difference.

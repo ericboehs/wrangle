@@ -9,3 +9,4 @@ bench/results/transcripts/
 bench/results/videos/
 
 vnc/.build/
+__pycache__/

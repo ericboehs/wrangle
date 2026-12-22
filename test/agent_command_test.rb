@@ -10,7 +10,13 @@ class AgentCommandTest < Minitest::Test
     skip "macOS only" unless Wrangle::VoiceCommand.mac?
     @dir = Dir.mktmpdir
     @fake = File.join(@dir, "fake pi")
-    @command = [{ "WRANGLE_PI" => @fake }, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent"]
+    # A stand-in for the Mac tool, which only names the app in front: nothing here touches the Mac.
+    home = File.join(@dir, "home")
+    tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))
+    FileUtils.mkdir_p(File.dirname(tool))
+    File.write(tool, "#!/bin/sh\n[ \"$*\" = 'this-mac --front-name' ] || exit 9\nprintf 'Notes\ncom.apple.Notes\n'\n")
+    File.chmod(0o700, tool)
+    @command = [{ "WRANGLE_PI" => @fake, "WRANGLE_HOME" => home }, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent"]
   end
 
   def teardown
@@ -38,17 +44,20 @@ class AgentCommandTest < Minitest::Test
 
   def test_only_our_tools_and_literal_speech
     fake(<<~'RUBY')
-      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV.values_at('WRANGLE_AGENT_SCRIPT','WRANGLE_AGENT_RUBY')]))
+      pins = File.read(ENV['WRANGLE_AGENT_PINS'])
+      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV.values_at('WRANGLE_AGENT_SCRIPT','WRANGLE_AGENT_RUBY',
+                                                                       'WRANGLE_AGENT_REQUEST'), pins]))
       puts JSON.generate(type: 'tool_execution_start', toolName: 'screen')
       puts JSON.generate(type: 'tool_execution_start', toolName: 'act', args: {request: "type a\nb"})
       puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'Done.'}]})
     RUBY
     ["@file", "--extension bad"].each do |request|
-      output, status = Open3.capture2e(*@command, request, "--model", "test/model")
+      output, status = Open3.capture2e(*@command, request, "--model", "test/model", "--app", "notes")
       assert_predicate status, :success?, output
       assert_equal "Looking…\nAct: type a b\nDone.\n", output
-      args, env = JSON.parse(File.read("#{@fake}.args"))
-      assert_equal [Wrangle::AgentCommand::EXE, RbConfig.ruby], env
+      args, env, pins = JSON.parse(File.read("#{@fake}.args"))
+      assert_equal [Wrangle::AgentCommand::EXE, RbConfig.ruby, request], env
+      assert_equal "Notes\tcom.apple.Notes\n", pins
       assert_equal ["--model", "test/model", "--", "Spoken request: #{request}"], args.last(4)
       %w[--no-extensions --no-mcp --no-builtin-tools --no-context-files --no-session --no-skills].each do |arg|
         assert_includes args, arg
@@ -56,6 +65,36 @@ class AgentCommandTest < Minitest::Test
       assert_equal "screen,act", args[args.index("--tools") + 1]
       assert_equal Wrangle::AgentCommand::EXTENSION, args[args.index("-e") + 1]
     end
+  end
+
+  # The run is pinned to the app the user confirmed in; if another one came to the front, nothing starts.
+  def test_another_app_in_front_starts_nothing
+    fake("File.write(__FILE__ + '.ran', '')")
+    output, status = Open3.capture2e(*@command, "test", "--app", "Safari")
+    refute_predicate status, :success?
+    assert_includes output, "Safari is no longer in front"
+    refute_path_exists "#{@fake}.ran"
+    ["--app", "--app ''", "--model"].each do |bad|
+      assert_includes Open3.capture2e(*@command, "test", *bad.split.map { _1.delete("'") }).first, "usage"
+    end
+  end
+
+  # pi aborts a tool with TERM, which the Mac tool uses to let go of keys; KILL comes only after a grace.
+  def test_stop_sends_term_first_then_kill
+    fake(<<~RUBY)
+      trap('TERM') { File.write(__FILE__ + '.term', ''); trap('TERM') {} }
+      puts JSON.generate(type: 'tool_execution_start', toolName: 'screen')
+      sleep 30
+    RUBY
+    Open3.popen2e(*@command, "test") do |_, output, child|
+      Timeout.timeout(5) do
+        assert_equal "Looking…\n", output.gets
+        Process.kill("TERM", child.pid)
+        assert_includes output.read, "interrupted"
+        refute_predicate child.value, :success?
+      end
+    end
+    assert_path_exists "#{@fake}.term"
   end
 
   def test_failure_and_missing_pi
@@ -85,7 +124,9 @@ class AgentCommandTest < Minitest::Test
       end
     end
     assert_output(nil, /timed out/) do
-      assert_equal 1, Wrangle::AgentCommand.new(binary: @fake, limit: 0.01).run(["test"])
+      assert_equal 1, Wrangle::AgentCommand.new(binary: @fake, limit: 0.01, front: lambda {
+        %w[Notes com.apple.Notes]
+      }).run(["test"])
     end
   end
 end

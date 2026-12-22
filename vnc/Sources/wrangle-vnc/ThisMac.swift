@@ -24,9 +24,18 @@ enum ThisMac {
         if arguments == ["--front-name"] {
             let pid = frontmost()
             guard pid != 0 else { throw VNCTransportError("no front app") }
-            print(name(of: pid))
+            print(frontDescription(name: name(of: pid), bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier))
             return 0
         }
+        // For the agent's pin: the app an opened address lands in.
+        if arguments == ["--browser-name"] {
+            guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.invalid")!)
+            else { throw VNCTransportError("cannot identify the default browser") }
+            print(frontDescription(name: url.deletingPathExtension().lastPathComponent,
+                                   bundle: Bundle(url: url)?.bundleIdentifier))
+            return 0
+        }
+        letGoOnTerm()
         var args = arguments
         var app: String?
         var batch: String?
@@ -293,6 +302,98 @@ enum ThisMac {
         }
     }
 
+    // MARK: Guarding the keyboard
+
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+
+    private static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
+
+    /// What an element says of itself. A text field's value is the user's own text, not a command.
+    private static func texts(of element: AXUIElement) -> [String] {
+        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+        if !FocusGuard.textRoles.contains(role(element) ?? "") { names.append(kAXValueAttribute) }
+        return names.compactMap { attribute(element, $0) as? String }
+    }
+
+    /// The item highlighted in an open menu of the app's menu bar, submenus included.
+    private static func highlightedMenuItem(in app: AXUIElement) -> AXUIElement? {
+        let selected = { (item: AXUIElement) in attribute(item, kAXSelectedAttribute) as? Bool == true }
+        guard let bar = element(attribute(app, kAXMenuBarAttribute)) else { return nil }
+        var open = children(bar).first(where: selected)
+        var found: AXUIElement?
+        for _ in 0..<8 {
+            guard let title = open, let menu = children(title).first,
+                let item = children(menu).first(where: selected)
+            else { break }
+            found = item
+            open = item
+        }
+        return found
+    }
+
+    /// With --refuse-text, before Return, Space, Delete, BackSpace and every typed character.
+    private static func checkFocus(_ input: FocusGuard.Input) throws {
+        guard let refused else { return }
+        let app = AXUIElementCreateApplication(expected)
+        let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
+        let reason = FocusGuard.refusal(
+            input, role: focused.flatMap(role), texts: focused.map(texts) ?? [], refused: refused)
+        if let reason { throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.") }
+    }
+
+    /// Right before the button goes down: the page may have put another control under the pointer.
+    private static func checkControl(at point: CGPoint) throws {
+        guard let refused else { return }
+        var hit: AXUIElement?
+        AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+        guard let hit else { return }
+        var said = texts(of: hit)
+        let controls: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
+                                     "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
+        if let parent = element(attribute(hit, kAXParentAttribute)), controls.contains(role(parent) ?? "") {
+            said += texts(of: parent)
+        }
+        if let text = FocusGuard.risky(said, refused: refused) {
+            throw VNCTransportError(
+                "Blocked: the control there reads \"\(text)\". Do not try to get around this; tell the user.")
+        }
+    }
+
+    private static var held = HeldInput()
+    private static var termination: DispatchSourceSignal?
+
+    /// pi stops a tool with TERM, which may come between a key's down and up: let go of everything, then leave.
+    private static func letGoOnTerm() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                for code in held.releases { post(code, down: false, flags: []) }
+                if let button = held.button, let point = CGEvent(source: nil)?.location {
+                    CGEvent(mouseEventSource: nil, mouseType: button == 1 ? .rightMouseUp : .leftMouseUp,
+                            mouseCursorPosition: point, mouseButton: button == 1 ? .right : .left)?
+                        .post(tap: .cghidEventTap)
+                }
+                exit(143)
+            }
+        }
+        source.resume()
+        termination = source
+    }
+
     private static func checkFront() throws {
         try checkUnlocked()
         let now = frontmost()
@@ -315,6 +416,11 @@ enum ThisMac {
         switch step.action {
         case .key(let combo, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
+            switch keysyms.last {
+            case Keysyms.return, 0x20: try checkFocus(.press)
+            case Keysyms.backspace, Keysyms.delete: try checkFocus(.erase)
+            default: break
+            }
             try press(keysyms, combo: combo)
             if !pinned, keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
                 try await pause(0.4)
@@ -440,6 +546,7 @@ enum ThisMac {
         let own = event?.flags.intersection([.maskSecondaryFn, .maskNumericPad]) ?? []
         event?.flags = flags.union(own)
         event?.post(tap: .cghidEventTap)
+        held.key(code, down: down)
     }
 
     private static func text(of keysym: UInt32) -> String {
@@ -455,6 +562,7 @@ enum ThisMac {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
+            try checkFocus(.type)
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {
@@ -483,10 +591,12 @@ enum ThisMac {
             try checkFront()
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
             if pinned { try checkFront() }
+            try checkControl(at: point)
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))
                 event?.post(tap: .cghidEventTap)
+                held.mouse(right ? 1 : 0, down: type == .rightMouseDown || type == .leftMouseDown)
                 try await pause(0.02)
             }
         }

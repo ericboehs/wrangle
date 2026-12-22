@@ -114,7 +114,8 @@ module Wrangle
                                           is not understood; other options go to vnc steps
         wrangle do "REQUEST" --app NAME   the same on this Mac, in that app; --front is the app in front,
                                           and --here is enough when the request opens an app itself
-        wrangle agent "REQUEST" [--model M]  ask pi to look and act on this Mac
+        wrangle agent "REQUEST" [--app NAME] [--model M]
+                                          ask pi to look and act on this Mac, pinned to the app in front
         wrangle voice [--dry-run] [--agent [--agent-model M]]
                                           hold ctrl+option+space to speak; optionally confirm a pi fallback
         wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,

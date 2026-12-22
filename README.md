@@ -623,7 +623,10 @@ off, 30 s timeout). The point is parsed robustly (`(512, 230)`, `[512,230]`, `x=
 to framebuffer pixels, and printed as `point X,Y  (model 512,230 of 1000; width 1280;
 holo-3.1-4b; 0.71 s)`.
 
-After the first point, ground runs the same OCR + optional icon detector ref building as `observe`
+It then asks again about the quarter of the screen each way around that point, and takes the closer answer
+(`WRANGLE_VNC_GROUNDER_CLOSEUP=0` turns this off).
+
+After that, ground runs the same OCR + optional icon detector ref building as `observe`
 on the same framebuffer and checks whether the point falls inside any ref box (text or `[icon]`)
 within 1% of the screen width (`RefResolver.hit` in VNCCore). `--escalate auto` (default) accepts
 the first point without escalating only when it lands on a TEXT ref whose text matches the

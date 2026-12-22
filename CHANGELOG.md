@@ -30,6 +30,9 @@
   while the screen is locked or, for typing, while a password field has the keyboard.
 
 ### Changed
+- `wrangle vnc ground` finds more: the small model now hits 53 of 59 test targets through its server instead of 43.
+  It gets the picture before the words (48 of 59), and looks a second time at the part around its first point, for
+  about 0.6 s more. `WRANGLE_VNC_GROUNDER_CLOSEUP=0` turns the second look off.
 - Commands start in 0.04 s instead of 0.12 s: each loads only the code it needs.
 - The pi tools send only their newest screenshot to the model, and `vnc` sends JPEG. pi resends the whole
   conversation with every request, so each old PNG made every later turn about 0.8 s slower. The session keeps

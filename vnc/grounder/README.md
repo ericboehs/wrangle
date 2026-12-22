@@ -53,15 +53,16 @@ printed), 5 connect/auth/protocol failure.
 | `WRANGLE_VNC_GROUNDER_MODEL` | Optional. Default `mlx-community/Holo-3.1-4B-4bit` |
 | `WRANGLE_VNC_GROUNDER_KEY` | Optional. Sent as `Authorization: Bearer KEY` when set |
 | `WRANGLE_VNC_GROUNDER_WIDTH` | Optional. Integer 320–4096; default 1280 (`Grounder.defaultWidth`); never upscaled past the native framebuffer width |
+| `WRANGLE_VNC_GROUNDER_CLOSEUP` | Optional. `0` turns off the second look. By default the model is asked again about a quarter of the screen each way around its first point: 53 of 59 targets instead of 48, for about 0.6 s more |
 | `WRANGLE_VNC_GROUNDER_ESCALATE_WIDTH` | Optional. Width for the escalation model; default 1600 (`Grounder.defaultEscalateWidth`): Holo4-35B-A3B scored 94.9% at 1600 px vs 86.4% at 1280 in the sweep |
 | `WRANGLE_VNC_GROUNDER_ESCALATE` | Optional. Second OpenAI-compatible base URL, e.g. `http://127.0.0.1:8091/v1`; enables escalation |
 | `WRANGLE_VNC_GROUNDER_ESCALATE_MODEL` | Optional. Default `mlx-community/Holo4-35B-A3B-4bit` |
 | `WRANGLE_VNC_GROUNDER_ESCALATE_KEY` | Optional. Sent as `Authorization: Bearer KEY` to the escalation endpoint when set |
 
 The pi `vnc` tool only offers its `ground` action when `WRANGLE_VNC_GROUNDER` is set, and never
-shows the URL, model name or key to the model. The model is a 4B model evaluated at ~0.72 s and
-84.7% hit rate on 59 mixed desktop targets; it is weak on tiny terminal text and closely spaced
-window controls.
+shows the URL, model name or key to the model. The model is a 4B model that found 53 of 59 mixed
+desktop targets (90%) in about 1.3 s with its second look, and 48 in 0.7 s without; it is weak on
+tiny terminal text and closely spaced window controls.
 
 ## Two servers on an Apple Silicon Mac
 

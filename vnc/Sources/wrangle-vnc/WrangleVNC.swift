@@ -589,11 +589,14 @@ struct WrangleVNC {
                 output.err("ground: no point in model reply")
                 return 4
             }
-            guard let firstPixels = Grounder.pixelPoint(
+            guard let wholeScreen = Grounder.pixelPoint(
                 firstPoint, width: frame.width, height: frame.height)
             else {
                 throw VNCTransportError("cannot map the point onto the \(frame.width)x\(frame.height) framebuffer")
             }
+            let closer = await lookCloser(
+                image, at: wholeScreen, description: request.description, config: grounder)
+            let firstPixels = closer.map { (x: $0.x, y: $0.y) } ?? wholeScreen
             // The same OCR + optional detector ref building observe uses, on the same framebuffer.
             let built = try await buildRefs(
                 frame: frame, image: image, screenWidth: server.width, screenHeight: server.height,
@@ -605,7 +608,7 @@ struct WrangleVNC {
 
             var point = firstPoint
             var pixels = firstPixels
-            var elapsed = firstReply.elapsed
+            var elapsed = firstReply.elapsed + (closer?.elapsed ?? 0)
             var answerModel = grounder.model
             var reason: String?
             var escalated = false
@@ -669,6 +672,7 @@ struct WrangleVNC {
             let modelX = Grounder.formatCoordinate(point.x)
             let modelY = Grounder.formatCoordinate(point.y)
             var detail = "model \(modelX),\(modelY) of 1000; width \(sentWidth)"
+            if !escalated, closer != nil { detail += ", then a close-up" }
             let name = Grounder.shortModelName(answerModel)
             if escalated, let reason {
                 detail += "; \(name) escalated: \(reason)"
@@ -1721,6 +1725,24 @@ struct WrangleVNC {
         let jpeg = try jpegData(resized, quality: 0.85)
         return PreparedGroundImage(
             dataURL: "data:image/jpeg;base64," + jpeg.base64EncodedString(), width: width)
+    }
+
+    /// Asks again about the part of the screen around the first point. Nil (keep the first point) when this is
+    /// turned off, or the model has no answer.
+    static func lookCloser(
+        _ image: CGImage, at point: (x: Int, y: Int), description: String, config: GrounderConfig
+    ) async -> (x: Int, y: Int, elapsed: TimeInterval)? {
+        guard environmentValue("WRANGLE_VNC_GROUNDER_CLOSEUP") != "0",
+            let rect = Grounder.closeUpRect(pointX: point.x, pointY: point.y, width: image.width, height: image.height),
+            let part = image.cropping(to: CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)),
+            let jpeg = try? jpegData(resizedImage(part, width: Grounder.closeUpWidth), quality: 0.85),
+            let reply = try? await requestGroundPoint(
+                description: description, imageDataURL: "data:image/jpeg;base64," + jpeg.base64EncodedString(),
+                config: config),
+            let answer = Grounder.parsePoint(reply.text),
+            let inside = Grounder.pixelPoint(answer, width: rect.width, height: rect.height)
+        else { return nil }
+        return (rect.x + inside.x, rect.y + inside.y, reply.elapsed)
     }
 
     static func requestGroundPoint(

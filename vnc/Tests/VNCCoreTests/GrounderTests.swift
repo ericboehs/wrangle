@@ -82,8 +82,8 @@ final class GrounderTests: XCTestCase {
         XCTAssertEqual(kwargs["enable_thinking"] as? Bool, false)
         let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
         let content = try XCTUnwrap(messages.first?["content"] as? [[String: Any]])
-        XCTAssertEqual(content[0]["text"] as? String, "find it")
-        let image = try XCTUnwrap(content[1]["image_url"] as? [String: Any])
+        XCTAssertEqual(content[1]["text"] as? String, "find it")
+        let image = try XCTUnwrap(content[0]["image_url"] as? [String: Any])
         XCTAssertEqual(image["url"] as? String, "data:image/jpeg;base64,AAAA")
     }
 
@@ -116,5 +116,13 @@ final class GrounderTests: XCTestCase {
         XCTAssertEqual(Grounder.formatCoordinate(512), "512")
         XCTAssertEqual(Grounder.formatCoordinate(12.5), "12.5")
         XCTAssertEqual(Grounder.formatCoordinate(0), "0")
+    }
+
+    func testTheCloseUpIsAQuarterOfTheScreenAndStaysOnIt() throws {
+        let middle = try XCTUnwrap(Grounder.closeUpRect(pointX: 960, pointY: 540, width: 1920, height: 1080))
+        XCTAssertEqual([middle.x, middle.y, middle.width, middle.height], [720, 405, 480, 270])
+        let corner = try XCTUnwrap(Grounder.closeUpRect(pointX: 1919, pointY: 0, width: 1920, height: 1080))
+        XCTAssertEqual([corner.x, corner.y], [1440, 0])
+        XCTAssertNil(Grounder.closeUpRect(pointX: 0, pointY: 0, width: 3, height: 3))
     }
 }

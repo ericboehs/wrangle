@@ -127,6 +127,10 @@ offered only where a person would press it (Enter in a single-line field, arrows
 combobox, Escape when a dialog or menu is open), a `hover` only on a control that declares a popup,
 and a `dialog` only after the page asked a confirm, naming that exact message.
 
+Radio buttons, checkboxes, switches and menu-item checks show their real state in plain words beside
+the label (`[selected]` / `[not selected]`, `[checked]` / `[not checked]`, `[mixed]`), never the form
+value `"on"`. When the state cannot be known, nothing is shown.
+
 The walk enters open shadow roots and same-origin frames, and maps their geometry to the top
 viewport, so web components and embedded editors are observed like the rest of the page. A
 cross-origin frame cannot be read; the observation counts them in `frames_skipped`.

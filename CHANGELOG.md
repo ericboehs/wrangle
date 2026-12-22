@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Radio buttons, checkboxes, switches and menu-item checks now show their real state in the listing
+  (`[selected]` / `[not selected]`, `[checked]` / `[not checked]`, `[mixed]`) instead of the form value
+  `"on"`, and clicking one radio reports the radios whose state changed. Unknown states show nothing.
 - README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
 - Bench: `--suite quick --record` films a run on the Omarchy guest, with an overlay of what the agent does.
 - Wrangle is now described as full computer use, with what each tool does and does not hold back.

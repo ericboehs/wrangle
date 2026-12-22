@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
+
 ## [0.8.0] - 2026-12-21
 
 `wrangle atspi` reads and presses the controls of a Linux app by name, over ssh, even when the app is on

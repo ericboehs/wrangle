@@ -3,13 +3,25 @@
 [![CI](https://github.com/ericboehs/wrangle/actions/workflows/ci.yml/badge.svg)](https://github.com/ericboehs/wrangle/actions/workflows/ci.yml)
 [![Gem Version](https://badge.fury.io/rb/wrangle.svg)](https://rubygems.org/gems/wrangle)
 
-**Scoped computer use for macOS — hand one Safari window or one app window to a program, and no more than that.**
+**Scoped computer use from your Mac: hand a program one Safari window, one app window, or a Linux or macOS VM, and no more than that.**
 
 Wrangle drives an ordinary Safari window through Apple Events, or one exact macOS application window
 through a shipped native helper over the accessibility stack. Either way there is no session beyond
 the window you hand over — so the window stays a real one you can see, keep, and take back at
 any moment. It is pure Ruby with **no runtime dependencies**: everything it needs ships with Ruby and
 macOS.
+
+It also reaches past the Mac it runs on:
+
+| To drive | Use | What it needs |
+|---|---|---|
+| A Safari window on this Mac | [`open`, `attach`, `act`](#two-ways-in) | *Allow JavaScript from Apple Events* |
+| An app window on this Mac | [`attach --app`](#scoped-macos-alpha) | Accessibility permission |
+| A Chromium page, on any system | [`--backend cdp`](#backends) | its DevTools port |
+| The whole screen of a VM, Linux or macOS | [`wrangle vnc`](#vnc-surface) | a VNC server |
+| One app on a Linux desktop, by its controls | [`wrangle atspi`](#linux-apps-over-at-spi) | ssh, and accessibility turned on there |
+
+Wrangle itself runs on macOS; Linux is something it drives, not somewhere it has been run.
 
 The usual way to automate Safari is `safaridriver --enable`, which gives you a quarantined browser
 with a banner across the top, none of your cookies, and none of your sessions. That is the right tool
@@ -43,15 +55,14 @@ end
 
 ## Install
 
-Requires macOS and Ruby 3.2+. Install the 0.2.0 gem for both the stable Safari engine and the
-macOS desktop alpha:
+Requires macOS and Ruby 3.2+:
 
 ```bash
-gem install wrangle -v 0.2.0
-wrangle --version # 0.2.0
+gem install wrangle
+wrangle --version
 ```
 
-Or add `gem "wrangle", "~> 0.2.0"` to your Gemfile. The paths below have different setup:
+Or add `gem "wrangle"` to your Gemfile. Each path has its own setup:
 
 **Stable Safari path:** Requires Safari. Enable **Safari → Settings → Advanced → Allow JavaScript
 from Apple Events**. Approve the first Apple Events permission prompt (or enable your terminal under
@@ -65,6 +76,12 @@ Goal-driven `wrangle task` uses Jev by default and needs `JEV_API_KEY` (or `TYPE
 provider must pass `wrangle qualify` and supply its qualification receipt before it can mutate an
 app; without that, it can assess but not act. See [Scoped macOS alpha](#scoped-macos-alpha) for the
 CLI workflow and safety limits. The Pi `computer` tool is available only in a source checkout.
+
+**A Linux desktop or a VM:** no macOS permission is needed, since nothing on this Mac is driven.
+`wrangle vnc` needs Swift at `/usr/bin/swift` (it builds its client on first use) and a VNC endpoint with
+a password file. `wrangle atspi` needs ssh to the desktop's user, and `python3` with the AT-SPI bindings
+there: `python-gobject` and `at-spi2-core` on Arch, or `python3-gi`, `gir1.2-atspi-2.0` and
+`at-spi2-core` on Debian and Ubuntu (untried). See [Linux apps over AT-SPI](#linux-apps-over-at-spi).
 
 ## Two ways in
 
@@ -970,6 +987,15 @@ as images the model can see, and parks new windows on the left half of the secon
 `extensions/desktop.ts` is the matching `desktop` tool for native app windows (`windows`, `attach`,
 `observe`, `act`, batch `steps`, `drill`, `text`, `screenshot`, `close`).
 
+For a VM or a Linux desktop there are two more, and they work well together: `extensions/vnc.ts` sees and
+drives the whole screen, and `extensions/atspi.ts` reads and presses one Linux app's controls by name.
+Each is set up through the environment, so the model never sees an address or a password:
+
+```bash
+export WRANGLE_VNC=127.0.0.1:5912 WRANGLE_VNC_PASSWORD_FILE=~/.wrangle/vnc/vm.pass
+export WRANGLE_ATSPI_SSH="ssh vm"   # without it, the atspi tool is not offered
+```
+
 The tools' guidance teaches general habits rather than per-site rules: act straight from the
 latest list, batch a visible sequence, handle anything time-critical on the page first and in few
 calls, look up a fact in a separate session (its own window) instead of guessing, and format a run
@@ -1088,7 +1114,11 @@ input, and a page that checks `event.isTrusted` will know the difference.
 
 ## Limitations
 
-- macOS and Safari only, except `--backend cdp`, which speaks to any Chromium's DevTools endpoint.
+- Wrangle runs on macOS only. The rest of this list is about Safari windows; `--backend cdp`, `wrangle vnc`
+  and `wrangle atspi` reach other browsers and systems.
+- `wrangle atspi` is tested only on Omarchy (Hyprland). On another Linux desktop, reading, pressing and
+  setting text should work, without window titles, workspaces or screen points. Chromium and Electron must
+  be started with `--force-renderer-accessibility`.
 - No navigation API — to visit a different URL, open another window.
 - No file uploads, no credential entry, no arbitrary JavaScript from the caller.
 - Cross-origin frames and closed shadow roots cannot be observed.

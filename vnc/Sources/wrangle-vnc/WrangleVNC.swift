@@ -111,10 +111,14 @@ struct WrangleVNC {
                                                 small text
           observe [--match RE] [--min-confidence F] [--shot OUT.png]
                                                 OCR the framebuffer into numbered refs, save them
-          click X Y | click --ref N [--button left|middle|right] [--count N]
+          click X Y | click --ref N | click --says TEXT [--button left|middle|right] [--count N]
           move X Y | move --ref N
           drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N] [--button left]
-          scroll X Y | scroll --ref N [--dy N] [--dx N]   positive dy = down, positive dx = right
+          scroll X Y | scroll --ref N | scroll --says TEXT [--dy N] [--dx N]
+                                                positive dy = down, positive dx = right
+          click/scroll --says TEXT              find the visible text on the current screen with
+                                                OCR (exact line first, else whole words; case and
+                                                spacing ignored) and act on its middle
           type TEXT [--paste] [--paste-key COMBO]
                                                 a literal \\n presses Return; text keysyms cannot
                                                 type (emoji, symbols outside Latin-1) is set on the
@@ -127,14 +131,19 @@ struct WrangleVNC {
           steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png] [--settle S]
                                                 run 1 to 16 click/type/key/scroll/drag steps in one
                                                 command; JSON is a list of objects with action and
-                                                fields (click ref|x,y,button,count; type text; key
-                                                key; scroll ref|x,y,dy,dx; drag from_ref/to_ref |
-                                                from_x/from_y/to_x/to_y), each with optional wait
-                                                0-5 s. Refs come from the last observe; before a
-                                                later ref step the screen is checked there and the
-                                                batch stops without sending that step if it changed.
-                                                One observation and shot at the end. Exit 1 when a
-                                                step stopped the batch (refs and shot still returned).
+                                                fields (click ref|x,y|says,button,count; type text;
+                                                key key; scroll ref|x,y|says,dy,dx; drag
+                                                from_ref/to_ref | from_x/from_y/to_x/to_y), each
+                                                with optional wait 0-5 s. Refs come from the last
+                                                observe; before a later ref step the screen is
+                                                checked there and the batch stops without sending
+                                                that step if it changed. A says step reads the
+                                                current screen with OCR when it runs; if several
+                                                places match it takes the one new since the
+                                                previous step, else stops and lists them; if none
+                                                match it retries for about 2 s, then stops. One
+                                                observation and shot at the end. Exit 1 when a step
+                                                stopped the batch (refs and shot still returned).
           --observe on click/type/key/scroll/drag: build and print observe refs from the post-action frame in the same session
           --match RE on observe and --observe: list only refs whose text matches (case-insensitive); ref numbers are kept
           --brief on input --observe: list only refs whose text is new/changed since the previous observe plus refs
@@ -154,8 +163,9 @@ struct WrangleVNC {
         --escalate auto (default) asks the escalation endpoint unless the first point lands on a
         text ref whose text matches the description (it escalates on an [icon] ref, no ref, or
         non-matching text); always asks it, never skips it.
-        Exit codes: 0 ok, 1 steps batch stopped before a changed ref, 2 usage, 3 no/stale
-        observe state, 4 no point from grounder, 5 connect/auth/protocol.
+        Exit codes: 0 ok, 1 steps batch stopped before a changed ref or unresolved says, or a
+        click/scroll --says could not pick one match, 2 usage, 3 no/stale observe state,
+        4 no point from grounder, 5 connect/auth/protocol.
         """
 
     static func main() async {
@@ -381,7 +391,7 @@ struct WrangleVNC {
 
         case "click":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref", "--match"],
+                args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref", "--says", "--match"],
                 boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let button = try VNCInput.button(named: options["--button"] ?? "left")
@@ -391,8 +401,14 @@ struct WrangleVNC {
             let observe = options["--observe"] != nil
             let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let resolved = try resolveTarget(
-                positionals, options, label: label, home: home, kind: "click")
+            let target = try await resolveCommandTarget(
+                kind: "click", positionals: positionals, options: options, client: client,
+                server: server, label: label, home: home, shot: shot, observe: observe,
+                match: match, matchPattern: options["--match"], brief: brief)
+            guard case .resolved(let resolved) = target else {
+                if case .stopped(let code) = target { return code }
+                throw VNCUsageError("unreachable")
+            }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot, observe: observe)
@@ -474,7 +490,7 @@ struct WrangleVNC {
 
         case "scroll":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref", "--match"],
+                args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref", "--says", "--match"],
                 boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let dyText = options["--dy"]
@@ -485,8 +501,14 @@ struct WrangleVNC {
             let observe = options["--observe"] != nil
             let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let resolved = try resolveTarget(
-                positionals, options, label: label, home: home, kind: "scroll")
+            let target = try await resolveCommandTarget(
+                kind: "scroll", positionals: positionals, options: options, client: client,
+                server: server, label: label, home: home, shot: shot, observe: observe,
+                match: match, matchPattern: options["--match"], brief: brief)
+            guard case .resolved(let resolved) = target else {
+                if case .stopped(let code) = target { return code }
+                throw VNCUsageError("unreachable")
+            }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot, observe: observe)
@@ -1063,6 +1085,91 @@ struct WrangleVNC {
         }
     }
 
+    enum CommandTarget {
+        case resolved(ResolvedTarget)
+        case stopped(Int32)
+    }
+
+    static func parseSaysText(_ text: String) throws -> String {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw VNCUsageError("--says must not be empty")
+        }
+        return text
+    }
+
+    /// OCR text lines from a frame with the same Vision pass observe uses, without the icon
+    /// detector.
+    static func recognizeText(_ frame: Framebuffer) async throws -> [OCRLine] {
+        let image = try makeCGImage(frame)
+        return try recognizeLines(in: image).filter { $0.confidence >= 0.3 }
+    }
+
+    static func resolveSaysForCommand(
+        query: String, client: RFBClient
+    ) async throws -> VNCBatchRunner.SaysResolution {
+        let frame = try await freshFrame(client)
+        return try await VNCBatchRunner.resolveSays(
+            query: query, frame: frame, previousFrame: nil,
+            recognize: { frame in try await recognizeText(frame) },
+            refresh: {
+                preFramed
+                    ? try await refreshSessionFrame(client)
+                    : try await refreshAfterInput(client, quiet: 0.1, limit: 0.35)
+            })
+    }
+
+    static func stopSaysCommand(
+        kind: String, query: String, decision: VNCSaysDecision, frame: Framebuffer,
+        server: RFBClient.ServerInit, label: String, home: String, shot: String?,
+        observe: Bool, match: NSRegularExpression?, matchPattern: String?, brief: Bool
+    ) async throws -> Int32 {
+        switch decision {
+        case .ambiguous(let matches):
+            output.err(
+                "\(kind) --says \(VNCBatchReport.quotedText(query)): \(matches.count) matches on the screen; say more words")
+            for match in matches { output.err(VNCBatchReport.matchLine(match)) }
+        case .none:
+            output.err(
+                "\(kind) --says \(VNCBatchReport.quotedText(query)): nothing on the screen says \(VNCBatchReport.quotedText(query))")
+        case .found:
+            return 0
+        }
+        if observe {
+            let image = try makeCGImage(frame)
+            _ = try await emitObserve(
+                frame: frame, image: image, server: server, label: label, home: home,
+                minConfidence: 0.3, match: match, matchPattern: matchPattern, shot: shot, brief: brief)
+        } else if let shot {
+            try writePNG(frame, to: shot)
+            output.out("shot \(shot) \(frame.width)x\(frame.height)")
+        }
+        return 1
+    }
+
+    static func resolveCommandTarget(
+        kind: String, positionals: [String], options: [String: String], client: RFBClient,
+        server: RFBClient.ServerInit, label: String, home: String, shot: String?, observe: Bool,
+        match: NSRegularExpression?, matchPattern: String?, brief: Bool
+    ) async throws -> CommandTarget {
+        guard let saysText = options["--says"] else {
+            return .resolved(
+                try resolveTarget(positionals, options, label: label, home: home, kind: kind))
+        }
+        guard positionals.isEmpty, options["--ref"] == nil else {
+            throw VNCUsageError("\(kind) takes either X Y, --ref N, or --says TEXT, not both")
+        }
+        let query = try parseSaysText(saysText)
+        let result = try await resolveSaysForCommand(query: query, client: client)
+        if case .found(let found) = result.decision {
+            return .resolved(.fixed(found.centerX, found.centerY))
+        }
+        let code = try await stopSaysCommand(
+            kind: kind, query: query, decision: result.decision, frame: result.frame,
+            server: server, label: label, home: home, shot: shot, observe: observe,
+            match: match, matchPattern: matchPattern, brief: brief)
+        return .stopped(code)
+    }
+
     static func resolveTarget(
         _ positionals: [String], _ options: [String: String], label: String, home: String, kind: String
     ) throws -> ResolvedTarget {
@@ -1311,7 +1418,13 @@ struct WrangleVNC {
                 let wait = step.wait ?? VNCBatchPacing.defaultWait(for: step, mac: mac)
                 if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             },
-            report: { output.out($0) })
+            report: { output.out($0) },
+            recognize: { frame in try await recognizeText(frame) },
+            refreshQuick: {
+                preFramed
+                    ? try await refreshSessionFrame(client)
+                    : try await refreshAfterInput(client, quiet: 0.1, limit: 0.35)
+            })
         output.out(VNCBatchReport.batchLine(completed: outcome.completed, total: parsed.steps.count))
         let lastPointer = outcome.lastPointer.map { (x: $0.x, y: $0.y) }
         if outcome.stoppedAt != nil {

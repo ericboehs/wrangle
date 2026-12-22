@@ -65,6 +65,39 @@ final class VNCBatchTests: XCTestCase {
             .type(text: "aé", runs: [.keys([0x61, 0xE9])]))
     }
 
+    func testParsesSaysClickAndScrollButNotDrag() throws {
+        let batch = try json([
+            ["action": "click", "says": "Sort Ascending", "button": "right", "count": 2],
+            ["action": "scroll", "says": "Sidebar", "dy": -1],
+        ])
+        let steps = try VNCBatch.parse(batch, asciiOnly: false)
+        XCTAssertEqual(
+            steps[0].action,
+            .click(target: .says("Sort Ascending"), button: 4, count: 2))
+        XCTAssertEqual(steps[1].action, .scroll(target: .says("Sidebar"), dy: -1, dx: 0))
+        XCTAssertFalse(steps[0].usesRef)
+        XCTAssertFalse(steps[1].usesRef)
+    }
+
+    func testSaysMustBeTheOnlyTargetAndNotEmpty() throws {
+        let invalid: [[String: Any]] = [
+            ["action": "click", "says": "Sort", "ref": 1],
+            ["action": "click", "says": "Sort", "x": 1, "y": 2],
+            ["action": "click", "says": "   "],
+            ["action": "click", "says": 4],
+            ["action": "scroll", "says": "Sort", "x": 1, "y": 2],
+            ["action": "drag", "from_ref": 1, "to_ref": 2, "says": "Sort"],
+            ["action": "drag", "from_x": 1, "from_y": 2, "to_x": 3, "to_y": 4, "says": "Sort"],
+        ]
+        for (index, step) in invalid.enumerated() {
+            XCTAssertThrowsError(
+                try VNCBatch.parse(try json([step]), asciiOnly: false), "case \(index)"
+            ) { error in
+                XCTAssertTrue(error is VNCUsageError, "case \(index): \(error)")
+            }
+        }
+    }
+
     func testWholeBatchIsRejectedForBadShapeOrFields() throws {
         let invalid: [[String: Any]] = [
             ["action": "jump", "ref": 1],
@@ -234,6 +267,20 @@ final class VNCBatchTests: XCTestCase {
             VNCBatchReport.stepLine(number: 3, step: steps[2], state: saved, stopped: true),
             "step 3 click \"Sort\" STOPPED: the screen changed there; look again")
         XCTAssertEqual(VNCBatchReport.batchLine(completed: 2, total: 4), "batch   2 of 4 done")
+
+        let saysStep = try VNCBatch.parse(
+            try json([["action": "click", "says": "Sort Ascending"]]), asciiOnly: false)[0]
+        let point = VNCBatchPoint(x: 212, y: 340)
+        XCTAssertEqual(
+            VNCBatchReport.stepLine(
+                number: 2, step: saysStep, state: saved, stopped: false, point: point),
+            "step 2 click \"Sort Ascending\" at 212,340 ok")
+        let stoppedLine = VNCBatchReport.stepLine(
+            number: 2, step: saysStep, state: saved, stopped: true,
+            reason: "STOPPED: nothing on the screen says \"Sort Ascending\"")
+        XCTAssertEqual(
+            stoppedLine,
+            "step 2 click \"Sort Ascending\" STOPPED: nothing on the screen says \"Sort Ascending\"")
     }
 
     // MARK: - runner ordering and stopping

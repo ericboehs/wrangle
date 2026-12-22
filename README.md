@@ -425,9 +425,10 @@ wrangle vnc --endpoint 127.0.0.1:5912 --password-file ~/.wrangle/vnc/vm.pass obs
 ```
 
 Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
-`screenshot OUT.png [--region X,Y,W,H]`, `click X Y | click --ref N`, `move X Y | move --ref N`,
-`drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N]`, `scroll X Y | scroll --ref N
-[--dy N] [--dx N]`, `type TEXT [--paste] [--paste-key COMBO]` (a literal `\n` presses Return),
+`screenshot OUT.png [--region X,Y,W,H]`, `click X Y | click --ref N | click --says TEXT`,
+`move X Y | move --ref N`, `drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N]`,
+`scroll X Y | scroll --ref N | scroll --says TEXT [--dy N] [--dx N]`,
+`type TEXT [--paste] [--paste-key COMBO]` (a literal `\n` presses Return),
 `key COMBO` (for example `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`),
 `steps --batch JSON` and `ground DESCRIPTION [--shot OUT.png] [--click]`.
 Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture
@@ -445,15 +446,16 @@ then nearest. It prints a header such as `refs 23 of 104 (brief: 15 changed, 8 n
 observe or match for the rest)`; with no previous state it falls back to the full list, and an
 explicit `--match` wins over `--brief`. The new state is saved in full either way, so `click --ref`
 still works for unlisted refs. Coordinates are framebuffer pixels; values outside the framebuffer exit 2. Exit
-codes: 0 ok, 1 a `steps` batch stopped before a changed ref, 2 usage or a bad argument, 3 no or
-stale observe state (observe again), 4 no point from the grounder (its reply is printed), 5 connect,
-auth or protocol failure. VNC password authentication
+codes: 0 ok, 1 a `steps` batch stopped before a changed ref or unresolved `says`, or a
+`click`/`scroll --says` could not pick one match, 2 usage or a bad argument, 3 no or stale observe
+state (observe again), 4 no point from the grounder (its reply is printed), 5 connect, auth or
+protocol failure. VNC password authentication
 (RFB type 2) is supported alongside None and Apple DH; the password is never printed.
 
 `steps --batch JSON` runs 1 to 16 input steps in one command. The JSON is a list of objects:
-`{"action":"click","ref":N | "x":..,"y":..,"button":"left","count":1}`,
+`{"action":"click","ref":N | "x":..,"y":.. | "says":"Sort Ascending","button":"left","count":1}`,
 `{"action":"type","text":"..."}`, `{"action":"key","key":"cmd+return"}`,
-`{"action":"scroll","ref":N | "x":..,"y":..,"dy":1,"dx":0}` and
+`{"action":"scroll","ref":N | "x":..,"y":.. | "says":"Sidebar","dy":1,"dx":0}` and
 `{"action":"drag","from_ref":A,"to_ref":B | "from_x":..,"from_y":..,"to_x":..,"to_y":..}`; each
 takes an optional `"wait"` of 0 to 5 seconds after it. Every step has the same meaning, validation,
 typing and paste behaviour as the single command, and the whole batch is validated before anything
@@ -463,11 +465,21 @@ that uses a ref, the current frame is compared with the frame from before the ba
 box (padded 6 px); if the screen changed there materially, the batch stops before that step,
 sends nothing for it, still observes and returns the refs and shot, and exits 1. The comparison
 uses edge maps, so a blinking cursor, hover highlight or mouse pointer does not stop it while a
-menu, dialog or scroll does. Steps with x/y, keys and text are sent as asked. Between steps it
-waits briefly (0.2 s, longer for typed text and on a macOS guest) unless the step's `wait` says
-otherwise; after the last step it uses the normal `--settle`. It prints one line per step such as
-`step 1 click "File" ok` or `step 3 click "Sort" STOPPED: the screen changed there; look again`,
-then `batch   2 of 4 done`, then one observation and annotated shot if `--observe`/`--shot` are
+menu, dialog or scroll does. A `says` target (`click` or `scroll`, not `drag`) reads the current
+screen with the same Vision OCR as `observe` (text only) when the step runs. It matches
+case-insensitively with collapsed spaces and ignores a trailing `…` or `...`: an exact line wins,
+else the query as whole words inside a line, clicking the middle of the matched words (not the
+line). If several places match, the one new or changed since just before the previous step wins
+(an opened menu item against the same words behind it); otherwise the batch stops and lists them.
+If nothing matches it retries for about 2 s, re-reading only after the screen changed, then stops
+with "nothing on the screen says ...". `click --says TEXT` and `scroll --says TEXT` work the same
+way as single commands and exit 1 when they find several or none, printing what was found.
+Steps with x/y, keys and text are sent as asked. Between steps it waits briefly (0.2 s, longer for
+typed text and on a macOS guest) unless the step's `wait` says otherwise; after the last step it
+uses the normal `--settle`. It prints one line per step such as `step 1 click "File" ok`,
+`step 2 click "Sort Ascending" at 212,340 ok` or
+`step 3 click "Sort" STOPPED: the screen changed there; look again`, then
+`batch   2 of 4 done`, then one observation and annotated shot if `--observe`/`--shot` are
 given. Typed text is shortened in the step lines and never printed anywhere else.
 
 `type` splits its text into runs: printable ASCII and Latin-1 (and newline or a literal `\n`) are
@@ -590,9 +602,10 @@ endpoint. With no state, an out-of-range ref, or a framebuffer that changed size
 they refuse with "observe again" and exit 3.
 
 The pi `vnc` tool wraps all of this: actions `observe` (text list plus annotated image),
-`screenshot`, `click` (ref or x/y, with button and count), `type`, `key`, `scroll` (ref or x/y,
-with dy/dx), `drag` (refs or coordinates), `steps` (a list of those steps in one call; exit 1 is
-returned as a normal reply with the refs and shot) and `ground` (description, optional `escalate`
+`screenshot`, `click` (ref, x/y, or says, with button and count), `type`, `key`, `scroll` (ref or
+x/y, with dy/dx), `drag` (refs or coordinates), `steps` (a list of those steps in one call, with
+`says` on click steps; exit 1 is returned as a normal reply with the refs and shot) and `ground`
+(description, optional `escalate`
 `auto|always|never`; returns the point, the ref it landed on and the close-up image). Every input
 action passes `--observe` so the fresh refs and annotated screenshot come from the post-action
 frame in the same session, without a second connection; input actions pass `--brief` when the

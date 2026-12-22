@@ -32,6 +32,7 @@ const Step = Type.Object({
     description: "the input action for this step",
   }),
   ref: Type.Optional(Type.Integer({ minimum: 1 })),
+  says: Type.Optional(Type.String({ description: "click step: visible text to click instead of ref/x/y (for a menu item an earlier step opens)" })),
   x: Type.Optional(Type.Integer({ minimum: 0 })),
   y: Type.Optional(Type.Integer({ minimum: 0 })),
   button: Type.Optional(StringEnum(["left", "middle", "right"] as const)),
@@ -53,15 +54,16 @@ const Parameters = Type.Object({
   action: StringEnum(ACTIONS, {
     description:
       "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image, or with ref/region an enlarged close-up for small text. " +
-      "click: ref or x/y, with button and count. type: text into the focused field. key: a key combo such as " +
+      "click: ref, x/y, or says (visible text to find on the current screen), with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
-      "steps: run 1 to 16 click/type/key/scroll/drag steps in one call, with refs from the last observe; stops before a later ref if the screen changed there. " +
+      "steps: run 1 to 16 click/type/key/scroll/drag steps in one call, with refs from the last observe and says on click steps; stops before a later ref if the screen changed there. " +
       "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point, the " +
       "ref it landed on (if any) and a close-up image with a dot. Auto-escalates to a stronger model unless the first " +
       "point lands on a text ref matching the description (escalates on [icon] refs, no ref, or non-matching text) unless escalate is never. " +
       "Every input action returns the fresh refs and an annotated screenshot taken after it; by default the reply lists only changed refs and refs near the input (call observe for all refs, or pass match).",
   }),
   ref: Type.Optional(Type.Integer({ minimum: 1, description: "click/scroll: the ref number from the latest observe; screenshot: a close-up of that ref" })),
+  says: Type.Optional(Type.String({ description: "click: visible text to click instead of ref/x/y; best for a menu item or button an earlier step in the same batch brings up" })),
   region: Type.Optional(Type.String({ description: "screenshot: a close-up of X,Y,W,H in framebuffer pixels" })),
   scale: Type.Optional(Type.Number({ minimum: 1, maximum: 4, description: "screenshot close-up: enlargement (default: up to 4x, to about 1400 px)" })),
   steps: Type.Optional(Type.Array(Step, { minItems: 1, maxItems: 16, description: "steps: the sequence of actions to run in one call" })),

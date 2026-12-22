@@ -5,6 +5,7 @@ import Foundation
 public enum VNCBatchTarget: Equatable, Sendable {
     case ref(Int)
     case point(Int, Int)
+    case says(String)
 }
 
 /// One validated step of `wrangle vnc steps --batch`. Parsing does everything that does not need
@@ -52,6 +53,11 @@ extension VNCBatchTarget {
         if case .point(let x, let y) = self { return (x, y) }
         return nil
     }
+
+    var says: String? {
+        if case .says(let text) = self { return text }
+        return nil
+    }
 }
 
 public enum VNCBatch {
@@ -85,13 +91,13 @@ public enum VNCBatch {
         let allowed: Set<String>
         switch actionName {
         case "click":
-            allowed = ["action", "ref", "x", "y", "button", "count", "wait"]
+            allowed = ["action", "ref", "x", "y", "says", "button", "count", "wait"]
         case "type":
             allowed = ["action", "text", "wait"]
         case "key":
             allowed = ["action", "key", "wait"]
         case "scroll":
-            allowed = ["action", "ref", "x", "y", "dy", "dx", "wait"]
+            allowed = ["action", "ref", "x", "y", "says", "dy", "dx", "wait"]
         case "drag":
             allowed = [
                 "action", "from_ref", "to_ref", "from_x", "from_y", "to_x", "to_y", "wait",
@@ -107,7 +113,8 @@ public enum VNCBatch {
         let action: VNCBatchAction
         switch actionName {
         case "click":
-            let target = try parseTarget(fields, ref: "ref", x: "x", y: "y", step: number, required: true)
+            let target = try parseTarget(
+                fields, ref: "ref", x: "x", y: "y", says: "says", step: number, required: true)
             let buttonName = try optionalString(fields["button"], "button", step: number) ?? "left"
             let button = try VNCInput.button(named: buttonName)
             let count = try optionalInt(fields["count"], "count", step: number) ?? 1
@@ -131,7 +138,8 @@ public enum VNCBatch {
                 throw VNCUsageError("step \(number): \(error.message)")
             }
         case "scroll":
-            let target = try parseTarget(fields, ref: "ref", x: "x", y: "y", step: number, required: true)
+            let target = try parseTarget(
+                fields, ref: "ref", x: "x", y: "y", says: "says", step: number, required: true)
             let dyText = fields["dy"]
             let dxText = fields["dx"]
             let dy = try optionalInt(dyText, "dy", step: number) ?? (dxText == nil ? 1 : 0)
@@ -163,15 +171,28 @@ public enum VNCBatch {
         return VNCBatchStep(action: action, wait: wait)
     }
 
-    /// Parses a ref or an x/y pair; `required` is true for actions that always need a target.
+    /// Parses a ref, an x/y pair or a says text; `required` is true for actions that always need
+    /// a target.
     private static func parseTarget(
-        _ fields: [String: Any], ref: String?, x: String?, y: String?, step: Int, required: Bool
+        _ fields: [String: Any], ref: String?, x: String?, y: String?, says: String? = nil,
+        step: Int, required: Bool
     ) throws -> VNCBatchTarget {
         let hasRef = ref != nil && fields[ref!] != nil
         let hasX = x != nil && fields[x!] != nil
         let hasY = y != nil && fields[y!] != nil
+        let hasSays = says != nil && fields[says!] != nil
+        if hasSays && (hasRef || hasX || hasY) {
+            throw VNCUsageError("step \(step): takes either ref, x/y, or says, not both")
+        }
         if hasRef && (hasX || hasY) {
             throw VNCUsageError("step \(step): takes either \(ref!) or \(x!)/\(y!), not both")
+        }
+        if hasSays, let says {
+            let text = try optionalString(fields[says], says, step: step) ?? ""
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw VNCUsageError("step \(step): says must not be empty")
+            }
+            return .says(text)
         }
         if hasRef {
             let number = try int(fields[ref!], ref!, step: step)
@@ -184,7 +205,7 @@ public enum VNCBatch {
             return .point(try int(fields[x]!, x, step: step), try int(fields[y]!, y, step: step))
         }
         guard required else { throw VNCUsageError("step \(step): missing target") }
-        let names = [ref, x, y].compactMap { $0 }.joined(separator: "/")
+        let names = [ref, x, y, says].compactMap { $0 }.joined(separator: "/")
         throw VNCUsageError("step \(step): missing target field \(names)")
     }
 
@@ -327,11 +348,19 @@ public enum VNCBatchReport {
     public static let textLimit = 40
 
     public static func stepLine(
-        number: Int, step: VNCBatchStep, state: ObserveState?, stopped: Bool
+        number: Int, step: VNCBatchStep, state: ObserveState?, stopped: Bool,
+        reason: String? = nil, point: VNCBatchPoint? = nil
     ) -> String {
-        let status = stopped ? "STOPPED: the screen changed there; look again" : "ok"
-        return "step \(number) \(describe(step, state: state)) \(status)"
+        let status = stopped ? (reason ?? "STOPPED: the screen changed there; look again") : "ok"
+        let whereText = point.map { " at \($0.x),\($0.y)" } ?? ""
+        return "step \(number) \(describe(step, state: state))\(whereText) \(status)"
     }
+
+    public static func matchLine(_ match: VNCSaysMatch) -> String {
+        "  \(quoted(shorten(match.text))) at \(match.x),\(match.y) \(match.w)x\(match.h)"
+    }
+
+    public static func quotedText(_ text: String) -> String { quoted(shorten(text)) }
 
     public static func batchLine(completed: Int, total: Int) -> String {
         "batch   \(completed) of \(total) done"
@@ -372,6 +401,8 @@ public enum VNCBatchReport {
             guard let box = state?.refs.first(where: { $0.ref == number }) else { return "#\(number)" }
             if box.kind == .icon || box.text.isEmpty { return "#\(number) [icon]" }
             return quoted(shorten(box.text))
+        case .says(let text):
+            return quoted(shorten(text))
         }
     }
 }
@@ -407,13 +438,25 @@ public enum VNCBatchRunner {
         send: (VNCBatchStep, [VNCBatchPoint]) async throws -> Void,
         refresh: () async throws -> Framebuffer,
         pace: (VNCBatchStep) async throws -> Void,
-        report: (String) -> Void
+        report: (String) -> Void,
+        recognize: ((Framebuffer) async throws -> [OCRLine])? = nil,
+        refreshQuick: (() async throws -> Framebuffer)? = nil
     ) async throws -> VNCBatchOutcome {
         var completed = 0
         var pointer = lastPointer
+        var previousStepFrame: Framebuffer?
         for (index, step) in steps.enumerated() {
-            if index > 0, step.usesRef {
-                let current = try await refresh()
+            let query = saysQuery(in: step)
+            let nextQuery = index + 1 < steps.count ? saysQuery(in: steps[index + 1]) : nil
+            var current: Framebuffer?
+            if index > 0 {
+                if step.usesRef || query != nil || nextQuery != nil {
+                    current = try await refresh()
+                }
+            } else {
+                current = baseline
+            }
+            if index > 0, step.usesRef, let current {
                 let changed = step.refs.contains { ref in
                     guard let box = state?.refs.first(where: { $0.ref == ref }) else { return false }
                     return ScreenChange.materiallyChanged(before: baseline, after: current, box: box)
@@ -424,15 +467,115 @@ public enum VNCBatchRunner {
                         completed: completed, stoppedAt: index, finalFrame: current, lastPointer: pointer)
                 }
             }
-            let targets = try points(
+            var resolvedPoints: [VNCBatchPoint]?
+            if let query {
+                guard let recognize else { throw VNCUsageError("says needs text recognition") }
+                let startFrame = current ?? baseline
+                let resolution = try await resolveSays(
+                    query: query, frame: startFrame, previousFrame: previousStepFrame,
+                    recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
+                switch resolution.decision {
+                case .found(let match):
+                    resolvedPoints = [VNCBatchPoint(x: match.centerX, y: match.centerY)]
+                case .ambiguous(let matches):
+                    let reason = "STOPPED: \(matches.count) matches, none new; look again"
+                    report(
+                        VNCBatchReport.stepLine(
+                            number: index + 1, step: step, state: state, stopped: true, reason: reason))
+                    for match in matches { report(VNCBatchReport.matchLine(match)) }
+                    return VNCBatchOutcome(
+                        completed: completed, stoppedAt: index, finalFrame: resolution.frame,
+                        lastPointer: pointer)
+                case .none:
+                    let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(query))"
+                    report(
+                        VNCBatchReport.stepLine(
+                            number: index + 1, step: step, state: state, stopped: true, reason: reason))
+                    return VNCBatchOutcome(
+                        completed: completed, stoppedAt: index, finalFrame: resolution.frame,
+                        lastPointer: pointer)
+                }
+            }
+            let targets = try resolvedPoints ?? points(
                 for: step, state: state, width: baseline.width, height: baseline.height)
             try await send(step, targets)
             if let last = targets.last { pointer = last }
-            report(VNCBatchReport.stepLine(number: index + 1, step: step, state: state, stopped: false))
+            let pointForLine = query != nil ? targets.first : nil
+            report(
+                VNCBatchReport.stepLine(
+                    number: index + 1, step: step, state: state, stopped: false, point: pointForLine))
             completed += 1
+            if let current { previousStepFrame = current }
             if index < steps.count - 1 { try await pace(step) }
         }
         return VNCBatchOutcome(completed: completed, stoppedAt: nil, finalFrame: nil, lastPointer: pointer)
+    }
+
+    public struct SaysResolution: Sendable {
+        public var decision: VNCSaysDecision
+        public var frame: Framebuffer
+
+        public init(decision: VNCSaysDecision, frame: Framebuffer) {
+            self.decision = decision
+            self.frame = frame
+        }
+    }
+
+    static func saysQuery(in step: VNCBatchStep) -> String? {
+        for target in step.targets {
+            if case .says(let text) = target { return text }
+        }
+        return nil
+    }
+
+    /// Reads the current screen for a says step, retries for about 2 s when nothing matches (only
+    /// re-reading after the screen changed), and only OCRs the previous screen when several match.
+    public static func resolveSays(
+        query: String, frame: Framebuffer, previousFrame: Framebuffer?,
+        recognize: (Framebuffer) async throws -> [OCRLine],
+        refresh: () async throws -> Framebuffer,
+        refreshQuick: (() async throws -> Framebuffer)? = nil
+    ) async throws -> SaysResolution {
+        var currentFrame = frame
+        var lines = try await recognize(currentFrame)
+        var matches = VNCSays.matches(query: query, in: lines)
+        if matches.isEmpty {
+            let deadline = Date().addingTimeInterval(VNCSays.retrySeconds)
+            var lastHash = FrameHash.shortHash(currentFrame)
+            while Date() < deadline {
+                let remaining = deadline.timeIntervalSinceNow
+                if remaining <= 0 { break }
+                let sleepSeconds = min(0.1, remaining)
+                try await Task.sleep(nanoseconds: UInt64(sleepSeconds * 1_000_000_000))
+                let next: Framebuffer
+                if let refreshQuick {
+                    next = try await refreshQuick()
+                } else {
+                    next = try await refresh()
+                }
+                let hash = FrameHash.shortHash(next)
+                if hash == lastHash { continue }
+                currentFrame = next
+                lastHash = hash
+                lines = try await recognize(currentFrame)
+                matches = VNCSays.matches(query: query, in: lines)
+                if !matches.isEmpty { break }
+            }
+        }
+        guard !matches.isEmpty else {
+            return SaysResolution(decision: .none, frame: currentFrame)
+        }
+        if matches.count == 1 {
+            return SaysResolution(decision: .found(matches[0]), frame: currentFrame)
+        }
+        let previousLines: [OCRLine]
+        if let previousFrame {
+            previousLines = try await recognize(previousFrame)
+        } else {
+            previousLines = []
+        }
+        let old = VNCSays.matches(query: query, in: previousLines)
+        return SaysResolution(decision: VNCSays.choose(matches: matches, previous: old), frame: currentFrame)
     }
 
     static func points(
@@ -453,6 +596,8 @@ public enum VNCBatchRunner {
             let resolved = try RefResolver.point(
                 for: box, state: state, currentWidth: width, currentHeight: height)
             return VNCBatchPoint(x: resolved.x, y: resolved.y)
+        case .says:
+            throw VNCUsageError("says must be resolved before points")
         }
     }
 }

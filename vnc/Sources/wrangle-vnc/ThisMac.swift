@@ -512,6 +512,9 @@ enum ThisMac {
         let configuration = SCStreamConfiguration()
         scale = Double(filter.pointPixelScale)
         origin = display.frame.origin
+        // Without this macOS crops to what it draws and moves it to the corner: with no menu bar in the
+        // picture, a window halfway down the display showed at the top, and every click landed above its text.
+        configuration.sourceRect = CGRect(origin: .zero, size: display.frame.size)
         configuration.width = Int(display.frame.width * scale)
         configuration.height = Int(display.frame.height * scale)
         configuration.showsCursor = false

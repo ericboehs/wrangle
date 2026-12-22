@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
+Wrangle now runs on a Linux desktop too, in part. On Omarchy (Hyprland) it reads and presses apps, drives Chromium,
+takes screenshots, types, clicks and runs plain requests.
+
 ### Added
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.

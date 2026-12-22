@@ -331,3 +331,60 @@ test("guidance covers brief input replies and in-place text editing", () => {
   assert.match(text, /do not select all and retype the whole field/);
   assert.match(text, /empties it for a moment/);
 });
+
+test("steps passes the batch JSON with observe, brief and shot", () => {
+  const steps = [
+    { action: "click" as const, ref: 4 },
+    { action: "type" as const, text: "hello", wait: 0.4 },
+    { action: "key" as const, key: "cmd+return" },
+  ];
+  assert.deepEqual(vncArguments({ action: "steps", steps }, config, "/tmp/s.png"), [
+    ...base,
+    "steps",
+    "--batch",
+    JSON.stringify(steps),
+    "--shot",
+    "/tmp/s.png",
+    "--observe",
+    "--brief",
+  ]);
+  assert.deepEqual(vncArguments({ action: "steps", steps, match: "Rule" }, config, "/tmp/s.png"), [
+    ...base,
+    "steps",
+    "--batch",
+    JSON.stringify(steps),
+    "--shot",
+    "/tmp/s.png",
+    "--observe",
+    "--match",
+    "Rule",
+  ]);
+  assert.throws(() => vncArguments({ action: "steps" }, config), /steps is required/);
+  assert.throws(() => vncArguments({ action: "steps", steps: [] }, config), /steps is required/);
+});
+
+test("click can target visible text with says, alone or in a step", () => {
+  assert.deepEqual(vncArguments({ action: "click", says: "Sort Ascending" }, config, "/tmp/a.png"), [
+    ...base, "click", "--says", "Sort Ascending", "--shot", "/tmp/a.png", "--observe", "--brief",
+  ]);
+  assert.deepEqual(vncArguments({ action: "click", says: "Sort Ascending", button: "right", count: 2 }, config), [
+    ...base, "click", "--says", "Sort Ascending", "--button", "right", "--count", "2",
+  ]);
+  const steps = [{ action: "click" as const, says: "Sort Ascending" }];
+  assert.deepEqual(vncArguments({ action: "steps", steps }, config), [
+    ...base, "steps", "--batch", JSON.stringify(steps),
+  ]);
+  assert.throws(() => vncArguments({ action: "click", says: "Sort", ref: 1 }, config), /not both/);
+  assert.throws(() => vncArguments({ action: "click", says: "Sort", x: 1, y: 2 }, config), /not both/);
+  assert.throws(() => vncArguments({ action: "click", says: "   " }, config), /says is required/);
+});
+
+test("guidance says when to send one steps call and where to stop", () => {
+  const text = vncGuidance.join(" ");
+  assert.match(text, /send it as one steps call/);
+  assert.match(text, /Refs all come from the last look/);
+  assert.match(text, /never batch past something consequential/);
+  assert.match(text, /Use says for a menu item or button/);
+  assert.match(text, /prefer a ref for what you can already see/);
+  assert.match(text, /When you do not know the exact words an unseen menu/);
+});

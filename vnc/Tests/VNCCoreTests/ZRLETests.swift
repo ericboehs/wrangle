@@ -303,7 +303,8 @@ final class ZRLETests: XCTestCase {
     func testA2048x1RectOfFullPaletteRLETilesDecodes() throws {
         let stream = try XCTUnwrap(ZRLEStream())
         let rect = Framebuffer.Rect(x: 0, y: 0, width: 2048, height: 1)
-        let palette = (0..<127).map { colour(UInt32($0), UInt32(254 - $0), UInt32(($0 * 2) % 256)) }
+        // Spelled out: an older compiler gives up on the same thing as one closure.
+        let palette = (UInt32(0)..<127).map { (i: UInt32) in colour(i, 254 - i, (i * 2) % 256) }
         var tiles: [[UInt8]] = []
         for tile in 0..<32 {
             let runs = (0..<64).map { (index: UInt8((tile + $0) % 127), length: 1) }
@@ -473,7 +474,8 @@ final class ZRLETests: XCTestCase {
     /// dynamic-Huffman DEFLATE block, wrapped as zlib and finished.
     func testACompressionDeflatedRectDecodes() async throws {
         let (client, transport) = try await connected()
-        let pixels = (0..<(64 * 32)).map { colour(UInt32($0 % 7), UInt32($0 / 7 % 5), 1) }
+        let count: UInt32 = 64 * 32
+        let pixels = (0..<count).map { (i: UInt32) in colour(i % 7, i / 7 % 5, 1) }
         let compressed = ZRLE.zlib(ZRLE.raw(pixels))
         XCTAssertLessThan(compressed.count, pixels.count * 4, "it should actually have compressed something")
 

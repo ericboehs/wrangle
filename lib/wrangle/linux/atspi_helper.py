@@ -27,6 +27,9 @@ MAX_CELLS = 400
 MAX_DEPTH = 60
 READ_SECONDS = 6.0
 CONFIRM_SECONDS = 2.0
+NAME_SECONDS = 2.0 # how long a name may take to appear
+STALE_SECONDS = 1.0 # how long to wait for a new match when only old ones are there after a press
+MAX_BATCH = 16
 RESTLESS_READS = 3 # changed in this many reads after one press: it moves by itself
 NAME_CHARS = 160
 TEXT_CHARS = 400
@@ -376,10 +379,9 @@ def fingerprint(record):
 
 def restless(first, second, looks):
     """Elements that change by themselves (a clock, a progress bar), judged before anything is pressed:
-    they differ between two reads now, or from the caller's last look."""
-    before = {r["path"]: fingerprint(r) for r in first}
-    after = {r["path"]: fingerprint(r) for r in second}
-    found = {path for path in set(before) | set(after) if before.get(path) != after.get(path)}
+    they differ between two reads now, or from the caller's last look. A recreated element that is the
+    same as before is not restless either."""
+    found = {change["path"] for change in tree_changes(first, second)}
     # Text the caller typed since then is not restless, so the host leaves editable fields out of `looks`.
     return found | {r["path"] for r in second if looks.get(r["path"], r["look"]) != r["look"]}
 
@@ -389,9 +391,41 @@ def shown_value(record):
     return " ".join(repr(p) if i < 2 else "[%s]" % p for i, p in enumerate(parts) if p) or "(empty)"
 
 
+def place_key(record, by_path):
+    """Where an element sits, independent of its path. Calc gives a recreated cell a new path but the
+    same box and parent; a cell whose parent was recreated too still has the same parent identity."""
+    parent = by_path.get(record.get("parent"))
+    parent_key = (parent["role"], parent["name"], parent.get("text"),
+                  tuple(parent["box"]) if parent.get("box") else None) if parent else record.get("parent")
+    place = record.get("place")
+    box = record.get("box")
+    return (tuple(place) if place is not None else None,
+            tuple(box) if box else None, parent_key)
+
+
+def recreated_pairs(old, new):
+    """Gone and new records with the same fingerprint and place, as multisets: the same element given a
+    new path is not a change. Pairing identical-looking elements cannot turn a real edit into no change:
+    a new value, state, place or parent still differs."""
+    gone = [r for path, r in old.items() if path not in new]
+    fresh = [r for path, r in new.items() if path not in old]
+    waiting = {}
+    for record in fresh:
+        key = (fingerprint(record), place_key(record, new))
+        waiting.setdefault(key, []).append(record["path"])
+    old_paired, new_paired = set(), set()
+    for record in gone:
+        key = (fingerprint(record), place_key(record, old))
+        if waiting.get(key):
+            old_paired.add(record["path"])
+            new_paired.add(waiting[key].pop(0))
+    return old_paired, new_paired
+
+
 def tree_changes(before, after):
     old = {r["path"]: r for r in before}
     new = {r["path"]: r for r in after}
+    gone_paired, new_paired = recreated_pairs(old, new)
 
     def change(kind, record, **values):
         return dict(values, kind=kind, path=record["path"], parent=record["parent"], role=record["role"])
@@ -399,11 +433,12 @@ def tree_changes(before, after):
     changes = []
     for path, record in new.items():
         if path not in old:
-            changes.append(change("new", record, to=shown_value(record)))
+            if path not in new_paired:
+                changes.append(change("new", record, to=shown_value(record)))
         elif fingerprint(old[path]) != fingerprint(record):
             changes.append(change("changed", record, **{"from": shown_value(old[path]), "to": shown_value(record)}))
     return changes + [change("gone", record, **{"from": shown_value(record)})
-                      for path, record in old.items() if path not in new]
+                      for path, record in old.items() if path not in new and path not in gone_paired]
 
 
 def window_changes(before, after):
@@ -444,19 +479,206 @@ def acting_app(request):
     raise Refused("stale", "the app was closed or restarted; observe again")
 
 
-def press(request):
-    row = acting_app(request)
-    node, record = locate(row, request["target"])
+def action_names(node):
+    if quiet(node.get_action_iface) is None:
+        return []
+    return [(quiet(Atspi.Action.get_action_name, node, i) or "")
+            for i in range(min(quiet(node.get_n_actions, default=0), 40))]
+
+
+def combo_owner_path(node, record):
+    """The combo box above a menu/list item, or None for a popup in its own window."""
+    if record["role"] == "combo box":
+        return None
+    parent = quiet(node.get_parent)
+    for _ in range(20):
+        if parent is None:
+            return None
+        if (quiet(parent.get_role_name, default="") or "") == "combo box":
+            return parent.path
+        parent = quiet(parent.get_parent)
+    return None
+
+
+OPEN = ("expanded", "checked", "pressed")
+ELSEWHERE = ("menu", "menu bar", "tool bar", "document") # what an item in a combo box's popup is never under
+
+
+def is_open(record):
+    return any(s in record["states"] for s in OPEN)
+
+
+def in_a_popup(node):
+    """Whether an item can be in a combo box's popup. A menu's item or a sheet's cell cannot, whatever
+    has the focus."""
+    above = quiet(node.get_parent)
+    for _ in range(40):
+        if above is None:
+            break
+        if (quiet(above.get_role_name, default="") or "").startswith(ELSEWHERE):
+            return False
+        above = quiet(above.get_parent)
+    return True
+
+
+def open_combo_path(records):
+    """The combo box whose popup a detached item belongs to: open combos are expanded, checked or
+    pressed, or at least focused (Qt's popup is a separate dialog)."""
+    combos = [r for r in records if r["role"] == "combo box"]
+    for states in (OPEN, ("focused",)):
+        active = [r["path"] for r in combos if any(s in r["states"] for s in states)]
+        if len(active) == 1:
+            return active[0]
+    return None
+
+
+def combo_steps(names, fallback):
+    """How to pick an item: LibreOffice's popup cells need edit (select and focus) then activate (commit);
+    the other toolkits' one press/select/click action is enough."""
+    lowered = [name.lower() for name in names]
+    if "edit" in lowered and "activate" in lowered:
+        return ["edit", "activate"]
+    return [fallback]
+
+
+ITEM_ROLES = ("menu item", "check menu item", "radio menu item", "list item", "table cell", "option", "tree item")
+VALUE_ROLES = ("text", "label", "entry", "static", "paragraph")
+
+
+def combo_value_reading(records, combo_path, item_name, target_path, selected_name=None):
+    """What proves the combo box itself now reads as the chosen item, or False."""
+    by_path = {r["path"]: r for r in records}
+    combo = by_path.get(combo_path)
+    if combo is None:
+        return False
+    if combo["name"] == item_name or combo.get("text") == item_name:
+        return "the combo box reads %r" % item_name
+    for record in records:
+        if record["path"] == combo_path or record["role"] not in VALUE_ROLES:
+            continue
+        if record["name"] != item_name and record.get("text") != item_name:
+            continue
+        parent = by_path.get(record["parent"])
+        inside = False
+        for _ in range(20):
+            if parent is None:
+                break
+            if parent["path"] == combo_path:
+                inside = True
+                break
+            if parent["role"] in ("menu", "list", "list box", "table", "scroll pane", "tree"):
+                break
+            parent = by_path.get(parent["parent"])
+        if inside:
+            return "the combo box reads %r" % item_name
+    if selected_name == item_name:
+        return "the combo box has %r selected" % item_name
+    target = by_path.get(target_path) # in an open popup, selected is only highlighted
+    if target and "selected" in target["states"] and not is_open(combo):
+        return "%r is selected in the combo box" % item_name
+    return False
+
+
+def selected_child_name(node):
+    if node is None or quiet(node.get_selection_iface) is None:
+        return None
+    count = quiet(Atspi.Selection.get_n_selected_children, node, default=0)
+    if not count:
+        return None
+    child = quiet(Atspi.Selection.get_selected_child, node, 0)
+    return child and (quiet(child.get_name, default="") or "")
+
+
+def combo_reads(reader, combo_path, item_name, target_path):
+    node = reader.objects.get(combo_path)
+    return combo_value_reading(reader.records, combo_path, item_name, target_path,
+                               selected_child_name(node))
+
+
+def selected_in_popup(closed, opened, item_name):
+    added = {change["path"] for change in tree_changes(closed, opened) if change["kind"] == "new"}
+    return any(r["path"] in added and r["role"] in ITEM_ROLES and r["name"] == item_name
+               and "selected" in r["states"] for r in opened)
+
+
+def reopen_combo_check(row, combo_path, item_name):
+    """LibreOffice exposes no value on the combo box and drops the popup item when it commits. Reopen
+    the combo, read the item's selected state, then close it again. Only what opening it added counts:
+    the app may show the same name elsewhere, selected."""
+    reader = fresh_read(row, everything=True)
+    combo = next((r for r in reader.records if r["path"] == combo_path), None)
+    node = reader.objects.get(combo_path)
+    if not combo or node is None or "press" not in combo["ops"] or not combo.get("action"):
+        return False
+    if is_open(combo) or not quiet(Atspi.Action.do_action, node, combo["action"][0], default=False):
+        return False # still open: the app did not take the choice
+    time.sleep(0.15)
+    closed, reader = reader.records, fresh_read(row, everything=True)
+    selected = selected_in_popup(closed, reader.records, item_name)
+    combo = next((r for r in reader.records if r["path"] == combo_path), None)
+    node = reader.objects.get(combo_path)
+    if combo and node and is_open(combo) and combo.get("action"):
+        quiet(Atspi.Action.do_action, node, combo["action"][0], default=False)
+        time.sleep(0.1)
+    return "the combo box has %r selected" % item_name if selected else False
+
+
+def press_combo_item(row, node, record, combo_path, before, windows_before):
+    item_name = record["name"] or record.get("text") or ""
+    names = action_names(node)
+    lowered = [name.lower() for name in names]
+    steps = combo_steps(names, record["action"][1])
+    for step in steps:
+        if step.lower() not in lowered or not quiet(Atspi.Action.do_action, node, lowered.index(step.lower()),
+                                                    default=False):
+            raise Refused("unavailable", "the app refused %r on %s %r" % (step, record["role"], record["name"]))
+        if len(steps) > 1:
+            time.sleep(0.1)
+    deadline = time.monotonic() + CONFIRM_SECONDS
+    detail = False
+    while time.monotonic() < deadline:
+        time.sleep(0.08)
+        reader = fresh_read(row, everything=True)
+        detail = combo_reads(reader, combo_path, item_name, record["path"])
+        if detail or record["path"] not in reader.objects: # its popup is gone, so nothing more will show
+            break
+    if not detail:
+        detail = reopen_combo_check(row, combo_path, item_name)
+    final = fresh_read(row)
+    changes = tree_changes(before, final.records) + window_changes(windows_before, windows())
+    if detail:
+        return dict(snapshot(row, final), verdict="confirmed", detail=detail, changes=changes)
+    return dict(snapshot(row, final), verdict="unconfirmed",
+                detail="the combo box does not read back as %r" % item_name, changes=changes)
+
+
+def check_pressable(record):
     if "press" not in record["ops"]:
         reason = next(("is " + s for s in ("hidden", "disabled") if s in record["states"]), "has no press action")
         raise Refused("stale", "%s %r %s" % (record["role"], record["name"], reason))
-    windows_before = windows()
-    before, moving = baseline(row, request.get("looks", {}))
+
+
+def run_press(row, node, record, before, moving, windows_before):
+    combo_path = combo_owner_path(node, record) if record["role"] in ITEM_ROLES else None
+    if combo_path is None and record["role"] in ITEM_ROLES and in_a_popup(node):
+        combo_path = open_combo_path(before)
+    if combo_path:
+        return press_combo_item(row, node, record, combo_path, before, windows_before)
     watch = Watch(row, record, before, windows_before, moving)
     if not quiet(Atspi.Action.do_action, node, record["action"][0], default=False):
         raise Refused("unavailable", "the app refused %r on %s %r" % (record["action"][1], record["role"], record["name"]))
     verdict, detail = watch.judge()
+    moving |= watch.restless # a batch judges its later steps, and its summary, with what this one learned
     return dict(snapshot(row, watch.reader), verdict=verdict, detail=detail, changes=watch.changes)
+
+
+def press(request):
+    row = acting_app(request)
+    node, record = locate(row, request["target"])
+    check_pressable(record)
+    windows_before = windows()
+    before, moving = baseline(row, request.get("looks", {}))
+    return run_press(row, node, record, before, moving, windows_before)
 
 
 def baseline(row, looks):
@@ -539,15 +761,12 @@ class Watch:
         return "unconfirmed", "the app accepted the press, but nothing in it changed within %g s" % CONFIRM_SECONDS
 
 
-def set_text(request):
-    wanted = request["text"]
-    if len(wanted) > MAX_SET_TEXT:
-        raise Refused("usage", "text is longer than %d characters" % MAX_SET_TEXT)
-    row = acting_app(request)
-    node, record = locate(row, request["target"])
+def check_settable(record):
     if "set-text" not in record["ops"]:
         raise Refused("stale", "%s %r does not take text through AT-SPI" % (record["role"], record["name"]))
-    before = fresh_read(row).records
+
+
+def run_set_text(row, node, record, wanted, before):
     if not quiet(Atspi.EditableText.set_text_contents, node, wanted, default=False):
         raise Refused("unavailable", "the app refused text for %s %r" % (record["role"], record["name"]))
     reads, deadline = None, time.monotonic() + CONFIRM_SECONDS
@@ -564,6 +783,221 @@ def set_text(request):
         shown = "nothing" if reads is None else repr(clip(reads, TEXT_CHARS))
         verdict, detail = "unconfirmed", "the field reads %s instead" % shown
     return dict(snapshot(row, reader), verdict=verdict, detail=detail, changes=changes)
+
+
+def set_text(request):
+    wanted = request["text"]
+    if len(wanted) > MAX_SET_TEXT:
+        raise Refused("usage", "text is longer than %d characters" % MAX_SET_TEXT)
+    row = acting_app(request)
+    node, record = locate(row, request["target"])
+    check_settable(record)
+    before = fresh_read(row).records
+    return run_set_text(row, node, record, wanted, before)
+
+
+# --- steps -----------------------------------------------------------------------------------------
+
+def normalize_name(value):
+    text = " ".join((value or "").split()).casefold()
+    for suffix in ("...", "\u2026"):
+        if text.endswith(suffix):
+            return text[:-len(suffix)].rstrip()
+    return text
+
+
+def menu_title(record, by_path):
+    """A closed menu item's path as observe lists it: "Data > Sort > Descending"."""
+    names = [record.get("name", "")]
+    parent = by_path.get(record.get("parent"))
+    role = record.get("role", "")
+    while "menu" in role and parent and "menu" in parent.get("role", ""):
+        if parent.get("role") == "menu":
+            names.insert(0, parent.get("name", ""))
+        parent = by_path.get(parent.get("parent"))
+    return " > ".join(name for name in names if name)
+
+
+def named_matches(records, name, action):
+    wanted = normalize_name(name)
+    needed = "set-text" if action in ("set_text", "set-text") else "press"
+    by_path = {record["path"]: record for record in records}
+    matches = []
+    for record in records:
+        if needed not in record.get("ops", []):
+            continue
+        if any(state in record.get("states", []) for state in ("hidden", "disabled")):
+            continue
+        if normalize_name(record.get("name", "")) == wanted or \
+                normalize_name(menu_title(record, by_path)) == wanted:
+            matches.append(record)
+    return matches
+
+
+def choose_named(records, name, action, earlier=()):
+    """Pick one element for a name step; never guess between matches. Pure. Gives the element or None,
+    whether it is new since `earlier`, and every match that was in the running."""
+    matches = named_matches(records, name, action)
+    arrived = new_matches(matches, records, name, action, earlier)
+    pool = arrived or matches
+    if len(pool) > 1: # what just appeared goes first, then "Sort..." asked for as "Sort..." beats "Sort"
+        pool = exact_matches(pool, records, name) or pool
+    return (pool[0] if len(pool) == 1 else None), bool(arrived), pool
+
+
+def closed_item(record):
+    return record.get("showing") is False and record.get("role") in MENUS
+
+
+def new_matches(matches, records, name, action, earlier):
+    """The matches that could not be used before: they were not there, were in a closed menu, were
+    disabled, or had another name. An element recreated in its old place is not new."""
+    usable = {r["path"] for r in named_matches(list(earlier), name, action) if not closed_item(r)}
+    _gone, recreated = recreated_pairs({r["path"]: r for r in earlier}, {r["path"]: r for r in records})
+    return [r for r in matches if not closed_item(r) and r["path"] not in usable and r["path"] not in recreated]
+
+
+def exact_matches(matches, records, name):
+    wanted, by_path = " ".join(name.split()), {r["path"]: r for r in records}
+    return [r for r in matches if wanted in (" ".join(r.get("name", "").split()), menu_title(r, by_path))]
+
+
+def match_label(record, by_path):
+    parent = by_path.get(record.get("parent"))
+    where = " under %s %r" % (parent.get("role"), parent.get("name")) if parent else ""
+    return "%s %r%s" % (record.get("role"), record.get("name"), where)
+
+
+def named_refusal(name, matches, records):
+    by_path = {item["path"]: item for item in records}
+    listed = "; ".join(match_label(item, by_path) for item in matches)
+    return Refused("stale", "%r matches %d elements: %s; use a ref or a more exact name" %
+                   (name, len(matches), listed))
+
+
+def find_named(row, name, action, earlier, settling):
+    """The one element with this name. After a press that may still be opening something (`settling`),
+    a match that was there all along is taken only once nothing new has turned up for a moment."""
+    started, closed = time.monotonic(), None
+    settling = settling and " > " not in name # a menu path can only mean that item
+    while True:
+        reader = fresh_read(row)
+        record, new, matches = choose_named(reader.records, name, action, earlier)
+        late = time.monotonic() - started >= (NAME_SECONDS if not (matches or closed) else STALE_SECONDS)
+        if not matches and (closed is None or late): # closed menus are slow to read, so not each time
+            full = fresh_read(row, everything=True)
+            found = choose_named(full.records, name, action, earlier)
+            closed = (full,) + found if found[2] else closed
+        if not matches and closed:
+            reader, record, new, matches = closed
+        if matches and (new and record or not settling or late):
+            if record is None:
+                raise named_refusal(name, matches, reader.records)
+            return reader.objects[record["path"]], record
+        if not matches and late:
+            raise Refused("stale", "no element named %r takes %s within %g s; observe again" %
+                          (name, "press" if action == "press" else "text", NAME_SECONDS))
+        time.sleep(0.15)
+
+
+def validate_steps(items):
+    if not isinstance(items, list) or not (1 <= len(items) <= MAX_BATCH):
+        raise Refused("usage", "steps takes 1 to %d steps" % MAX_BATCH)
+    for index, step in enumerate(items, 1):
+        if not isinstance(step, dict):
+            raise Refused("usage", "step %d: must be an object" % index)
+        action = step.get("action")
+        if action not in ("press", "set_text"):
+            raise Refused("usage", "step %d: unknown action %r" % (index, action))
+        has_ref, has_name = "ref" in step, "name" in step
+        if has_ref == has_name:
+            raise Refused("usage", "step %d: takes exactly one of ref or name" % index)
+        if has_ref and "target" not in step:
+            raise Refused("usage", "step %d: missing target" % index)
+        if has_name and not isinstance(step.get("name"), str):
+            raise Refused("usage", "step %d: name must be a string" % index)
+        if action == "set_text":
+            if not isinstance(step.get("text"), str):
+                raise Refused("usage", "step %d: missing text" % index)
+            if len(step["text"]) > MAX_SET_TEXT:
+                raise Refused("usage", "step %d: text is longer than %d characters" % (index, MAX_SET_TEXT))
+    return items
+
+
+def step_label(step, record):
+    if record is not None and record.get("name"):
+        return record["name"]
+    if step.get("name"):
+        return step["name"]
+    return "#%s" % step.get("ref", "?")
+
+
+def step_once(row, step, state):
+    """Run one step through the same checks and actions as a single command."""
+    action = step["action"]
+    if "name" in step:
+        node, record = find_named(row, step["name"], action, state["before"], state["settling"])
+    else:
+        node, record = locate(row, step["target"])
+    if action == "press":
+        check_pressable(record)
+        # Read now, not before the name was found: what turned up meanwhile must not count as proof.
+        windows_before = windows()
+        before, moving = baseline(row, state["looks"])
+        reply = run_press(row, node, record, before, moving, windows_before)
+        state["restless"] |= moving
+    else:
+        check_settable(record)
+        before = fresh_read(row).records
+        reply = run_set_text(row, node, record, step["text"], before)
+    state["before"] = before
+    # A flipped check box or a chosen combo box item is done; any other press may still open something.
+    state["settling"] = action == "press" and record["role"] not in FLIPS and \
+        "the combo box" not in reply["detail"]
+    return step_label(step, record), reply
+
+
+def steps(request):
+    items = validate_steps(request.get("steps"))
+    row = acting_app(request)
+    windows_start = windows()
+    looks = request.get("looks", {})
+    start, moving = baseline(row, looks)
+    state = {"before": start, "looks": looks, "restless": moving, "settling": False}
+    results, completed = [], 0
+    for index, step in enumerate(items):
+        action, label = step["action"], step_label(step, None)
+        try:
+            label, reply = step_once(row, step, state)
+        except Refused as error:
+            results.append({"index": index, "action": action, "label": label, "status": "stopped",
+                            "verdict": "refused", "kind": error.kind, "detail": str(error)})
+            break
+        verdict = reply["verdict"]
+        results.append({"index": index, "action": action, "label": label,
+                        "status": "confirmed" if verdict == "confirmed" else "stopped",
+                        "verdict": verdict, "detail": reply["detail"]})
+        if verdict != "confirmed":
+            break
+        completed += 1
+        state["looks"] = {r["path"]: r["look"] for r in reply["nodes"] if not r.get("editable")}
+    return steps_reply(row, results, completed, len(items), start, windows_start, state["restless"])
+
+
+def steps_reply(row, results, completed, total, start, windows_start, restless_paths):
+    reader = fresh_read(row)
+    changes = tree_changes(start, reader.records) + window_changes(windows_start, windows())
+    for change in changes:
+        change["restless"] = change.get("path") in restless_paths or change.get("parent") in restless_paths
+    changes.sort(key=lambda change: change["restless"])
+    last = results[-1]
+    reply = dict(snapshot(row, reader), steps=results, completed=completed, total=total, changes=changes)
+    if completed == total:
+        return dict(reply, verdict="confirmed", detail="%d of %d steps confirmed" % (completed, total))
+    reply["detail"] = "step %d: %s" % (last["index"] + 1, last["detail"])
+    if last["verdict"] == "refused":
+        return dict(reply, verdict="refused", kind=last["kind"])
+    return dict(reply, verdict="unconfirmed")
 
 
 # --- replies ---------------------------------------------------------------------------------------
@@ -617,6 +1051,8 @@ def answer(request):
         return press(request)
     if op == "set-text":
         return set_text(request)
+    if op == "steps":
+        return steps(request)
     raise Refused("usage", "unknown operation %r" % (op,))
 
 

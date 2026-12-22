@@ -19,6 +19,10 @@ module Wrangle
     HELPER = File.expand_path("linux/atspi_helper.py", __dir__)
     MARKER = "WRANGLE-ATSPI "
     TIMEOUT = 40
+    BATCH_TIMEOUT = 300
+    MAX_STEPS = 16
+    MAX_SET_TEXT = 65_536
+    FIELDS = { "press" => %w[action ref name], "set_text" => %w[action ref name text] }.freeze
     KEPT_REFS = 6000
 
     # The guest named what went wrong: stale (observe again), usage, or unavailable.
@@ -34,33 +38,112 @@ module Wrangle
     def self.home = File.join(ENV["WRANGLE_HOME"] || File.join(Dir.home, ".wrangle"), "atspi")
 
     def initialize(ssh: ENV.fetch("WRANGLE_ATSPI_SSH", nil), label: "default", home: self.class.home,
-                   timeout: TIMEOUT)
+                   timeout: TIMEOUT, batch_timeout: BATCH_TIMEOUT)
       raise ArgumentError, "a label is letters, digits, dots, dashes and underscores" unless
         label.match?(/\A[A-Za-z0-9_][A-Za-z0-9._-]*\z/)
 
       @ssh = Shellwords.split(ssh.to_s)
       @path = File.join(home, "#{label}.json")
       @timeout = timeout
+      @batch_timeout = batch_timeout
       @vault = Secrets::Vault.new
     end
 
-    def apps = redact(call("op" => "apps"))
-    def enable = redact(call("op" => "enable"))
-    def observe(app, all: false) = remember(call("op" => "observe", "app" => app, "all" => all))
+    def apps = redact(call({ "op" => "apps" }))
+    def enable = redact(call({ "op" => "enable" }))
+    def observe(app, all: false) = remember(call({ "op" => "observe", "app" => app, "all" => all }))
     def press(ref) = act("press", ref)
     def set_text(ref, text) = act("set-text", ref, "text" => text)
+
+    # Validates the whole list against the last observation before sending anything.
+    def steps(list)
+      steps = parse_steps(list)
+      state = load_state
+      steps = steps.each_with_index.map { |step, index| resolve_step(step, index + 1, state) }
+      request = { "op" => "steps", "steps" => steps, "looks" => state["looks"] }
+      reply = call(request.merge(state["app"].slice("pid", "bus")), timeout: @batch_timeout, acting: true)
+      remember(reply, state)
+    end
 
     private
 
     def act(operation, ref, extra = {})
       state = load_state
-      target = state["refs"].find { |_path, entry| entry["ref"] == ref }
-      raise Refusal.new("stale", "no ref #{ref}; observe again") unless target
-
-      path, entry = target
-      request = { "op" => operation, "target" => { "path" => path, **entry.except("ref") } }
+      target = target_for(state, ref)
+      request = { "op" => operation, "target" => target }
       request["looks"] = state["looks"] if operation == "press"
       remember(call(request.merge(state["app"].slice("pid", "bus"), extra)), state)
+    end
+
+    def target_for(state, ref)
+      path, entry = state["refs"].find { |_path, item| item["ref"] == ref }
+      raise Refusal.new("stale", "no ref #{ref}; observe again") unless path
+
+      { "path" => path, **entry.except("ref") }
+    end
+
+    def parse_steps(list)
+      raise ArgumentError, "steps --batch takes a JSON list of 1 to #{MAX_STEPS} steps" unless
+        list.is_a?(Array) && list.length.between?(1, MAX_STEPS)
+
+      list.each_with_index.map { |step, index| parse_step(step, index + 1) }
+    end
+
+    def parse_step(step, number)
+      raise ArgumentError, "step #{number}: must be an object" unless step.is_a?(Hash)
+
+      action = step["action"]
+      raise ArgumentError, "step #{number}: missing field \"action\"" if action.nil?
+      raise ArgumentError, "step #{number}: unknown action #{action.inspect}" unless FIELDS.key?(action)
+
+      check_fields(step, action, number)
+      normalized = { "action" => action }.merge(step_target(step, number))
+      normalized["text"] = step_text(step, number) if action == "set_text"
+      normalized
+    end
+
+    def check_fields(step, action, number)
+      unknown = step.keys - FIELDS.fetch(action)
+      raise ArgumentError, "step #{number}: unknown field #{unknown.first.inspect}" unless unknown.empty?
+    end
+
+    def step_target(step, number)
+      has_ref = step.key?("ref")
+      has_name = step.key?("name")
+      raise ArgumentError, "step #{number}: takes exactly one of ref or name" unless has_ref ^ has_name
+      return { "name" => step_name(step, number) } if has_name
+
+      ref = step["ref"]
+      raise ArgumentError, "step #{number}: ref must be a positive integer" unless ref.is_a?(Integer) && ref.positive?
+
+      { "ref" => ref }
+    end
+
+    def resolve_step(step, number, state)
+      return step unless step.key?("ref")
+
+      step.merge("target" => target_for(state, step["ref"]))
+    rescue Refusal
+      raise Refusal.new("stale", "step #{number}: no ref #{step["ref"]}; observe again")
+    end
+
+    def step_name(step, number)
+      name = step["name"]
+      raise ArgumentError, "step #{number}: name must be a non-empty string" unless name.is_a?(String) && !name.empty?
+
+      name
+    end
+
+    def step_text(step, number)
+      raise ArgumentError, "step #{number}: missing field \"text\"" unless step.key?("text")
+
+      text = step["text"]
+      raise ArgumentError, "step #{number}: text must be a string" unless text.is_a?(String)
+      if text.length > MAX_SET_TEXT
+        raise ArgumentError, "step #{number}: text is longer than #{MAX_SET_TEXT} characters"
+      end
+
+      text
     end
 
     # Numbers every element that can be acted on, and keeps the numbers an earlier look gave.
@@ -105,10 +188,11 @@ module Wrangle
       missing || raise(Refusal.new("stale", "nothing has been observed yet; run observe first"))
     end
 
-    def call(request)
+    def call(request, timeout: @timeout, acting: nil)
       raise DriverUnavailable, "set WRANGLE_ATSPI_SSH to the ssh command that reaches the guest" if @ssh.empty?
 
-      output, errors, status = capture(script(request), acting: request.key?("target"))
+      acting = request.key?("target") if acting.nil?
+      output, errors, status = capture(script(request), acting: acting, timeout: timeout)
       line = output.lines.reverse.find { |text| text.start_with?(MARKER) }
       unless line
         tail = [errors, output].join("\n").lines.map(&:strip).reject(&:empty?).last(3).join(" | ")
@@ -125,15 +209,15 @@ module Wrangle
       "#{File.read(HELPER)}\nmain(#{JSON.generate(JSON.generate(request, ascii_only: true))})\n"
     end
 
-    def capture(input, acting:)
+    def capture(input, acting:, timeout:)
       Open3.popen3(*@ssh, "python3", "-") do |stdin, stdout, stderr, process|
         readers = [stdout, stderr].map { |io| Thread.new { read_all(io) } }
         send_input(stdin, input)
-        unless process.join(@timeout)
+        unless process.join(timeout)
           Process.kill("TERM", process.pid)
           process.join(2)
           note = acting ? "; the action may have happened, so observe before trying again" : ""
-          raise DriverTimeout, "the guest did not answer in #{@timeout} s#{note}"
+          raise DriverTimeout, "the guest did not answer in #{timeout} s#{note}"
         end
         [*readers.map { |reader| reader.value.dup.force_encoding("UTF-8").scrub }, process.value]
       end

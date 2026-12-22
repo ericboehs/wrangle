@@ -13,6 +13,7 @@ class AtspiTest < Minitest::Test
     File.write(@ssh, <<~SH)
       #!/bin/sh
       printf '%s\\n' "$@" > #{@dir}/argv
+      echo x >> #{@dir}/calls
       cat > #{@dir}/stdin
       echo "a login banner"
       cat #{@dir}/reply
@@ -250,6 +251,128 @@ class AtspiTest < Minitest::Test
 
     assert_match(/accessibility off/, out)
     assert_match(/9  exposes nothing  chromium "New Tab" on workspace 1/, out)
+  end
+
+  def test_steps_validates_the_whole_batch_before_sending
+    answer(seen(node("/a", "Go"), node("/f", "Field", ops: ["set-text"])))
+    run_command("observe", "calc")
+    too_long = "x" * (Wrangle::Atspi::MAX_SET_TEXT + 1)
+    bad = [
+      ["steps", "--batch", "not json"],
+      ["steps", "--batch", "[]"],
+      ["steps", "--batch", JSON.generate(Array.new(17) { { action: "press", ref: 1 } })],
+      ["steps", "--batch", '[{"action":"click","ref":1}]'],
+      ["steps", "--batch", '[{"action":"press","ref":1,"extra":true}]'],
+      ["steps", "--batch", '[{"action":"press","ref":1,"name":"Go"}]'],
+      ["steps", "--batch", '[{"action":"press"}]'],
+      ["steps", "--batch", '[{"action":"set_text","ref":2}]'],
+      ["steps", "--batch", JSON.generate([{ action: "set_text", ref: 2, text: too_long }])],
+      ["steps"]
+    ]
+    bad.each do |argv|
+      FileUtils.rm_f(File.join(@dir, "argv"))
+      code, _, err = run_command(*argv)
+      assert_equal 2, code, argv.join(" ")
+      assert_match(/step|steps/, err)
+      refute File.exist?(File.join(@dir, "argv")), "nothing is sent for #{argv.join(" ")}"
+    end
+    FileUtils.rm_f(File.join(@dir, "argv"))
+    code, _, err = run_command("steps", "--batch", '[{"action":"press","ref":99}]')
+    assert_equal 3, code
+    assert_match(/step 1: no ref 99/, err)
+    refute File.exist?(File.join(@dir, "argv"))
+  end
+
+  def test_steps_runs_in_one_ssh_call_and_prints_each_step
+    answer(seen(node("/a", "Go"), node("/f", "Field", ops: ["set-text"])))
+    run_command("observe", "calc")
+    steps = [
+      { "index" => 0, "action" => "press", "label" => "Go", "status" => "confirmed",
+        "verdict" => "confirmed", "detail" => "the app changed" },
+      { "index" => 1, "action" => "set_text", "label" => "Field", "status" => "confirmed",
+        "verdict" => "confirmed", "detail" => "the field reads back exactly" }
+    ]
+    changes = [{ "kind" => "changed", "path" => "/a", "role" => "button", "from" => "'Go'", "to" => "'Gone'" }]
+    outcome = { verdict: "confirmed", detail: "2 of 2 steps confirmed", steps: steps,
+                completed: 2, total: 2, changes: changes }
+    answer(seen(node("/a", "Go"), node("/f", "Field", ops: ["set-text"]), **outcome))
+    batch = [{ action: "press", ref: 1 }, { action: "set_text", name: "Field", text: "hi" }]
+    FileUtils.rm_f(File.join(@dir, "calls"))
+    code, out, = run_command("steps", "--batch", JSON.generate(batch))
+
+    assert_equal 0, code
+    assert_equal 1, File.readlines(File.join(@dir, "calls")).length
+    assert_equal "steps", sent["op"]
+    assert_equal({ "path" => "/a", "role" => "button", "name_sha" => "sha-Go" }, sent["steps"][0]["target"])
+    assert_equal({ "action" => "set_text", "name" => "Field", "text" => "hi" }, sent["steps"][1])
+    assert sent.key?("looks")
+    assert_equal ['step 1 press "Go" confirmed: the app changed',
+                  'step 2 set_text "Field" confirmed: the field reads back exactly',
+                  "batch   2 of 2 done",
+                  "  changed: 1 button 'Go' -> 'Gone'",
+                  "refs 2 now; elements keep their numbers (observe lists them)"], out.lines(chomp: true)
+  end
+
+  def test_steps_exit_codes_stopped_lines_and_json
+    answer(seen(node("/a", "Go")))
+    run_command("observe", "calc")
+    steps = [
+      { "index" => 0, "action" => "press", "label" => "Go", "status" => "confirmed",
+        "verdict" => "confirmed", "detail" => "the app changed" },
+      { "index" => 1, "action" => "press", "label" => "Go", "status" => "stopped",
+        "verdict" => "unconfirmed", "detail" => "nothing in it changed" }
+    ]
+    reply = seen(node("/a", "Go"), verdict: "unconfirmed", detail: "step 2: nothing in it changed",
+                                   steps: steps, completed: 1, total: 2, changes: [])
+    answer(reply)
+    code, out, = run_command("steps", "--batch", '[{"action":"press","ref":1},{"action":"press","ref":1}]')
+    assert_equal 1, code
+    assert_includes out, "step 2 press \"Go\" STOPPED: nothing in it changed"
+    assert_includes out, "batch   1 of 2 done"
+
+    refused = [{ "index" => 0, "action" => "press", "label" => "Nope", "status" => "stopped",
+                 "verdict" => "refused", "kind" => "stale", "detail" => "no element named \"Nope\"" }]
+    reply = seen(node("/a", "Go"), verdict: "refused", kind: "stale",
+                                   detail: "step 1: no element named \"Nope\"", steps: refused, completed: 0, total: 1,
+                                   changes: [])
+    answer(reply)
+    code, out, = run_command("steps", "--batch", '[{"action":"press","name":"Nope"}]', "--json")
+    assert_equal 3, code
+    parsed = JSON.parse(out)
+    facts = parsed.values_at("verdict", "completed", "total", "steps")
+    assert_equal ["refused", 0, 1, 1], [*facts.first(3), facts.last.length]
+    assert_equal 1, parsed["nodes"].first["ref"]
+  end
+
+  def test_steps_keep_ref_numbers_and_mask_secrets
+    key = "sk-ant-#{"a1B2" * 10}"
+    answer(seen(node("/a", "One"), node("/b", "Two")))
+    run_command("observe", "calc")
+    steps = [{ "index" => 0, "action" => "press", "label" => "Copy #{key}", "status" => "confirmed",
+               "verdict" => "confirmed", "detail" => "the app changed" }]
+    changes = [{ "kind" => "changed", "path" => "/b", "role" => "button", "from" => "'Two'", "to" => "'Three'" }]
+    outcome = { verdict: "confirmed", detail: "1 of 1 steps confirmed", steps: steps,
+                completed: 1, total: 1, changes: changes }
+    answer(seen(node("/b", "Two"), node("/c", "Three"), **outcome))
+    code, out, = run_command("steps", "--batch", '[{"action":"press","ref":2}]')
+    assert_equal 0, code
+    refute_includes out, key
+    assert_match(/⟦secret 1/, out)
+    assert_match(/changed: 2 button 'Two' -> 'Three'/, out)
+    answer(seen(node("/b", "Two"), node("/c", "Three")))
+    _, out, = run_command("observe", "calc", "--json")
+    refs = JSON.parse(out)["nodes"].to_h { [_1["name"], _1["ref"]] }
+    assert_equal({ "Two" => 2, "Three" => 3 }, refs)
+  end
+
+  def test_a_batch_timeout_says_actions_may_have_happened
+    answer(seen(node("/a", "Go")))
+    guest = atspi(timeout: 5, batch_timeout: 0.3)
+    guest.observe("calc")
+    File.write(@ssh, "#!/bin/sh\nexec sleep 30\n")
+    error = assert_raises(Wrangle::DriverTimeout) { guest.steps([{ "action" => "press", "ref" => 1 }]) }
+
+    assert_match(/may have happened/, error.message)
   end
 
   # The helper's judgement needs no accessibility bus, so it runs here with the reads faked.

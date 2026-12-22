@@ -7,7 +7,8 @@ class HereCommandTest < Minitest::Test
   # Answers like a Hyprland desktop, and writes down what it was told to do.
   class FakeDesktop
     attr_reader :sent, :layout
-    attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform
+    attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform, :close_after,
+                  :back_to, :browser
 
     def initialize
       @sent = []
@@ -17,6 +18,8 @@ class HereCommandTest < Minitest::Test
       @pointer = [5, 5]
       @thief = "0xa"
       @follow = {}
+      @back_to = "0xa"
+      @browser = "chromium.desktop\n"
     end
 
     def window(address, name, pid, order)
@@ -28,7 +31,7 @@ class HereCommandTest < Minitest::Test
       case command.first
       when "hyprctl" then [hyprctl(*command.drop(1)), true]
       when "grim" then [command.last == "-" ? "P6 picture" : "", @sent << command]
-      when "xdg-settings" then ["chromium.desktop\n", true]
+      when "xdg-settings" then [browser, !browser.empty?]
       else
         @sent << (input.empty? ? command : [*command, input])
         steal
@@ -38,10 +41,17 @@ class HereCommandTest < Minitest::Test
 
     # Another window takes the keyboard; one that is not there yet is a new window of chromium.
     def steal
+      close_dialog if close_after == @sent.length
       return unless steal_after == @sent.length
 
       @windows += [window(thief, "chromium", 10, 0)] unless @windows.any? { _1["address"] == thief }
       @front = thief
+    end
+
+    # Return closes the dialog, and the keyboard goes back.
+    def close_dialog
+      @windows = @windows.reject { _1["address"] == thief }
+      @front = back_to
     end
 
     def hyprctl(what, argument)
@@ -111,8 +121,9 @@ class HereCommandTest < Minitest::Test
     desktop = Wrangle::Hyprland.new(run: @fake.method(:call), pointer: @fake, keyboard: @fake, sleeper: ->(_) {})
     launch = lambda do |*words|
       @launched << words
-      @fake.windows += [@fake.window("0xc", "new", 30, 0)] if words.first == "gtk-launch"
-      @fake.windows.each { _1["title"] = "Example" } if words.first == "xdg-open"
+      @fake.windows += @new_windows || [@fake.window("0xc", "new", 30, 0)] if words.first == "gtk-launch"
+      @fake.windows.each { _1["title"] = "Example" } if words.first == "xdg-open" && !@on_open
+      @on_open&.call
     end
     Wrangle::HereCommand.new(desktop:, entries: Wrangle::DesktopEntries.new([@apps]), launch:, sleeper: ->(_) {},
                              out: @out, err: @err, input: StringIO.new("from stdin"))
@@ -172,6 +183,61 @@ class HereCommandTest < Minitest::Test
     assert_equal 0, ask("press ctrl+s then type name", "--app", "chromium"), @out.string
     assert_equal "0xe", @fake.front
     assert_equal %w[wtype - name], @fake.sent.last
+  end
+
+  def test_after_the_dialog_closes_its_window_gets_the_next_key
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+    @fake.close_after = 2
+
+    assert_equal 0, ask("press ctrl+s then press enter then close tab", "--app", "chromium"), @out.string
+    assert_equal ["tap", ["ctrl"], 17], @fake.sent.last
+  end
+
+  def test_after_the_dialog_another_window_that_was_there_is_still_refused
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+    @fake.close_after = 2
+    @fake.back_to = "0xd"
+
+    assert_equal 1, ask("press ctrl+s then press enter then close tab", "--app", "chromium")
+    assert_equal 2, @fake.sent.length
+  end
+
+  def test_the_window_behind_an_open_dialog_is_refused
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+    @fake.close_after = 2
+    @fake.define_singleton_method(:close_dialog) { @front = back_to } # the dialog stays
+
+    assert_equal 1, ask("press ctrl+s then press enter then close tab", "--app", "chromium")
+    assert_equal 2, @fake.sent.length
+  end
+
+  def test_without_a_default_browser_the_front_window_that_changes_is_taken
+    @fake.browser = ""
+    @fake.windows << @fake.window("0xf", "", 40, 3)
+    @on_open = -> { @fake.front = "0xa" }
+
+    assert_equal 0, ask("open example.com", "--here"), @err.string
+    assert_equal "0xa", @fake.front
+    refute command.send(:belongs?, @fake.windows.last, "", nil), "an empty class is no app"
+  end
+
+  def test_of_changed_browser_windows_the_last_used_is_taken
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.windows.first["focusHistoryID"] = 3
+
+    assert_equal 0, ask("open example.com then type hi", "--here"), @err.string
+    assert_equal "0xd", @fake.front
+  end
+
+  def test_a_started_app_takes_its_own_window_not_another_new_one
+    @new_windows = [@fake.window("0xf", "other", 50, 0), @fake.window("0xc", "org.gnome.Calculator", 30, 0)]
+
+    assert_equal 0, ask("open calculator then type 1", "--here")
+    assert_equal "0xc", @fake.front
   end
 
   def test_scrolling_in_a_request_leaves_the_pointer_so_keys_stay_with_the_window

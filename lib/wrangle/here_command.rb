@@ -178,8 +178,8 @@ module Wrangle
     end
 
     def belongs?(window, name, entry)
-      classes = [window["class"], window["initialClass"]].compact.map(&:downcase)
-      wanted = [name, entry&.id, entry&.window_class].compact.map(&:downcase)
+      classes = [window["class"], window["initialClass"]].compact.map(&:downcase) - [""]
+      wanted = [name, entry&.id, entry&.window_class].compact.map(&:downcase) - [""]
       wanted.intersect?(classes)
     end
 
@@ -208,23 +208,35 @@ module Wrangle
       return @desktop.focus(window) if window
 
       before = @desktop.windows.to_h { _1.values_at("address", "title") }
+      before[:front] = @desktop.front&.fetch("address")
       entry = step.dig("found", "entry")
       entry ? @launch.call("gtk-launch", entry.id) : @launch.call("xdg-open", step["url"])
       @desktop.focus(opened_window(before, step))
     end
 
     # A new window. An address opens in the default browser, perhaps one that is there already, whose title
-    # then changes; no other app's window counts.
+    # then changes (the one used last); no other app's window counts. Without a known browser, the front window
+    # changes. A started app's own window comes first; one whose class names it nowhere is taken after a while.
     def opened_window(before, step)
       browser = (@desktop.default_browser if step["url"])
-      entry = browser && @entries.find(browser)
+      entry = step["url"] ? browser && @entries.find(browser) : step.dig("found", "entry")
+      polls = 0
       @desktop.wait_until("#{step["app"] || "the browser"} did not open a window", seconds: 15) do
-        windows = @desktop.windows
-        next windows.find { !before.key?(_1["address"]) } unless step["url"]
+        polls += 1
+        next front_changed(before) if step["url"] && !browser
+        next started_window(before, step, entry, polls) unless step["url"]
 
-        windows = windows.select { belongs?(_1, browser.to_s, entry) }
-        windows.find { !before.key?(_1["address"]) } || windows.find { before[_1["address"]] != _1["title"] }
+        windows = @desktop.windows.select { belongs?(_1, browser, entry) }
+        windows.find { !before.key?(_1["address"]) } ||
+          windows.reject { before[_1["address"]] == _1["title"] }.min_by { _1["focusHistoryID"] }
       end
+    end
+
+    def front_changed(before) = @desktop.front.then { _1 if _1 && _1["address"] != before[:front] }
+
+    def started_window(before, step, entry, polls)
+      fresh = @desktop.windows.reject { before.key?(_1["address"]) }
+      fresh.find { belongs?(_1, step["app"], entry) } || (fresh.first if polls > 100)
     end
 
     def wheel(to)

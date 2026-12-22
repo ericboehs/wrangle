@@ -31,6 +31,7 @@ module Wrangle
       @keyboard = keyboard
       @sleeper = sleeper
       @expected = nil
+      @trail = []
     end
 
     def windows = ask("clients").select { _1["mapped"] }
@@ -48,14 +49,14 @@ module Wrangle
     end
 
     # Before every key and click: the screen is not locked and the same window is still in front, or a
-    # dialog its app has just opened, as ctrl+s does. Another window of that app, one that was there, is not.
+    # dialog its app has just opened, as ctrl+s does, or the window keys went to before it, once it is closed.
+    # Another window of that app, one that was there, is not.
     def check!
       raise DriverUnavailable, "the screen is locked" if locked?
 
       now = front
       expect(now) unless @expected
-      raise Moved, "#{now ? now["class"] : "nothing"} is in front now" unless
-        now && (now["address"] == @expected || (now["pid"] == @pid && !@known.include?(now["address"])))
+      raise Moved, "#{now ? now["class"] : "nothing"} is in front now" unless now && allowed?(now)
 
       expect(now)
     end
@@ -156,9 +157,18 @@ module Wrangle
 
     private
 
+    def allowed?(now)
+      address = now["address"]
+      return true if address == @expected
+      return false unless now["pid"] == @pid
+
+      !@known.include?(address) || (@trail.include?(address) && windows.none? { _1["address"] == @expected })
+    end
+
     # Keys go to this window, and the windows there now are not new.
     def expect(window)
       @expected = window&.fetch("address")
+      @trail |= [@expected].compact
       @pid = window&.fetch("pid")
       @known = windows.map { _1["address"] }
     end

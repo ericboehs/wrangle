@@ -721,7 +721,9 @@ wrangle do "open files" --here
 
 Nothing is sent while the screen is locked, and it stops when another app takes the front. `wrangle do` there does
 shortcuts, typing, scrolling and opening apps by their exact name. It cannot click by name yet, and refuses a request
-that asks for it before sending anything.
+that asks for it before sending anything. A dialog the app opens itself gets the keys, but a file dialog from
+the desktop portal (`xdg-desktop-portal`, as Chromium's save dialog on Omarchy) is another process, so it stops the
+request there.
 
 Not there yet: `wrangle vnc`, clicking by name, page screenshots and the agent pointer. They need Swift and Apple's
 frameworks, and say so.

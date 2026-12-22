@@ -468,6 +468,10 @@ class PressActionTest(unittest.TestCase):
             self.assertEqual([0, "check"], helper.press_action(Node()))
             names[0] = "uncheck"
             self.assertEqual([0, "uncheck"], helper.press_action(Node()))
+            helper.ACTIONS.clear()
+            answers[:] = [0]
+            self.assertIsNone(helper.press_action(Node()))
+            self.assertIsNone(helper.press_action(Node()), "an answered none is not asked again")
         finally:
             helper.Atspi, helper.GLib = saved
             helper.ACTIONS.clear()

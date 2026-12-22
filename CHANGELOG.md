@@ -26,10 +26,14 @@ takes screenshots, types, clicks and runs plain requests.
   belong to, so `ctrl+a` is no longer `ctrl+q` on AZERTY.
 - On Hyprland, keys and clicks go only to the window they were meant for, not to another window of the same app,
   such as the one under the pointer after a scroll; a dialog the app opens itself, as `ctrl+s` does, still gets
-  them. `wrangle do` leaves the pointer where it scrolled.
-- Opening an address waits for the default browser's window, never another app whose title changed.
+  them, and once it closes, the window it came from gets them again. `wrangle do` leaves the pointer where it
+  scrolled. A file dialog of the desktop portal is another process, so it still stops a request.
+- Opening an address waits for the default browser's window it used last, never another app whose title changed;
+  without a known default browser, for the front window to change. Starting an app waits for that app's window
+  rather than any new one, and takes any new one only after a while.
 - `wrangle here` maps points on a rotated monitor, and takes negative numbers anywhere after `scroll` or `type`.
-- `wrangle atspi` asks again for a control's press action when the app was busy, instead of forgetting it.
+- `wrangle atspi` asks again for a control's press action when the app was busy, instead of forgetting it,
+  and does not ask again of a control that said it has none.
 
 ## [0.9.1] - 2026-12-22
 

@@ -1,0 +1,153 @@
+import AppKit
+import FluidAudio
+import VoiceCore
+
+/// Parakeet Ultra on the Neural Engine. One manager, so one recording at a time.
+actor Parakeet {
+    private let manager = AsrManager(config: .default)
+    private var names: [String]?
+
+    static func load(names: [String]?, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> Parakeet {
+        let parakeet = Parakeet()
+        try await parakeet.manager.loadModels(AsrModels.downloadAndLoad(version: .ultra, progressHandler: progress))
+        // The first decode compiles for the Neural Engine: do it now, not on the user's first command.
+        _ = try await parakeet.transcribe([Float](repeating: 0, count: 16_000), names: names)
+        return parakeet
+    }
+
+    /// 16 kHz mono samples. `names`: app names to listen for, or nil for none.
+    func transcribe(_ samples: [Float], names: [String]?) async throws -> String {
+        if names != self.names {
+            self.names = names
+            let terms = names.map { Vocabulary.terms($0, isWord: Self.dictionary()) } ?? []
+            await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
+        }
+        // The shortest audio Parakeet takes is 0.3 s; a tap with nothing said is padded with silence.
+        let audio = samples + [Float](repeating: 0, count: max(0, 16_000 - samples.count))
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        return try await manager.transcribe(audio, decoderState: &state, language: .english).text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Ordinary English words, read only when the app names change.
+    private static func dictionary() -> (String) -> Bool {
+        let text = (try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)) ?? ""
+        let words = Set(text.split(separator: "\n").map { $0.lowercased() })
+        return { words.contains($0) }
+    }
+
+    /// Installed and running apps, running first. Listing the folders takes a few milliseconds.
+    @MainActor static func appNames() -> [String] {
+        let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+            .compactMap(\.localizedName)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications",
+                       "/System/Applications/Utilities", home + "/Applications"]
+        let installed = folders.flatMap { folder in
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
+                .map { String($0.dropLast(4)) }.sorted()
+        }
+        return running + installed
+    }
+}
+
+enum Engine: String { case parakeet, apple }
+
+/// Which recognizer's words are used, and the state of Parakeet's model.
+@MainActor
+final class Hearing {
+    static let shared = Hearing()
+
+    private enum State { case off, loading(String), ready(Parakeet), failed(String) }
+
+    var engine = Engine.parakeet
+    var keep: URL?
+    var vocabulary = true
+    /// Tells the user something while the app is idle.
+    var announce: ((String, Panel.Style) -> Void)?
+    private var state = State.off
+    private var note: String?
+
+    var wantsAudio: Bool { engine == .parakeet || keep != nil }
+
+    /// Takes the leading `--speech ENGINE`, `--keep DIR` and `--no-vocabulary` and returns the rest.
+    func configure(_ args: [String]) throws -> [String] {
+        var rest = args[...]
+        while let flag = rest.first, ["--speech", "--keep", "--no-vocabulary"].contains(flag) {
+            rest.removeFirst()
+            if flag == "--no-vocabulary" { vocabulary = false; continue }
+            guard let value = rest.popFirst() else { throw Problem("\(flag) needs a value") }
+            if flag == "--keep" { keep = URL(fileURLWithPath: value); continue }
+            guard let chosen = Engine(rawValue: value) else { throw Problem("--speech is parakeet or apple") }
+            engine = chosen
+        }
+        return Array(rest)
+    }
+
+    /// Loads Parakeet in the background, downloading it the first time.
+    func warm() {
+        guard wantsAudio, case .off = state else { return }
+        state = .loading("loading")
+        let fresh = !AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .ultra), version: .ultra)
+        if fresh { announce?("Downloading the speech model\nParakeet Ultra, about 630 MB, once. Apple's speech is used until it is ready.", .working) }
+        let names = vocabulary ? Parakeet.appNames() : nil
+        Task {
+            do {
+                let parakeet = try await Parakeet.load(names: names) { progress in
+                    guard case .downloading = progress.phase else { return }
+                    let percent = Int(progress.fractionCompleted * 100)
+                    Task { @MainActor in Hearing.shared.downloaded(percent) }
+                }
+                state = .ready(parakeet)
+                if fresh { announce?("✓ Speech model ready", .done) }
+            } catch {
+                state = .failed(error.localizedDescription)
+                announce?("Parakeet could not load\n\(error.localizedDescription)\nUsing Apple's speech.", .failure)
+            }
+        }
+    }
+
+    private var shown = -1
+
+    private func downloaded(_ percent: Int) {
+        guard case .loading = state, percent / 10 != shown / 10 else { return }
+        shown = percent
+        state = .loading("downloading, \(percent)%")
+        announce?("Downloading the speech model \(percent)%\nApple's speech is used until it is ready.", .working)
+    }
+
+    /// The words to act on: Parakeet's when it heard the recording, else Apple's, with a note saying so.
+    func choose(apple: String, samples: [Float]) async -> String {
+        guard wantsAudio else { return apple }
+        var heard: String?
+        var problem: String?
+        switch state {
+        case .ready(let parakeet):
+            let names = vocabulary ? Parakeet.appNames() : nil
+            do { heard = try await parakeet.transcribe(samples, names: names) } catch {
+                problem = "Parakeet failed: \(error.localizedDescription)"
+            }
+        case .loading(let step): problem = "The speech model is still \(step)."
+        case .failed(let reason): problem = "Parakeet could not load: \(reason)"
+        case .off: problem = "Parakeet is off."
+        }
+        if let keep {
+            let name = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            do {
+                try VoiceCore.keep(samples, heard: ["apple": apple, "parakeet": heard ?? problem ?? ""],
+                                   in: keep, name: name)
+            } catch { note = "Could not keep the recording: \(error.localizedDescription)" }
+        }
+        guard engine == .parakeet else { return apple }
+        if let heard, !heard.isEmpty || apple.isEmpty { return heard }
+        note = [note, "Used Apple's speech. " + (problem ?? "Parakeet heard nothing.")].compactMap { $0 }
+            .joined(separator: "\n")
+        return apple
+    }
+
+    /// What the last recording's panel should add, once.
+    func take() -> String? {
+        defer { note = nil }
+        return note
+    }
+}

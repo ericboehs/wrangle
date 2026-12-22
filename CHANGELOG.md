@@ -10,6 +10,12 @@
   words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
   and password stores. The README says what the guard does not cover.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.
+- `wrangle voice` acts on what Parakeet Ultra (FluidAudio 0.18.8) hears in the whole recording, with Apple's live
+  transcript in the panel while you speak. The first start downloads the model (~630 MB, once); until then, or if it
+  fails, Apple's words are used and the panel says so. It listens harder for installed app names that are not
+  ordinary words. `--speech parakeet|apple` chooses, `--no-vocabulary` drops the names, `--transcribe FILE` uses the
+  chosen one, and `--keep DIR` saves each recording and what both heard. Parakeet's punctuation ("Command-Shift-T.",
+  "Double-click", "github dot com", two sentences) is rewritten so `wrangle do` reads it.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 
 ## [0.10.0] - 2026-12-22

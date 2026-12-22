@@ -42,6 +42,7 @@ struct Recognition {
 final class Microphone {
     private let engine = AVAudioEngine()
     private let (stream, source) = AsyncStream.makeStream(of: AnalyzerInput.self)
+    private let recorded = Recorded()
     private var finished = false
 
     func finish() {
@@ -66,7 +67,11 @@ final class Microphone {
         let native = input.outputFormat(forBus: 0)
         guard native.sampleRate > 0, native.channelCount > 0,
               let converter = AVAudioConverter(from: native, to: format) else { throw Problem("No usable microphone.") }
-        input.installTap(onBus: 0, bufferSize: 1024, format: native, block: Self.tap(converter, source, level))
+        // Parakeet hears the whole recording at once when it is sent: 16 kHz mono.
+        let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)
+        let keeper = Hearing.shared.wantsAudio ? mono.flatMap { AVAudioConverter(from: native, to: $0) } : nil
+        input.installTap(onBus: 0, bufferSize: 1024, format: native,
+                         block: Self.tap(converter, source, level, keeper.map { ($0, recorded) }))
         try engine.start()
         async let text = recognition.results(partial)
         if let end = try await recognition.analyzer.analyzeSequence(stream) {
@@ -75,27 +80,49 @@ final class Microphone {
             await recognition.analyzer.cancelAndFinishNow()
             return ""
         }
-        return try await text
+        let apple = try await text
+        try Task.checkCancellation()
+        return await Hearing.shared.choose(apple: apple, samples: recorded.take())
     }
 
     // Convert on the serial audio callback before AVAudioEngine reuses its buffer.
     nonisolated private static func tap(_ converter: AVAudioConverter, _ source: AsyncStream<AnalyzerInput>.Continuation,
-                                        _ level: @escaping @MainActor @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
+                                        _ level: @escaping @MainActor @Sendable (Float) -> Void,
+                                        _ keeper: (AVAudioConverter, Recorded)?) -> AVAudioNodeTapBlock {
         { buffer, _ in
             let heard = loudness(buffer)
             Task { @MainActor in level(heard) }
-            let format = converter.outputFormat
-            let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
-            guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return }
-            var supplied = false
-            let status = converter.convert(to: output, error: nil) { _, state in
-                state.pointee = supplied ? .noDataNow : .haveData
-                if supplied { return nil }
-                supplied = true
-                return buffer
+            if let output = convert(buffer, converter) { source.yield(AnalyzerInput(buffer: output)) }
+            if let (mono, recorded) = keeper, let output = convert(buffer, mono), let samples = output.floatChannelData {
+                recorded.append(UnsafeBufferPointer(start: samples[0], count: Int(output.frameLength)))
             }
-            if status != .error, output.frameLength > 0 { source.yield(AnalyzerInput(buffer: output)) }
         }
+    }
+
+    nonisolated private static func convert(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) -> AVAudioPCMBuffer? {
+        let format = converter.outputFormat
+        let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return nil }
+        var supplied = false
+        let status = converter.convert(to: output, error: nil) { _, state in
+            state.pointee = supplied ? .noDataNow : .haveData
+            if supplied { return nil }
+            supplied = true
+            return buffer
+        }
+        return status != .error && output.frameLength > 0 ? output : nil
+    }
+
+    /// What the microphone heard, kept on the audio thread and read after it stops. At most a minute.
+    final class Recorded: @unchecked Sendable {
+        private let lock = NSLock()
+        private var samples = [Float]()
+
+        func append(_ more: UnsafeBufferPointer<Float>) {
+            lock.withLock { if samples.count < 16_000 * 70 { samples.append(contentsOf: more) } }
+        }
+
+        func take() -> [Float] { lock.withLock { defer { samples = [] }; return samples } }
     }
 
     /// The buffer's loudness from 0 (a quiet room) to 1 (speaking up).

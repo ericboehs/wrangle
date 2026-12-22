@@ -569,8 +569,20 @@ takes about 0.1 s.
 
 **Push to talk (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
 Quit from the microphone menu, then start `wrangle voice` to act. Tap **Control–Option–Space**, speak, and
-tap it again to send (a recording left open is dropped after a minute); a small panel at the bottom of the screen shows what happens. Try “new tab”, “hide Slack” or “open Calculator, then type 12 plus 7”. Recognition uses Apple's installed US English
-model on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
+tap it again to send (a recording left open is dropped after a minute); a small panel at the bottom of the screen shows what happens. Try “new tab”, “hide Slack” or “open Calculator, then type 12 plus 7”.
+
+**Speech.** While you speak, the panel shows Apple's live transcript; when you send, [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
+(through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes the whole
+recording and its words are used. **The first start downloads the model, about 630 MB, once** (to
+`~/Library/Application Support/FluidAudio/Models`), and the first build fetches FluidAudio from GitHub. Until the
+model is ready, or if it fails to load, Apple's installed US English model is used and the panel says so.
+Parakeet listens a little harder for the names of your installed and running apps and for the command words; names
+made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they can't replace what you said.
+`--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
+compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
+`--keep DIR` saves each recording as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
+
+Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
 front. Clicks like Send, Delete, Archive or Log Out and Command–Q, Command–Delete or Command–Backspace need a short
 tap within eight seconds; the question names the app. Holding the key instead drops the question and starts a new

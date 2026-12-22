@@ -31,10 +31,35 @@ module Wrangle
     end
   end
 
+  # Which recognizer the app uses: Parakeet Ultra (downloaded once) or Apple's.
+  module VoiceSpeech
+    SPEECH = %w[parakeet apple].freeze
+
+    def speech_options(parser, options)
+      parser.on("--speech ENGINE", SPEECH, "parakeet (default; downloads ~630 MB once) or apple") do |v|
+        options[:speech] = v
+      end
+      parser.on("--no-vocabulary", "Do not bias Parakeet towards app names and command words") do
+        options[:plain] = true
+      end
+      parser.on("--keep DIR", "Save each recording (WAV) and what each recognizer heard") { |v| options[:keep] = v }
+    end
+
+    # Ahead of the app's own arguments.
+    def hearing(options, keep: false)
+      args = ["--speech", options.fetch(:speech, "parakeet")]
+      args << "--no-vocabulary" if options[:plain]
+      args.push("--keep", File.expand_path(options[:keep])) if keep && options[:keep]
+      args
+    end
+  end
+
   # Keep the app at a stable path with the same signature between launches for macOS privacy grants.
   module VoiceCommand
     include VoiceSigning # for objects that extend this module
     extend VoiceSigning # for VoiceCommand.run, which module_function does not give included methods
+    include VoiceSpeech
+    extend VoiceSpeech
 
     ROOT = File.expand_path("../../voice", __dir__)
     EXE = File.expand_path("../../exe/wrangle", __dir__)
@@ -51,6 +76,7 @@ module Wrangle
         p.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
         p.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
+        speech_options(p, options)
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
         p.on("--build-only", "Build without launching") { options[:build] = true }
         p.on("-h", "--help") { return puts(p) || 0 }
@@ -86,9 +112,10 @@ module Wrangle
 
     def launch(app, options)
       return puts(app) || 0 if options[:build]
-      return exec(File.join(app, BINARY), "--transcribe", options[:file]) if options[:file]
+      return exec(File.join(app, BINARY), *hearing(options), "--transcribe", options[:file]) if options[:file]
 
-      args = ["--ruby", RbConfig.ruby, "--wrangle", EXE, "--key", options.fetch(:key, "ctrl+option+space")]
+      args = [*hearing(options, keep: true), "--ruby", RbConfig.ruby, "--wrangle", EXE,
+              "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--dry-run" if options[:dry]
       if options[:agent] && !options[:dry]
         args.push("--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s)
@@ -114,7 +141,8 @@ module Wrangle
 
     def source_key
       digest = Digest::SHA256.new
-      Dir.glob("{*.icns,*.png,Info.plist,Package.swift,Sources/**/*.swift}", base: ROOT).sort.each do |file|
+      sources = "{*.icns,*.png,Info.plist,Package.swift,Package.resolved,Sources/**/*.swift}"
+      Dir.glob(sources, base: ROOT).sort.each do |file|
         digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
       end
       digest.hexdigest

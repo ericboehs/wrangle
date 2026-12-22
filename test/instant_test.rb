@@ -103,4 +103,16 @@ class InstantTest < Minitest::Test
     assert_match(/WRANGLE_VNC_LAUNCHER/, refused("open calculator"))
     assert_equal [%w[key ctrl+l], ["type", "127.0.0.1:8123\n"]], linux("open 127.0.0.1:8123")
   end
+
+  # What the voice app sends after its cleanup of Parakeet's sentences (voice/Sources/VoiceCore/Spoken.swift).
+  def test_the_voice_apps_cleaned_transcripts
+    here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
+    assert_equal [%w[hide slack]], here.call("Hide slack")
+    assert_equal [%w[open https://github.com]], here.call("Open github.com")
+    assert_equal [%w[key super+shift+t]], here.call("Press Command Shift T")
+    assert_equal [%w[click Submit]], here.call("Click Submit")
+    assert_equal [["click", "save", 2]], here.call("Double click save")
+    assert_equal [%w[open Safari], ["type", "hello world"]], here.call("Open Safari, then type hello world")
+    assert_equal [%w[open Safari], %w[key Return]], here.call("Open Safari, Then press Enter")
+  end
 end

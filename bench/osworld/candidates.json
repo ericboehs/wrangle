@@ -457,57 +457,6 @@
       }
     },
     {
-      "id": "impress-summary-slide",
-      "title": "Make a summary slide",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/af23762e-2bfd-4a1d-aada-20fa8de9ce07",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/af23762e-2bfd-4a1d-aada-20fa8de9ce07/Forests.pptx": "6e419bdad3125280c829383cce1da1fa248081f5f6ed6a18e1890a11d4b48e10",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/af23762e-2bfd-4a1d-aada-20fa8de9ce07/Forests_Gold.pptx": "71fb1493917c1f147d93a50923ec06eebfb6d2c8ad2beb79056a7a4bd86ed482"
-      }
-    },
-    {
-      "id": "impress-duplicate-slides",
-      "title": "Duplicate the last two slides in alternation",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/9ec204e4-f0a3-42f8-8458-b772a6797cab",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/9ec204e4-f0a3-42f8-8458-b772a6797cab/MLA_Workshop_061X_Works_Cited.pptx": "15c5875d7731c3459a2b54e0934a53770e8c84fd206917ad280001bd821ff008",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/9ec204e4-f0a3-42f8-8458-b772a6797cab/MLA_Workshop_061X_Works_Cited_Gold.pptx": "6daa100c3a05934ab8c95f754612cf2edf614e5360ae86e2d20d563353d450f7",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/9ec204e4-f0a3-42f8-8458-b772a6797cab/MLA_Workshop_061X_Works_Cited_Gold_all_fonts.pptx": "62f078588df2e73a3e84644f2859db142b87b080b5ea19a10f8064ca8ce2753b"
-      }
-    },
-    {
-      "id": "impress-font-all",
-      "title": "Set the font on every text box",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/358aa0a7-6677-453f-ae35-e440f004c31e",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/358aa0a7-6677-453f-ae35-e440f004c31e/note-taking-strategies.file": "9928b7d3de0cf049a5c7b23c8d81c48287478b3ec82d49aa59a9ec404cc1a23c",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/358aa0a7-6677-453f-ae35-e440f004c31e/note-taking-strategies_Gold.pptx": "1cb8cc967e80bd2fcfa1fccb1fd421d3047893f7e0ba6b22328d3df2604eb9c8"
-      }
-    },
-    {
-      "id": "impress-page-one",
-      "title": "Add Page 1 to slide 2",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/73c99fb9-f828-43ce-b87a-01dc07faa224",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/73c99fb9-f828-43ce-b87a-01dc07faa224/109_4.pptx": "7fe366f2e8115d3a92b027451dca5f698bd21be7320713faab1551b699075d22",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/73c99fb9-f828-43ce-b87a-01dc07faa224/109_4_Gold.pptx": "c3ad336465816e5dcb54c39941977129cece440b2c151b9cc937aada6f1caf10"
-      }
-    },
-    {
-      "id": "impress-underline-dark-red",
-      "title": "Underline body and recolor text",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/986fc832-6af2-417c-8845-9272b3a1528b",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/986fc832-6af2-417c-8845-9272b3a1528b/154_3.pptx": "5ea88b468b11c3d4171b76eb614adf780b8aaf40b9dd0625930225e2fd399ccd",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/986fc832-6af2-417c-8845-9272b3a1528b/154_3_Gold.pptx": "8b8f42587cf9c6a94b8f0f4cbdae9c97dc8c57c00b3f3f87decbf966d394ed12"
-      }
-    },
-    {
       "id": "impress-orange-red",
       "title": "Resize and recolor the slide",
       "app": "Impress",
@@ -515,26 +464,6 @@
       "files": {
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/a434992a-89df-4577-925c-0c58b747f0f4/16_2.pptx": "63093912c1dc5da7cf0bc6b7fca084f91796092ab5a9f2e83de82451be87ed55",
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/a434992a-89df-4577-925c-0c58b747f0f4/16_2_Gold.pptx": "60573eb1490cf7c9952b6adf61b96b338ddbd18977df6a352cf91edbdf8f7616"
-      }
-    },
-    {
-      "id": "impress-note-title",
-      "title": "Add a title note and bold the title",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/7dbc52a6-11e0-4c9a-a2cb-1e36cfda80d8",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/7dbc52a6-11e0-4c9a-a2cb-1e36cfda80d8/164_3.pptx": "54795256cccce007a440d43f71790722005000c29179a6f9b94f3efb608d2b25",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/7dbc52a6-11e0-4c9a-a2cb-1e36cfda80d8/164_3_Gold.pptx": "88ca4faeba471adc66b4516a04747e8ccd595f780c43cc92981e3b896b9ebd72"
-      }
-    },
-    {
-      "id": "impress-app-note-purple",
-      "title": "Add an APP note and purple background",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/841b50aa-df53-47bd-a73a-22d3a9f73160",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/841b50aa-df53-47bd-a73a-22d3a9f73160/181_2.pptx": "3fbf86fae1ab28a8cec5a3193e788c65702f971a955eb0c9179e8c5c8eb2a3a7",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/841b50aa-df53-47bd-a73a-22d3a9f73160/181_2_Gold.pptx": "3272fd897b54b1ea758177aa663ef22dea832a370633c036f58a59933db03f85"
       }
     },
     {
@@ -548,37 +477,6 @@
       }
     },
     {
-      "id": "impress-online-shopping",
-      "title": "Rename slide 2 title in matching style",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/b8adbc24-cef2-4b15-99d5-ecbe7ff445eb",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/b8adbc24-cef2-4b15-99d5-ecbe7ff445eb/189_4.pptx": "fe492d73a833ce61dc6342037c2fb34aa1494058a2136ca14ca68414560814fa",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/b8adbc24-cef2-4b15-99d5-ecbe7ff445eb/189_4_Gold.pptx": "deffb7f4b4f7c39b609292469ab395a6f3970724d7704def982830bf7e4744b0"
-      }
-    },
-    {
-      "id": "impress-green-background",
-      "title": "Give slide 1 a green background",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/9cf05d24-6bd9-4dae-8967-f67d88f5d38a",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/9cf05d24-6bd9-4dae-8967-f67d88f5d38a/214_9.pptx": "60e215c7535332de2cf1fbb768f582cb079e75a679088ae70843cbacb191a5b8",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/9cf05d24-6bd9-4dae-8967-f67d88f5d38a/214_9_Gold.pptx": "b488a14a43ee197b35d66dd4ec9e825dcfd0ab314849b548d00d1c8b92f7b0aa"
-      }
-    },
-    {
-      "id": "impress-right-align-note",
-      "title": "Right-align the slide 2 title",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/08aced46-45a2-48d7-993b-ed3fb5b32302",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/08aced46-45a2-48d7-993b-ed3fb5b32302/22_6.pptx": "87503abd332bdcd0bd505a3b1a057545b5a6c282a6aafc797111b98a9e8b6cf9",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/08aced46-45a2-48d7-993b-ed3fb5b32302/22_6_Gold.pptx": "390def89f9f07141c35ccb2d0b804c181ed804d97630ca46b58dcbf2516b44b6",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/08aced46-45a2-48d7-993b-ed3fb5b32302/22_6_Gold2.pptx": "a2945b63f1e6487622b60c6a07ebf204c3cc848c80d5395fe66e0d4e730d9789"
-      }
-    },
-    {
       "id": "impress-features-table",
       "title": "Insert a table on the Features slide",
       "app": "Impress",
@@ -586,39 +484,6 @@
       "files": {
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/39be0d19-634d-4475-8768-09c130f5425d/41_3.pptx": "eb02ccbbf5f1c6f706663c1594077b25e8bfc2bafa2c0364e914345b105bc77a",
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/39be0d19-634d-4475-8768-09c130f5425d/41_3_Gold.pptx": "c57098ee35a09b993d5d6a245e8f5e5f6cbca38ee7e1804eee4b33fa9b4e8bc0"
-      }
-    },
-    {
-      "id": "impress-add-bullet",
-      "title": "Add a bullet to the content",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/f23acfd2-c485-4b7c-a1e7-d4303ddfe864",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/f23acfd2-c485-4b7c-a1e7-d4303ddfe864/69_4.pptx": "c443ffe641805559b1ac6e97882a1ae68cd337ac453554c8da44532d9d7b8fbb",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/f23acfd2-c485-4b7c-a1e7-d4303ddfe864/69_4_Gold.pptx": "8c2c59c6197c5baf7c9d8c21a4c33df87df42001f737767238153907b3d285b8",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/f23acfd2-c485-4b7c-a1e7-d4303ddfe864/69_4_Gold2.pptx": "75753bd096a73270ea973be446f3c99c0574436950143dc8b48cb1b326dfa21d",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/f23acfd2-c485-4b7c-a1e7-d4303ddfe864/69_4_Gold_all_fonts_1.pptx": "7ffd6854a73d33487e70368c1591d9feac62e8d53e13464e6b60815c89fc50fd",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/f23acfd2-c485-4b7c-a1e7-d4303ddfe864/69_4_Gold_all_fonts_2.pptx": "8808b3cf70fe14da104490c84e0da424b30fef0b5dec8fcfac7d90e79307a267"
-      }
-    },
-    {
-      "id": "impress-match-title-color",
-      "title": "Match slide 2 background to its title",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/70bca0cc-c117-427e-b0be-4df7299ebeb6",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/70bca0cc-c117-427e-b0be-4df7299ebeb6/71_6.pptx": "9a7345e1fa80d38659414aed0fc3b4d488fdd944d607a66c44a4b78d5bcbd684",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/70bca0cc-c117-427e-b0be-4df7299ebeb6/71_6_Gold.pptx": "c03add028e17f4d8105990a34cf281807103f972e4fa2d59ad1cd377ee1712b4"
-      }
-    },
-    {
-      "id": "impress-happy-family",
-      "title": "Add a title in a specific font",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/af2d657a-e6b3-4c6a-9f67-9e3ed015974c",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/af2d657a-e6b3-4c6a-9f67-9e3ed015974c/9_1.pptx": "af0ba4350a65bb9c0529f3f7489d8de7153325b46ecfcff0c7844290d7b8d9bc",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/af2d657a-e6b3-4c6a-9f67-9e3ed015974c/9_1_Gold.pptx": "287d5fba662f5eb531b7fd10f97d1c892f10cb4b7035c7161d2ca59bacdc3822"
       }
     },
     {
@@ -654,17 +519,6 @@
       }
     },
     {
-      "id": "impress-picture-heights",
-      "title": "Set picture heights per slide",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/7ae48c60-f143-4119-b659-15b8f485eb9a",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/7ae48c60-f143-4119-b659-15b8f485eb9a/30_1.pptx": "0bcf7b2da2eb4f202f87d4627a939dcbc8a07708317364a8b6dc940dafb1ef6a",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/7ae48c60-f143-4119-b659-15b8f485eb9a/30_1_Gold.pptx": "48e52b17eaddff77774b87b358441e94f65ab40c3b019257d7676406ffa67306",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/7ae48c60-f143-4119-b659-15b8f485eb9a/30_1_Gold_all_fonts.pptx": "f1b38d0e34ba4fd46fc02488512de15f8512ddc7c726d7cf7a19326d4b20bc71"
-      }
-    },
-    {
       "id": "impress-table-header",
       "title": "Replace the slide 4 table header",
       "app": "Impress",
@@ -687,17 +541,6 @@
       }
     },
     {
-      "id": "impress-title-black-underline",
-      "title": "Make titles black and underlined",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/4ed5abd0-8b5d-47bd-839f-cacfa15ca37a",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/4ed5abd0-8b5d-47bd-839f-cacfa15ca37a/4_1.pptx": "06e8211fd5386b02c902c19657557e38b42fcc533619203b231cccb4bb8eceec",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/4ed5abd0-8b5d-47bd-839f-cacfa15ca37a/4_1_Gold.pptx": "8666df17c4cfd922363ba457e82d77cb04748323fdd513eb56a44c8985ad3d70",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/4ed5abd0-8b5d-47bd-839f-cacfa15ca37a/4_1_Gold_all_fonts.pptx": "ebdd999475f422f83b1381a9b3a46a97c54b759e9e77f600277abafa9a90d0aa"
-      }
-    },
-    {
       "id": "impress-height-and-text-size",
       "title": "Resize picture and slide 6 text",
       "app": "Impress",
@@ -706,16 +549,6 @@
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/e4ef0baf-4b52-4590-a47e-d4d464cca2d7/42_2.pptx": "01c26359cd9c6eb7c23dea21b55fb9f1557da8b7d437c1c8ece74bab1e8da1e3",
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/e4ef0baf-4b52-4590-a47e-d4d464cca2d7/42_2_Gold.pptx": "0268f7595f68149367861e1881df500030e0e14b1e964f2c34825574b1ff58d3",
         "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/e4ef0baf-4b52-4590-a47e-d4d464cca2d7/42_2_Gold_all_fonts.pptx": "a10c17a52af16276e90a0974f9e4acb09b33ff98681d0deba74ff341fbeb01c3"
-      }
-    },
-    {
-      "id": "impress-two-font-sizes",
-      "title": "Set two font sizes on slide 14",
-      "app": "Impress",
-      "osworld": "libreoffice_impress/3161d64e-3120-47b4-aaad-6a764a92493b",
-      "files": {
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/3161d64e-3120-47b4-aaad-6a764a92493b/45_1.pptx": "84b314cfe102d230633cd02866a146cecdf6eac1aa1e9392e89541b53e10a0ea",
-        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/3161d64e-3120-47b4-aaad-6a764a92493b/45_1_Gold.pptx": "53d562a2a83f54e2e2c13e85e95ccb726f6f291170605dcdefe6be51d8ead078"
       }
     }
   ]

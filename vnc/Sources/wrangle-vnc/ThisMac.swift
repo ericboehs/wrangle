@@ -12,6 +12,8 @@ enum ThisMac {
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
     private static var origin = CGPoint.zero
+    /// Kept here because the capture configuration does not hold on to its colour.
+    private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
         var args = arguments
@@ -259,11 +261,33 @@ enum ThisMac {
         } else {
             throw VNCUsageError("this keyboard has no key for \(combo)")
         }
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
-            event?.flags = held
-            event?.post(tap: .cghidEventTap)
+        // Modifiers are pressed and let go as keys of their own. Setting only the flags on the key, up and
+        // down, leaves macOS believing Command is still held, for the user's own typing too.
+        let modifiers = modifierKeys.filter { held.contains($0.flag) }
+        var now: CGEventFlags = []
+        for modifier in modifiers {
+            now.insert(modifier.flag)
+            post(modifier.code, down: true, flags: now)
         }
+        post(code, down: true, flags: now)
+        post(code, down: false, flags: now)
+        for modifier in modifiers.reversed() {
+            now.remove(modifier.flag)
+            post(modifier.code, down: false, flags: now)
+        }
+    }
+
+    private static let modifierKeys: [(flag: CGEventFlags, code: Int)] = [
+        (.maskControl, kVK_Control), (.maskAlternate, kVK_Option), (.maskShift, kVK_Shift),
+        (.maskCommand, kVK_Command),
+    ]
+
+    private static func post(_ code: Int, down: Bool, flags: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
+        // Arrows and page keys carry marks of their own, which stay.
+        let own = event?.flags.intersection([.maskSecondaryFn, .maskNumericPad]) ?? []
+        event?.flags = flags.union(own)
+        event?.post(tap: .cghidEventTap)
     }
 
     private static func text(of keysym: UInt32) -> String {
@@ -330,6 +354,8 @@ enum ThisMac {
         configuration.width = Int(display.frame.width * scale)
         configuration.height = Int(display.frame.height * scale)
         configuration.showsCursor = false
+        // The menu bar is see-through: grey keeps its text readable whether the wallpaper makes it black or white.
+        configuration.backgroundColor = grey
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 

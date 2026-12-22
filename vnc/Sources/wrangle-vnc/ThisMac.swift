@@ -20,6 +20,13 @@ enum ThisMac {
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
+        // For the agent's guard: the name of the app in front, as every check here spells it. Needs no permission.
+        if arguments == ["--front-name"] {
+            let pid = frontmost()
+            guard pid != 0 else { throw VNCTransportError("no front app") }
+            print(name(of: pid))
+            return 0
+        }
         var args = arguments
         var app: String?
         var batch: String?

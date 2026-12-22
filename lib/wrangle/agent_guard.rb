@@ -25,12 +25,11 @@ module Wrangle
     # Also handed to the Mac tool, which checks the line of text a click really lands on.
     RISK = "\\b(?:#{WORDS.join("|")})\\b".freeze
 
+    # Asked of the Mac tool itself, so it is the very name the tool later checks before every key.
+    # Asked of the Mac tool itself, so it is the very name the tool later checks before every key.
     def self.front
-      asn, status = Open3.capture2("/usr/bin/lsappinfo", "front")
-      return unless status.success? && asn.strip.start_with?("ASN:")
-
-      info, status = Open3.capture2("/usr/bin/lsappinfo", "info", "-only", "name", asn.strip)
-      info.strip[/\A"?(?:LSDisplayName|name)"?\s*=\s*"([^"\n]+)"\z/i, 1] if status.success?
+      name, status = Open3.capture2(VncTool.binary, "this-mac", "--front-name")
+      name.strip if status.success?
     rescue SystemCallError
       nil
     end

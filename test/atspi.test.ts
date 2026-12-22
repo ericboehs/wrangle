@@ -3,8 +3,10 @@ import test from "node:test";
 import { MAX_LINES, atspiArguments, atspiConfigured, atspiGuidance, atspiReply } from "../extensions/lib/atspi.ts";
 
 test("the tool needs an ssh command", () => {
-  assert.equal(atspiConfigured({}), false);
-  assert.equal(atspiConfigured({ WRANGLE_ATSPI_SSH: " " }), false);
+  assert.equal(atspiConfigured({}, "darwin"), false);
+  assert.equal(atspiConfigured({ WRANGLE_ATSPI_SSH: " " }, "darwin"), false);
+  assert.equal(atspiConfigured({ WAYLAND_DISPLAY: "wayland-1" }, "linux"), true);
+  assert.equal(atspiConfigured({}, "linux"), false);
   assert.equal(atspiConfigured({ WRANGLE_ATSPI_SSH: "ssh vm" }), true);
 });
 

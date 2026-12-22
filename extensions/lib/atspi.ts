@@ -19,7 +19,9 @@ export type AtspiParams = {
 
 export const MAX_LINES = 160;
 
-export function atspiConfigured(env: NodeJS.ProcessEnv): boolean {
+export function atspiConfigured(env: NodeJS.ProcessEnv, platform: string = process.platform): boolean {
+  // On a Linux desktop it reads the apps right there. A console or an ssh login has no desktop to read.
+  if (platform === "linux" && (env.WAYLAND_DISPLAY || env.DISPLAY)) return true;
   return Boolean(env.WRANGLE_ATSPI_SSH?.trim());
 }
 

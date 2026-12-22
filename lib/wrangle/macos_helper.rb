@@ -177,7 +177,7 @@ module Wrangle
     # run once per request, exactly as given.
     def initialize(command: nil, timeout: DEFAULT_TIMEOUT, runner: nil, environment: ENV)
       chosen = command || environment["WRANGLE_MACOS_HELPER"]
-      @command = Array(chosen || SwiftTool.command(SCRIPT))
+      @command = Array(chosen || (SwiftTool.available? ? SwiftTool.command(SCRIPT) : [SwiftTool::SWIFT, SCRIPT]))
       safe = filtered_environment(environment)
       @runner = runner ||
                 if chosen || environment["WRANGLE_MACOS_HELPER_ONESHOT"] == "1"

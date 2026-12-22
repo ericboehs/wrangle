@@ -7,7 +7,7 @@ require "open3"
 require "shellwords"
 
 module Wrangle
-  # Reads and acts on one app of a Linux desktop through AT-SPI, over ssh.
+  # Reads and acts on one app of a Linux desktop through AT-SPI: this one, or another over ssh.
   #
   # Every request sends `linux/atspi_helper.py` to `python3 -` in the guest, so nothing is installed
   # there and no server is left behind. Only the word `python3 -` reaches a shell: the request, and any
@@ -18,6 +18,8 @@ module Wrangle
   class Atspi
     HELPER = File.expand_path("linux/atspi_helper.py", __dir__)
     MARKER = "WRANGLE-ATSPI "
+    # The system's own Python has the AT-SPI bindings; one from mise or pyenv, first in PATH, has not.
+    LOCAL_PYTHON = "/usr/bin/python3"
     TIMEOUT = 40
     BATCH_TIMEOUT = 300
     MAX_STEPS = 16
@@ -37,12 +39,17 @@ module Wrangle
 
     def self.home = File.join(ENV["WRANGLE_HOME"] || File.join(Dir.home, ".wrangle"), "atspi")
 
+    # Without an ssh command it is this desktop, when this is a Linux one.
     def initialize(ssh: ENV.fetch("WRANGLE_ATSPI_SSH", nil), label: "default", home: self.class.home,
-                   timeout: TIMEOUT, batch_timeout: BATCH_TIMEOUT)
+                   timeout: TIMEOUT, batch_timeout: BATCH_TIMEOUT, local: Platform.linux?)
       raise ArgumentError, "a label is letters, digits, dots, dashes and underscores" unless
         label.match?(/\A[A-Za-z0-9_][A-Za-z0-9._-]*\z/)
 
       @ssh = Shellwords.split(ssh.to_s)
+      @command = if @ssh.any? then [*@ssh, "python3", "-"]
+                 elsif local then [File.executable?(LOCAL_PYTHON) ? LOCAL_PYTHON : "python3", "-"]
+                 end
+      @where = @ssh.any? ? "the guest" : "this desktop"
       @path = File.join(home, "#{label}.json")
       @timeout = timeout
       @batch_timeout = batch_timeout
@@ -189,14 +196,14 @@ module Wrangle
     end
 
     def call(request, timeout: @timeout, acting: nil)
-      raise DriverUnavailable, "set WRANGLE_ATSPI_SSH to the ssh command that reaches the guest" if @ssh.empty?
+      raise DriverUnavailable, "set WRANGLE_ATSPI_SSH to the ssh command that reaches the guest" unless @command
 
       acting = request.key?("target") if acting.nil?
       output, errors, status = capture(script(request), acting: acting, timeout: timeout)
       line = output.lines.reverse.find { |text| text.start_with?(MARKER) }
       unless line
         tail = [errors, output].join("\n").lines.map(&:strip).reject(&:empty?).last(3).join(" | ")
-        raise DriverUnavailable, "the guest sent no reply (exit #{status&.exitstatus}): #{Secrets.scrub(tail)}"
+        raise DriverUnavailable, "#{@where} sent no reply (exit #{status&.exitstatus}): #{Secrets.scrub(tail)}"
       end
       reply = JSON.parse(line.delete_prefix(MARKER))
       raise Refusal.new(reply["kind"], redact(reply["error"])) if reply["error"]
@@ -210,19 +217,19 @@ module Wrangle
     end
 
     def capture(input, acting:, timeout:)
-      Open3.popen3(*@ssh, "python3", "-") do |stdin, stdout, stderr, process|
+      Open3.popen3(*@command) do |stdin, stdout, stderr, process|
         readers = [stdout, stderr].map { |io| Thread.new { read_all(io) } }
         send_input(stdin, input)
         unless process.join(timeout)
           Process.kill("TERM", process.pid)
           process.join(2)
           note = acting ? "; the action may have happened, so observe before trying again" : ""
-          raise DriverTimeout, "the guest did not answer in #{timeout} s#{note}"
+          raise DriverTimeout, "#{@where} did not answer in #{timeout} s#{note}"
         end
         [*readers.map { |reader| reader.value.dup.force_encoding("UTF-8").scrub }, process.value]
       end
     rescue SystemCallError => e
-      raise DriverUnavailable, "cannot run #{@ssh.first}: #{e.message}"
+      raise DriverUnavailable, "cannot run #{@command.first}: #{e.message}"
     end
 
     # After a timeout the pipe is closed under its reader, and what it had read no longer matters.

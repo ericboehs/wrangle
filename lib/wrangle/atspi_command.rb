@@ -18,10 +18,10 @@ module Wrangle
     CHANGES = 40
 
     HELP = <<~TEXT
-      wrangle atspi - read and act on one app of a Linux desktop through AT-SPI, over ssh
+      wrangle atspi - read and act on one app of a Linux desktop through AT-SPI, here or over ssh
 
         wrangle atspi apps                       list apps, and windows that expose nothing
-        wrangle atspi enable                     turn accessibility on in the guest's session
+        wrangle atspi enable                     turn accessibility on in that desktop's session
         wrangle atspi observe APP [--match RE] [--all]
                                                  number what can be acted on; APP is a pid, or part of an
                                                  app name, window class or title
@@ -32,8 +32,8 @@ module Wrangle
 
       Options: --label NAME (default "default"), --ssh COMMAND, --json
 
-      WRANGLE_ATSPI_SSH is the ssh command that reaches the guest, for example
-      "ssh vm" or "ssh host ssh -p 2223 user@127.0.0.1".
+      On Linux this is the desktop you are at. For another one, WRANGLE_ATSPI_SSH is the ssh command
+      that reaches it, for example "ssh vm" or "ssh host ssh -p 2223 user@127.0.0.1".
 
       Exit codes: 0 done and confirmed, 1 done but not confirmed (look before trying again), 2 usage,
       3 stale (observe again), 5 unavailable.
@@ -135,7 +135,7 @@ module Wrangle
     def print_reply(command, reply, options)
       case command
       when "apps" then print_apps(reply)
-      when "enable" then @out.puts("accessibility is #{reply["enabled"] ? "on" : "still off"} in the guest")
+      when "enable" then @out.puts("accessibility is #{reply["enabled"] ? "on" : "still off"}")
       when "observe" then print_observation(reply, options)
       when "steps" then print_steps(reply)
       else print_outcome(reply)

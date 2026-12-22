@@ -9,7 +9,7 @@ module Wrangle
   module Bridges
     module_function
 
-    # nil means the default: Apple Events against the running Safari.
+    # nil means Apple Events against the running Safari. (On Linux the command line asks for cdp itself.)
     def for(options)
       case options["backend"].to_s
       when "mcp" then McpBridge.new

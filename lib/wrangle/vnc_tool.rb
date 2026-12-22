@@ -71,6 +71,10 @@ module Wrangle
     end
 
     def run_build(package_path, scratch)
+      unless File.executable?(SWIFT)
+        raise DriverUnavailable, "wrangle vnc and wrangle do need Swift at #{SWIFT}, so they run on macOS only for now"
+      end
+
       Open3.capture3(*build_command(package_path, scratch))
     end
 

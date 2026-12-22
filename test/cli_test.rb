@@ -136,6 +136,8 @@ class CliTest < Minitest::Test
   end
 
   def test_macos_window_and_display_discovery
+    skip "Linux drives Chromium by default" if Wrangle::Platform.linux?
+
     with_fake_commands do |env|
       out, status = run_cli("windows", "--app", "Finder", env:)
       assert_equal 0, status
@@ -341,6 +343,8 @@ class CliTest < Minitest::Test
   end
 
   def test_doctor_reports_the_ready_native_driver
+    skip "Linux drives Chromium by default" if Wrangle::Platform.linux?
+
     with_fake_commands do |env|
       out, status = run_cli("doctor", env:)
 
@@ -500,7 +504,7 @@ class CliTest < Minitest::Test
   end
 
   def test_skill_flags_are_usage_errors_until_a_goal_is_present
-    out, status = run_cli("run", "--teach", "--no-skill")
+    out, status = run_cli("run", "--teach", "--no-skill", "--backend", "jxa")
     assert_equal 2, status
     assert_match(/needs a goal/, out)
 
@@ -622,6 +626,8 @@ class CliTest < Minitest::Test
   end
 
   def test_an_endpoint_without_the_cdp_backend_is_a_usage_error
+    skip "Linux drives Chromium by default" if Wrangle::Platform.linux?
+
     [%w[open https://example.com], %w[windows], %w[run --goal Go]].each do |argv|
       out, status = Dir.mktmpdir("wrangle-cdp-usage") do |home| # a live session elsewhere must not answer first
         run_cli(*argv, "--cdp", "/tmp/chrome.sock", env: { "WRANGLE_HOME" => home })

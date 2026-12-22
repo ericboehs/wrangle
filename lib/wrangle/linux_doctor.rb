@@ -1,0 +1,45 @@
+# frozen_string_literal: true
+
+require "json"
+
+module Wrangle
+  # `wrangle doctor` on a Linux desktop: what can be driven from here, and what to do about the rest.
+  class LinuxDoctor
+    def initialize(cdp: nil, atspi: Atspi.new)
+      @cdp = cdp
+      @atspi = atspi
+    end
+
+    # Ready when anything at all can be driven: apps and Chromium do not need each other.
+    def report
+      checks = [apps, chromium, vnc]
+      { "platform" => "linux", "ready" => checks.any? { _1["state"] == "ok" }, "checks" => checks }
+    end
+
+    private
+
+    def check(name, state, note) = { "name" => name, "state" => state, "note" => note }
+
+    def apps
+      reply = @atspi.apps
+      return check("apps (atspi)", "off", "accessibility is off; run: wrangle atspi enable") unless reply["enabled"]
+
+      check("apps (atspi)", "ok", "#{reply["apps"].length} apps can be read")
+    rescue Error => e
+      check("apps (atspi)", "no", e.message)
+    end
+
+    def chromium
+      unless @cdp
+        return check("chromium", "off", "start it with --remote-debugging-port=9222 and set WRANGLE_CDP=127.0.0.1:9222")
+      end
+
+      version = JSON.parse(Cdp::Http.new(Cdp::Endpoint.new(@cdp), timeout: 3).get("/json/version").body)
+      check("chromium", "ok", "#{version["Browser"]} at #{@cdp}")
+    rescue Error, ArgumentError, JSON::ParserError, SystemCallError => e
+      check("chromium", "no", "#{@cdp}: #{e.message}")
+    end
+
+    def vnc = check("vnc, do", "no", "need Swift, so macOS only for now")
+  end
+end

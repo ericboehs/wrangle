@@ -144,9 +144,19 @@ class AtspiTest < Minitest::Test
   end
 
   def test_it_needs_an_ssh_command_and_a_plain_label
-    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::Atspi.new(ssh: nil, home: @dir).apps }
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::Atspi.new(ssh: nil, home: @dir, local: false).apps }
     assert_match(/WRANGLE_ATSPI_SSH/, error.message)
     assert_raises(ArgumentError) { atspi(label: "../other") }
+  end
+
+  def test_without_ssh_a_linux_desktop_reads_itself
+    local = Wrangle::Atspi.new(ssh: nil, home: @dir, local: true)
+    command = local.instance_variable_get(:@command)
+
+    assert_equal "-", command.last
+    assert_match(/python3\z/, command.first)
+    assert_equal %w[ssh vm python3 -],
+                 Wrangle::Atspi.new(ssh: "ssh vm", home: @dir, local: true).instance_variable_get(:@command)
   end
 
   def test_observe_prints_controls_and_words_once

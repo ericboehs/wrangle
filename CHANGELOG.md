@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
+Several actions per turn, lighter turns, and plain requests without a model. On six OSWorld office tasks the
+median times add up to 205 s instead of 509 s with 0.8.1, and 17 of 18 runs passed instead of 9 of 12.
+
 ### Added
 - `wrangle vnc steps --batch JSON`, and `steps` in the pi `vnc` tool: 1 to 16 clicks, keys, typing, scrolls and
   drags in one command, with one look at the end. The whole batch is checked before anything is sent, and it
@@ -40,8 +45,8 @@
 
 ### Fixed
 - `wrangle vnc scroll` scrolls. It sent the wheel's button numbers where the protocol wants one bit per button,
-  so scrolling down clicked left and right together, and scrolling up clicked right. A Mac guest gets about 100
-  pixels per notch; it cannot be scrolled sideways, which is now refused.
+  so scrolling down clicked left and right together, and scrolling up clicked right. A notch is about 100 pixels.
+  Sideways depends on the server: a Mac guest cannot do it, which is refused, and wayvnc ignores it.
 - The pi `vnc` tool shows the model its close-ups (`screenshot` with `ref` or `region`); only the file's path
   reached it before.
 - `wrangle atspi` no longer suggests Chromium's flag when LibreOffice stops answering, as it does while a chart

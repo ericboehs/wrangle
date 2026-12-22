@@ -35,14 +35,15 @@ pointed at. Neither asks first, so give them a machine and an account you are ha
 twice. It passed 11 of 12, scored by OSWorld's own checkers. The film plays at 1.8× speed; its clock shows real
 time.
 
-> **Release status:** 0.8.1 includes the stable Safari engine described below and the macOS desktop
+> **Release status:** 0.9.0 includes the stable Safari engine described below and the macOS desktop
 > alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
 > `execute`), the hybrid planner, bound approval, lookup tabs (`open --tab-of`), secrets on screen
 > as placeholders (`copy-secret`), window placement (`place`), close-ups (`screenshot --ref`/
 > `--region`), batch actions (`steps --batch`), the agent pointer, drag to look around, the `youtube`
 > tool, provider qualification (`wrangle qualify`), the VNC surface for any VM (`wrangle vnc`:
 > OCR + icon-detector refs, local grounding with escalation, macOS guests, a persistent session),
-> and Linux apps by name over ssh (`wrangle atspi`).
+> Linux apps by name over ssh (`wrangle atspi`), and plain requests without a model (`wrangle do`), on a VM or
+> on this Mac.
 > The pi `safari` and `desktop` tools and the `wrangler` agent ship in the pi package; the older
 > `.pi/extensions/computer.ts` tool is project-local to a source checkout, not part of the gem. The controlled Finder/Settings/Slack gate passes on
 > the alpha host through the exact-window native driver; see

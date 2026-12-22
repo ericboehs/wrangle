@@ -21,8 +21,10 @@ enum ThisMac {
         var batch: String?
         var shot: String?
         var front = false
-        while let flag = args.first {
+        while let first = args.first {
             args.removeFirst()
+            let (flag, inline) = WrangleVNC.splitOption(first)
+            if let inline { args.insert(inline, at: 0) }
             if flag == "--front" { front = true; continue }
             guard ["--app", "--batch", "--shot"].contains(flag), !args.isEmpty else { throw VNCUsageError(usage) }
             let value = args.removeFirst()
@@ -32,7 +34,7 @@ enum ThisMac {
             default: shot = value
             }
         }
-        guard let batch else { throw VNCUsageError(usage) }
+        guard let batch, app == nil || !front else { throw VNCUsageError(usage) }
         var parts = try LocalBatch.parse(batch)
         if case .steps = parts[0], app == nil, !front {
             throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
@@ -40,6 +42,9 @@ enum ThisMac {
         // Everything that can be wrong is found before anything is opened or sent.
         for case .openApp(let name) in parts { _ = try path(of: name) }
         if let app { _ = try path(of: app) }
+        for case .steps(let steps, _) in parts {
+            for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
+        }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
         if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
@@ -50,7 +55,9 @@ enum ThisMac {
             case .steps(let steps, let first):
                 if expected == 0 { expected = frontmost() }
                 if try await run(steps, first: first) == false {
-                    if let shot { try await save(to: shot) }
+                    if let shot {
+                        do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
+                    }
                     return 1
                 }
             }
@@ -71,10 +78,7 @@ enum ThisMac {
     }
 
     private static func checkAllowed(looks: Bool) throws {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        if session?["CGSSessionScreenIsLocked"] as? Bool == true {
-            throw VNCTransportError("the screen is locked")
-        }
+        try checkUnlocked()
         guard CGPreflightPostEventAccess() else {
             throw VNCTransportError(
                 "this terminal may not control the Mac: allow it in System Settings > Privacy & Security > Accessibility")
@@ -83,6 +87,11 @@ enum ThisMac {
             throw VNCTransportError(
                 "this terminal may not see the screen, which a click by its text needs: allow it in System Settings > Privacy & Security > Screen & System Audio Recording")
         }
+    }
+
+    private static func checkUnlocked() throws {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        if session?["CGSSessionScreenIsLocked"] as? Bool == true { throw VNCTransportError("the screen is locked") }
     }
 
     // MARK: Apps
@@ -96,7 +105,7 @@ enum ThisMac {
 
     /// The app that has the keyboard. NSWorkspace only learns of a switch when the run loop turns.
     private static func frontmost() -> pid_t {
-        CFRunLoopRunInMode(.defaultMode, 0.02, false)
+        CFRunLoopRunInMode(.defaultMode, 0.005, false)
         return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
     }
 
@@ -135,10 +144,13 @@ enum ThisMac {
     }
 
     private static func hasWindow(_ pid: pid_t) -> Bool {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        return (list as? [[String: Any]] ?? []).contains {
+        frontWindow(of: pid) != nil
+    }
+
+    private static func frontWindow(of pid: pid_t) -> CGRect? {
+        windows().first {
             $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
-        }
+        }.map(bounds)
     }
 
     // MARK: Steps
@@ -154,7 +166,10 @@ enum ThisMac {
         return lines
     }
 
-    private struct Moved: Error { let to: pid_t }
+    private struct Moved: Error {
+        let to: pid_t
+        var covers = false
+    }
 
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
@@ -173,30 +188,39 @@ enum ThisMac {
                 recognize: { frame in try await read(frame) })
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
-            print("step \(number) STOPPED: \(name(of: moved.to)) came to the front instead of \(name(of: expected))")
+            print("step \(number) STOPPED: \(name(of: moved.to)) "
+                + (moved.covers ? "is in the way of the click" : "came to the front instead of \(name(of: expected))"))
             return false
         }
     }
 
     private static func checkFront() throws {
+        try checkUnlocked()
         let now = frontmost()
-        if now != expected { throw Moved(to: now) }
+        if now == 0 || now != expected { throw Moved(to: now) }
     }
+
+    /// Characters and Return do not go into a password field; a shortcut such as cmd+tab types nothing there.
+    private static func checkNoPassword() throws {
+        guard !IsSecureEventInputEnabled() else {
+            throw VNCTransportError("a password field has the keyboard; wrangle does not type there")
+        }
+    }
+
+    /// These are meant to leave the app. After anything else, a new app in front is one that barged in.
+    private static let leaving: Set<UInt32> = [Keysyms.tab, 0x71, 0x68]
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):
+            if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             try press(keysyms, combo: combo)
-            // cmd+tab, cmd+q and a launcher's key are meant to change the app in front.
-            if keysyms.contains(Keysyms.meta) {
-                try await pause(0.15)
+            if keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
+                try await pause(0.4)
                 expected = frontmost()
             }
         case .type(_, let runs):
-            guard !IsSecureEventInputEnabled() else {
-                throw VNCTransportError("a password field has the keyboard; wrangle does not type there")
-            }
             for run in runs {
                 switch run {
                 case .keys(let keysyms): try await type(keysyms.map(text(of:)))
@@ -207,8 +231,6 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             try await click(at: point, right: button == 4, count: count)
-            try await pause(0.15)
-            expected = frontmost()
         default:
             throw VNCUsageError(usage)
         }
@@ -260,18 +282,25 @@ enum ThisMac {
         return found
     }()
 
-    private static func press(_ keysyms: [UInt32], combo: String) throws {
-        guard let last = keysyms.last else { return }
+    private static func key(for keysyms: [UInt32], combo: String) throws -> (code: Int, held: CGEventFlags) {
+        guard let last = keysyms.last else { throw VNCUsageError(usage) }
         var held = keysyms.dropLast().reduce(into: CGEventFlags()) { $0.formUnion(flags[$1] ?? []) }
         let code: Int
         if let named = codes[last] {
             code = named
-        } else if let key = layout[text(of: last).lowercased()] ?? layout[text(of: last)] {
+        } else if let key = (held.isEmpty ? layout[text(of: last)] : nil) ?? layout[text(of: last).lowercased()]
+            ?? layout[text(of: last)]
+        {
             code = key.code
             if key.shift { held.insert(.maskShift) }
         } else {
             throw VNCUsageError("this keyboard has no key for \(combo)")
         }
+        return (code, held)
+    }
+
+    private static func press(_ keysyms: [UInt32], combo: String) throws {
+        let (code, held) = try key(for: keysyms, combo: combo)
         // Modifiers are pressed and let go as keys of their own. Setting only the flags on the key, up and
         // down, leaves macOS believing Command is still held, for the user's own typing too.
         let modifiers = modifierKeys.filter { held.contains($0.flag) }
@@ -310,9 +339,10 @@ enum ThisMac {
     }
 
     private static func type(_ characters: [String]) async throws {
-        for (index, character) in characters.enumerated() {
-            // Looked at often, so that text does not run on into an app that has just come to the front.
-            if index % 8 == 0 { try checkFront() }
+        for character in characters {
+            // Every time, so that text does not run on into an app or a password field that has just appeared.
+            try checkFront()
+            try checkNoPassword()
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {
@@ -324,7 +354,7 @@ enum ThisMac {
                     event?.post(tap: .cghidEventTap)
                 }
             }
-            try await pause(0.012)
+            try await pause(0.008)
         }
     }
 
@@ -334,6 +364,8 @@ enum ThisMac {
             .post(tap: .cghidEventTap)
         try await pause(0.05)
         for number in 1...max(1, count) {
+            try checkFront()
+            if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))
@@ -341,6 +373,47 @@ enum ThisMac {
                 try await pause(0.02)
             }
         }
+    }
+
+    /// Who would get a click here, if not the app: pictures leave other apps out, so a notification or a
+    /// floating window over the target does not show in them.
+    private static func owner(at point: CGPoint) async throws -> pid_t? {
+        var hit: AXUIElement?
+        // An app asked for the first time may not answer at once.
+        for attempt in 0..<4 where hit == nil {
+            if attempt > 0 { try await pause(0.05) }
+            AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+        }
+        guard var node = hit else { return topWindow(at: point).flatMap { $0 == expected ? nil : $0 } }
+        // What a page shows can belong to a helper process; its window belongs to the app.
+        var pid: pid_t = 0
+        for _ in 0..<60 {
+            AXUIElementGetPid(node, &pid)
+            if pid == expected { return nil }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success,
+                let parent, CFGetTypeID(parent) == AXUIElementGetTypeID()
+            else { break }
+            node = parent as! AXUIElement
+        }
+        return pid
+    }
+
+    private static func topWindow(at point: CGPoint) -> pid_t? {
+        // The Dock keeps a see-through window over the whole screen, which clicks pass through.
+        windows().first {
+            bounds(of: $0).contains(point) && $0[kCGWindowOwnerName as String] as? String != "Dock"
+        }?[kCGWindowOwnerPID as String] as? pid_t
+    }
+
+    /// Front to back.
+    private static func windows() -> [[String: Any]] {
+        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+    }
+
+    private static func bounds(of window: [String: Any]) -> CGRect {
+        (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null
     }
 
     // MARK: Looking
@@ -352,8 +425,7 @@ enum ThisMac {
         guard let app = content.applications.first(where: { $0.processID == pid }) else {
             throw VNCTransportError("\(name(of: pid)) shows no window")
         }
-        let window = content.windows.first { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
-        let middle = window.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let middle = frontWindow(of: pid).map { CGPoint(x: $0.midX, y: $0.midY) }
         guard let display = content.displays.first(where: { screen in middle.map(screen.frame.contains) ?? true })
             ?? content.displays.first
         else { throw VNCTransportError("there is no display") }

@@ -56,7 +56,11 @@ module Wrangle
     end
 
     def steps(request)
-      parts = split(request.to_s.strip)
+      # Ruby reads the command line as plain bytes when the shell names no language.
+      request = request.to_s.dup.force_encoding(Encoding::UTF_8)
+      raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
+
+      parts = split(request.strip)
       raise NotUnderstood, "nothing to do" if parts.empty?
 
       steps = parts.flat_map { |part| part_steps(part) }

@@ -62,6 +62,13 @@ class InstantTest < Minitest::Test
     assert_equal [%w[key super+t]], here.call("new tab")
   end
 
+  def test_accents_survive_a_shell_that_names_no_language
+    exe = File.expand_path("../exe/wrangle", __dir__)
+    out, = Open3.capture2e({ "LC_ALL" => "C" }, RbConfig.ruby, exe, "do", 'type "é 👩🏽‍💻"', "--here", "--dry-run")
+    assert_equal "é 👩🏽‍💻", JSON.parse(out.dup.force_encoding("UTF-8")).first["text"]
+    assert_raises(Wrangle::Instant::NotUnderstood) { Wrangle::Instant.new.steps("type \xFF") }
+  end
+
   def test_the_command_line_picks_the_mac_or_the_guest
     exe = File.expand_path("../exe/wrangle", __dir__)
     run = lambda do |*argv|
@@ -69,7 +76,7 @@ class InstantTest < Minitest::Test
       JSON.parse(out).first
     end
     assert_equal "ctrl+t", run.call("new tab")["key"]
-    [%w[--here], %w[--app Safari], %w[--front]].each do |flags|
+    [%w[--here], %w[--app Safari], %w[--app=Safari], %w[--front]].each do |flags|
       assert_equal "super+t", run.call("new tab", *flags)["key"]
     end
   end

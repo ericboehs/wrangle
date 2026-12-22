@@ -555,9 +555,10 @@ wrangle do "scroll down" --front                         # whichever app is in f
 wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the app at the end
 ```
 
-A click reads the front app's own windows and the menu bar, never another app's, and goes only to text that is
-there once; otherwise it stops and lists what it found. The rest of a request stops when another app comes to the
-front. Nothing is sent while the screen is locked, and nothing is typed while a password field has the keyboard.
+A click reads the front app's own windows and the menu bar, never another app's. If several places say the text it
+takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
+another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
+nothing is typed while a password field has the keyboard.
 Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.

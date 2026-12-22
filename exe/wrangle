@@ -185,7 +185,7 @@ module Wrangle
         return warn('usage: wrangle do "REQUEST" [--here | --app NAME | --front] [--dry-run] [VNC OPTIONS]') || USAGE
       end
 
-      here = argv.delete("--here") || argv.intersect?(%w[--app --front])
+      here = argv.delete("--here") || argv.any?(/\A--(?:app|front)(?:=|\z)/)
       mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
       rules = Wrangle::Instant.new(mac:, here:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
       batch = JSON.generate(rules.steps(request))

@@ -1,0 +1,54 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class VoiceCommandTest < Minitest::Test
+  def setup
+    super
+    @command = Object.new.extend(Wrangle::VoiceCommand)
+    @command.singleton_class.send(:public, :run)
+    @command.define_singleton_method(:mac?) { true }
+    @command.define_singleton_method(:bundle) { "/tmp/Wrangle Voice.app" }
+    @command.define_singleton_method(:exec) { |*args| args }
+  end
+
+  def test_launch_passes_the_interpreter_and_options_literally
+    text = 'type "--dry-run; $foo"'
+    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--ruby", RbConfig.ruby,
+                  "--wrangle", Wrangle::VoiceCommand::EXE, "--key", "ctrl+option+space", "--dry-run", "--heard", text],
+                 @command.run(["--heard", text, "--dry-run"])
+    assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
+  end
+
+  def test_transcription_never_opens_the_app
+    assert_equal [File.join(@command.bundle, Wrangle::VoiceCommand::BINARY), "--transcribe", "my file.wav"],
+                 @command.run(["--transcribe", "my file.wav"])
+  end
+
+  def test_build_only_help_and_unsupported_host
+    assert_output("#{@command.bundle}\n") { assert_equal 0, @command.run(["--build-only"]) }
+    @command.singleton_class.remove_method(:mac?)
+    @command.define_singleton_method(:mac?) { false }
+    assert_output(/--transcribe/) { assert_equal 0, @command.run(["--help"]) }
+    assert_output(nil, /macOS/) { assert_equal 5, @command.run([]) }
+  end
+
+  def test_unchanged_bundle_is_not_rebuilt_or_signed_again
+    Dir.mktmpdir do |dir|
+      command = Object.new.extend(Wrangle::VoiceCommand)
+      command.singleton_class.send(:public, :bundle)
+      calls = []
+      command.define_singleton_method(:run!) do |*args|
+        calls << args.first
+        next unless args.first == Wrangle::SwiftTool::SWIFT
+
+        binary = File.join(args.last, "release/wrangle-voice")
+        FileUtils.mkdir_p(File.dirname(binary))
+        FileUtils.touch(binary)
+        File.chmod(0o755, binary)
+      end
+      2.times { command.bundle(dir) }
+      assert_equal [Wrangle::SwiftTool::SWIFT, "/usr/bin/codesign"], calls
+    end
+  end
+end

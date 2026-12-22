@@ -1,0 +1,90 @@
+# frozen_string_literal: true
+
+require "optparse"
+require "tmpdir"
+
+module Wrangle
+  # Keep the app at a stable path with the same signature between launches for macOS privacy grants.
+  module VoiceCommand
+    ROOT = File.expand_path("../../voice", __dir__)
+    EXE = File.expand_path("../../exe/wrangle", __dir__)
+    BINARY = "Contents/MacOS/wrangle-voice"
+
+    module_function
+
+    def run(argv)
+      options = {}
+      parser = OptionParser.new do |p|
+        p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
+        p.on("--key CHORD", "Hold to talk (default ctrl+option+space)") { |v| options[:key] = v }
+        p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
+        p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
+        p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
+        p.on("--build-only", "Build without launching") { options[:build] = true }
+        p.on("-h", "--help") { return puts(p) || 0 }
+      end
+      parser.parse!(argv)
+      return warn(parser) || 2 unless argv.empty?
+      return warn("wrangle voice requires macOS 26 or later") || 5 unless mac?
+
+      launch(bundle, options)
+    rescue OptionParser::ParseError => e
+      warn e.message
+      2
+    end
+
+    def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
+
+    def launch(app, options)
+      return puts(app) || 0 if options[:build]
+      return exec(File.join(app, BINARY), "--transcribe", options[:file]) if options[:file]
+
+      args = ["--ruby", RbConfig.ruby, "--wrangle", EXE, "--key", options.fetch(:key, "ctrl+option+space")]
+      args << "--dry-run" if options[:dry]
+      args.push("--heard", options[:heard]) if options[:heard]
+      exec("/usr/bin/open", "-n", app, "--args", *args)
+    end
+
+    def bundle(dir = File.expand_path("../voice", SwiftTool.cache_dir))
+      app = File.join(dir, "Wrangle Voice.app")
+      stamp = File.join(dir, "digest")
+      FileUtils.mkdir_p(dir)
+      File.open(File.join(dir, "build.lock"), "w") do |lock|
+        lock.flock(File::LOCK_EX)
+        key = source_key
+        return app if File.executable?(File.join(app, BINARY)) && File.file?(stamp) && File.read(stamp) == key
+
+        build(dir, app)
+        File.write(stamp, key)
+      end
+      app
+    end
+
+    def source_key
+      digest = Digest::SHA256.new
+      Dir.glob("{Info.plist,Package.swift,Sources/**/*.swift}", base: ROOT).sort.each do |file|
+        digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
+      end
+      digest.hexdigest
+    end
+
+    def build(dir, app)
+      scratch = File.join(dir, ".build")
+      run!(SwiftTool::SWIFT, "build", "-c", "release", "--package-path", ROOT, "--scratch-path", scratch)
+      Dir.mktmpdir("stage", dir) do |stage|
+        staged = File.join(stage, File.basename(app))
+        FileUtils.mkdir_p(File.dirname(File.join(staged, BINARY)))
+        FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
+        FileUtils.cp(File.join(ROOT, "Info.plist"), File.join(staged, "Contents"))
+        run!("/usr/bin/codesign", "--force", "--sign", "-", staged)
+        FileUtils.rm_rf(app)
+        File.rename(staged, app)
+      end
+    end
+
+    def run!(*command)
+      output, status = Open3.capture2e(*command)
+      raise DriverError, "#{command.first} failed: #{output.lines.last(10).join}" unless status.success?
+    end
+  end
+end

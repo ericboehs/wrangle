@@ -1,0 +1,79 @@
+import Foundation
+
+public func clean(_ transcript: String) -> String {
+    var text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let last = text.last, ".!?".contains(last) { text.removeLast() }
+    // Match quotes before separators, just as Instant does. Rewrite only whole click clauses.
+    func clause(_ part: Substring) -> String {
+        String(part).replacingOccurrences(
+            of: #"(?i)^(\s*)click\s+(?:on\s+)?the\s+(.+?)\s+(?:button|link|menu)(\s*)$"#,
+            with: "$1click $2$3", options: .regularExpression)
+    }
+    var start = text.startIndex
+    var result = ""
+    for token in text.matches(of: /(?i)"[^"]*"|“[^”]*”|,|\b(?:then|and)\b/) {
+        if token.output.hasPrefix("\"") || token.output.hasPrefix("“") { continue }
+        result += clause(text[start..<token.range.lowerBound]) + token.output
+        start = token.range.upperBound
+    }
+    return (result + clause(text[start...])).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+public struct Plan: Equatable, Sendable {
+    struct Step: Decodable {
+        let action: String
+        let says, key: String?
+
+        var risky: Bool {
+            switch action {
+            case "click":
+                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s+out|shut\s+down|restart)\b"#
+                return says?.range(of: words, options: .regularExpression) != nil
+            case "key":
+                let parts = key?.lowercased().split(separator: "+") ?? []
+                return parts.contains("super") && ["q", "delete", "backspace"].contains(parts.last ?? "")
+            default: return false
+            }
+        }
+    }
+
+    public let request, batch, flag: String
+    public let risky: Bool
+
+    public init(request: String, batch: String) throws {
+        let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
+        guard let first = steps.first else { throw CocoaError(.fileReadCorruptFile) }
+        self.request = request
+        self.batch = batch
+        flag = first.action == "open" ? "--here" : "--front"
+        risky = steps.contains(where: \.risky)
+    }
+}
+
+public enum Session: Equatable {
+    case idle, listening, running, confirming(Plan, until: ContinuousClock.Instant)
+
+    public mutating func press(now: ContinuousClock.Instant = .now) -> Plan? {
+        switch self {
+        case .idle: self = .listening
+        case let .confirming(plan, deadline):
+            guard now < deadline else { self = .idle; return nil }
+            self = .running
+            return plan
+        default: break
+        }
+        return nil
+    }
+
+    public mutating func release() -> Bool {
+        guard self == .listening else { return false }
+        self = .running
+        return true
+    }
+
+    public mutating func preview(_ plan: Plan, now: ContinuousClock.Instant = .now) {
+        if self == .running && plan.risky { self = .confirming(plan, until: now + .seconds(8)) }
+    }
+
+    public mutating func cancel() { self = .idle }
+}

@@ -566,6 +566,18 @@ screen changed within a second, on a VM too; it says nothing when the screen was
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 
+**Push to talk (macOS 26+, Swift 6.2+).** Start `wrangle voice --dry-run` to see steps without sending them.
+Quit from the microphone menu, then start `wrangle voice` to act. Hold **Control–Option–Space**, speak, and
+release. Try “new tab” or “open Calculator, then type 12 plus 7”. Recognition uses Apple's installed US English
+model on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
+Clicks like Send or Delete and Command–Q, Command–Delete or Command–Backspace need a second tap within eight
+seconds. Esc cancels listening or confirmation. Other requests run immediately. Use **Stop** in the menu to
+interrupt a request; it can't undo steps already sent.
+
+Allow **Microphone** for speech, **Accessibility** for control, and **Screen Recording** for clicks by name
+in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`
+for a different shortcut or to transcribe an audio file without acting.
+
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
 `$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of

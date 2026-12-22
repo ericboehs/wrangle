@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- `wrangle voice` (macOS 26+) adds a menu-bar shortcut to speak `wrangle do` requests on this Mac, with
+  on-device recognition, a dry run and a second tap to confirm risky clicks and shortcuts.
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's

@@ -114,6 +114,7 @@ module Wrangle
                                           is not understood; other options go to vnc steps
         wrangle do "REQUEST" --app NAME   the same on this Mac, in that app; --front is the app in front,
                                           and --here is enough when the request opens an app itself
+        wrangle voice [--dry-run]        hold ctrl+option+space to speak a request on this Mac
         wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,
                                           enable, observe, press, set-text); see wrangle atspi --help
 
@@ -129,6 +130,7 @@ module Wrangle
     def run(argv)
       command = argv.shift
       return vnc(argv) if command == "vnc"
+      return VoiceCommand.run(argv) if command == "voice"
       return AtspiCommand.run(argv) if command == "atspi"
       return instant(argv) if command == "do"
 
@@ -190,6 +192,10 @@ module Wrangle
       rules = Wrangle::Instant.new(mac:, here:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
       batch = JSON.generate(rules.steps(request))
       return puts(batch) || OK if dry_run
+
+      # Bind voice approval to the exact preview even if the parser changed between invocations.
+      expected = ENV.delete("WRANGLE_VOICE_EXPECTED_BATCH")
+      return warn("voice preview changed; nothing was sent") || USAGE if expected && expected.b != batch.b
 
       exec(Wrangle::VncTool.binary, *(here ? ["this-mac"] : ["steps", "--watch-clicks"]), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e

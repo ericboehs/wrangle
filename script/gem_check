@@ -34,3 +34,7 @@ case "$binary" in
   *) echo "gem_check: unexpected VNC client: $binary" >&2; exit 1 ;;
 esac
 echo "ok wrangle-vnc builds from the gem"
+
+"$GEM_HOME/bin/wrangle" voice --build-only
+test -x "$WRANGLE_HOME/voice/Wrangle Voice.app/Contents/MacOS/wrangle-voice"
+echo "ok wrangle-voice builds from the gem"

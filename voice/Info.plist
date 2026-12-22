@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.ericboehs.wrangle.voice</string>
+    <key>CFBundleExecutable</key><string>wrangle-voice</string>
+    <key>CFBundleName</key><string>Wrangle Voice</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Listen while you hold the talk shortcut.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken Wrangle requests on this Mac.</string>
+</dict>
+</plist>

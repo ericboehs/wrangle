@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "digest"
+require "json"
+require "time"
+require "uri"
 
 require_relative "apple_decider"
 require_relative "decision_provider"

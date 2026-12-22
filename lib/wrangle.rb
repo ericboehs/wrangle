@@ -2,51 +2,32 @@
 
 require_relative "wrangle/version"
 require_relative "wrangle/errors"
-require_relative "wrangle/ui_skill"
-require_relative "wrangle/skill_store"
-require_relative "wrangle/skill_chooser"
-require_relative "wrangle/skill_teacher"
-require_relative "wrangle/skill_run"
-require_relative "wrangle/timing"
-require_relative "wrangle/observation"
-require_relative "wrangle/text_filter"
-require_relative "wrangle/text_recognizer"
-require_relative "wrangle/desktop_observation"
-require_relative "wrangle/desktop_policy"
-require_relative "wrangle/decision_provider"
-require_relative "wrangle/provider_qualification"
-require_relative "wrangle/provider_factory"
-require_relative "wrangle/desktop_decider"
-require_relative "wrangle/desktop_autonomy"
-require_relative "wrangle/desktop_session_autonomy"
-require_relative "wrangle/desktop_dispatch"
-require_relative "wrangle/desktop_effect"
-require_relative "wrangle/desktop_proposal"
-require_relative "wrangle/event_log"
-require_relative "wrangle/scope_registry"
-require_relative "wrangle/macos_helper"
-require_relative "wrangle/macos_driver"
-require_relative "wrangle/tart_guest_driver"
-require_relative "wrangle/jxa_bridge"
-require_relative "wrangle/mcp_bridge"
-require_relative "wrangle/cdp_bridge"
-require_relative "wrangle/bridges"
-require_relative "wrangle/safari"
-require_relative "wrangle/jev"
-require_relative "wrangle/action_space"
-require_relative "wrangle/decider"
-require_relative "wrangle/session_server"
-require_relative "wrangle/desktop_session_protocol"
-require_relative "wrangle/desktop_session_server"
-require_relative "wrangle/desktop_task"
-require_relative "wrangle/desktop_task_host"
-require_relative "wrangle/vnc_tool"
-require_relative "wrangle/atspi"
-require_relative "wrangle/atspi_command"
 
 # Computer use for AI agents: Safari, macOS apps, Linux apps and VMs.
 #
 # Wrangle drives an ordinary Safari window through Apple Events. There is no automation session and
 # no extension, so the window stays a real one the user can see, keep, and take back at any moment.
 module Wrangle
+  # Every command is its own process, and most need two or three of these files, so each is loaded when
+  # something first names its constant. foo_bar.rb defines FooBar; files that define anything else are listed.
+  OTHER_NAMES = {
+    AppleChoiceTransport: "apple_decider", Cdp: "cdp_bridge", CdpBridge: "cdp_bridge",
+    ChoiceCheck: "skill_chooser", DecisionProvider: "decision_provider",
+    JevChoiceTransport: "decision_provider", MacOSDriver: "macos_driver", MacOSHelper: "macos_helper",
+    OpenAIBase: "openai_base", OpenAIDecisionsTransport: "openai_decisions",
+    ReplayChoiceTransport: "decision_provider", SkillChooser: "skill_chooser", SkillSchema: "ui_skill",
+    TartGuestDriver: "tart_guest_driver", TartGuestHelper: "tart_guest_driver", TartVM: "tart_guest_driver",
+    UiSkill: "ui_skill"
+  }.freeze
+  private_constant :OTHER_NAMES
+
+  names = Dir.children(File.join(__dir__, "wrangle")).filter_map { |file| file[/\A(\w+)\.rb\z/, 1] }
+  (names - OTHER_NAMES.values - %w[errors version]).each do |name|
+    autoload name.split("_").map(&:capitalize).join, File.join(__dir__, "wrangle", name)
+  end
+  OTHER_NAMES.each { |constant, file| autoload constant, File.join(__dir__, "wrangle", file) }
+
+  # Everything at once, for a session server: it lives on while the gem may be upgraded under it, and must
+  # not pick up half of the new version. Coverage runs need it too.
+  def self.eager_load = Dir[File.join(__dir__, "wrangle", "*.rb")].each { |file| require file }
 end

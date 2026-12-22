@@ -7,6 +7,10 @@
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
 - `wrangle here` on a Hyprland desktop lists windows, takes screenshots, presses keys, types, clicks and scrolls, and
   `wrangle do` there does shortcuts, typing, scrolling and opening apps. Nothing is sent while the screen is locked.
+- Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
+  and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
+  reader set up as `wrangle doctor` says (`WRANGLE_OCR` or `~/.wrangle/ocr/venv`). A name that is there twice is
+  refused, and nothing is clicked when the window moved or changed after its picture.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
 

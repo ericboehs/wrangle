@@ -19,12 +19,15 @@ module Wrangle
         wrangle here key COMBO                   such as ctrl+t, super+Return or Page_Down
         wrangle here type TEXT                   into whatever has the keyboard (TEXT - is stdin)
         wrangle here click X Y [--button left|right|middle] [--count N]
+        wrangle here click-text NAME [--button ...] [--count N]
+                                                 the text NAME on the front window, read off its picture
+                                                 (needs the optional text reader; see wrangle doctor)
         wrangle here scroll NOTCHES [X Y] [--sideways]
                                                  down and right are positive; without a point it is
                                                  the middle of the front window
 
       X and Y are pixels of that picture. Nothing is sent while the screen is locked.
-      For plain requests: wrangle do "new tab" --app chromium
+      For plain requests: wrangle do "new tab" --app chromium, wrangle do "click Save" --front
     TEXT
 
     LAUNCH = lambda do |*command|
@@ -34,8 +37,9 @@ module Wrangle
     end
 
     def initialize(desktop: nil, entries: DesktopEntries.new, launch: LAUNCH, sleeper: Kernel.method(:sleep),
-                   out: $stdout, err: $stderr, input: $stdin)
+                   out: $stdout, err: $stderr, input: $stdin, reader: nil)
       @desktop = desktop || Hyprland.new
+      @reader = reader || ScreenText.new
       @entries = entries
       @launch = launch
       @sleeper = sleeper
@@ -53,10 +57,12 @@ module Wrangle
       OK
     rescue OptionParser::ParseError, ArgumentError => e
       fail_with(USAGE, e.message)
-    rescue Hyprland::Moved => e
+    rescue Hyprland::Moved, TextClick::NotThere => e
       fail_with(STOPPED, e.message)
     rescue Error => e
       fail_with(UNAVAILABLE, e.message)
+    ensure
+      @reader.close
     end
 
     # The steps `Instant` made of a plain request.
@@ -72,11 +78,13 @@ module Wrangle
       OK
     rescue OptionParser::ParseError, ArgumentError => e
       fail_with(USAGE, "#{e.message}; nothing was sent")
-    rescue Hyprland::Moved => e
+    rescue Hyprland::Moved, TextClick::NotThere => e
       @out.puts("step #{number} STOPPED: #{e.message}")
       STOPPED
     rescue Error => e
       fail_with(UNAVAILABLE, number.to_i.zero? ? "#{e.message}; nothing was sent" : "step #{number}: #{e.message}")
+    ensure
+      @reader.close
     end
 
     private
@@ -109,7 +117,7 @@ module Wrangle
 
     def act(command, arguments, options)
       wanted = { "windows" => [0], "screenshot" => [1], "key" => [1], "type" => [1], "click" => [2],
-                 "scroll" => [1, 3] }[command]
+                 "click-text" => [1], "scroll" => [1, 3] }[command]
       raise ArgumentError, "unknown: wrangle here #{command}; see wrangle here --help" unless wanted
       unless wanted.include?(arguments.length)
         raise ArgumentError,
@@ -122,6 +130,7 @@ module Wrangle
       when "key" then @desktop.key(arguments.first)
       when "type" then @desktop.type(arguments.first == "-" ? @input.read : arguments.first)
       when "click" then @desktop.click(*whole(arguments), button: options[:button], count: options[:count])
+      when "click-text" then clicked(arguments.first, options)
       when "scroll" then scroll(*whole(arguments), sideways: options[:sideways] || false)
       end
     end
@@ -130,6 +139,15 @@ module Wrangle
 
     def scroll(notches, *point, sideways:)
       @desktop.scroll(notches, over: (point if point.any?), horizontal: sideways)
+    end
+
+    def clicked(name, options) = @out.puts("clicked #{name.inspect} at #{click_text(name, options).join(",")}")
+
+    # options: button and count, as symbols from the command line or strings from a step.
+    def click_text(name, options)
+      button = options[:button] || options["button"] || "left"
+      count = options[:count] || options["count"] || 1
+      TextClick.new(desktop: @desktop, reader: @reader).click(name, button:, count:)
     end
 
     def windows
@@ -150,7 +168,8 @@ module Wrangle
     # Everything that can be wrong is found before anything is opened or sent.
     def prepare(steps, options)
       raise ArgumentError, "give --app or --front, not both" if options[:app] && options[:front]
-      raise ArgumentError, "on Linux wrangle cannot click by name yet" if steps.any? { _1["action"] == "click" }
+
+      @reader.ensure! if steps.any? { _1["action"] == "click" }
 
       opens = steps.first["action"] == "open"
       raise ArgumentError, "say which app: --app NAME, or --front for the one in front" unless
@@ -184,6 +203,7 @@ module Wrangle
       when "key" then @desktop.key(step["key"])
       when "type" then @desktop.type(step["text"])
       when "wheel" then note = wheel(step["to"])
+      when "click" then note = " at #{click_text(step["says"], step).join(",")}"
       end
       @out.puts("step #{number} #{describe(step)} ok#{note}") unless step["quiet"]
       @sleeper.call(step["wait"] || 0.2)
@@ -194,6 +214,7 @@ module Wrangle
       when "open" then "open #{step["app"] || step["url"]}"
       when "key" then "key #{step["key"].inspect}"
       when "type" then "type #{step["text"].length} characters"
+      when "click" then "#{"double " if step["count"] == 2}#{"right " if step["button"]}click #{step["says"].inspect}"
       else "scroll #{step["to"]}"
       end
     end

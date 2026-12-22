@@ -22,6 +22,9 @@ module Wrangle
       raise DriverUnavailable, "#{command.first} is not installed"
     end
 
+    # What must not change between the picture of a window and a click in it.
+    SAME = %w[address at size title].freeze
+
     attr_accessor :expected
 
     def initialize(run: RUN, pointer: WaylandPointer, keyboard: WaylandKeyboard, sleeper: Kernel.method(:sleep))
@@ -81,15 +84,29 @@ module Wrangle
     # x and y are pixels of the focused monitor, as in its screenshot.
     def click(x, y, button: "left", count: 1)
       check!
-      spot = on_desktop(x, y)
-      with_pointer(*spot) do |pointer|
-        count.times do
-          pointer.press(button)
-          @sleeper.call(0.03)
-          pointer.release(button)
-          @sleeper.call(0.05)
-        end
-      end
+      press_at(*on_desktop(x, y), button:, count:)
+    end
+
+    # The front window, and a picture of it alone at full resolution in path (PNG).
+    def picture_of_front(path)
+      window = front or raise DriverUnavailable, "no window is in front"
+      x, y = window["at"]
+      width, height = window["size"]
+      tool("grim", "-t", "png", "-l", "1", "-g", "#{x},#{y} #{width}x#{height}", path)
+      window
+    end
+
+    # Clicks a point of the desktop only while the window of the picture is still in front, where it was, and
+    # looks as it did then.
+    def click_in(window, spot, look:, button: "left", count: 1)
+      check!
+      now = front
+      same = now && now.values_at(*SAME) == window.values_at(*SAME)
+      raise Moved, "the window moved or changed after its picture was taken; nothing was clicked" unless
+        same && self.class.same?(look, self.look)
+
+      home = pointer_at
+      press_at(*spot, button:, count:) { |pointer| pointer.move(*park(window, home), *extent) }
     end
 
     # Turns the wheel over a point, or over the middle of the front window, and puts the pointer back.
@@ -174,6 +191,26 @@ module Wrangle
       raise DriverUnavailable, "#{command.first} failed: #{output.strip[0, 160]}" unless ok
 
       output
+    end
+
+    def press_at(*spot, button:, count:)
+      with_pointer(*spot) do |pointer|
+        count.times do
+          pointer.press(button)
+          @sleeper.call(0.03)
+          pointer.release(button)
+          @sleeper.call(0.05)
+        end
+        yield pointer if block_given?
+      end
+    end
+
+    # Where the pointer goes after a click by name, so the button under it does not stay lit, which hides its
+    # text from the next picture: back where it was when that is on the window, else the window's corner, so
+    # a desktop whose focus follows the mouse keeps this window in front.
+    def park(window, home)
+      inside = home.zip(window["at"], window["size"]).all? { |at, start, size| at.between?(start, start + size - 1) }
+      inside ? home : window["at"].map { _1 + 2 }
     end
 
     def on_desktop(x, y)

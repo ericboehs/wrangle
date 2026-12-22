@@ -714,16 +714,33 @@ On Hyprland, wrangle also drives the desktop it runs on, with the tools Omarchy 
 wrangle here windows                                   # the open windows, the front one marked
 wrangle here screenshot screen.png                     # the focused monitor
 wrangle here key ctrl+t                                # also: here type TEXT, here click X Y, here scroll -3
+wrangle here click-text "Save"                         # the text Save on the front window
 wrangle do "new tab then type hello" --app chromium    # no model
 wrangle do "open files" --here
+wrangle do 'click "Add one" then right click Save' --front
 ```
 
 Nothing is sent while the screen is locked, and it stops when another app takes the front. `wrangle do` there does
-shortcuts, typing, scrolling and opening apps by their exact name. It cannot click by name yet, and refuses a request
-that asks for it before sending anything.
+shortcuts, typing, scrolling, opening apps by their exact name, and clicking by name (also double and right click).
 
-Not there yet: `wrangle vnc`, clicking by name, page screenshots and the agent pointer. They need Swift and Apple's
-frameworks, and say so.
+Clicking by name reads the text off a picture of the front window alone with [RapidOCR](https://github.com/RapidAI/RapidOCR),
+an optional reader that wrangle never installs. It looks in the python named by `WRANGLE_OCR`, else in
+`~/.wrangle/ocr/venv/bin/python`; `wrangle doctor` says whether it is there. To set it up:
+
+```sh
+python3 -m venv ~/.wrangle/ocr/venv
+~/.wrangle/ocr/venv/bin/pip install rapidocr onnxruntime
+```
+
+The name matches as on the Mac: a line that is the name first, else the name as whole words in a line, with a
+trailing `…` ignored. A name that is there twice is refused with both places, never guessed; one that is not there
+stops a `do` request at that step. The text is looked for in a picture shrunk to 960 pixels first, and in the full
+one only when the name is not found. Nothing is clicked when another app came in front, or when the window moved or
+changed between the picture and the click. Without the reader, a request that clicks by name is refused before
+anything is sent. A click by name took about 3 seconds on a 4-core VM, nearly all of it reading the text.
+
+Not there yet: `wrangle vnc`, page screenshots and the agent pointer. They need Swift and Apple's frameworks, and
+say so.
 
 ## Linux apps over AT-SPI
 

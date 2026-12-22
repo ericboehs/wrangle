@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require "open3"
 require "optparse"
 require "tmpdir"
 
@@ -37,10 +38,23 @@ module Wrangle
       return warn(parser) || 2 unless argv.empty? && (!options[:model] || options[:agent])
       return warn("wrangle voice requires macOS 26 or later") || 5 unless mac?
 
+      version = macos_version
+      if version.split(".").first.to_i < 26
+        return warn("wrangle voice requires macOS 26 or later; this Mac runs #{version}") || 5
+      end
+
       launch(bundle, options)
     end
 
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
+
+    # The app uses macOS 26's speech recognizer; an older Mac would only show compiler errors.
+    def macos_version
+      version, status = Open3.capture2("/usr/bin/sw_vers", "-productVersion")
+      status.success? ? version.strip : "an unknown version"
+    rescue SystemCallError
+      "an unknown version"
+    end
 
     def launch(app, options)
       return puts(app) || 0 if options[:build]

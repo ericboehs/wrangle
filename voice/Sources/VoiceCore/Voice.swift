@@ -26,6 +26,16 @@ public func brief(_ message: String, lines: Int = 8, characters: Int = 500) -> S
     return short.count < message.count ? short + " …" : short
 }
 
+// The model's words never pass for this app's own: a line that reads "Tap … to send" stays marked as the agent's.
+public func fromAgent(_ text: String) -> String {
+    text.split(separator: "\n", omittingEmptySubsequences: false).map { "Agent › \($0)" }.joined(separator: "\n")
+}
+
+// What the panel asks before a risky plan or the agent runs. It names the app, settled during the preview.
+public func confirmation(_ body: String, app: String, chord: String) -> String {
+    "In \(app):\n\(body)\n\nTap \(chord) to do it. Hold it to speak again, or press Esc to cancel."
+}
+
 // What the agent said, without the steps it reported on the way.
 public func answer(_ lines: [String]) -> String {
     lines.drop(while: { $0 == "Looking…" || $0.hasPrefix("Act: ") }).joined(separator: "\n")
@@ -64,7 +74,7 @@ public struct Plan: Equatable, Sendable {
         var risky: Bool {
             switch action {
             case "click":
-                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s+out|shut\s+down|restart)\b"#
+                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|restart|check\s*out|clear|archive|discard|reset|trash)\b"#
                 return says?.range(of: words, options: .regularExpression) != nil
             case "key":
                 let parts = key?.lowercased().split(separator: "+") ?? []
@@ -74,8 +84,11 @@ public struct Plan: Equatable, Sendable {
         }
     }
 
-    public let request, batch, flag, summary: String
+    public let request, batch, app, summary: String
     public let risky: Bool
+
+    /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
+    public var arguments: [String] { [request, "--app", app, "--require-front"] }
 
     // What the panel says afterwards: the steps in words, unless the tool had something to add.
     public func report(_ output: String) -> String {
@@ -83,47 +96,67 @@ public struct Plan: Equatable, Sendable {
         return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
     }
 
-    public init(request: String, batch: String) throws {
+    public init(request: String, batch: String, app: String) throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
-        guard let first = steps.first else { throw CocoaError(.fileReadCorruptFile) }
+        guard !steps.isEmpty, !app.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         self.request = request
         self.batch = batch
-        flag = first.action == "open" ? "--here" : "--front"
+        self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
         risky = steps.contains(where: \.risky)
     }
 }
-
 public enum Session: Equatable {
     case idle, listening, running, confirming(Plan, until: ContinuousClock.Instant)
-    case asking(String, until: ContinuousClock.Instant), agent(String)
+    case asking(String, app: String, until: ContinuousClock.Instant), agent(String, app: String)
+    /// The key went down on a question. A short tap answers it; holding on drops it and starts listening.
+    indirect case tapping(Session, since: ContinuousClock.Instant)
 
-    public mutating func fallback(_ request: String, status: Int32, enabled: Bool, dry: Bool,
+    public static let tap = Duration.milliseconds(400)
+
+    public enum Press: Equatable { case listen, wait, stop, none }
+    public enum Release: Equatable { case none, submit, confirmed(Plan), ask(String, app: String), dropped }
+
+    public mutating func fallback(_ request: String, app: String, status: Int32, enabled: Bool, dry: Bool,
                                   now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
         guard self == .running, status == 2, enabled, !dry else { return nil }
         let deadline = now + .seconds(8)
-        self = .asking(request, until: deadline)
+        self = .asking(request, app: app, until: deadline)
         return deadline
     }
 
-    public mutating func press(now: ContinuousClock.Instant = .now) -> Plan? {
+    public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
         switch self {
-        case .idle: self = .listening
-        case let .asking(request, deadline): self = now < deadline ? .agent(request) : .idle
-        case .agent: self = .idle
-        case let .confirming(plan, deadline):
-            guard now < deadline else { self = .idle; return nil }
-            self = .running
-            return plan
-        default: break
+        case .idle: self = .listening; return .listen
+        case .asking(_, _, let deadline), .confirming(_, let deadline):
+            guard now < deadline else { self = .idle; return .stop }
+            self = .tapping(self, since: now)
+            return .wait
+        // A tap stops the agent or a running command.
+        case .agent, .running: self = .idle; return .stop
+        default: return .none
         }
-        return nil
     }
 
-    public mutating func release() -> Bool {
-        guard self == .listening else { return false }
-        self = .running
+    /// Still held after a tap's time: the user meant to speak again, so the pending question is dropped.
+    public mutating func hold(now: ContinuousClock.Instant = .now) -> Bool {
+        guard case let .tapping(_, since) = self, now - since >= Session.tap else { return false }
+        self = .listening
         return true
+    }
+
+    public mutating func release(now: ContinuousClock.Instant = .now) -> Release {
+        switch self {
+        case .listening: self = .running; return .submit
+        case let .tapping(.confirming(plan, deadline), since) where now - since < Session.tap && now < deadline:
+            self = .running
+            return .confirmed(plan)
+        case let .tapping(.asking(request, app, deadline), since) where now - since < Session.tap && now < deadline:
+            self = .agent(request, app: app)
+            return .ask(request, app: app)
+        case .tapping: self = .idle; return .dropped
+        default: return .none
+        }
     }
 
     public mutating func preview(_ plan: Plan, now: ContinuousClock.Instant = .now) {

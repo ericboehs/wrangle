@@ -42,7 +42,7 @@ final class App: NSObject {
     private var session = Session.idle
     private var mic: Microphone?
     private var recording: Task<String, Error>?
-    private var work, timer: Task<Void, Never>?
+    private var work, timer, holding: Task<Void, Never>?
     private var process: Process?
     private let ruby, wrangle, chord: String
     private let heard: String?
@@ -97,7 +97,15 @@ final class App: NSObject {
         work?.cancel()
         recording?.cancel()
         mic?.finish()
-        if let process, process.isRunning { process.terminate() }
+        // TERM first: the Mac tool lets go of any key or button it holds. Whatever is left is killed.
+        if let process, process.isRunning {
+            process.terminate()
+            let pid = process.processIdentifier
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                if process.isRunning { kill(pid, SIGKILL) }
+            }
+        }
         finish("")
     }
 
@@ -117,30 +125,43 @@ final class App: NSObject {
     }
 
     private func key(_ down: Bool) {
-        if case .agent = session {
-            if down { _ = session.press(); stop() }
+        let now = ContinuousClock.now
+        if down {
+            switch session.press(now: now) {
+            case .listen: timer?.cancel(); listen()
+            case .stop: stop()
+            case .none: break
+            case .wait:
+                // A tap answers; holding on means the user is speaking again.
+                holding = Task {
+                    try? await Task.sleep(for: Session.tap)
+                    guard !Task.isCancelled, session.hold() else { return }
+                    timer?.cancel()
+                    listen()
+                }
+            }
             return
         }
-        guard session != .running, process == nil else { return }
-        if down {
-            timer?.cancel()
-            if let confirmed = session.press() {
-                try? hotKeys.enableEscape(false)
-                work = Task { await submit(confirmed) }
-            } else if case let .agent(request) = session {
-                try? hotKeys.enableEscape(false)
-                work = Task { await ask(request) }
-            } else if session == .listening {
-                listen()
-            } else { stop() }
-        } else if session.release() {
+        holding?.cancel()
+        switch session.release(now: now) {
+        case .submit:
             try? hotKeys.enableEscape(false)
             mic?.finish()
             work = Task { await submit(nil) }
+        case .confirmed(let plan):
+            timer?.cancel()
+            try? hotKeys.enableEscape(false)
+            work = Task { await submit(plan) }
+        case let .ask(request, app):
+            timer?.cancel()
+            try? hotKeys.enableEscape(false)
+            work = Task { await ask(request, app: app) }
+        case .dropped: stop()
+        case .none: break
         }
     }
 
-    private func listen() {
+     private func listen() {
         do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, failure: true); return }
         panel.show("Listening…")
         guard heard == nil else { return }
@@ -169,30 +190,34 @@ final class App: NSObject {
                 try Task.checkCancellation()
                 let request = clean(text)
                 guard !request.isEmpty else { finish(""); return }
+                // Settled now and named in any question: the run happens there, or not at all.
+                guard let app = NSWorkspace.shared.frontmostApplication?.localizedName, !app.isEmpty else {
+                    throw Problem("Cannot tell which app is in front.")
+                }
                 panel.show(request)
-                let (batch, status) = try await invoke([request, "--front", "--dry-run"])
-                if let deadline = session.fallback(request, status: status, enabled: agent != nil, dry: dry) {
+                let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
+                if let deadline = session.fallback(request, app: app, status: status, enabled: agent != nil, dry: dry) {
                     guard request == brief(request, lines: 3, characters: 300) else {
                         throw Problem("Too long to confirm. Try a shorter request.")
                     }
                     try confirm("""
                         Not a simple command. Ask the agent?
                         “\(request)”
-                        It looks at the front app and acts there.
-                        """, until: deadline)
+                        It looks at \(app) and acts there.
+                        """, app: app, until: deadline)
                     return
                 }
                 guard status == 0 else { throw Problem(batch) }
-                plan = try Plan(request: request, batch: batch)
+                plan = try Plan(request: request, batch: batch, app: app)
                 if dry { finish("Dry run, would:\n\(plan.summary)"); return }
                 session.preview(plan)
                 if case let .confirming(_, deadline) = session {
-                    try confirm(plan.summary, until: deadline)
+                    try confirm(plan.summary, app: app, until: deadline)
                     return
                 }
             }
             panel.show("Running: \(plan.request)")
-            let (output, status) = try await invoke([plan.request, plan.flag], expected: plan.batch)
+            let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
             guard status == 0 else { throw Problem(output) }
             finish(plan.report(output))
         } catch {
@@ -200,22 +225,22 @@ final class App: NSObject {
         }
     }
 
-    private func confirm(_ prompt: String, until deadline: ContinuousClock.Instant) throws {
+    private func confirm(_ prompt: String, app: String, until deadline: ContinuousClock.Instant) throws {
         try hotKeys.enableEscape(true)
-        panel.show("\(prompt)\n\nTap \(chord) again within 8 s to do it, or Esc to cancel.")
+        panel.show(confirmation(prompt, app: app, chord: chord))
         timer = Task {
             try? await Task.sleep(until: deadline, clock: .continuous)
             if !Task.isCancelled { stop() }
         }
     }
 
-    private func ask(_ request: String) async {
+    private func ask(_ request: String, app: String) async {
         guard let agent, !Task.isCancelled else { return }
         panel.show("Asking the agent… Tap \(chord) to stop.")
         do {
-            let args = [request] + (agent.model.isEmpty ? [] : ["--model", agent.model])
+            let args = [request, "--app", app] + (agent.model.isEmpty ? [] : ["--model", agent.model])
             let (output, status) = try await invoke(args, streaming: true)
-            finish(output, failure: status != 0)
+            finish(fromAgent(output), failure: status != 0)
         } catch {
             if !Task.isCancelled { finish(error.localizedDescription, failure: true) }
         }
@@ -246,7 +271,7 @@ final class App: NSObject {
                 try Task.checkCancellation()
                 recent.append(brief(line, characters: 440))
                 while recent.count > 3 || recent.joined(separator: "\n").count > 450 { recent.removeFirst() }
-                panel.show("Tap \(chord) to stop.\n" + recent.joined(separator: "\n"))
+                panel.show("Tap \(chord) to stop.\n" + fromAgent(recent.joined(separator: "\n")))
             }
             output = answer(recent)
         } else {

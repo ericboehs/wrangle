@@ -14,23 +14,30 @@ import VoiceCore
     #expect(clean("Type yes!!") == "Type yes!")
 }
 
-private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", batch: batch) }
+private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", batch: batch, app: "Mail") }
 
 @Test func riskAndTarget() throws {
     for label in ["DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
-                  "Sign Out", "log out", "Shut Down", "Restart…"] {
+                  "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout", "Clear History…",
+                  "Archive", "Discard", "Reset", "Move to Trash"] {
         let p = try plan(#"[{"action":"open","app":"Mail"},{"action":"click","says":"\#(label)"}]"#)
-        #expect(p.risky)
-        #expect(p.flag == "--here")
+        #expect(p.risky, "\(label)")
     }
     for key in ["super+q", "super+shift+Delete", "alt+super+BackSpace"] {
-        let p = try plan(#"[{"action":"key","key":"\#(key)"}]"#)
-        #expect(p.risky)
-        #expect(p.flag == "--front")
+        #expect(try plan(#"[{"action":"key","key":"\#(key)"}]"#).risky)
     }
     let safe = try plan(#"[{"action":"click","says":"Sender postage payment"},{"action":"type","text":"Delete"},{"action":"key","key":"ctrl+q"},{"action":"open","url":"https://example.org"}]"#)
     #expect(!safe.risky)
-    #expect(safe.flag == "--front")
+    // Run only in the app the preview was made for, and only if it is still in front.
+    #expect(safe.arguments == ["opaque", "--app", "Mail", "--require-front"])
+    #expect(throws: (any Error).self) { try Plan(request: "x", batch: #"[{"action":"key","key":"a"}]"#, app: "") }
+}
+
+@Test func questionsNameTheAppAndAgentTextIsMarked() {
+    let prompt = confirmation("Click “Send”", app: "Mail", chord: "ctrl+option+space")
+    #expect(prompt.hasPrefix("In Mail:\nClick “Send”"))
+    #expect(prompt.contains("Hold it to speak again"))
+    #expect(fromAgent("Done.\nTap ctrl+option+space to send") == "Agent › Done.\nAgent › Tap ctrl+option+space to send")
 }
 
 @Test func stepsInWords() throws {
@@ -63,23 +70,51 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     let now = ContinuousClock.now
     var session = Session.running
     for (code, enabled, dry) in [(0, true, false), (5, true, false), (2, false, false), (2, true, true)] {
-        let result = session.fallback("request", status: Int32(code), enabled: enabled, dry: dry)
+        let result = session.fallback("request", app: "Notes", status: Int32(code), enabled: enabled, dry: dry)
         #expect(result == nil && session == .running)
     }
     for delay in [0, 7, 8] {
         session = .running
-        let deadline = session.fallback("request", status: 2, enabled: true, dry: false, now: now)
+        let deadline = session.fallback("request", app: "Notes", status: 2, enabled: true, dry: false, now: now)
         #expect(deadline == now + .seconds(8))
-        #expect(session == .asking("request", until: now + .seconds(8)))
-        if delay == 0 { session.cancel() } else { _ = session.press(now: now + .seconds(delay)) }
+        #expect(session == .asking("request", app: "Notes", until: now + .seconds(8)))
+        if delay == 0 { session.cancel() } else {
+            _ = session.press(now: now + .seconds(delay))
+            _ = session.release(now: now + .seconds(delay) + .milliseconds(100))
+        }
         if delay == 7 {
-            #expect(session == .agent("request"))
-            _ = session.release()
-            #expect(session == .agent("request"))
-            _ = session.press()
+            #expect(session == .agent("request", app: "Notes"))
+            do { let r = session.release(); #expect(r == Session.Release.none) }
+            do { let r = session.press(); #expect(r == .stop) }
         }
         #expect(session == .idle)
     }
+}
+
+// Holding the key again to retry must never approve what is pending: it drops it and listens.
+@Test func onlyAShortTapConfirms() throws {
+    let now = ContinuousClock.now
+    let p = try plan(#"[{"action":"click","says":"Send"}]"#)
+    for pending in [Session.confirming(p, until: now + .seconds(8)), .asking("x", app: "Notes", until: now + .seconds(8))] {
+        var session = pending
+        do { let r = session.press(now: now); #expect(r == .wait) }
+        do { let r = session.hold(now: now + .milliseconds(100)); #expect(!r) }
+        do { let r = session.hold(now: now + .milliseconds(400)); #expect(r) }
+        #expect(session == .listening)
+        do { let r = session.release(now: now + .seconds(2)); #expect(r == .submit) }
+        #expect(session == .running)
+
+        session = pending
+        _ = session.press(now: now)
+        do { let r = session.release(now: now + .milliseconds(500)); #expect(r == .dropped) }
+        #expect(session == .idle)
+    }
+}
+
+@Test func aTapStopsARunningCommand() {
+    var session = Session.running
+    do { let r = session.press(); #expect(r == .stop) }
+    #expect(session == .idle)
 }
 
 @Test func answers() {
@@ -93,24 +128,21 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     let now = ContinuousClock.now
     _ = session.press()
     #expect(session == .listening)
-    let started = session.release()
-    #expect(started && session == .running)
-    _ = session.press()
-    #expect(session == .running)
+    do { let r = session.release(); #expect(r == .submit && session == .running) }
     session.preview(p, now: now)
     #expect(session == .confirming(p, until: now + .seconds(8)))
     session.cancel()
     #expect(session == .idle)
     _ = session.press()
     session.cancel()
-    let released = session.release()
-    #expect(!released)
+    do { let r = session.release(); #expect(r == Session.Release.none) }
     for delay in [8, 7] {
         _ = session.press()
         _ = session.release()
         session.preview(p, now: now)
-        let approved = session.press(now: now + .seconds(delay))
-        #expect(approved == (delay == 8 ? nil : p))
+        _ = session.press(now: now + .seconds(delay))
+        let approved = session.release(now: now + .seconds(delay) + .milliseconds(50))
+        #expect(approved == (delay == 8 ? Session.Release.none : .confirmed(p)))
         #expect(session == (delay == 8 ? .idle : .running))
     }
 }

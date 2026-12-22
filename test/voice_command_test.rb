@@ -8,6 +8,7 @@ class VoiceCommandTest < Minitest::Test
     @command = Object.new.extend(Wrangle::VoiceCommand)
     @command.singleton_class.send(:public, :run)
     @command.define_singleton_method(:mac?) { true }
+    @command.define_singleton_method(:macos_version) { "26.0" }
     @command.define_singleton_method(:bundle) { "/tmp/Wrangle Voice.app" }
     @command.define_singleton_method(:exec) { |*args| args }
   end
@@ -38,6 +39,14 @@ class VoiceCommandTest < Minitest::Test
     @command.define_singleton_method(:mac?) { false }
     assert_output(/--transcribe/) { assert_equal 0, @command.run(["--help"]) }
     assert_output(nil, /macOS/) { assert_equal 5, @command.run([]) }
+  end
+
+  def test_older_macos_is_told_before_any_build
+    @command.singleton_class.remove_method(:macos_version)
+    @command.define_singleton_method(:macos_version) { "15.4" }
+    @command.define_singleton_method(:bundle) { flunk "built on macOS 15" }
+    assert_output(nil, /requires macOS 26 or later; this Mac runs 15\.4/) { assert_equal 5, @command.run([]) }
+    assert_output(nil, /macOS 26/) { assert_equal 5, @command.run(["--build-only"]) }
   end
 
   def test_unchanged_bundle_is_not_rebuilt_or_signed_again

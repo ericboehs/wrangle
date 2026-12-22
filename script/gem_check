@@ -35,6 +35,16 @@ case "$binary" in
 esac
 echo "ok wrangle-vnc builds from the gem"
 
-"$GEM_HOME/bin/wrangle" voice --build-only
-test -x "$WRANGLE_HOME/voice/Wrangle Voice.app/Contents/MacOS/wrangle-voice"
-echo "ok wrangle-voice builds from the gem"
+# The voice app needs macOS 26's speech recognizer; older hosts check that it says so instead.
+major=$(/usr/bin/sw_vers -productVersion 2>/dev/null | cut -d. -f1)
+if [ "${major:-0}" -ge 26 ]; then
+  "$GEM_HOME/bin/wrangle" voice --build-only
+  test -x "$WRANGLE_HOME/voice/Wrangle Voice.app/Contents/MacOS/wrangle-voice"
+  echo "ok wrangle-voice builds from the gem"
+else
+  if "$GEM_HOME/bin/wrangle" voice --build-only 2>"$work/voice.err"; then
+    echo "gem_check: wrangle voice built on macOS $major" >&2; exit 1
+  fi
+  grep -q "requires macOS 26" "$work/voice.err"
+  echo "skip wrangle-voice: macOS ${major:-unknown} is older than 26"
+fi

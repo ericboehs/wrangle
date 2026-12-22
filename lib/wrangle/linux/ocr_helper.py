@@ -8,7 +8,9 @@ Optional: it needs RapidOCR and onnxruntime, in the python named by $WRANGLE_OCR
 
 It stays up while one command runs, so a second picture costs no model load. Each line of stdin is
 a JSON request {"path": picture}; the text is looked for at the picture's own size, shrunk to 1920 pixels
-on its longer side when it is longer. Before the first request it prints {"ready": true} once rapidocr and
+on its longer side when it is longer. A box of found text is kept when the reader is at least 0.3 sure of it,
+not its default 0.5: a small low-contrast label alone on a plain window scores about 0.4 and was dropped,
+so the picture read empty. Before the first request it prints {"ready": true} once rapidocr and
 its models are loaded (the first run may download them). Each reply is one line of JSON:
 {"lines": [[text, x, y, w, h, words], ...]} in the picture's pixels, where words is [[word, x, y, w, h], ...]
 from the reader's own word boxes, or null; or {"error": message}.
@@ -17,6 +19,8 @@ import json
 import sys
 
 engines = []
+# How sure the reader must be of a box of text to keep it (rapidocr's default is 0.5).
+BOX_THRESH = 0.3
 
 
 def engine():
@@ -27,6 +31,7 @@ def engine():
             "Global.max_side_len": 1920,
             "Det.limit_side_len": 1920,
             "Det.limit_type": "max",
+            "Det.box_thresh": BOX_THRESH,
             "EngineConfig.onnxruntime.intra_op_num_threads": 4,
             "Global.use_cls": False,
         }))

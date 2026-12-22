@@ -60,6 +60,8 @@ class InstantTest < Minitest::Test
     assert_equal [%w[open https://example.com]], here.call("open example.com")
     assert_equal [%w[open http://localhost:3000/a]], here.call("go to localhost:3000/a")
     assert_equal [%w[key super+t]], here.call("new tab")
+    assert_equal [%w[wheel down], %w[wheel top]], here.call("scroll down, then scroll to top")
+    assert_equal [%w[key Page_Down]], here.call("press page down")
   end
 
   def test_accents_survive_a_shell_that_names_no_language

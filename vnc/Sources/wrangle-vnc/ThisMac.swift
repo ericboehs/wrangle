@@ -36,8 +36,12 @@ enum ThisMac {
         }
         guard let batch, app == nil || !front else { throw VNCUsageError(usage) }
         var parts = try LocalBatch.parse(batch)
-        if case .steps = parts[0], app == nil, !front {
-            throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
+        switch parts[0] {
+        case .steps, .wheel:
+            guard app != nil || front else {
+                throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
+            }
+        default: break
         }
         // Everything that can be wrong is found before anything is opened or sent.
         for case .openApp(let name) in parts { _ = try path(of: name) }
@@ -52,9 +56,9 @@ enum ThisMac {
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url): try await open(url: url)
-            case .steps(let steps, let first):
+            case .wheel, .steps:
                 if expected == 0 { expected = frontmost() }
-                if try await run(steps, first: first) == false {
+                if try await run(part) == false {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
@@ -171,6 +175,27 @@ enum ThisMac {
         var covers = false
     }
 
+    private static func run(_ part: LocalPart) async throws -> Bool {
+        switch part {
+        case .steps(let steps, let first): return try await run(steps, first: first)
+        case .wheel(let to, let number):
+            do {
+                let moved = try await wheel(to)
+                print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
+                return true
+            } catch let moved as Moved {
+                stopped(at: number, by: moved)
+                return false
+            }
+        default: return true
+        }
+    }
+
+    private static func stopped(at number: Int, by moved: Moved) {
+        print("step \(number) STOPPED: \(name(of: moved.to)) "
+            + (moved.covers ? "is in the way" : "came to the front instead of \(name(of: expected))"))
+    }
+
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
@@ -188,8 +213,7 @@ enum ThisMac {
                 recognize: { frame in try await read(frame) })
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
-            print("step \(number) STOPPED: \(name(of: moved.to)) "
-                + (moved.covers ? "is in the way of the click" : "came to the front instead of \(name(of: expected))"))
+            stopped(at: number, by: moved)
             return false
         }
     }
@@ -373,6 +397,52 @@ enum ThisMac {
                 try await pause(0.02)
             }
         }
+    }
+
+    /// Turns the wheel over the middle of the front window. False if the window looks the same afterwards, nil if
+    /// this terminal may not look.
+    private static func wheel(_ to: WheelMove) async throws -> Bool? {
+        try checkFront()
+        guard let window = frontWindow(of: expected) else {
+            throw VNCTransportError("\(name(of: expected)) shows no window to scroll")
+        }
+        let sees = CGPreflightScreenCaptureAccess()
+        let before = sees ? try await capture() : nil
+        let point = CGPoint(x: window.midX, y: window.midY)
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        try await pause(0.05)
+        if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+        // Most of a window in small turns, or far enough for a very long page.
+        let far = to == .top || to == .bottom
+        let turns = far ? 20 : 12
+        let size = far ? 30_000 : max(1, Int(window.height * 0.75) / turns)
+        for _ in 0..<turns {
+            try checkFront()
+            CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                wheel1: Int32(to == .down || to == .bottom ? -size : size), wheel2: 0, wheel3: 0
+            )?.post(tap: .cghidEventTap)
+            try await pause(0.012)
+        }
+        guard let before else { return nil }
+        try await pause(0.25)
+        let after = try await capture()
+        return changed(before, after, in: window.offsetBy(dx: -origin.x, dy: -origin.y))
+    }
+
+    /// More than a blinking cursor: over one in 200 of the window's pixels.
+    private static func changed(_ before: Framebuffer, _ after: Framebuffer, in area: CGRect) -> Bool {
+        guard before.width == after.width, before.height == after.height else { return true }
+        var different = 0
+        var looked = 0
+        for y in stride(from: max(0, Int(area.minY * scale)), to: min(after.height, Int(area.maxY * scale)), by: 3) {
+            for x in stride(from: max(0, Int(area.minX * scale)), to: min(after.width, Int(area.maxX * scale)), by: 3) {
+                looked += 1
+                if before.pixel(x: x, y: y) != after.pixel(x: x, y: y) { different += 1 }
+            }
+        }
+        return different * 200 > looked
     }
 
     /// Who would get a click here, if not the app: pictures leave other apps out, so a notification or a

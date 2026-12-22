@@ -30,6 +30,11 @@ module Wrangle
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
       "scroll to end" => "scroll to bottom"
     }.freeze
+    # On this Mac a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
+    # keyboard, which a browser that has just opened often has not given it.
+    WHEEL = {
+      "scroll down" => "down", "scroll up" => "up", "scroll to top" => "top", "scroll to bottom" => "bottom"
+    }.freeze
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
       "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "up" => "Up", "down" => "Down",
@@ -87,7 +92,10 @@ module Wrangle
 
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
-        keys = KEYS[ALSO.fetch(words, words)]
+        words = ALSO.fetch(words, words)
+        return [{ "action" => "wheel", "to" => WHEEL[words] }] if @here && WHEEL.key?(words)
+
+        keys = KEYS[words]
         return [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }] if keys
       end
       nil

@@ -5,8 +5,13 @@ import Foundation
 public enum LocalPart: Equatable, Sendable {
     case openApp(String)
     case openURL(URL)
+    case wheel(WheelMove, number: Int)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
+}
+
+public enum WheelMove: String, Sendable {
+    case down, up, top, bottom
 }
 
 public enum LocalBatch {
@@ -33,6 +38,14 @@ public enum LocalBatch {
             pending = []
         }
         for (index, item) in list.enumerated() {
+            if item["action"] as? String == "wheel" {
+                try flush(before: index + 1)
+                guard let to = (item["to"] as? String).flatMap(WheelMove.init) else {
+                    throw VNCUsageError("step \(index + 1): wheel goes down, up, top or bottom")
+                }
+                parts.append(.wheel(to, number: index + 1))
+                continue
+            }
             guard item["action"] as? String == "open" else {
                 pending.append(item)
                 continue

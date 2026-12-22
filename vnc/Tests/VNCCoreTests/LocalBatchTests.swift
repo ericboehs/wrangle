@@ -15,6 +15,12 @@ final class LocalBatchTests: XCTestCase {
         XCTAssertEqual(parts[3], .openURL(URL(string: "https://example.com")!))
     }
 
+    func testTheWheelIsAStepOfItsOwn() throws {
+        let parts = try LocalBatch.parse(#"[{"action":"key","key":"a"},{"action":"wheel","to":"top"}]"#)
+        XCTAssertEqual(parts.last, .wheel(.top, number: 2))
+        XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"wheel","to":"left"}]"#))
+    }
+
     func testWhatThisMacDoesNotTakeIsRefusedWhole() {
         for bad in [
             "{}", "[]", #"[{"action":"open"}]"#, #"[{"action":"open","url":"file:///etc/passwd"}]"#,

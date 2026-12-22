@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { approvalArgs } from "./lib/approvals.ts";
-import { runWrangle, screenshotContent, shotPath } from "./lib/wrangle.ts";
+import { runWrangle, screenshotContent, sendNewestShots, shotPath } from "./lib/wrangle.ts";
 
 // Step through one macOS application window by ref, the way the safari tool steps through a page.
 // The outer model chooses; Wrangle's desktop engine still binds each action to the revision it was
@@ -142,6 +142,7 @@ function argumentsFor(params: Params, session: string, shot: string | null): str
 }
 
 export default function desktop(pi: ExtensionAPI) {
+  sendNewestShots(pi, "desktop");
   pi.registerTool({
     name: "desktop",
     label: "Desktop",

@@ -15,7 +15,7 @@ import {
   vncGuidance,
   type VncParams,
 } from "./lib/vnc.ts";
-import { EXIT_HINTS, runWrangle, shotPath, wrangleCommand } from "./lib/wrangle.ts";
+import { EXIT_HINTS, runWrangle, sendNewestShots, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for `wrangle vnc`: observe the remote VM's framebuffer as numbered OCR refs, then
 // click, type, key, scroll and drag by ref. Every input action returns the fresh refs and a
@@ -100,10 +100,11 @@ type Params = VncParams;
 
 function imageFor(path: string | null) {
   if (!path || !existsSync(path)) return null;
-  return { type: "image" as const, data: readFileSync(path).toString("base64"), mimeType: "image/png" };
+  return { type: "image" as const, data: readFileSync(path).toString("base64"), mimeType: "image/jpeg" };
 }
 
 export default function vnc(pi: ExtensionAPI) {
+  sendNewestShots(pi, "vnc");
   const ensureSession = createSessionStarter(process.env, async () => {
     const config = vncConfig(process.env);
     try {
@@ -132,7 +133,7 @@ export default function vnc(pi: ExtensionAPI) {
       // These can stop on purpose (exit 1), and then the reply still shows where things stand.
       if (params.action === "steps" || (params.action === "click" && params.says !== undefined)) {
         const config = vncConfig(process.env);
-        const shot = shotPath();
+        const shot = shotPath("window.jpg");
         const [command, ...prefix] = wrangleCommand();
         const run = await pi.exec(command, [...prefix, ...vncArguments(params, config, shot)], { signal, timeout: 180_000 });
         const output = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join("\n");
@@ -150,7 +151,7 @@ export default function vnc(pi: ExtensionAPI) {
       if (params.action === "ground") {
         requireGrounder(process.env);
         const config = vncConfig(process.env);
-        const shot = shotPath();
+        const shot = shotPath("window.jpg");
         const output = await runWrangle(pi, vncArguments(params, config, shot), signal, 120_000, {
           ...EXIT_HINTS,
           4: "The grounder returned no point; its reply is above. Check the description or observe the screen.",
@@ -163,7 +164,7 @@ export default function vnc(pi: ExtensionAPI) {
         };
       }
       const config = vncConfig(process.env);
-      const shot = shotPath();
+      const shot = shotPath("window.jpg");
       const output = await runWrangle(pi, vncArguments(params, config, shot), signal);
       const details = { action: params.action };
 

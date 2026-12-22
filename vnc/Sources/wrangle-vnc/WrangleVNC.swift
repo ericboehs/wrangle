@@ -105,11 +105,11 @@ struct WrangleVNC {
 
         Commands:
           info                                  print "size WxH  name NAME"
-          screenshot OUT.png [--region X,Y,W,H | --ref N] [--scale F]
+          screenshot OUT.png|jpg [--region X,Y,W,H | --ref N] [--scale F]
                                                 wait for a complete frame, write a PNG; a region
                                                 or ref is a close-up, enlarged up to 4x for
                                                 small text
-          observe [--match RE] [--min-confidence F] [--shot OUT.png]
+          observe [--match RE] [--min-confidence F] [--shot OUT.png|jpg]
                                                 OCR the framebuffer into numbered refs, save them
           click X Y | click --ref N | click --says TEXT [--button left|middle|right] [--count N]
           move X Y | move --ref N
@@ -128,7 +128,7 @@ struct WrangleVNC {
                                                 needs WRANGLE_VNC_CLIPBOARD_CMD (stdin -> clipboard)
                                                 because Screen Sharing ignores RFB cut text.
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
-          steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png] [--settle S]
+          steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png|jpg] [--settle S]
                                                 run 1 to 16 click/type/key/scroll/drag steps in one
                                                 command; JSON is a list of objects with action and
                                                 fields (click ref|x,y|says,button,count; type text;
@@ -149,11 +149,11 @@ struct WrangleVNC {
           --brief on input --observe: list only refs whose text is new/changed since the previous observe plus refs
                     near the input point (capped at 40, changed first); falls back to the full list with no previous state
                     and is overridden by --match. The full state is saved either way.
-          ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]
+          ground DESCRIPTION [--shot OUT.png|jpg] [--click] [--escalate auto|always|never]
                                                 ask the local vision grounder for a point, optionally click it
           session start|stop|status             persistent session: one RFB connection behind a Unix socket
 
-        Every input command also takes [--shot OUT.png] [--settle SECONDS] (default 0.5).
+        Every input command also takes [--shot OUT.png|jpg] [--settle SECONDS] (default 0.5).
         Coordinates are framebuffer pixels. ground reads WRANGLE_VNC_GROUNDER (OpenAI-compatible
         base URL, required), WRANGLE_VNC_GROUNDER_MODEL, optional WRANGLE_VNC_GROUNDER_KEY,
         WRANGLE_VNC_GROUNDER_WIDTH (320-4096, default 1280, never upscaled) and the escalation
@@ -309,7 +309,7 @@ struct WrangleVNC {
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--match", "--min-confidence", "--shot"], command: command)
             guard positionals.isEmpty else {
-                throw VNCUsageError("usage: observe [--match RE] [--min-confidence F] [--shot OUT.png]")
+                throw VNCUsageError("usage: observe [--match RE] [--min-confidence F] [--shot OUT.png|jpg]")
             }
             let minConfidence: Double
             if let text = options["--min-confidence"] {
@@ -334,7 +334,7 @@ struct WrangleVNC {
         case "screenshot":
             let (positionals, options) = try parseCommand(
                 args, valueFlags: ["--region", "--ref", "--scale"], command: command)
-            let usage = "usage: screenshot OUT.png [--region X,Y,W,H | --ref N] [--scale F]"
+            let usage = "usage: screenshot OUT.png|jpg [--region X,Y,W,H | --ref N] [--scale F]"
             guard positionals.count == 1 else { throw VNCUsageError(usage) }
             if options["--region"] != nil && options["--ref"] != nil {
                 throw VNCUsageError("screenshot takes --region or --ref, not both\n\(usage)")
@@ -372,7 +372,7 @@ struct WrangleVNC {
             }
             guard let crop else {
                 if requestedScale != nil { throw VNCUsageError("--scale needs --region or --ref\n\(usage)") }
-                try writePNG(frame, to: out)
+                try writeImage(frame, to: out)
                 output.out("shot \(out) \(frame.width)x\(frame.height)")
                 return 0
             }
@@ -383,7 +383,7 @@ struct WrangleVNC {
             if scale > 1 {
                 image = try resizedImage(image, width: CloseUp.scaledWidth(cropped.width, scale: scale))
             }
-            try writePNG(image: image, to: out)
+            try writeImage(image: image, to: out)
             let what = refBox.map { "ref \($0.ref)" } ?? "region"
             output.out(
                 "shot \(out) \(image.width)x\(image.height)  (close-up of \(what) at \(crop.x),\(crop.y) \(crop.width)x\(crop.height), \(String(format: "%.1f", scale))x)")
@@ -772,7 +772,7 @@ struct WrangleVNC {
             }
         }
         if let shot {
-            try writeAnnotatedPNG(frame, boxes: numbered, to: shot)
+            try writeAnnotated(frame, boxes: numbered, to: shot)
             output.out("shot \(shot)")
         }
         return 0
@@ -809,7 +809,7 @@ struct WrangleVNC {
     static func parseGroundArguments(
         _ args: [String]
     ) throws -> (description: String, shot: String?, click: Bool, escalate: EscalateMode) {
-        let usage = "usage: ground DESCRIPTION [--shot OUT.png] [--click] [--escalate auto|always|never]"
+        let usage = "usage: ground DESCRIPTION [--shot OUT.png|jpg] [--click] [--escalate auto|always|never]"
         var description: String?
         var shot: String?
         var click = false
@@ -1140,7 +1140,7 @@ struct WrangleVNC {
                 frame: frame, image: image, server: server, label: label, home: home,
                 minConfidence: 0.3, match: match, matchPattern: matchPattern, shot: shot, brief: brief)
         } else if let shot {
-            try writePNG(frame, to: shot)
+            try writeImage(frame, to: shot)
             output.out("shot \(shot) \(frame.width)x\(frame.height)")
         }
         return 1
@@ -1319,7 +1319,7 @@ struct WrangleVNC {
             try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
         }
         let frame = preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
-        try writePNG(frame, to: shot)
+        try writeImage(frame, to: shot)
         output.out("shot \(shot) \(frame.width)x\(frame.height)")
     }
 
@@ -1339,7 +1339,7 @@ struct WrangleVNC {
             boolFlags: ["--observe", "--brief"], command: "steps")
         guard positionals.isEmpty else {
             throw VNCUsageError(
-                "usage: steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png] [--settle S]")
+                "usage: steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png|jpg] [--settle S]")
         }
         guard let batch = options["--batch"] else {
             throw VNCUsageError("steps needs --batch with a JSON list of 1 to 16 steps")
@@ -1436,7 +1436,7 @@ struct WrangleVNC {
                     minConfidence: 0.3, match: parsed.match, matchPattern: parsed.matchPattern,
                     shot: parsed.shot, brief: parsed.brief, pointer: lastPointer)
             } else if let shot = parsed.shot {
-                try writePNG(frame, to: shot)
+                try writeImage(frame, to: shot)
                 output.out("shot \(shot) \(frame.width)x\(frame.height)")
             }
             return 1
@@ -1788,7 +1788,7 @@ struct WrangleVNC {
         guard let output = context.makeImage() else {
             throw VNCTransportError("cannot create an image for \(path)")
         }
-        try writePNG(image: output, to: path)
+        try writeImage(image: output, to: path)
     }
 
     struct DetectorRun: Sendable {
@@ -1811,7 +1811,7 @@ struct WrangleVNC {
                     guard FileManager.default.createFile(
                         atPath: temp.path, contents: nil, attributes: [.posixPermissions: 0o600])
                     else { throw VNCTransportError("cannot create temporary PNG") }
-                    try writePNG(frame, to: temp.path)
+                    try writeImage(frame, to: temp.path)
                     try? FileManager.default.setAttributes(
                         [.posixPermissions: 0o600], ofItemAtPath: temp.path)
                 } catch {
@@ -1957,18 +1957,23 @@ struct WrangleVNC {
         return image
     }
 
-    static func writePNG(_ framebuffer: Framebuffer, to path: String) throws {
-        try writePNG(image: try makeCGImage(framebuffer), to: path)
+    static func writeImage(_ framebuffer: Framebuffer, to path: String) throws {
+        try writeImage(image: try makeCGImage(framebuffer), to: path)
     }
 
-    static func writePNG(image: CGImage, to path: String) throws {
+    /// Writes a JPEG when the path ends in .jpg: a screen is a fifth of the size, which counts when it
+    /// is sent to a model with every request.
+    static func writeImage(image: CGImage, to path: String) throws {
+        let url = URL(fileURLWithPath: path)
+        let jpeg = ["jpg", "jpeg"].contains(url.pathExtension.lowercased())
+        let type = jpeg ? UTType.jpeg : UTType.png
         guard
-            let destination = CGImageDestinationCreateWithURL(
-                URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+            let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)
         else {
             throw VNCTransportError("cannot write \(path)")
         }
-        CGImageDestinationAddImage(destination, image, nil)
+        let options = jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary : nil
+        CGImageDestinationAddImage(destination, image, options)
         guard CGImageDestinationFinalize(destination) else {
             throw VNCTransportError("cannot write \(path)")
         }
@@ -1977,7 +1982,7 @@ struct WrangleVNC {
     /// Draws each ref's box and number onto the framebuffer, in the same style as `annotate.swift`
     /// (the Safari screenshots): a fixed high-contrast palette cycled by ref, a numbered badge on
     /// the box's top-left corner.
-    static func writeAnnotatedPNG(_ framebuffer: Framebuffer, boxes: [ObservedBox], to path: String) throws {
+    static func writeAnnotated(_ framebuffer: Framebuffer, boxes: [ObservedBox], to path: String) throws {
         let image = try makeCGImage(framebuffer)
         let width = image.width, height = image.height
         guard
@@ -2030,7 +2035,7 @@ struct WrangleVNC {
         guard let output = context.makeImage() else {
             throw VNCTransportError("cannot create an image for \(path)")
         }
-        try writePNG(image: output, to: path)
+        try writeImage(image: output, to: path)
     }
 }
 

@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { cdpEndpoint, cdpOpenArguments, cdpRefusal } from "./lib/cdp.ts";
-import { fileArguments, runWrangle, screenshotContent, shotPath, wrangleCommand } from "./lib/wrangle.ts";
+import { fileArguments, runWrangle, screenshotContent, sendNewestShots, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for Wrangle's Safari session, so an agent drives a real Safari window through one
 // tool instead of composing shell commands. Every call is one `wrangle` command against a session
@@ -231,6 +231,7 @@ function displayOf(placement: string[]): string[] {
 }
 
 export default function safari(pi: ExtensionAPI) {
+  sendNewestShots(pi, "safari");
   const layout = new Map<string, Placed>();
 
   // Best effort: a window that cannot move (gone, or not this session's) just stays where it is.

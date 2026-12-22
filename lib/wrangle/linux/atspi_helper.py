@@ -958,6 +958,7 @@ def steps(request):
     state = {"next_is_name": False, "earlier_all": earlier_all, "looks": looks,
              "initial_before": initial_before, "initial_moving": initial_moving,
              "windows_start": windows_start}
+    restless_paths = set(initial_moving)
     results, completed = [], 0
     for index, step in enumerate(items):
         action = step["action"]
@@ -970,6 +971,9 @@ def steps(request):
                             "verdict": "refused", "kind": error.kind, "detail": str(error)})
             break
         verdict = reply["verdict"]
+        for change in reply.get("changes", []):
+            if change.get("restless"):
+                restless_paths.update((change.get("path"), change.get("parent")))
         results.append({"index": index, "action": action, "label": label,
                         "status": "confirmed" if verdict == "confirmed" else "stopped",
                         "verdict": verdict, "detail": reply["detail"]})
@@ -981,6 +985,8 @@ def steps(request):
             state["earlier_all"] = before_current
     final_reader = fresh_read(row)
     changes = tree_changes(initial_before, final_reader.records) + window_changes(windows_start, windows())
+    for change in changes:
+        change["restless"] = change.get("path") in restless_paths or change.get("parent") in restless_paths
     last = results[-1]
     if completed == len(items):
         verdict, detail, kind = "confirmed", "%d of %d steps confirmed" % (completed, len(items)), None

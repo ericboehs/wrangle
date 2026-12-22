@@ -583,4 +583,48 @@ class HereCommandTest < Minitest::Test
     assert_equal ["picture", true], Wrangle::Hyprland::RUN.call(ruby, "-e", "warn 'careful'; print 'picture'")
     assert_equal ["out: err\n", false], Wrangle::Hyprland::RUN.call(ruby, "-e", "print 'out: '; warn 'err'; exit 1")
   end
+
+  def test_help_without_a_command_is_a_usage_error_but_asked_for_it_is_not
+    assert_equal 2, command.run([])
+    assert_equal 0, command.run(%w[help])
+    assert_match(/wrangle here scroll NOTCHES/, @out.string)
+  end
+
+  def test_an_unknown_command_or_word_is_a_usage_error
+    assert_equal 2, command.run(%w[dance])
+    assert_match(/unknown: wrangle here dance/, @err.string)
+    assert_equal 2, ask("press ctrl+t", "--app", "chromium", "extra")
+    assert_match(/unexpected: extra; nothing was sent/, @err.string)
+  end
+
+  def test_windows_are_listed_with_none_in_front
+    @fake.front = nil
+    assert_equal 0, command.run(%w[windows])
+
+    refute_match(/^\*/, @out.string)
+    assert_match(/foot/, @out.string)
+  end
+
+  def test_scrolling_over_a_point_does_not_put_the_pointer_back
+    assert_equal 0, command.run(%w[scroll 2 200 400]), @err.string
+
+    assert_includes @fake.sent, ["move", 100, 200, 1920, 1080]
+    refute_includes @fake.sent, ["move", 5, 5, 1920, 1080]
+  end
+
+  def test_a_desktop_that_fails_after_a_step_says_which_step
+    def @fake.tap(held, code)
+      @sent << ["tap", held, code]
+      @locked = true
+    end
+    assert_equal 5, ask("press ctrl+t then press ctrl+w", "--front")
+
+    assert_match(/\Astep 2: the screen is locked/, @err.string)
+  end
+
+  def test_a_program_that_is_not_there_is_not_installed
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::HereCommand::LAUNCH.call("wrangle-no-such-program") }
+
+    assert_equal "wrangle-no-such-program is not installed", error.message
+  end
 end

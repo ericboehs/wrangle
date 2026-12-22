@@ -79,4 +79,56 @@ class ScreenTextTest < Minitest::Test
     assert_equal "ok", state
     assert_match(/downloads its models, which can take a few minutes/, said.string)
   end
+
+  def test_a_wrangle_ocr_that_is_not_a_python_is_named
+    old = ENV.fetch("WRANGLE_OCR", nil)
+    ENV["WRANGLE_OCR"] = "/no/python"
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: "/no/python").ensure! }
+
+    assert_match(%r{\AWRANGLE_OCR=/no/python is not a python here}, error.message)
+  ensure
+    ENV["WRANGLE_OCR"] = old
+  end
+
+  def test_the_doctor_says_off_without_a_reader_and_no_when_it_cannot_start
+    assert_equal "off", Wrangle::ScreenText.new(python: "/nowhere").check(say: StringIO.new).first
+
+    start, = helper(['{"error":"no onnxruntime"}'])
+    state, note = Wrangle::ScreenText.new(python: RbConfig.ruby, start:).check(say: StringIO.new)
+    assert_equal "no", state
+    assert_match(/no onnxruntime/, note)
+  end
+
+  def test_a_reader_that_cannot_be_run_says_how_to_set_it_up
+    start = ->(*) { raise Errno::EACCES, "python" }
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: RbConfig.ruby, start:).start! }
+
+    assert_match(/Permission denied.*pip install rapidocr/, error.message)
+  end
+
+  def test_a_reader_that_is_not_ready_is_refused
+    start, = helper(['{"hello":1}'])
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: RbConfig.ruby, start:).start! }
+
+    assert_match(/did not start: \{"hello":1\}/, error.message)
+  end
+
+  def test_a_reply_that_is_not_json_closes_the_reader_and_keeps_only_the_last_of_what_it_said
+    start, = helper(['{"ready":true}', "Traceback"], "x" * 700)
+    reader = Wrangle::ScreenText.new(python: RbConfig.ruby, start:)
+    reader.start!
+    sleep 0.05
+    error = assert_raises(Wrangle::DriverUnavailable) { reader.read("/p.ppm") }
+
+    assert_match(/\Athe text reader failed: /, error.message)
+    assert error.message.end_with?("(it said: #{"x" * 600})"), error.message
+    assert_nil reader.close
+  end
+
+  def test_a_reader_that_stops_without_a_word_says_only_how_to_set_it_up
+    start, = helper([])
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: RbConfig.ruby, start:).start! }
+
+    assert_match(/\Athe text reader stopped; clicking by name/, error.message)
+  end
 end

@@ -54,10 +54,12 @@ module Wrangle
       nil
     end
 
-    # For `wrangle doctor`: [state, note]. Starting the reader once also fetches its models.
-    def check
+    # For `wrangle doctor`: [state, note]. Starting the reader once also fetches its models, which can take
+    # minutes, so it says so first.
+    def check(say: $stderr)
       return ["off", MISSING] unless available?
 
+      say.puts("starting the text reader; the first time it downloads its models, which can take a few minutes")
       start!
       ["ok", "can click by name; reads text with #{@python}"]
     rescue DriverUnavailable => e
@@ -67,11 +69,11 @@ module Wrangle
     end
 
     # Lines of text: hashes of text, x, y, w and h in the picture's pixels, and the words' own boxes when
-    # the reader gives them. side: how many pixels its longer side is shrunk to before the text is looked for.
-    def read(path, side:)
+    # the reader gives them.
+    def read(path)
       ensure!
       input, = reader
-      input.puts(JSON.generate("path" => path, "side" => side))
+      input.puts(JSON.generate("path" => path))
       reply = answer(SECONDS)
       raise DriverUnavailable, "the text reader failed: #{reply["error"]}; #{SETUP}" if reply["error"]
 

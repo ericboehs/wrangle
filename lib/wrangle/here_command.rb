@@ -146,16 +146,14 @@ module Wrangle
       @desktop.scroll(notches, over: (point if point.any?), horizontal: sideways, back: point.empty?)
     end
 
-    # A click on its own moves the pointer off the button, so its lit look does not hide its text from the next picture.
-    def clicked(name, options) = @out.puts("clicked #{name.inspect} at #{click_text(name, options, back: true)}")
+    def clicked(name, options) = @out.puts("clicked #{name.inspect} at #{click_text(name, options)}")
 
     # options: button and count, as symbols from the command line or strings from a step. Where it clicked, as
-    # pixels of the screenshot. Within a request the pointer stays where it clicked, so a dialog the click
-    # opened keeps the keyboard.
-    def click_text(name, options, back: false)
+    # pixels of the screenshot. The pointer stays where it clicked, so a dialog the click opened keeps the keyboard.
+    def click_text(name, options)
       button = options[:button] || options["button"] || "left"
       count = options[:count] || options["count"] || 1
-      spot = TextClick.new(desktop: @desktop, reader: @reader).click(name, button:, count:, back:)
+      spot = TextClick.new(desktop: @desktop, reader: @reader).click(name, button:, count:)
       @desktop.on_picture(*spot).join(",")
     end
 

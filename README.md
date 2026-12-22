@@ -739,14 +739,15 @@ wrangle doctor   # starts the reader once, which fetches its models if it needs 
 
 The name matches as on the Mac: a line that is the name first, else the name as whole words in a line, with a
 trailing `…` ignored. A name that is there twice is refused with both places, never guessed; one that is not there
-stops a `do` request at that step. The text is read in a picture shrunk to 960 pixels and in the full one, so a
-small second copy is not missed; a word inside a line is placed by the reader's own word box. Nothing is clicked
-when the window was still moving while its picture was taken, when another app came in front, when another window
-(floating or pinned) lies over it, when the window moved or changed between the picture and the click, or when the
-pixels around the name differ at all. Without a reader that starts, a request that clicks by name is refused before
-anything is sent. Places are given as pixels of `wrangle here screenshot`, as `wrangle here click X Y` takes them.
-Within a `do` request the pointer stays where it clicked, so a dialog the click opened keeps the keys; `here
-click-text` moves it off the button and keeps whatever window the click brought to the front.
+stops a `do` request at that step. The text is read once, at the picture's own size (shrunk to 1920 pixels on its
+longer side), and a word inside a line is placed by the reader's own word box. Before the picture, a pointer over
+the window goes to its top-left corner, so a lit button under it does not hide its text. Nothing is clicked when
+the window was still moving while its picture was taken, when another app came in front, when another window
+(floating or pinned) or a notification or launcher lies over the name, when the window moved or changed between
+the picture and the click, or when the pixels around the name still differ a moment later (a blinking cursor is
+waited out once). Without a reader that starts, a request that clicks by name is refused before anything is sent.
+Places are given as pixels of `wrangle here screenshot`, as `wrangle here click X Y` takes them. The pointer stays
+where it clicked, so a dialog the click opened keeps the keys.
 
 Not there yet: `wrangle vnc`, page screenshots and the agent pointer. They need Swift and Apple's frameworks, and
 say so.

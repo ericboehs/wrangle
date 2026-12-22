@@ -48,10 +48,10 @@ class ScreenTextTest < Minitest::Test
                              '{"error":"bad picture"}'])
     reader = Wrangle::ScreenText.new(python: RbConfig.ruby, start:)
 
-    lines = reader.read("/p.png", side: 960)
+    lines = reader.read("/p.ppm")
     assert_equal({ "text" => "Save", "x" => 1, "y" => 2, "w" => 3, "h" => 4 }, lines.first)
     assert_equal [{ "text" => "Save", "x" => 0, "y" => 9, "w" => 40, "h" => 20 }], lines.last["words"]
-    assert_raises(Wrangle::DriverUnavailable) { reader.read("/p.png", side: 1600) }
+    assert_raises(Wrangle::DriverUnavailable) { reader.read("/p.ppm") }
     assert_equal 1, started.length
     assert_equal Wrangle::ScreenText::HELPER, started.first.last
     reader.close
@@ -69,5 +69,14 @@ class ScreenTextTest < Minitest::Test
     error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: RbConfig.ruby, start:).start! }
 
     assert_match(/stopped \(it said: Downloading model...\nMemoryError\)/, error.message)
+  end
+
+  def test_the_doctor_says_before_it_starts_the_reader_that_it_may_take_minutes
+    start, = helper(['{"ready":true}'])
+    said = StringIO.new
+
+    state, = Wrangle::ScreenText.new(python: RbConfig.ruby, start:).check(say: said)
+    assert_equal "ok", state
+    assert_match(/downloads its models, which can take a few minutes/, said.string)
   end
 end

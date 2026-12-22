@@ -7,30 +7,30 @@ Optional: it needs RapidOCR and onnxruntime, in the python named by $WRANGLE_OCR
     ~/.wrangle/ocr/venv/bin/pip install rapidocr onnxruntime
 
 It stays up while one command runs, so a second picture costs no model load. Each line of stdin is
-a JSON request {"path": PNG, "side": N}, where the text finder shrinks the picture to N pixels on its
-longer side (960 is fast; the full size finds smaller text). Before the first request it prints
-{"ready": true} once rapidocr and its models are loaded (the first run may download them). Each reply is
-one line of JSON: {"lines": [[text, x, y, w, h, words], ...]} in the picture's pixels, where words is
-[[word, x, y, w, h], ...] from the reader's own word boxes, or null; or {"error": message}.
+a JSON request {"path": picture}; the text is looked for at the picture's own size, shrunk to 1920 pixels
+on its longer side when it is longer. Before the first request it prints {"ready": true} once rapidocr and
+its models are loaded (the first run may download them). Each reply is one line of JSON:
+{"lines": [[text, x, y, w, h, words], ...]} in the picture's pixels, where words is [[word, x, y, w, h], ...]
+from the reader's own word boxes, or null; or {"error": message}.
 """
 import json
 import sys
 
-engines = {}
+engines = []
 
 
-def engine(side):
-    if side not in engines:
+def engine():
+    if not engines:
         from rapidocr import RapidOCR
 
-        engines[side] = RapidOCR(params={
-            "Global.max_side_len": max(1920, side),
-            "Det.limit_side_len": side,
+        engines.append(RapidOCR(params={
+            "Global.max_side_len": 1920,
+            "Det.limit_side_len": 1920,
             "Det.limit_type": "max",
             "EngineConfig.onnxruntime.intra_op_num_threads": 4,
             "Global.use_cls": False,
-        })
-    return engines[side]
+        }))
+    return engines[0]
 
 
 def rect(box):
@@ -54,8 +54,8 @@ def words_of(result, count):
     return lines
 
 
-def read(path, side):
-    run = engine(side)
+def read(path):
+    run = engine()
     try:
         result = run(path, return_word_box=True)
     except TypeError:  # a rapidocr without word boxes
@@ -75,7 +75,7 @@ def main():
         print(json.dumps({"error": "rapidocr is not installed in %s: %s" % (sys.executable, error)}), flush=True)
         return
     try:
-        engine(960)
+        engine()
     except Exception as error:  # noqa: BLE001 - say why, rather than a traceback nobody reads
         print(json.dumps({"error": "the reader did not load: %s: %s" % (type(error).__name__, error)}), flush=True)
         return
@@ -83,7 +83,7 @@ def main():
     for request in sys.stdin:
         try:
             asked = json.loads(request)
-            reply = {"lines": read(asked["path"], int(asked["side"]))}
+            reply = {"lines": read(asked["path"])}
         except Exception as error:  # one bad picture must not end the reader
             reply = {"error": "%s: %s" % (type(error).__name__, error)}
         print(json.dumps(reply), flush=True)

@@ -76,7 +76,8 @@ module Wrangle
 
     def failure_tail(stdout, stderr)
       lines = "#{stdout}\n#{stderr}".lines.map(&:strip).reject(&:empty?)
-      lines.last(8).join(" | ")
+      # One SwiftPM error can list every source file with its full path.
+      lines.last(8).map { |line| line.length > 300 ? "#{line[0, 300]}..." : line }.join(" | ")
     end
   end
 end

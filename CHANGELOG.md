@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- `wrangle vnc` and `wrangle do` work from the installed gem. No earlier gem with `wrangle vnc` could build its
+  client: the gem leaves out the Swift tests, but the package still asked for them. Only a source checkout worked.
+- A failed Swift build reports a short error instead of the path of every source file.
+
 ## [0.9.0] - 2026-12-22
 
 Several actions per turn, lighter turns, and plain requests without a model. On six OSWorld office tasks the

@@ -17,6 +17,29 @@ class VncToolTest < Minitest::Test
     super
   end
 
+  # The gem leaves out the Swift tests, and up to 0.9.0 the package could not be built without them.
+  def test_the_swift_package_loads_from_the_files_the_gem_ships
+    swift = ENV["PATH"].split(File::PATH_SEPARATOR).map { |dir| File.join(dir, "swift") }.find { |f| File.executable?(f) }
+    skip "needs swift" unless swift
+
+    root = File.expand_path("..", __dir__)
+    shipped = Dir.chdir(root) { Gem::Specification.load("wrangle.gemspec").files }.grep(%r{\Avnc/})
+    shipped.each do |file|
+      FileUtils.mkdir_p(File.dirname(File.join(@tmpdir, file)))
+      FileUtils.cp(File.join(root, file), File.join(@tmpdir, file))
+    end
+    output, status = Open3.capture2e(swift, "package", "--package-path", File.join(@tmpdir, "vnc"), "describe")
+
+    assert_predicate status, :success?, output[0, 500]
+  end
+
+  def test_a_build_error_is_cut_to_a_readable_length
+    tail = Wrangle::VncTool.failure_tail("", "error: overlapping sources: #{"/a/long/path.swift, " * 200}")
+
+    assert_operator tail.length, :<, 320
+    assert tail.start_with?("error: overlapping sources")
+  end
+
   def success_status(success)
     Struct.new(:ok) { def success? = self[:ok] }.new(success)
   end

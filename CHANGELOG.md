@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- `wrangle vnc steps --batch JSON`, and `steps` in the pi `vnc` tool: 1 to 16 clicks, keys, typing, scrolls and
+  drags in one command, with one look at the end. The whole batch is checked before anything is sent, and it
+  stops before a ref whose place on the screen has changed.
+- `says` clicks what the screen says: `wrangle vnc click --says "Sort Ascending"`, or in a step, so one batch
+  can open a menu and pick from it. Of several places it takes the one that just appeared; if that does not
+  settle it, it stops and lists them.
 - `wrangle atspi steps --batch JSON` and the pi `atspi` tool's `steps` action run up to 16 presses and
   text sets in one ssh call, can pick what an earlier step opens by name, and stop at the first step
   that is not confirmed.

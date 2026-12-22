@@ -103,8 +103,8 @@ module Wrangle
         wrangle stop                     emergency-stop without application focus
         wrangle close                    release control; attached app windows stay open
         wrangle vnc ARGS...              run the headless VNC client (info, observe, screenshot,
-                                          click, move, drag, scroll, type, key, ground; refs from
-                                          observe); ARGS pass straight through
+                                          click, move, drag, scroll, type, key, steps, ground; refs
+                                          from observe); ARGS pass straight through
         wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,
                                           enable, observe, press, set-text); see wrangle atspi --help
 

@@ -2,11 +2,42 @@
 // turn one tool call into `wrangle vnc` arguments, and pull the screenshot path out of its reply.
 // Kept free of pi packages so Node can test it without the agent harness.
 
-export type VncAction = "observe" | "screenshot" | "click" | "type" | "key" | "scroll" | "drag" | "ground";
+export type VncAction =
+  | "observe"
+  | "screenshot"
+  | "click"
+  | "type"
+  | "key"
+  | "scroll"
+  | "drag"
+  | "steps"
+  | "ground";
+
+export type VncStep = {
+  action: "click" | "type" | "key" | "scroll" | "drag";
+  ref?: number;
+  says?: string;
+  x?: number;
+  y?: number;
+  button?: "left" | "middle" | "right";
+  count?: number;
+  text?: string;
+  key?: string;
+  dy?: number;
+  dx?: number;
+  from_ref?: number;
+  to_ref?: number;
+  from_x?: number;
+  from_y?: number;
+  to_x?: number;
+  to_y?: number;
+  wait?: number;
+};
 
 export type VncParams = {
   action: VncAction;
   ref?: number;
+  says?: string;
   x?: number;
   y?: number;
   button?: "left" | "middle" | "right";
@@ -27,6 +58,7 @@ export type VncParams = {
   escalate?: "auto" | "always" | "never";
   region?: string;
   scale?: number;
+  steps?: VncStep[];
 };
 
 export type VncConfig = { endpoint: string; passwordFile: string; username?: string };
@@ -148,7 +180,13 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       return args;
     }
     case "click": {
-      if (params.ref !== undefined) {
+      if (params.says !== undefined) {
+        if (params.ref !== undefined || params.x !== undefined || params.y !== undefined) {
+          throw new Error("click takes either ref, x/y, or says, not both");
+        }
+        need(params.says.trim(), "says");
+        args.push("click", "--says", params.says);
+      } else if (params.ref !== undefined) {
         if (params.x !== undefined || params.y !== undefined) {
           throw new Error("click takes either ref or x/y, not both");
         }
@@ -190,6 +228,13 @@ export function vncArguments(params: VncParams, config: VncConfig, shot?: string
       if (params.dy !== undefined) args.push("--dy", String(params.dy));
       if (params.dx !== undefined) args.push("--dx", String(params.dx));
       args.push(...shotArgs, ...observeArg, ...replyArgs);
+      return args;
+    }
+    case "steps": {
+      if (!Array.isArray(params.steps) || params.steps.length === 0) {
+        throw new Error("steps is required for this vnc action");
+      }
+      args.push("steps", "--batch", JSON.stringify(params.steps), ...shotArgs, ...observeArg, ...replyArgs);
       return args;
     }
     case "ground": {
@@ -276,6 +321,7 @@ export const vncGuidance: string[] = [
   "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
   "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
   "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
+  "When you can already see the whole sequence (click a field, select, type, press Return), send it as one steps call. Use says for a menu item or button that an earlier step in the same batch will bring up; prefer a ref for what you can already see. Refs all come from the last look. When you do not know the exact words an unseen menu, dialog or page will show, end the batch there and look; never batch past something consequential or something you need to read first.",
   "Replies after an input action are brief by default: they list only refs whose text is new or changed since the previous observe and refs near the input point (the header gives the counts). Call observe for the full list, or pass match (a case-insensitive regex) to list only refs whose text matches (refs keep their numbers, so click ref N still works for a ref that was hidden).",
   "To change part of a text field, put the cursor where the change goes (click there, or arrow keys, home/end) and edit in place, selecting just the span to replace with shift+arrows; do not select all and retype the whole field, because replacing it empties it for a moment and a page that reacts to its content sees that.",
   "Use type for text into an already focused field, including emoji and symbols outside Latin-1: type handles them itself by setting the guest clipboard and pasting, so never open the macOS emoji picker or type them by hand. Finish commands with a literal \\n in the text or press Return with key. Pasting replaces the guest clipboard (it is not restored).",

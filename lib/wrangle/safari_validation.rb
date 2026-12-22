@@ -29,8 +29,17 @@ module Wrangle
       raise ArgumentError, "A tab takes its window's place; drop display and bounds" if display || bounds
     end
 
-    def validate_action!(observed, kind, text, select_range)
+    def validate_action!(observed, kind, text, select_range, files = nil)
       raise ArgumentError, "Unsupported Safari action" unless Safari::ACTION_KINDS.include?(kind)
+
+      if kind == "upload"
+        raise ArgumentError, "Text is valid only for a Safari fill action" if text
+        raise ArgumentError, "--select-range requires START:END on a fill ref without --text" if select_range
+
+        validate_target!(observed, kind)
+        return Upload.prepare(observed, files)
+      end
+      raise ArgumentError, "--file is valid only for a Safari upload action" if files && !files.empty?
 
       if select_range.nil?
         validate_text!(kind, text)
@@ -40,6 +49,7 @@ module Wrangle
       end
       validate_target!(observed, kind)
       validate_extra!(observed, kind)
+      nil
     end
 
     def validate_text!(kind, text)

@@ -12,6 +12,14 @@
 - `wrangle atspi steps --batch JSON` and the pi `atspi` tool's `steps` action run up to 16 presses and
   text sets in one ssh call, can pick what an earlier step opens by name, and stop at the first step
   that is not confirmed.
+- File uploads: `input[type=file]` controls (including hidden ones, shadow roots and same-origin frames)
+  appear as `upload` actions with their label, `accept` and `multiple`. `wrangle act REF --file PATH`
+  (repeatable for multiple), the pi `safari` tool's `file`, and `steps` give the input the file
+  directly without the macOS file picker or bringing Safari forward, and report what the input took.
+  It works with Safari and `--backend cdp`, also when Chromium runs on another machine; the MCP
+  backend refuses. Uploads are capped at 128 MiB and refuse hidden paths, `~/Library`
+  (except Mobile Documents), and key or credential file types. Only the file name and size are
+  reported.
 
 ## [0.8.1] - 2026-12-21
 

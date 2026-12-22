@@ -39,6 +39,13 @@ export async function runWrangle(
   return output;
 }
 
+// The act tool takes one path or a list for a multiple file input; both become repeated --file flags.
+export function fileArguments(files: string | string[] | undefined): string[] {
+  if (files === undefined) return [];
+  const list = Array.isArray(files) ? files : [files];
+  return list.flatMap((file) => ["--file", file]);
+}
+
 export function shotPath(): string {
   return join(mkdtempSync(join(tmpdir(), "wrangle-shot-")), "window.png");
 }

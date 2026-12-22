@@ -56,6 +56,36 @@ class CliTest < Minitest::Test
     assert_match(/Exit codes: 0 ok, 2 usage, 3 stale/, out)
   end
 
+  def test_help_documents_the_upload_file_flag
+    out, = run_cli("--help")
+
+    assert_match(/--file PATH/, out)
+  end
+
+  def test_act_accepts_repeated_file_flags
+    Dir.mktmpdir("wrangle-cli") do |home|
+      out, status = run_cli("act", "1", "--file", "one.txt", "--file", "two.txt",
+                            "--session", "nobody", env: { "WRANGLE_HOME" => home })
+
+      assert_equal 5, status
+      assert_match(/No wrangle session/, out)
+    end
+  end
+
+  # The session server may have been started in another directory, where the same relative path could
+  # name a different file.
+  def test_relative_file_paths_are_settled_before_the_session_server_sees_them
+    here = File.realpath(Dir.pwd)
+
+    sent, = with_fake_session { |env| run_cli("act", "1", "--file", "one.txt", env:) }
+    assert_equal ["#{here}/one.txt"], sent["files"]
+
+    batch = JSON.generate([{ "ref" => 1, "file" => "two.txt" }, { "ref" => 2, "file" => ["/tmp/three.txt"] },
+                           { "ref" => 3 }])
+    sent, = with_fake_session { |env| run_cli("steps", "--batch", batch, env:) }
+    assert_equal([["#{here}/two.txt"], ["/tmp/three.txt"], nil], sent["steps"].map { |step| step["file"] })
+  end
+
   def test_a_long_label_is_cut_but_keeps_its_state
     long = "Anyone with the link can watch this video, and nobody else will come across it by searching"
     actions = [["#{long} [not selected]", 1], ["#{long} [selected]", 2]].map do |label, ref|

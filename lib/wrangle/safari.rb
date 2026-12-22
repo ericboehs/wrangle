@@ -10,6 +10,7 @@ require_relative "observation"
 require_relative "safari_capture"
 require_relative "safari_gestures"
 require_relative "safari_opening"
+require_relative "safari_actions"
 require_relative "tab_registry"
 require_relative "safari_validation"
 require_relative "timing"
@@ -25,6 +26,7 @@ module Wrangle
     include SafariGestures
     include SafariValidation
     include SafariOpening
+    include SafariActions
 
     MAX_TEXT = 2000
     SETTLE_SECONDS = 5
@@ -32,7 +34,7 @@ module Wrangle
     # time to place it, hand focus back, and read where it landed. Both come on top of the page wait.
     NEW_WINDOW_SECONDS = 10
     OPEN_SLACK_SECONDS = 5
-    ACTION_KINDS = %w[click fill select scroll wait key hover dialog drag].freeze
+    ACTION_KINDS = %w[click fill select scroll wait key hover dialog drag upload].freeze
     # The keys a page may be offered. Each is something a person presses to submit, close, or move
     # through a list; none of them types text, and model output never names one that was not offered.
     KEYS = %w[Enter Escape ArrowDown ArrowUp].freeze
@@ -46,14 +48,15 @@ module Wrangle
       "covered" => "Target is behind another element",
       "option" => "That option is not selectable on this control",
       "key" => "That key is not one Wrangle presses",
-      "dialog" => "The page never asked that confirm"
+      "dialog" => "The page never asked that confirm",
+      "upload" => "The file input did not take the file"
     }.freeze
     STATE_KEYS = %w[url title text actions scroll marker page_key guards].freeze
     # Kinds aimed at a particular element, and so checked against that element rather than the page.
     # Scrolling and waiting have no target, so only the page as a whole can speak for them.
-    GUARDED = %w[click select fill hover key drag].freeze
+    GUARDED = %w[click select fill hover key drag upload].freeze
     # Kinds that must name a node. A key may instead go to whatever already has the keyboard.
-    NEEDS_NODE = %w[click select fill hover drag].freeze
+    NEEDS_NODE = %w[click select fill hover drag upload].freeze
     # Kinds that cannot navigate, so the next observation may not re-pin the document.
     STAYS = %w[scroll hover dialog drag].freeze
     # The parts of a click's guard, outermost first, and what each one moving means. A decision is
@@ -68,7 +71,7 @@ module Wrangle
       "scope" => "The content around the target changed"
     }.freeze
     # Binding a new document and mutating one are verified against Safari; reads rely on the epoch.
-    VERIFIED_OPS = %w[install act].freeze
+    VERIFIED_OPS = %w[install act upload_begin upload_chunk upload_finish upload_abort].freeze
 
     attr_reader :window_id, :tab_index, :mode, :epoch, :expected_url, :bounds
 
@@ -255,12 +258,12 @@ module Wrangle
     end
 
     # Execute exactly one observed action in the scoped tab.
-    def act(action, page, text: nil, select_range: nil, direction: nil, amount: nil)
+    def act(action, page, text: nil, select_range: nil, direction: nil, amount: nil, files: nil)
       ensure_open
       observed = Observation.require_observed(action, page)
       kind = observed["kind"]
       validate_scroll_amount!(kind, amount) unless amount.nil?
-      validate_action!(observed, kind, text, select_range)
+      prepared = validate_action!(observed, kind, text, select_range, files)
 
       raise ArgumentError, "--direction requires a drag" if direction && kind != "drag"
 
@@ -271,24 +274,8 @@ module Wrangle
         return { "executed" => observed["id"] }
       end
 
-      result = dispatch_action(observed, text, select_range, direction, amount)
-
-      case result["status"]
-      when "executed"
-        # A click can navigate. Let exactly the next observation re-pin the document.
-        @expect_navigation = select_range.nil? && !STAYS.include?(kind)
-        details = select_range ? result.slice("selected_length", "selected_text") : {}
-        details.merge("executed" => observed["id"], "selected_range" => select_range).compact
-      when "blocked"
-        # Four different situations reach here, and a caller who cannot tell them apart cannot fix
-        # any of them: gone, read-only, scrolled away, or sitting under something else.
-        raise StalePage, "#{BLOCKED.fetch(result["reason"], "Target is not actionable")}. Observe again."
-      when "epoch_lost"
-        # The epoch is checked before anything is dispatched, so nothing was mutated.
-        raise StalePage, "The document changed before execution. Observe again."
-      else
-        poison(DeliveryUnknown.new("Safari reported #{result["status"].inspect} for a dispatched action"))
-      end
+      result = execute_action(observed, kind, prepared, text, select_range, direction, amount)
+      finish_act(observed, kind, result, select_range)
     end
 
     # Close only a window this session opened. An attached window is always left alone.

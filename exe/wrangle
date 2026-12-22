@@ -74,6 +74,8 @@ module Wrangle
                                           revalidate and dispatch the proposal once
         wrangle continue <run_id>         continue authorized safe actions within budget
         wrangle act <ref> [--text STR]    do one Safari action, and report what changed
+        wrangle act <upload-ref> --file PATH [--file PATH ...]
+                                          give a local file to a file input (no Mac file picker)
         wrangle act <fill-ref> --select-range START:END
         wrangle act <scroll-ref> --amount N  (0.1–5 screens; default 0.5)
         wrangle act <drag-ref> --direction left|right|up|down
@@ -212,6 +214,7 @@ module Wrangle
       parser.on("--amount N", Float) { |v| options[:amount] = v }
       parser.on("--direction DIRECTION") { |v| options[:direction] = v }
       parser.on("--select-range START:END") { |v| options[:select_range] = v }
+      parser.on("--file PATH") { |v| (options[:files] ||= []) << File.expand_path(v) }
       parser.on("--operation OP") { |v| options[:operation] = v }
       parser.on("--approve") { options[:approve] = true }
       parser.on("--proposal-id ID") { |v| options[:proposal_id] = v }
@@ -922,7 +925,7 @@ module Wrangle
       return warn("act needs an action number from the last observation") || USAGE unless ref&.match?(/\A\d+\z/)
 
       request(options, "act", ref: Integer(ref), text: options[:text], select_range: options[:select_range],
-                              direction: options[:direction], amount: options[:amount],
+                              direction: options[:direction], amount: options[:amount], files: options[:files],
                               settle: options[:settle] || 3.0,
                               operation: options[:operation], approve: options[:approve] || nil,
                               approve_operations: options[:approve_ops])
@@ -933,11 +936,21 @@ module Wrangle
       list = JSON.parse(options[:batch].to_s)
       return warn("steps needs --batch with a JSON list of steps") || USAGE unless list.is_a?(Array) && list.any?
 
+      list.each { |step| absolute_files!(step) if step.is_a?(Hash) }
       params = { steps: list, approve_operations: options[:approve_ops] || [] }
       params[:settle] = options[:settle] if options[:settle]
       request(options, "steps", **params)
     rescue JSON::ParserError
       warn("--batch must be JSON") || USAGE
+    end
+
+    # The session server keeps the directory it was started in, so a relative path is settled here:
+    # there it could name a different file.
+    def absolute_files!(step)
+      %w[file files].each do |key|
+        paths = step[key]
+        step[key] = Array(paths).map { |path| path.is_a?(String) ? File.expand_path(path) : path } if paths
+      end
     end
 
     def status(options)
@@ -1177,6 +1190,7 @@ module Wrangle
       puts "acted   #{value["kind"]} #{value["executed"].inspect}" if value["executed"]
       puts "note    retried after document replacement" if value["retried"]
       puts "selected #{value["selected_range"]}" if value["selected_range"]
+      upload_line(value["upload"]) if value["upload"]
       puts "page    #{value["title"].to_s[0, 70].inspect}  <#{value["url"]}>"
       puts format("state   %s  scroll %d/%d  %d chars  %d actions", value["fingerprint"],
                   value["scroll"]["y"], value["scroll"]["height"], value["text_chars"],
@@ -1184,6 +1198,12 @@ module Wrangle
       changes(value["changed"])
       notes(value)
       actions(value["actions"], options)
+    end
+
+    def upload_line(upload)
+      files = Array(upload["files"]).map { |file| "#{file["name"]} (#{file["size"]} bytes)" }.join(", ")
+      state = upload["accepted"] ? "took" : "did not take"
+      puts "upload  the file input #{state} #{files}; this does not mean the site finished uploading"
     end
 
     def notes(value)
@@ -1201,9 +1221,16 @@ module Wrangle
       value["steps"].each do |step|
         status = step["ok"] ? "ok" : "failed"
         puts ["step #{step["index"] + 1}", step["kind"], step["executed"].inspect, step["select_range"],
-              status, ("(retried)" if step["retried"])].compact.join(" ")
+              status, ("(retried)" if step["retried"]), upload_summary(step["upload"])].compact.join(" ")
       end
       puts "batch   #{value["completed"]} completed#{"; stopped at #{value["stopped"]}" if value["stopped"]}"
+    end
+
+    def upload_summary(upload)
+      return unless upload
+
+      files = Array(upload["files"]).map { |file| "#{file["name"]} (#{file["size"]} bytes)" }.join(", ")
+      "uploaded #{files}" if upload["accepted"]
     end
 
     def batch_lines(value)

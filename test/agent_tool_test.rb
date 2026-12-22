@@ -71,7 +71,7 @@ class AgentToolTest < Minitest::Test
   def test_a_query_without_a_slash_is_asked_about_and_names_the_site
     status, = run_tool("open https://example.org?q=1", spoken: "open example dot org")
     assert_equal Wrangle::AgentTool::ASK, status
-    assert_match(/\AOpen https:\/\/example\.org\?q=1\nWhy ask:/, pending["detail"])
+    assert_match(%r{\AOpen https://example\.org\?q=1\nWhy ask:}, pending["detail"])
     refute_includes pending["detail"], "you did not name"
   end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "optparse"
+require_relative "atspi_listing"
 
 module Wrangle
   # `wrangle atspi …`: parses the command line, prints the reply and picks the exit code.
@@ -13,14 +14,7 @@ module Wrangle
     REFUSALS = { "stale" => STALE, "usage" => USAGE }.freeze
 
     LINES = 120
-    CHANGES = 12
-    # Roles worth printing for their words alone. Containers have names too, but only repeat these.
-    WORDS = ["label", "static", "heading", "paragraph", "alert", "notification", "status bar", "list item",
-             "page tab", "link", "table cell"].freeze
-    # Listed even when their toolkit gives them no action (GTK4 check boxes, Chromium's text fields),
-    # so a control that needs a real click or real keys is not mistaken for a missing one.
-    CONTROLS = ["button", "push button", "toggle button", "check box", "radio button", "switch", "combo box",
-                "entry", "text", "spin button", "slider"].freeze
+    CHANGES = 40
 
     HELP = <<~TEXT
       wrangle atspi - read and act on one app of a Linux desktop through AT-SPI, over ssh
@@ -132,7 +126,7 @@ module Wrangle
     def print_observation(reply, options)
       app = reply["app"]
       @out.puts("#{app["name"]} (pid #{app["pid"]}, #{app["toolkit"]})#{places(reply["windows"])}")
-      lines = shown_lines(reply["nodes"])
+      lines = AtspiListing.new(reply["nodes"], rows: !options[:match]).lines
       total = lines.length
       lines = lines.grep(options[:match]) if options[:match]
       kept = options[:all] ? lines : lines.first(LINES)
@@ -148,49 +142,11 @@ module Wrangle
       @out.puts("hint: #{reply["hint"]}") if reply["hint"]
     end
 
-    # One line per control, and per piece of text that no control or line above already says.
-    def shown_lines(nodes)
-      controls = []
-      last = nil
-      nodes.filter_map do |node|
-        controls.pop while controls.any? && controls.last["depth"] >= node["depth"]
-        words = node["text"] || node["name"]
-        repeated = words == last || controls.any? { |parent| parent["name"].include?(words) }
-        controls << node if node["ref"]
-        next unless control?(node) || (!repeated && wordy?(node))
-
-        last = words
-        line(node)
-      end
-    end
-
-    def control?(node)
-      node["ref"] || node["protected"] || (CONTROLS.include?(node["role"]) && !node["name"].empty?)
-    end
-
-    def wordy?(node) = node["text"] || (WORDS.include?(node["role"]) && !node["name"].empty?)
-
-    def line(node)
-      number = node["ref"] ? node["ref"].to_s.rjust(4) : "    "
-      parts = [number, node["role"], (node["name"].inspect unless node["name"].empty?)]
-      parts << "= #{node["text"].inspect}" if node["text"]
-      parts << "[#{node["states"].join(", ")}]" if node["states"].any?
-      parts << "(protected: not read)" if node["protected"]
-      parts << "(#{node["ops"].join(", ")})" if node["ops"].any?
-      parts << "(no AT-SPI action; use VNC)" if inert?(node)
-      parts.compact.join("  ")
-    end
-
-    def inert?(node)
-      CONTROLS.include?(node["role"]) && node["ops"].empty? && !node["protected"] &&
-        !node["states"].include?("disabled")
-    end
-
     def print_outcome(reply)
       confirmed = reply["verdict"] == "confirmed"
       @out.puts("#{confirmed ? "confirmed" : "NOT CONFIRMED"}: #{reply["detail"]}")
       @out.puts("It may still have worked. Look before doing it again.") unless confirmed
-      changes = reply["changes"]
+      changes = reply["changes"].reject { _1["ref"].nil? && [_1["from"], _1["to"]].compact == ["(empty)"] }
       changes.first(CHANGES).each { |change| @out.puts(change_line(change)) }
       @out.puts("  … and #{changes.length - CHANGES} more changes") if changes.length > CHANGES
       refs = reply["nodes"].count { _1["ref"] }

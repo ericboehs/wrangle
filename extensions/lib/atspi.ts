@@ -1,0 +1,68 @@
+// Pure helpers for the atspi pi tool: argument lists, exit codes and guidance, testable without pi.
+
+export type AtspiParams = {
+  action: "apps" | "enable" | "observe" | "press" | "set_text";
+  app?: string;
+  match?: string;
+  all?: boolean;
+  ref?: number;
+  text?: string;
+};
+
+export const MAX_LINES = 160;
+
+export function atspiConfigured(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.WRANGLE_ATSPI_SSH?.trim());
+}
+
+// A match looks through closed menus as well: that is where an app keeps most of its commands, and
+// their items can be pressed without opening anything.
+export function atspiArguments(params: AtspiParams): string[] {
+  const need = <T>(value: T | undefined, name: string): T => {
+    if (value === undefined || value === "") throw new Error(`${params.action} needs ${name}.`);
+    return value;
+  };
+  switch (params.action) {
+    case "apps":
+    case "enable":
+      return ["atspi", params.action];
+    case "observe": {
+      const args = ["atspi", "observe", `--label=pi`];
+      if (params.match) args.push(`--match=${params.match}`);
+      if (params.match || params.all) args.push("--all");
+      return [...args, "--", need(params.app, "app")];
+    }
+    case "press":
+      return ["atspi", "press", "--label=pi", "--", String(need(params.ref, "ref"))];
+    case "set_text":
+      if (params.text === undefined) throw new Error("set_text needs text (an empty string clears the field).");
+      // "-" alone would mean "read stdin", which pi.exec leaves empty.
+      if (params.text === "-") throw new Error("set_text cannot set a single dash; type it with vnc.");
+      return ["atspi", "set-text", "--label=pi", "--", String(need(params.ref, "ref")), params.text];
+  }
+}
+
+const HINTS: Record<number, string> = {
+  2: "Usage error.",
+  3: "That ref is stale. Call observe and choose from the fresh list.",
+  5: "The guest or the app is unavailable. Call apps to see what can be reached.",
+};
+
+// Exit 1 is an answer, not an error: the action was delivered and nothing proved it worked.
+export function atspiReply(code: number, stdout: string, stderr: string): string {
+  const output = [stdout.trim(), stderr.trim()].filter(Boolean).join("\n");
+  if (code !== 0 && code !== 1) throw new Error(`${output || "no output"}\n${HINTS[code] ?? "Wrangle failed."}`);
+  const lines = output.split("\n");
+  if (lines.length <= MAX_LINES) return output;
+  return [...lines.slice(0, MAX_LINES), `(${lines.length - MAX_LINES} more lines; narrow it with match)`].join("\n");
+}
+
+export const atspiGuidance: string[] = [
+  "atspi reads and presses the controls of one Linux app by name, without a screenshot, and checks each press itself. Prefer it to vnc for menus, buttons, toggles, dialogs and reading a document or a spreadsheet; use vnc for keys, typing at the cursor, selecting text, dragging, and seeing layout or formatting.",
+  "To run a command, observe the app with match (for example 'sort|line spacing'): it searches closed menus too, and an item such as \"Data > Sort Ascending\" can be pressed directly. Do not open the menus first.",
+  "atspi refs and vnc refs are different numbers: use each only with its own tool. atspi refs keep their number while the control exists.",
+  "'at X,Y' in an atspi list is where that element is on the screen: click it with vnc x and y. Text and cells have no press, so select or place the cursor that way.",
+  "A press replies 'confirmed' with what changed, so no extra look is needed. 'NOT CONFIRMED' means it was delivered but nothing proved it worked: look before repeating it.",
+  "set_text replaces a field's whole text and reads it back. Do not use it on a document's paragraphs, where it would drop their formatting.",
+  "Stop and ask before anything consequential, and never enter passwords or secrets.",
+];

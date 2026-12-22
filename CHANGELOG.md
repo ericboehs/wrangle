@@ -6,6 +6,12 @@
   workspace. `apps`, `enable`, `observe APP`, `press REF` and `set-text REF TEXT`. Each action is judged
   by reading the app again, never by what the app reported: exit 0 is confirmed, 1 is not confirmed, 3
   is a stale ref. `script/atspi_acceptance` checks it on GTK3, GTK4, Qt, Chromium and Electron.
+  Closed menus are readable (`--all`) and their items can be pressed directly. In pi, the `atspi` tool
+  offers it when `WRANGLE_ATSPI_SSH` is set.
+- Bench: `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by
+  OSWorld's own checkers and compared task by task with the last run (`--against`, `--compare`,
+  `--repeat`, `--tools vnc,atspi`). `bench/osworld/setup` fetches what it needs.
+- Bench transcripts keep each message once, a fifth of the size or less (pi repeats every screenshot).
 
 ## [0.7.1] - 2026-12-21
 

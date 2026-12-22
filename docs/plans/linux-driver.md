@@ -286,3 +286,27 @@ correct table in a position the checker does not accept).
 set is close to its ceiling: it catches breakage, and time and calls show improvements, but a better
 pass rate needs harder tasks (the rest of the 85, nightly). From NOCA, take the per-task comparison
 with the last run.
+
+### Built, and first measurements (2026-12-21)
+
+This is now `bench/run.rb --suite quick`. The subscript task was replaced by the double line spacing one
+(0810415c): its document has eight H2Os, the reference changes all of them, and the checker passes a
+run that changes one, so the thorough agent ran out of time and the lazy one passed.
+
+Three setups, three runs each, alternating, same model and limit:
+
+| | Passed | Agent time per run | Calls per run | Cost per run |
+|---|---|---|---|---|
+| A. `vnc` alone | 18/18 | 313, 297, 223 s | 107, 100, 87 | $0.16 |
+| B. `vnc` + `atspi` | 18/18 | 275, 267, 211 s | 99, 99, 79 | $0.15 |
+| C. `vnc` + select-all warning | 17/18 | 330, 369, 245 s | 107, 118, 84 | $0.18 |
+
+- **B is about 10% faster**, in all three rounds. The clear gain is the strike-through (13 to 23 s against
+  29 to 38 s): one closed-menu press replaces finding a toolbar icon. The other tasks overlap. The agent
+  still looks with both tools (64 `atspi` and 32 `vnc` observes), so it pays for much of the screen twice.
+- **C did not help and is not merged.** Every select-all here was legitimate (a font box, a cell
+  reference), and the agent's reasoning never mentioned the warning. Its seven warned tasks took 138 s
+  longer in total than A's average, the other eleven 27 s less; harder attempts also use select-all more,
+  so that is no proof of harm. The failure had no warning in it (it copied A1:A19 and missed row 20). The
+  case for the warning is the Password Game, where it is still to be tested.
+- **Everything sped up over the hour** (A: 313 to 223 s), which is why setups must alternate.

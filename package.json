@@ -21,7 +21,8 @@
       "./extensions/safari.ts",
       "./extensions/desktop.ts",
       "./extensions/youtube.ts",
-      "./extensions/vnc.ts"
+      "./extensions/vnc.ts",
+      "./extensions/atspi.ts"
     ]
   },
   "repository": {

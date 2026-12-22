@@ -52,6 +52,10 @@ final class App: NSObject {
         hotKeys.change = { [weak self] down in self?.key(down) }
         hotKeys.cancel = { [weak self] in self?.escape() }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
+        Hearing.shared.announce = { [weak self] message, style in
+            if self?.session == .idle { self?.finish(message, as: style) }
+        }
+        if heard == nil { Hearing.shared.warm() }
         if !dry { askToControl() }
         NSApp.run()
     }
@@ -108,8 +112,12 @@ final class App: NSObject {
         if case .agent = session { seconds = 8 } else { seconds = style == .done ? 4 : 7 }
         session.cancel()
         mic = nil; recording = nil
-        guard !message.isEmpty else { panel.hide(); return }
-        let parts = message.split(separator: "\n", maxSplits: 1).map(String.init)
+        // Which recognizer was used, when it was not the one asked for.
+        let note = Hearing.shared.take()
+        guard !message.isEmpty || note != nil else { panel.hide(); return }
+        let style = message.isEmpty ? .failure : style
+        let parts = (message.isEmpty ? note ?? "" : [message, note].compactMap { $0 }.joined(separator: "\n"))
+            .split(separator: "\n", maxSplits: 1).map(String.init)
         var heading = parts.first ?? message
         // The check mark is already the badge.
         if style == .done, heading.hasPrefix("✓ ") { heading.removeFirst(2) }

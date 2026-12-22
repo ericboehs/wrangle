@@ -9,5 +9,10 @@ let package = Package(
     name: "wrangle-voice", platforms: [.macOS(.v26)],
     products: [.library(name: "VoiceCore", targets: ["VoiceCore"]),
                .executable(name: "wrangle-voice", targets: ["wrangle-voice"])],
-    targets: [.target(name: "VoiceCore"), .executableTarget(name: "wrangle-voice", dependencies: ["VoiceCore"])] + tests
+    // Parakeet Ultra. Pinned exactly; no traits, so the text-normalization engine, TTS and diarization stay out.
+    dependencies: [.package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8", traits: [])],
+    targets: [.target(name: "VoiceCore"),
+              .executableTarget(name: "wrangle-voice", dependencies: [
+                  "VoiceCore", .product(name: "FluidAudio", package: "FluidAudio"),
+              ])] + tests
 )

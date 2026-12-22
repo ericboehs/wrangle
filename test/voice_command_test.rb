@@ -15,7 +15,7 @@ class VoiceCommandTest < Minitest::Test
 
   def test_launch_passes_the_interpreter_and_options_literally
     text = 'type "--dry-run; $foo"'
-    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--ruby", RbConfig.ruby,
+    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--speech", "parakeet", "--ruby", RbConfig.ruby,
                   "--wrangle", Wrangle::VoiceCommand::EXE, "--key", "ctrl+option+space", "--dry-run", "--heard", text],
                  @command.run(["--heard", text, "--dry-run"])
     assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
@@ -29,8 +29,17 @@ class VoiceCommandTest < Minitest::Test
   end
 
   def test_transcription_never_opens_the_app
-    assert_equal [File.join(@command.bundle, Wrangle::VoiceCommand::BINARY), "--transcribe", "my file.wav"],
+    binary = File.join(@command.bundle, Wrangle::VoiceCommand::BINARY)
+    assert_equal [binary, "--speech", "parakeet", "--transcribe", "my file.wav"],
                  @command.run(["--transcribe", "my file.wav"])
+    assert_equal [binary, "--speech", "apple", "--no-vocabulary", "--transcribe", "a.wav"],
+                 @command.run(%w[--speech apple --no-vocabulary --keep k --transcribe a.wav])
+  end
+
+  def test_speech_engine_and_kept_recordings
+    assert_equal ["--args", "--speech", "apple", "--keep", File.expand_path("~/voice-kept"), "--ruby"],
+                 @command.run(%w[--speech apple --keep ~/voice-kept])[3, 6]
+    assert_output(nil, /invalid argument: --speech whisper/) { assert_equal 2, @command.run(%w[--speech whisper]) }
   end
 
   def test_build_only_help_and_unsupported_host

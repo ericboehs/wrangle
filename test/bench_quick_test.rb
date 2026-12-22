@@ -1,0 +1,179 @@
+# frozen_string_literal: true
+
+require "stringio"
+require_relative "test_helper"
+require_relative "../bench/run"
+
+class BenchQuickTest < Minitest::Test
+  def report(seconds: {}, passed: true, started: "2026-12-21T10:00:00Z", tools: %w[vnc])
+    results = seconds.map { |id, value| { "id" => id, "passed" => passed, "seconds" => value, "tool_calls" => 10 } }
+    { "suite" => "quick", "settings" => { "tools" => tools }, "at" => started, "results" => results }
+  end
+
+  def verdict(now, before)
+    Comparison.new([now], [before]).lines[1].split("  ").last.strip
+  end
+
+  def test_a_small_change_in_time_is_the_same
+    assert_equal "same", verdict(report(seconds: { "a" => 49 }), report(seconds: { "a" => 40 }))
+    assert_equal "same", verdict(report(seconds: { "a" => 15 }), report(seconds: { "a" => 10 })), "5 s is nothing"
+    assert_equal "slower +50%", verdict(report(seconds: { "a" => 60 }), report(seconds: { "a" => 40 }))
+    assert_equal "faster -50%", verdict(report(seconds: { "a" => 20 }), report(seconds: { "a" => 40 }))
+  end
+
+  def test_passing_counts_before_time
+    broke = report(seconds: { "a" => 10 }, passed: false)
+
+    assert_equal "worse", verdict(broke, report(seconds: { "a" => 60 }))
+    assert_equal "better", verdict(report(seconds: { "a" => 60 }), broke)
+  end
+
+  def test_tries_are_pooled_and_totals_cover_shared_tasks_only
+    now = [report(seconds: { "a" => 10, "b" => 5 }), report(seconds: { "a" => 90 }),
+           report(seconds: { "a" => 20 }, passed: false)]
+    lines = Comparison.new(now, [report(seconds: { "a" => 20 })]).lines
+
+    assert_match(%r{^a      2/3   20s  10 +1/1   20s  10 +worse$}, lines[1])
+    assert_match(/^b .* -  +new$/, lines[2])
+    assert_match(%r{^total  2/3   20s}, lines[3], "b is not in the earlier run, so it is left out")
+  end
+
+  def test_the_last_run_is_the_newest_with_the_same_settings
+    Dir.mktmpdir do |dir|
+      write = ->(name, body) { File.write(File.join(dir, name), JSON.generate(body)) }
+      write["quick-1.json", report(started: "2026-12-21T08:00:00Z")]
+      write["quick-2.json", report(started: "2026-12-21T09:00:00Z")]
+      write["quick-3.json", report(started: "2026-12-21T09:30:00Z", tools: %w[vnc atspi])]
+      write["quick-4.json", report(started: "2026-12-21T11:00:00Z")]
+      write["quick-5.json", "cut short"]
+      File.write(File.join(dir, "quick-6.json"), "{")
+
+      assert_equal "quick-2.json", File.basename(Comparison.last_run(dir, report))
+      assert_nil Comparison.last_run(dir, report(started: "2026-12-21T07:00:00Z"))
+    end
+  end
+
+  # A desk with no guest: what was opened, and a document to hand back.
+  class FakeDesk
+    attr_reader :opened, :left
+
+    def initialize(saves: true)
+      @saves = saves
+      @opened = []
+    end
+
+    def open(path, accessibility:) = @opened << [File.basename(path), accessibility]
+    def saved? = @saves
+    def collect(dir) = File.write(File.join(dir, "a.xlsx"), "agent's")
+    def atspi_ssh = "ssh vm"
+    def leave = @left = true
+  end
+
+  # Stands in for the Bench module: pi "runs" and says it is done.
+  class FakeBench
+    attr_reader :runs
+
+    def initialize = @runs = []
+    def vnc_env(_task, _no_text) = { "WRANGLE_VNC" => "guest:1" }
+    def fast_model(model) = [model, [], {}]
+    def pi_command(_model) = ["pi"]
+    def save_transcript(task, _out) = (@saved ||= []) << task["id"]
+    def vnc_session_stop(_env) = nil
+    def stepper_events(out) = Bench.stepper_events(out)
+
+    def sh(*command, **options)
+      return ["abc123\n", 0] if command.first == "git"
+
+      @runs << [command, options]
+      events = [{ type: "tool_execution_start", toolName: "vnc", args: { action: "observe" } },
+                { type: "message_end", message: { usage: { totalTokens: 50, cost: { total: 0.01 } } } }]
+      [events.map { JSON.generate(_1) }.join("\n"), 0]
+    end
+  end
+
+  # A home with the task's JSON and a grader that answers without OSWorld.
+  def with_home(reply)
+    Dir.mktmpdir do |home|
+      QuickSuite.tasks.each do |task|
+        path = File.join(home, "OSWorld/evaluation_examples/examples/#{task["osworld"]}.json")
+        FileUtils.mkdir_p(File.dirname(path))
+        file = { url: "https://x/resolve/main/f/a.xlsx", path: "/home/user/a.xlsx" }
+        config = [{ type: "download", parameters: { files: [file] } },
+                  { type: "open", parameters: { path: file[:path] } }]
+        File.write(path, JSON.generate(instruction: "Sort it.", config:))
+      end
+      FileUtils.mkdir_p([File.join(home, "files/f"), File.join(home, "venv/bin")])
+      File.write(File.join(home, "files/f/a.xlsx"), "start")
+      python = File.join(home, "venv/bin/python")
+      File.write(python, "#!/bin/sh\nwhile read -r line; do echo '#{JSON.generate(reply)}'; done\n")
+      File.chmod(0o755, python)
+      yield home
+    end
+  end
+
+  def run_suite(reply, desk: FakeDesk.new, **options)
+    with_home(reply) do |home|
+      bench = FakeBench.new
+      out = StringIO.new
+      output = File.join(home, "quick-now.json")
+      suite = QuickSuite.new(bench, { model: "m/x", only: ["calc-sort"], output: output, against: [] }.merge(options),
+                             desk:, home:, out:)
+      return [suite.run, bench, desk, out.string]
+    end
+  end
+
+  def test_the_score_decides_not_the_agent
+    report, bench, desk, = run_suite({ "score" => 1.0 })
+    row = report["results"].first
+
+    assert row["passed"]
+    assert_equal({ "vnc observe" => 1 }, row["actions"])
+    assert_equal 50, row["tokens"]
+    assert_equal [["a.xlsx", false]], desk.opened
+    assert desk.left
+    command, options = bench.runs.first
+    assert_equal "vnc", command[command.index("--tools") + 1]
+    assert_nil options[:env]["WRANGLE_ATSPI_SSH"], "a run without atspi must not inherit it"
+    assert_equal 120, options[:timeout]
+
+    refute run_suite({ "score" => 0.0 }).first["results"].first["passed"], "the agent said it was done"
+  end
+
+  def test_atspi_runs_get_the_tool_the_guest_and_the_switch
+    report, bench, desk, = run_suite({ "score" => 1.0 }, tools: "vnc,atspi")
+    command, options = bench.runs.first
+
+    assert_equal "vnc,atspi", command[command.index("--tools") + 1]
+    assert(command.one? { _1.end_with?("extensions/atspi.ts") })
+    assert_equal "ssh vm", options[:env]["WRANGLE_ATSPI_SSH"]
+    assert_equal [["a.xlsx", true]], desk.opened
+    assert_equal %w[vnc atspi], report.dig("settings", "tools")
+  end
+
+  def test_a_document_that_cannot_be_saved_fails_and_a_broken_grader_stops_the_run
+    report, = run_suite({ "score" => 1.0 }, desk: FakeDesk.new(saves: false))
+
+    assert_equal "the document could not be saved", report["results"].first["check"]
+    error = assert_raises(RuntimeError) { run_suite({ "error" => "KeyError: x" }) }
+    assert_match(/grader failed on calc-sort: KeyError/, error.message)
+  end
+
+  def test_repeat_tries_every_task_in_turn
+    report, = run_suite({ "score" => 1.0 }, only: %w[calc-sort impress-font], repeat: 2)
+
+    tries = report["results"].map { _1.values_at("id", "try") }
+    assert_equal [["calc-sort", 1], ["impress-font", 1], ["calc-sort", 2], ["impress-font", 2]], tries
+  end
+
+  def test_unknown_tools_and_tasks_are_refused
+    assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { tools: "vnc,safari" }, desk: FakeDesk.new) }
+    assert_raises(ArgumentError) { run_suite({ "score" => 1.0 }, only: ["nope"]) }
+  end
+
+  def test_transcripts_leave_out_partial_messages
+    bench = Class.new { include Bench }.new
+    events = "{\"type\":\"message_update\",\"x\":1}\n{\"type\":\"message_end\"}\n"
+
+    assert_equal "{\"type\":\"message_end\"}\n", bench.send(:whole_events, events)
+  end
+end

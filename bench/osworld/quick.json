@@ -1,0 +1,66 @@
+{
+  "osworld_revision": "0065455c1ebde950bb1fe0572b998be7c2570d36",
+  "tasks": [
+    {
+      "id": "calc-sort",
+      "title": "Sort by amount",
+      "app": "Calc",
+      "osworld": "libreoffice_calc/51b11269-2ca8-4b2a-9163-f21758420e78",
+      "files": {
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_calc/51b11269-2ca8-4b2a-9163-f21758420e78/Arrang_Value_min_to_max.xlsx": "cfe3f5f1f6b91636b9b816cf447418bbb183767f42045206c011b47f4dbac4e0",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_calc/51b11269-2ca8-4b2a-9163-f21758420e78/Arrang_Value_min_to_max_gold.xlsx": "b7ecc16b48e56b4763c54017b1f1e7c9b5824700996a51f752ab34b335b993d6"
+      }
+    },
+    {
+      "id": "calc-profit",
+      "title": "Add a Profit column",
+      "app": "Calc",
+      "osworld": "libreoffice_calc/1e8df695-bd1b-45b3-b557-e7d599cf7597",
+      "files": {
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_calc/1e8df695-bd1b-45b3-b557-e7d599cf7597/WeeklySales.xlsx": "5add57623a183f18267bd53129a9638ef30d5553665946395e8c5ee590e0ce51",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_calc/1e8df695-bd1b-45b3-b557-e7d599cf7597/6_WeeklySales_gt1.xlsx": "5a5f87debbd93162632e069162857cc754ee428d0300d2b5dd393f89b70bded3"
+      }
+    },
+    {
+      "id": "calc-copy-column",
+      "title": "Copy a column to a new sheet",
+      "app": "Calc",
+      "osworld": "libreoffice_calc/1273e544-688f-496b-8d89-3e0f40aa0606",
+      "files": {
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_calc/1273e544-688f-496b-8d89-3e0f40aa0606/NetIncome.xlsx": "4bf3c94407240969c2dc55b098d2fab6b247f3b530fe48bae0f39a923b397300",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_calc/1273e544-688f-496b-8d89-3e0f40aa0606/3_NetIncome_gt1.xlsx": "42d66bba3e1906eb41b397d010394da08cc296b017ec295bcffc139788341fb6"
+      }
+    },
+    {
+      "id": "writer-spacing",
+      "title": "Double-space the first two paragraphs",
+      "app": "Writer",
+      "osworld": "libreoffice_writer/0810415c-bde4-4443-9047-d5f70165a697",
+      "files": {
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_writer/0810415c-bde4-4443-9047-d5f70165a697/Novels_Intro_Packet.docx": "9e615941ced6d491c595f9904d50213c6b6447a8bc6391f052d3745104ded5ed",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_writer/0810415c-bde4-4443-9047-d5f70165a697/Novels_Intro_Packet_Gold.docx": "fe7f236ee2810829b29a119fb37d6ad08520594a36827076eeb62e7a7b0c66e8",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_writer/0810415c-bde4-4443-9047-d5f70165a697/Novels_Intro_Packet_Gold_2.docx": "4452ed6553122a838536c66d2d561a4819b08d63f112b5b8e3c7f40173b6158b"
+      }
+    },
+    {
+      "id": "writer-strike",
+      "title": "Strike through the last paragraph",
+      "app": "Writer",
+      "osworld": "libreoffice_writer/72b810ef-4156-4d09-8f08-a0cf57e7cefe",
+      "files": {
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_writer/72b810ef-4156-4d09-8f08-a0cf57e7cefe/GEOG2169_Course_Outline_2022-23.docx": "6c960a6d9e4983b410eb3e27b610b1569649a20c5b470116e3db52ca9220dd50",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_writer/72b810ef-4156-4d09-8f08-a0cf57e7cefe/GEOG2169_Course_Outline_2022-23_Gold.docx": "b914fe1c978cdfbe7830b14f7aff45da37f3dc7f1c96cfe2e39ca7f08ef50a21"
+      }
+    },
+    {
+      "id": "impress-font",
+      "title": "Font on the last slide",
+      "app": "Impress",
+      "osworld": "libreoffice_impress/edb61b14-a854-4bf5-a075-c8075c11293a",
+      "files": {
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/edb61b14-a854-4bf5-a075-c8075c11293a/24_8.pptx": "5b9ca291664615d8344293cdfba2fc5b9dfa472c0b3ac9afa3bb12475e4be546",
+        "https://huggingface.co/datasets/xlangai/ubuntu_osworld_file_cache/resolve/main/libreoffice_impress/edb61b14-a854-4bf5-a075-c8075c11293a/24_8_Gold.pptx": "75b698d4e35c4fd91c7399210cfe448bdfb340471a12c8c0b133bcf70a600d88"
+      }
+    }
+  ]
+}

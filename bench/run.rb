@@ -12,12 +12,15 @@
 #   stepper      pi driving the safari, desktop and youtube tools, a frontier model choosing every step.
 #   stepper-vnc  pi driving only the vnc tool against the guest's screen, a frontier model choosing every step.
 #
+# `--suite quick` runs six OSWorld office tasks on the Omarchy VM instead (quick_suite.rb).
+#
 # Answer tasks: the stepper must state the answer; Jev cannot write prose, so for Jev the answer
 # counts when it is visible in the window at the end (the run surfaced it).
 
 require_relative "stepper_hud"
 require_relative "rule_clock"
 require_relative "omarchy_guest"
+require_relative "quick_suite"
 require "fileutils"
 require "json"
 require "open3"
@@ -708,7 +711,13 @@ module Bench
   def save_transcript(task, out)
     dir = File.join(ROOT, "bench", "results", "transcripts")
     FileUtils.mkdir_p(dir)
-    File.write(File.join(dir, "#{task.fetch("id")}-#{Time.now.strftime("%Y%m%d-%H%M%S")}.jsonl"), out)
+    File.write(File.join(dir, "#{task.fetch("id")}-#{Time.now.strftime("%Y%m%d-%H%M%S")}.jsonl"), whole_events(out))
+  end
+
+  # A message_update repeats the whole message so far, screenshots included: 30 to 80 MB for a one-minute
+  # task. The finished message follows in message_end.
+  def whole_events(out)
+    out.lines.reject { _1.start_with?('{"type":"message_update"', '{"type":"tool_execution_update"') }.join
   end
 
   def stepper_env(task, no_text)
@@ -1014,8 +1023,18 @@ module Bench
         ENV["WRANGLE_VM_SHOW_POINTER"] = "1"
         ENV["WRANGLE_POINTER_WAIT"] = "1"
       end
+      parser.on("--suite NAME", ["quick"], "quick: six office tasks, compared with the last run") do |name|
+        options[:suite] = name
+      end
+      parser.on("--tools LIST", "quick: vnc (default) or vnc,atspi") { options[:tools] = _1 }
+      parser.on("--repeat N", Integer, "quick: run every task N times") { options[:repeat] = _1 }
+      parser.on("--against FILES", Array, "compare with these reports, not the last run") { options[:against] = _1 }
+      parser.on("--compare FILES", Array, "only compare these reports with --against") { options[:compare] = _1 }
       parser.on("--vm NAME", "run wrangle inside this Tart VM (pi and models stay here)") { ENV["WRANGLE_VM"] = _1 }
     end.parse!(argv)
+    return print_comparison(options) if options[:compare]
+    return run_quick(options) if options[:suite]
+
     if options[:learn] && !(options[:learn].positive? && options[:runner] == "stepper" && vm)
       raise OptionParser::InvalidArgument, "--learn needs a positive count, --runner stepper and --vm"
     end
@@ -1025,6 +1044,21 @@ module Bench
     check_omarchy_options(options) if omarchy?
 
     with_run_skills(keep: options[:keep_skills]) { run_suite(options) }
+  end
+
+  def run_quick(options)
+    ENV["WRANGLE_VM"] ||= OmarchyGuest::NAME
+    raise OptionParser::InvalidArgument, "--suite quick runs on --vm #{OmarchyGuest::NAME}" unless omarchy?
+    raise OptionParser::InvalidArgument, "--repeat needs a positive count" unless options.fetch(:repeat, 1).positive?
+
+    omarchy.check_tunnels!
+    QuickSuite.new(self, options).run
+  end
+
+  def print_comparison(options)
+    raise OptionParser::InvalidArgument, "--compare needs --against" unless options[:against]
+
+    puts Comparison.new(Comparison.load(options[:compare]), Comparison.load(options[:against])).lines
   end
 
   # Any other runner or a desktop task would drive this Mac, since the Omarchy guest has no Tart VM.

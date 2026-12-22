@@ -22,10 +22,17 @@ module Wrangle
       @above = []
       @last = nil
       @menus = {}
-      @nodes.filter_map { |node| node["note"] || node["cells"] ? row_line(node) : line(node) }
+      shown, closed = @nodes.map { |node| [closed?(node), describe(node)] }
+                            .select(&:last).partition { |closed, _| !closed }
+      (shown + closed).map(&:last)
     end
 
     private
+
+    # What is on screen comes first: closed menus hold far more, and a search finds both.
+    def closed?(node) = node["showing"] == false
+
+    def describe(node) = node["note"] || node["cells"] ? row_line(node) : line(node)
 
     # A screenful of cells must not push the controls off the list, and most cells are empty.
     def fold_rows(nodes)

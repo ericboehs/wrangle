@@ -1033,6 +1033,24 @@ it and update the notes before stopping. The report keeps every attempt under `a
 uses the best result for the task. Notes are saved to `bench/results/notes/<id>-attempt<N>.txt`
 (overwritten on the next run); `--record` saves a separate video for each attempt.
 
+### Quick suite
+
+`--suite quick` runs six [OSWorld](https://github.com/xlang-ai/OSWorld) office tasks (Calc, Writer and
+Impress) on the Omarchy VM, in about five minutes. Each starts from the same file in the same window and
+is scored by OSWorld's own checker, which compares the saved document with a reference, so whatever
+differs between two runs is the agent.
+
+```sh
+bench/osworld/setup      # once: OSWorld at a pinned revision, its checkers (about 1 GB), the task files
+ruby bench/run.rb --suite quick --model baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast
+ruby bench/run.rb --suite quick --tools vnc,atspi --repeat 3 --model MODEL
+ruby bench/run.rb --compare NEW.json,NEW2.json --against OLD.json,OLD2.json
+```
+
+It ends with each task beside the last run made with the same model and tools: passes, median time and
+calls. One agent varies a lot between runs, so a time counts as changed only from 25% (and 8 s); pool a few
+runs with `--repeat` before believing a small difference.
+
 The optional `password-game` task plays [The Password Game](https://neal.fun/password-game/) with
 only the goal and general guidance (look facts up in another session, never reload the game tab),
 scored by the highest rule reached. On 2026-12-20 the stepper on DeepSeek V4.1 Flash reached

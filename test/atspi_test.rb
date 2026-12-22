@@ -176,6 +176,13 @@ class AtspiTest < Minitest::Test
     assert_equal ['   3  menu item  "Data > Sort > Descending"  (press)'], out.lines(chomp: true).drop(2)
   end
 
+  def test_closed_menus_come_after_what_is_on_screen
+    answer(seen(node("/m", "Sort", role: "menu item", showing: false), node("/b", "Sort", showing: true)))
+    _, out, = run_command("observe", "calc", "--all", "--match", "sort")
+
+    assert_equal ['   2  button  "Sort"  (press)', '   1  menu item  "Sort"  (press)'], out.lines(chomp: true).drop(2)
+  end
+
   def test_spreadsheet_cells_are_one_line_per_row
     cell = lambda do |name, text, top, screen = nil|
       node("/#{name}", name, ops: [], role: "table cell", text: text, box: [0, top, 9, 9], screen: screen).compact

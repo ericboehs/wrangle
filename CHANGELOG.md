@@ -8,6 +8,10 @@
   is a stale ref. `script/atspi_acceptance` checks it on GTK3, GTK4, Qt, Chromium and Electron.
   Closed menus are readable (`--all`) and their items can be pressed directly. In pi, the `atspi` tool
   offers it when `WRANGLE_ATSPI_SSH` is set.
+- Bench: `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by
+  OSWorld's own checkers and compared task by task with the last run (`--against`, `--compare`,
+  `--repeat`, `--tools vnc,atspi`). `bench/osworld/setup` fetches what it needs.
+- Bench transcripts leave out partial messages (they were 30 to 80 MB a minute).
 
 ## [0.7.1] - 2026-12-21
 

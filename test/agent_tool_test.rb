@@ -50,6 +50,22 @@ class AgentToolTest < Minitest::Test
     [result, out, err]
   end
 
+  # this-mac has no check-only for an address: it is asked about on the guard's word, and still runs after a yes.
+  def test_an_address_is_asked_about_without_a_check_only_run_and_runs_after_a_yes
+    request = "open https://example.org/?q=1"
+    status, = run_tool(request, spoken: "open example dot org")
+    assert_equal Wrangle::AgentTool::ASK, status
+    assert_empty @calls
+    assert_match(/Why ask:/, pending["detail"])
+
+    File.write(file("approved"), pending["digest"])
+    status, = run_tool(request, 0, spoken: "open example dot org")
+    assert_equal 0, status
+    assert_equal 1, @calls.size
+    assert strict?(@calls.first) && !@calls.first.include?("--check-only")
+    assert_includes @calls.first, "--allow-ask"
+  end
+
   def test_asks_before_the_risky_step_and_runs_only_it_after_a_yes
     status, out, = run_tool('click "To" then click "Send" then click "Close"')
     assert_equal Wrangle::AgentTool::ASK, status

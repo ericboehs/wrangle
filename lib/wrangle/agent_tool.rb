@@ -12,6 +12,7 @@ module Wrangle
   # Only `wrangle agent` writes the yes, bound to the digest of that one step; the model only ever sets REQUEST.
   class AgentTool
     ASK = 4
+    CHECKABLE = %w[click key type].freeze
     # Not a failure: the user is speaking. Told apart from 0 so no later step runs.
     PAUSED = 6
 
@@ -83,6 +84,9 @@ module Wrangle
     # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
     # first with --check-only, which sends nothing, so the user is asked once about all of them.
     def before_asking(guard, checked, index)
+      # Only a click, a key or typing has checks of the Mac tool's own; an address has the guard's reasons alone.
+      return ask(guard, checked, index, checked.asks) unless CHECKABLE.include?(checked.step["action"])
+
       out, err, status = @mac.call(guard.look + AgentGuard::STRICT +
                                    ["--check-only", "--batch", JSON.generate([checked.step])])
       found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))

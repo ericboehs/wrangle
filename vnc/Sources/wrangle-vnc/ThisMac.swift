@@ -143,6 +143,17 @@ enum ThisMac {
 
     // MARK: Steps
 
+    /// The last two pictures' text: telling a new match from an old one reads the previous picture again.
+    private static var seen: [(hash: String, lines: [OCRLine])] = []
+
+    private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
+        let hash = FrameHash.shortHash(frame)
+        if let known = seen.first(where: { $0.hash == hash }) { return known.lines }
+        let lines = try await WrangleVNC.recognizeText(frame)
+        seen = Array(([(hash, lines)] + seen).prefix(2))
+        return lines
+    }
+
     private struct Moved: Error { let to: pid_t }
 
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
@@ -159,7 +170,7 @@ enum ThisMac {
                 refresh: { try await capture() },
                 pace: { step in try await pause(step.wait ?? 0.2) },
                 report: { print($0) },
-                recognize: { frame in try await WrangleVNC.recognizeText(frame) })
+                recognize: { frame in try await read(frame) })
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
             print("step \(number) STOPPED: \(name(of: moved.to)) came to the front instead of \(name(of: expected))")

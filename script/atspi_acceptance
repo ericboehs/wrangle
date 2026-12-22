@@ -369,6 +369,23 @@ def calc_time_singles(check, atspi, pid)
   Time.now - started
 end
 
+# LibreOffice shows a number set over AT-SPI at once, but uses it only once the focus has left the box.
+def calc_number_box(check, atspi, pid)
+  check.look
+  cancel = check.node("Cancel")
+  atspi.press(cancel["ref"]) if cancel
+  guest("setsid -f /usr/bin/python3 #{DIR}/calc/height.py #{CALC_PORT} open >/dev/null 2>&1 </dev/null")
+  abort("the Row Height dialog did not open") unless wait_for_window?("Row Height", pid)
+  box = check.look["nodes"].find { _1["role"] == "spin button" }
+  reply = atspi.set_text(box["ref"], "20 mm")
+  check.expect("a number box takes a value in another unit", reply["verdict"] == "confirmed", reply["detail"])
+  check.look
+  atspi.press(check.node("OK")["ref"])
+  sleep 0.5
+  height = guest("/usr/bin/python3 #{DIR}/calc/height.py #{CALC_PORT} read").to_i
+  check.expect("and the row really gets that height", (height - 2000).abs < 15, "#{height} hundredths of a mm")
+end
+
 def calc_checks(check, atspi, pid)
   check.look
   reply = atspi.press(check.node("OK")["ref"])
@@ -386,6 +403,7 @@ def calc_checks(check, atspi, pid)
   open_sort(pid, "the Sort dialog did not open again")
   check.look
   calc_pick_amount(check, atspi)
+  calc_number_box(check, atspi, pid)
   check.failures
 end
 

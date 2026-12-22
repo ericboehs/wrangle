@@ -748,6 +748,8 @@ the picture and the click, or when the pixels around the name still differ a mom
 waited out once). Without a reader that starts, a request that clicks by name is refused before anything is sent.
 Places are given as pixels of `wrangle here screenshot`, as `wrangle here click X Y` takes them. The pointer stays
 where it clicked, so a dialog the click opened keeps the keys.
+On Omarchy the layer that draws notifications covers the whole screen, so while one is up every click by name is
+refused, wherever the notification is.
 
 Not there yet: `wrangle vnc`, page screenshots and the agent pointer. They need Swift and Apple's frameworks, and
 say so.

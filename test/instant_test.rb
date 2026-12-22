@@ -78,8 +78,9 @@ class InstantTest < Minitest::Test
       JSON.parse(out).first
     end
     assert_equal "ctrl+t", run.call("new tab")["key"]
+    mine = Wrangle::Platform.linux? ? "ctrl+t" : "super+t" # --here means this computer's own shortcuts
     [%w[--here], %w[--app Safari], %w[--app=Safari], %w[--front]].each do |flags|
-      assert_equal "super+t", run.call("new tab", *flags)["key"]
+      assert_equal mine, run.call("new tab", *flags)["key"]
     end
   end
 

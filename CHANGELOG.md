@@ -3,38 +3,46 @@
 ## [Unreleased]
 
 ### Added
-- `wrangle voice --agent` offers a confirmed pi fallback for unrecognized requests. `wrangle agent` runs it
-  directly on macOS, with guarded actions and a look-only `this-mac --front|--app NAME --shot OUT.jpg` mode.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut to speak `wrangle do` requests on this Mac, with
-  on-device recognition, a dry run and a second tap to confirm risky clicks and shortcuts.
+  on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
+- `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`
+  runs it directly on macOS. It is opt-in and guarded: it stays in the apps confirmed or opened, types only whole
+  words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
+  and password stores. The README says what the guard does not cover.
+- `this-mac --front|--app NAME --shot OUT.jpg` only looks.
+
+## [0.10.0] - 2026-12-22
+
+Wrangle now runs on a Linux desktop too, in part. On Omarchy (Hyprland) it reads and presses apps, drives Chromium,
+takes screenshots, types, clicks and runs plain requests.
+
+### Added
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
-- The voice and agent guard closes gaps found in a security review: the agent no longer types into an address bar
-  (a typed `javascript:` ran in the page); Return and newlines work only in TextEdit and Notes; addresses must name a
-  site the user said, with no query, fragment or user name; Return, Space, Delete and typed text check what has the
-  keyboard; apps match by bundle identifier as well as name, with more terminals, editors, launchers and password
-  stores; a run stays in the app confirmed and the ones it opened; right click, Control–F-keys, Option–Space and
-  Force Quit are refused. Voice settles the app during the preview, names it, and runs only there; only a short tap
-  confirms, and holding the key starts a new recording instead. Stop sends TERM first and the Mac tool lets go of
-  held keys and buttons; a tap stops a plain command too; agent text is marked. `wrangle voice` and
-  `script/gem_check` say so on macOS older than 26.
-- A second review closed more agent gaps: no Command–L, –T or –N and no typing into a browser's address field; typed
-  text must be part of the spoken request and paste is refused; every key without Command or Control checks what
-  has the keyboard, and letter, digit and sign keys are refused; `open` needs the site as said (name plus ending, or
-  a few names such as github), with no unsaid subdomain or path. Also refused: Command–D, Mail's archive and junk
-  shortcuts, Delete or typing after Select All, and double click, Command–O and Command–Down in Finder. Return reads
-  the dialog's default button, more risky words and apps are listed, and Chromium and Electron apps are asked for
-  their accessibility tree. Not covered: native pop-up menus, other Command or Control shortcuts, and address fields
-  of browsers not listed.
-- A third review: typed text must be whole words of the request and longer than one character (no spelling text out
-  across steps); Paste and Autofill are risky words, so the Paste menu item is refused; Finder's Open menu item is
-  refused; Firefox's address field is recognised; Select All stays marked until a click or an open. Voice commands
-  re-read the front app after Command–Tab, –Q or –H again (agent runs stay pinned).
-
-### Fixed
-- Plain voice commands open an app by a localized name or an alias again; only agent runs need its file name.
+- `wrangle here` on a Hyprland desktop lists windows, takes screenshots, presses keys, types, clicks and scrolls, and
+  `wrangle do` there does shortcuts, typing, scrolling and opening apps. Nothing is sent while the screen is locked.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
+
+### Changed
+- With a session, `wrangle vnc` waits after input until the screen is quiet instead of a fixed time, and
+  `wrangle atspi` asks a check box itself whether it changed instead of reading the whole app. On the quick suite
+  the agent needed about an eighth fewer calls; the time per task stayed about the same. The VNC wait lasts at
+  least 0.5 s once the screen changes, so a button lighting up is not taken for the page.
+
+### Fixed
+- On Hyprland, shortcuts press the key they name on any layout: the keyboard is always the US one its keycodes
+  belong to, so `ctrl+a` is no longer `ctrl+q` on AZERTY.
+- On Hyprland, keys and clicks go only to the window they were meant for, not to another window of the same app,
+  such as the one under the pointer after a scroll; a dialog the app opens itself, as `ctrl+s` does, still gets
+  them, and once it closes, the window it came from gets them again. `wrangle do` leaves the pointer where it
+  scrolled. A file dialog of the desktop portal is another process, so it still stops a request.
+- Opening an address waits for the default browser's window it used last, never another app whose title changed;
+  without a known default browser, for the front window to change. Starting an app waits for that app's window
+  rather than any new one, and takes any new one only after a while.
+- `wrangle here` maps points on a rotated monitor, and takes negative numbers anywhere after `scroll` or `type`.
+- `wrangle atspi` asks again for a control's press action when the app was busy, instead of forgetting it,
+  and does not ask again of a control that said it has none.
 
 ## [0.9.1] - 2026-12-22
 

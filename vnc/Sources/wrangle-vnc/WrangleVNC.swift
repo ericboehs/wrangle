@@ -155,7 +155,7 @@ struct WrangleVNC {
                                                 ask the local vision grounder for a point, optionally click it
           session start|stop|status             persistent session: one RFB connection behind a Unix socket
 
-        Every input command also takes [--shot OUT.png|jpg] [--settle SECONDS] (default 0.5).
+        Every input command also takes [--shot OUT.png|jpg] [--settle SECONDS] (default: until the screen is quiet).
         Coordinates are framebuffer pixels. ground reads WRANGLE_VNC_GROUNDER (OpenAI-compatible
         base URL, required), WRANGLE_VNC_GROUNDER_MODEL, optional WRANGLE_VNC_GROUNDER_KEY,
         WRANGLE_VNC_GROUNDER_WIDTH (320-4096, default 1280, never upscaled) and the escalation
@@ -1076,8 +1076,11 @@ struct WrangleVNC {
         }
     }
 
+    /// No --settle given: with a session the screen itself tells when it is done, else half a second.
+    static let untilQuiet = -1.0
+
     static func settleSeconds(_ text: String?) throws -> Double {
-        guard let text else { return 0.5 }
+        guard let text else { return untilQuiet }
         guard let value = Double(text), value >= 0, value.isFinite else {
             throw VNCUsageError("--settle must be a non-negative number of seconds")
         }
@@ -1311,6 +1314,22 @@ struct WrangleVNC {
         inputUpdateBaseline = activeUpdates?.value
     }
 
+    static func frameAfterInput(_ client: RFBClient, settle: Double) async throws -> Framebuffer {
+        if settle < 0, preFramed, let updates = activeUpdates {
+            let start = Date()
+            let watch = SettleWatch(baseline: inputUpdateBaseline ?? updates.value)
+            var state = watch.begin(updates: updates.value)
+            while !watch.done(&state, updates: updates.value, elapsed: Date().timeIntervalSince(start)) {
+                try await Task.sleep(nanoseconds: 25_000_000)
+                try updates.checkError()
+            }
+            return client.withFramebuffer { $0 }
+        }
+        let pause = settle < 0 ? 0.5 : settle
+        if pause > 0 { try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
+        return preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
+    }
+
     static func finishInput(
         _ client: RFBClient, server: RFBClient.ServerInit, label: String, home: String,
         shot: String?, settle: Double, observe: Bool = false,
@@ -1318,10 +1337,7 @@ struct WrangleVNC {
         brief: Bool = false, pointer: (x: Int, y: Int)? = nil
     ) async throws {
         if observe {
-            if settle > 0 {
-                try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
-            }
-            let frame = preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
+            let frame = try await frameAfterInput(client, settle: settle)
             let image = try makeCGImage(frame)
             _ = try await emitObserve(
                 frame: frame, image: image, server: server, label: label, home: home,
@@ -1334,10 +1350,7 @@ struct WrangleVNC {
             try await Task.sleep(nanoseconds: 150_000_000)
             return
         }
-        if settle > 0 {
-            try await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
-        }
-        let frame = preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
+        let frame = try await frameAfterInput(client, settle: settle)
         try writeImage(frame, to: shot)
         output.out("shot \(shot) \(frame.width)x\(frame.height)")
     }

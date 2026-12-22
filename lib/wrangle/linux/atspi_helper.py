@@ -183,17 +183,38 @@ def state_names(states):
     return found
 
 
+ACTIONS = {} # an element keeps its actions, and asking for them again is most of what a second read costs
+
+
 def press_action(node):
-    """[index, name] of the action a click would perform, or None."""
-    if quiet(node.get_action_iface) is None:
+    """[index, name] of the action a click would perform, or None. A busy app answers nothing, so that is
+    asked again next time; an app that answered it has none is not. The name is read again on later reads, as
+    "check" turns into "uncheck"."""
+    key = (node.app.bus_name, node.path)
+    if key not in ACTIONS:
+        answered, found = find_press_action(node)
+        if answered:
+            ACTIONS[key] = found and found[0]
+        return found
+    index = ACTIONS[key]
+    if index is None:
         return None
-    names = [(quiet(Atspi.Action.get_action_name, node, i) or "")
-             for i in range(min(quiet(node.get_n_actions, default=0), 40))]
+    return [index, quiet(Atspi.Action.get_action_name, node, index) or ""]
+
+
+def find_press_action(node):
+    """(answered, [index, name] or None): answered is False when the app did not say how many actions."""
+    if quiet(node.get_action_iface) is None:
+        return False, None
+    count = quiet(node.get_n_actions)
+    if count is None:
+        return False, None
+    names = [(quiet(Atspi.Action.get_action_name, node, i) or "") for i in range(min(count, 40))]
     lowered = [name.lower() for name in names]
     for wanted in PRESSES:
         if wanted in lowered:
-            return [lowered.index(wanted), names[lowered.index(wanted)]]
-    return None
+            return True, [lowered.index(wanted), names[lowered.index(wanted)]]
+    return True, None
 
 
 def clip(text, limit):
@@ -673,7 +694,7 @@ def run_press(row, node, record, before, moving, windows_before):
     watch = Watch(row, record, before, windows_before, moving)
     if not quiet(Atspi.Action.do_action, node, record["action"][0], default=False):
         raise Refused("unavailable", "the app refused %r on %s %r" % (record["action"][1], record["role"], record["name"]))
-    verdict, detail = watch.judge()
+    verdict, detail = watch.judge(node)
     moving |= watch.restless # a batch judges its later steps, and its summary, with what this one learned
     return dict(snapshot(row, watch.reader), verdict=verdict, detail=detail, changes=watch.changes)
 
@@ -746,9 +767,26 @@ class Watch:
             return flip
         return "the app changed" if any(not change["restless"] for change in self.changes) else False
 
-    def judge(self):
+    def wait_for_flip(self, node, deadline):
+        """A check box is asked by itself until it flips, which spares reading the whole app to find out."""
+        was = [s for s in ON if s in self.target["states"]]
+        while time.monotonic() < deadline:
+            time.sleep(0.04)
+            node.clear_cache()
+            states = quiet(node.get_state_set)
+            if states is None or [s for s in state_names(states) if s in ON] != was:
+                return
+
+    def judge(self, node=None):
         deadline = time.monotonic() + CONFIRM_SECONDS
         proof = False
+        if node is not None and self.target["role"] in FLIPS:
+            self.wait_for_flip(node, deadline - 0.5)
+            time.sleep(0.12)
+            self.read()
+            proof = self.flipped()
+            if proof:
+                return "confirmed", proof
         while not proof and time.monotonic() < deadline:
             time.sleep(0.08)
             self.read()

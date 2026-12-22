@@ -1,0 +1,319 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+# `wrangle here` and `wrangle do` on a Linux desktop, with hyprctl, wtype, grim and the pointer replaced.
+class HereCommandTest < Minitest::Test
+  # Answers like a Hyprland desktop, and writes down what it was told to do.
+  class FakeDesktop
+    attr_reader :sent, :layout
+    attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform, :close_after,
+                  :back_to, :browser
+
+    def initialize
+      @sent = []
+      @windows = [window("0xa", "chromium", 10, 1), window("0xb", "foot", 20, 0)]
+      @front = "0xb"
+      @locked = false
+      @pointer = [5, 5]
+      @thief = "0xa"
+      @follow = {}
+      @back_to = "0xa"
+      @browser = "chromium.desktop\n"
+    end
+
+    def window(address, name, pid, order)
+      { "address" => address, "class" => name, "initialClass" => name, "pid" => pid, "mapped" => true, "title" => "T",
+        "focusHistoryID" => order, "at" => [100, 100], "size" => [800, 600], "workspace" => { "name" => "1" } }
+    end
+
+    def call(*command, input: "")
+      case command.first
+      when "hyprctl" then [hyprctl(*command.drop(1)), true]
+      when "grim" then [command.last == "-" ? "P6 picture" : "", @sent << command]
+      when "xdg-settings" then [browser, !browser.empty?]
+      else
+        @sent << (input.empty? ? command : [*command, input])
+        steal
+        ["", true]
+      end
+    end
+
+    # Another window takes the keyboard; one that is not there yet is a new window of chromium.
+    def steal
+      close_dialog if close_after == @sent.length
+      return unless steal_after == @sent.length
+
+      @windows += [window(thief, "chromium", 10, 0)] unless @windows.any? { _1["address"] == thief }
+      @front = thief
+    end
+
+    # Return closes the dialog, and the keyboard goes back.
+    def close_dialog
+      @windows = @windows.reject { _1["address"] == thief }
+      @front = back_to
+    end
+
+    def hyprctl(what, argument)
+      return dispatch(argument) if what == "dispatch"
+
+      JSON.generate(
+        case what
+        when "clients" then @windows
+        when "activewindow" then @windows.find { _1["address"] == @front } || {}
+        when "locked" then { "locked" => @locked }
+        when "cursorpos" then { "x" => @pointer[0], "y" => @pointer[1] }
+        else [{ "name" => "V-1", "width" => 3840, "height" => 2160, "scale" => 2.0, "x" => 0, "y" => 0,
+                "transform" => @transform, "focused" => true }]
+        end
+      )
+    end
+
+    def dispatch(lua)
+      @front = lua[/address:(0x\w+)/, 1]
+      "ok"
+    end
+
+    # Stands in for WaylandPointer and WaylandKeyboard.
+    def open(**layout)
+      @layout = layout unless layout.empty?
+      yield(self)
+    end
+
+    def tap(held, code)
+      @sent << ["tap", held, code]
+      steal
+    end
+
+    def finish = nil
+
+    # With Hyprland's follow_mouse, the window under the pointer takes the keyboard.
+    def move(x, y, *extent)
+      @pointer = [x, y]
+      @front = follow.fetch([x, y], @front)
+      @sent << ["move", x, y, *extent]
+    end
+
+    def press(button) = @sent << ["press", button]
+    def release(button) = @sent << ["release", button]
+    def scroll(notches, horizontal:) = @sent << ["scroll", notches, horizontal]
+  end
+
+  def setup
+    super
+    @fake = FakeDesktop.new
+    @out = StringIO.new
+    @err = StringIO.new
+    @launched = []
+    @apps = Dir.mktmpdir("apps")
+    File.write(File.join(@apps, "chromium.desktop"),
+               "[Desktop Entry]\nName=Chromium\nExec=chromium\n[Desktop Action x]\nName=New\n")
+    File.write(File.join(@apps, "org.gnome.Calculator.desktop"), "[Desktop Entry]\nName=Calculator\n")
+    File.write(File.join(@apps, "hidden.desktop"), "[Desktop Entry]\nName=Hidden\nNoDisplay=true\n")
+  end
+
+  def teardown
+    FileUtils.remove_entry(@apps)
+    super
+  end
+
+  def command
+    desktop = Wrangle::Hyprland.new(run: @fake.method(:call), pointer: @fake, keyboard: @fake, sleeper: ->(_) {})
+    launch = lambda do |*words|
+      @launched << words
+      @fake.windows += @new_windows || [@fake.window("0xc", "new", 30, 0)] if words.first == "gtk-launch"
+      @fake.windows.each { _1["title"] = "Example" } if words.first == "xdg-open" && !@on_open
+      @on_open&.call
+    end
+    Wrangle::HereCommand.new(desktop:, entries: Wrangle::DesktopEntries.new([@apps]), launch:, sleeper: ->(_) {},
+                             out: @out, err: @err, input: StringIO.new("from stdin"))
+  end
+
+  def ask(request, *argv) = command.steps(Wrangle::Instant.new(here: true, linux: true).steps(request), argv)
+
+  def test_shortcuts_are_the_linux_ones_and_go_to_the_named_app
+    assert_equal 0, ask("new tab then type hi", "--app", "Chromium")
+    assert_equal "0xa", @fake.front
+    assert_equal [["tap", ["ctrl"], 20], ["wtype", "-", "hi"]], @fake.sent
+    assert_nil @fake.layout, "the keycodes are US places, so the keymap is always the US one"
+    assert_equal "step 1 key \"ctrl+t\" ok\nstep 2 type 2 characters ok\n", @out.string
+  end
+
+  def test_an_app_that_is_not_running_is_started
+    assert_equal 0, ask("open calculator then type 1", "--here")
+    assert_equal [["gtk-launch", "org.gnome.Calculator"]], @launched
+    assert_equal "0xc", @fake.front
+  end
+
+  def test_what_cannot_be_done_is_refused_before_anything_is_sent
+    { ["new tab"] => /--app NAME, or --front/, ["new tab then click Save", "--front"] => /cannot click by name/,
+      ["new tab", "--app", "Hidden"] => /no app named "Hidden"/, ["new tab", "--app", "x", "--front"] => /not both/ }
+      .each do |(request, *argv), reason|
+        assert_equal 2, ask(request, *argv)
+        assert_match reason, @err.string
+      end
+    @fake.locked = true
+
+    assert_equal 5, ask("new tab", "--front")
+    assert_match(/locked; nothing was sent/, @err.string)
+    assert_empty @fake.sent
+  end
+
+  def test_it_stops_when_another_window_takes_the_keyboard
+    @fake.steal_after = 1
+
+    assert_equal 1, ask("type #{"long text " * 5}then press enter", "--front")
+    assert_equal 1, @fake.sent.length
+    assert_match(/step 1 STOPPED: chromium is in front now/, @out.string)
+  end
+
+  def test_another_window_of_the_same_app_that_was_there_is_refused
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.thief = "0xd"
+    @fake.steal_after = 1
+
+    assert_equal 1, ask("new tab then close tab", "--app", "chromium")
+    assert_equal 1, @fake.sent.length
+  end
+
+  def test_a_dialog_the_app_opens_itself_gets_the_typing
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+
+    assert_equal 0, ask("press ctrl+s then type name", "--app", "chromium"), @out.string
+    assert_equal "0xe", @fake.front
+    assert_equal %w[wtype - name], @fake.sent.last
+  end
+
+  def test_after_the_dialog_closes_its_window_gets_the_next_key
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+    @fake.close_after = 2
+
+    assert_equal 0, ask("press ctrl+s then press enter then close tab", "--app", "chromium"), @out.string
+    assert_equal ["tap", ["ctrl"], 17], @fake.sent.last
+  end
+
+  def test_after_the_dialog_another_window_that_was_there_is_still_refused
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+    @fake.close_after = 2
+    @fake.back_to = "0xd"
+
+    assert_equal 1, ask("press ctrl+s then press enter then close tab", "--app", "chromium")
+    assert_equal 2, @fake.sent.length
+  end
+
+  def test_the_window_behind_an_open_dialog_is_refused
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+    @fake.close_after = 2
+    @fake.define_singleton_method(:close_dialog) { @front = back_to } # the dialog stays
+
+    assert_equal 1, ask("press ctrl+s then press enter then close tab", "--app", "chromium")
+    assert_equal 2, @fake.sent.length
+  end
+
+  def test_without_a_default_browser_the_front_window_that_changes_is_taken
+    @fake.browser = ""
+    @fake.windows << @fake.window("0xf", "", 40, 3)
+    @on_open = -> { @fake.front = "0xa" }
+
+    assert_equal 0, ask("open example.com", "--here"), @err.string
+    assert_equal "0xa", @fake.front
+    refute command.send(:belongs?, @fake.windows.last, "", nil), "an empty class is no app"
+  end
+
+  def test_of_changed_browser_windows_the_last_used_is_taken
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.windows.first["focusHistoryID"] = 3
+
+    assert_equal 0, ask("open example.com then type hi", "--here"), @err.string
+    assert_equal "0xd", @fake.front
+  end
+
+  def test_a_started_app_takes_its_own_window_not_another_new_one
+    @new_windows = [@fake.window("0xf", "other", 50, 0), @fake.window("0xc", "org.gnome.Calculator", 30, 0)]
+
+    assert_equal 0, ask("open calculator then type 1", "--here")
+    assert_equal "0xc", @fake.front
+  end
+
+  def test_scrolling_in_a_request_leaves_the_pointer_so_keys_stay_with_the_window
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.follow = { [5, 5] => "0xd" }
+
+    assert_equal 0, ask("scroll down then close tab", "--app", "chromium"), @out.string
+    assert_equal "0xa", @fake.front
+    assert_equal ["tap", ["ctrl"], 17], @fake.sent.last
+    assert_equal(1, @fake.sent.count { _1.first == "move" })
+  end
+
+  def test_an_address_is_taken_only_by_the_default_browser
+    @fake.windows.reverse!
+
+    assert_equal 0, ask("open example.com then type hi", "--here"), @err.string
+    assert_equal [%w[xdg-open https://example.com]], @launched
+    assert_equal "0xa", @fake.front
+  end
+
+  def test_a_rotated_monitor_is_as_tall_as_its_picture
+    @fake.transform = 1
+
+    assert_equal 0, command.run(%w[click 2000 3000]), @err.string
+    assert_equal ["move", 1000, 1500, 1080, 1920], @fake.sent.first
+  end
+
+  def test_negative_numbers_anywhere_after_scroll_or_type
+    assert_equal 0, command.run(%w[--sideways scroll -3]), @err.string
+    assert_equal 0, command.run(%w[type -5]), @err.string
+    assert_equal [["scroll", -1, true]] * 3, @fake.sent[1, 3]
+    assert_equal %w[wtype - -5], @fake.sent.last
+  end
+
+  def test_a_click_waits_for_the_pointer_to_be_there_and_counts_in_picture_pixels
+    assert_equal 0, command.run(%w[click 300 200 --count 2])
+    assert_equal ["move", 150, 100, 1920, 1080], @fake.sent.first
+    assert_equal 2, @fake.sent.count(%w[press left])
+
+    def @fake.move(*) = nil
+    assert_equal 5, command.run(%w[click 900 900])
+    assert_match(/nothing was pressed/, @err.string)
+  end
+
+  def test_scrolling_up_over_the_front_window_puts_the_pointer_back
+    assert_equal 0, command.run(%w[scroll -2]), @err.string
+    assert_equal ["move", 500, 400, 1920, 1080], @fake.sent.first
+    assert_equal [["scroll", -1, false]] * 2, @fake.sent[1, 2]
+    assert_equal ["move", 5, 5, 1920, 1080], @fake.sent.last
+  end
+
+  def test_the_window_under_the_pointer_put_back_does_not_keep_the_keyboard
+    @fake.follow = { [5, 5] => "0xa" }
+
+    assert_equal 0, command.run(%w[scroll 2]), @err.string
+    assert_equal "0xb", @fake.front
+  end
+
+  def test_a_scroll_that_moves_nothing_says_so
+    assert_equal 0, ask("scroll down", "--front")
+    assert_equal "step 1 scroll down ok, but nothing moved\n", @out.string
+  end
+
+  def test_keys_text_pictures_and_windows
+    here = command
+
+    assert_equal 0, here.run(%w[key ctrl+plus])
+    assert_equal 0, here.run(%w[type -])
+    assert_equal 0, here.run(%W[type a\tb\n])
+    assert_equal 0, here.run(%w[screenshot /tmp/x.jpg])
+    assert_equal 0, here.run(%w[windows])
+    assert_equal ["tap", %w[ctrl shift], 13], @fake.sent.first
+    assert_equal [%w[wtype - a], ["tap", [], 15], %w[wtype - b], ["tap", [], 28]], @fake.sent[2, 4]
+    assert_includes @fake.sent.last, "V-1"
+    assert_match(/^\* 20 +foot/, @out.string)
+    assert_equal 2, here.run(%w[key hyper+x])
+    assert_equal 2, here.run(%w[click 1])
+  end
+end

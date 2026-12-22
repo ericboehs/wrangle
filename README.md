@@ -14,7 +14,7 @@ reports what changed. Use as much of the computer as the job needs:
 | An app window on this Mac | [`attach --app`](#scoped-macos-alpha) | Accessibility permission |
 | A Chromium page, on any system | [`--backend cdp`](#backends) | its DevTools port |
 | The whole screen of a VM, Linux or macOS | [`wrangle vnc`](#vnc-surface) | a VNC server |
-| One app on a Linux desktop, by its controls | [`wrangle atspi`](#linux-apps-over-at-spi) | ssh, and accessibility turned on there |
+| One app on a Linux desktop, by its controls | [`wrangle atspi`](#linux-apps-over-at-spi) | accessibility turned on there; ssh unless run there |
 
 It works with the real thing. Safari is the browser you are already signed in to, not a test copy like the
 one `safaridriver` opens, and a window you hand over stays yours to watch, keep or take back. The core
@@ -35,15 +35,16 @@ pointed at. Neither asks first, so give them a machine and an account you are ha
 twice. It passed 11 of 12, scored by OSWorld's own checkers. The film plays at 1.8× speed; its clock shows real
 time.
 
-> **Release status:** 0.9.1 includes the stable Safari engine described below and the macOS desktop
+> **Release status:** 0.10.0 includes the stable Safari engine described below and the macOS desktop
 > alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
 > `execute`), the hybrid planner, bound approval, lookup tabs (`open --tab-of`), secrets on screen
 > as placeholders (`copy-secret`), window placement (`place`), close-ups (`screenshot --ref`/
 > `--region`), batch actions (`steps --batch`), the agent pointer, drag to look around, the `youtube`
 > tool, provider qualification (`wrangle qualify`), the VNC surface for any VM (`wrangle vnc`:
 > OCR + icon-detector refs, local grounding with escalation, macOS guests, a persistent session),
-> Linux apps by name over ssh (`wrangle atspi`), and plain requests without a model (`wrangle do`), on a VM or
-> on this Mac.
+> Linux apps by name over ssh or on the desktop it runs on (`wrangle atspi`), a Hyprland desktop's own screen,
+> keys and pointer (`wrangle here`), and plain requests without a model (`wrangle do`), on a VM, on this Mac or on
+> Hyprland.
 > The pi `safari` and `desktop` tools and the `wrangler` agent ship in the pi package; the older
 > `.pi/extensions/computer.ts` tool is project-local to a source checkout, not part of the gem. The controlled Finder/Settings/Slack gate passes on
 > the alpha host through the exact-window native driver; see
@@ -87,7 +88,7 @@ CLI workflow and safety limits. The Pi `computer` tool is available only in a so
 
 **A Linux desktop or a VM:** no macOS permission is needed, since nothing on this Mac is driven.
 `wrangle vnc` needs Swift at `/usr/bin/swift` (it builds its client on first use) and a VNC endpoint with
-a password file. `wrangle atspi` needs ssh to the desktop's user, and `python3` with the AT-SPI bindings
+a password file. `wrangle atspi` needs ssh to the desktop's user, unless it runs on that desktop, and `python3` with the AT-SPI bindings
 there: `python-gobject` and `at-spi2-core` on Arch, or `python3-gi`, `gir1.2-atspi-2.0` and
 `at-spi2-core` on Debian and Ubuntu (untried). See [Linux apps over AT-SPI](#linux-apps-over-at-spi).
 
@@ -457,7 +458,7 @@ Commands: `info`, `observe [--match RE] [--min-confidence F] [--shot OUT.png]`,
 `type TEXT [--paste] [--paste-key COMBO]` (a literal `\n` presses Return),
 `key COMBO` (for example `ctrl+shift+t`, `alt+f4`, `Escape`, `F5`),
 `steps --batch JSON` and `ground DESCRIPTION [--shot OUT.png] [--click]`.
-Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (default 0.5) to capture
+Every input command also accepts `--shot OUT.png` and `--settle SECONDS` (by default until the screen is quiet) to capture
 after acting; `click`, `type`, `key`, `scroll`, `drag` and `steps` also take `--observe`, which builds and
 prints the same refs as `observe` from the post-action frame in the same session, saves the
 observe state for `--ref`, and writes the annotated PNG to `--shot`. `--match RE` works on those
@@ -769,7 +770,24 @@ wrangle open https://example.com                       # Chromium is the default
 
 Anyone on the machine who can reach that port can drive that Chromium, so it gets a profile of its own.
 
-Not there yet: `wrangle vnc`, `wrangle do`, page screenshots and the agent pointer. They need Swift and Apple's
+On Hyprland, wrangle also drives the desktop it runs on, with the tools Omarchy ships (`hyprctl`, `grim`,
+`wtype`) and its own small Wayland pointer:
+
+```sh
+wrangle here windows                                   # the open windows, the front one marked
+wrangle here screenshot screen.png                     # the focused monitor
+wrangle here key ctrl+t                                # also: here type TEXT, here click X Y, here scroll -3
+wrangle do "new tab then type hello" --app chromium    # no model
+wrangle do "open files" --here
+```
+
+Nothing is sent while the screen is locked, and it stops when another app takes the front. `wrangle do` there does
+shortcuts, typing, scrolling and opening apps by their exact name. It cannot click by name yet, and refuses a request
+that asks for it before sending anything. A dialog the app opens itself gets the keys, but a file dialog from
+the desktop portal (`xdg-desktop-portal`, as Chromium's save dialog on Omarchy) is another process, so it stops the
+request there.
+
+Not there yet: `wrangle vnc`, clicking by name, page screenshots and the agent pointer. They need Swift and Apple's
 frameworks, and say so.
 
 ## Linux apps over AT-SPI
@@ -1336,7 +1354,8 @@ input, and a page that checks `event.isTrusted` will know the difference.
 
 ## Limitations
 
-- Wrangle runs on macOS only. The rest of this list is about Safari windows; `--backend cdp`, `wrangle vnc`
+- Wrangle runs on macOS, and in part on Linux (`wrangle atspi`, `wrangle here`, `--backend cdp`, and `wrangle vnc`
+  where Swift is installed). The rest of this list is about Safari windows; `--backend cdp`, `wrangle vnc`
   and `wrangle atspi` reach other browsers and systems.
 - `wrangle atspi` is tested only on Omarchy (Hyprland). On another Linux desktop, reading, pressing and
   setting text should work, without window titles, workspaces or screen points. Chromium and Electron must

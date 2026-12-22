@@ -30,7 +30,7 @@ module Wrangle
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
       "scroll to end" => "scroll to bottom"
     }.freeze
-    # On this Mac a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
+    # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
     # keyboard, which a browser that has just opened often has not given it.
     WHEEL = {
       "scroll down" => "down", "scroll up" => "up", "scroll to top" => "top", "scroll to bottom" => "bottom"
@@ -53,10 +53,10 @@ module Wrangle
     APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
     MAX_STEPS = 16
 
-    # here: on this Mac itself, which opens apps and addresses without a launcher or an address bar.
-    def initialize(mac: false, launcher: nil, here: false)
+    # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
+    def initialize(mac: false, launcher: nil, here: false, linux: false)
       @here = here
-      @mac = mac || here
+      @mac = (mac || here) && !linux
       @launcher = launcher || ("super+space" if mac)
     end
 

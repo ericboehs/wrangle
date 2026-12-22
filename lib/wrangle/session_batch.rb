@@ -74,11 +74,17 @@ module Wrangle
       raise ArgumentError, "#{label(target)} is no longer on the page" unless action
 
       result = perform_act(action, step, settle)
-      entry.merge!(result.slice("executed", "kind", "retried"), "ok" => true)
+      entry.merge!(result.slice("executed", "kind", "retried", "upload"), "ok" => true)
       entry["shot"] = yield(entry["kind"]) if step["shot"]
       entry
     rescue Wrangle::Error, ArgumentError => e
       entry.merge("ok" => false, "error" => e.message)
+    end
+
+    def requested_files(step)
+      raw = step["files"] || step["file"]
+      list = raw.is_a?(Array) ? raw : [raw].compact
+      list.empty? ? nil : list
     end
 
     def batch_tile(target, step, index, kind)

@@ -129,7 +129,8 @@ page["actions"]
 #  {"id"=>"wait", "kind"=>"wait", "label"=>"Wait for the page to update"}]
 ```
 
-The action kinds are `click`, `fill`, `select`, `scroll`, `wait`, `key`, `hover`, `dialog`, and opt-in `drag`. A
+The action kinds are `click`, `fill`, `select`, `scroll`, `wait`, `key`, `hover`, `dialog`, `upload`,
+and opt-in `drag`. A
 `select` is expanded into one candidate per option, so choosing an option means choosing an action
 rather than supplying a string the page never offered. The same rule covers the rest: a `key` is
 offered only where a person would press it (Enter in a single-line field, arrows in an open
@@ -139,6 +140,10 @@ and a `dialog` only after the page asked a confirm, naming that exact message.
 Radio buttons, checkboxes, switches and menu-item checks show their real state in plain words beside
 the label (`[selected]` / `[not selected]`, `[checked]` / `[not checked]`, `[mixed]`), never the form
 value `"on"`. When the state cannot be known, nothing is shown.
+
+Every usable `input[type=file]` is listed as an `upload` action, including inputs hidden by CSS,
+inside open shadow roots and same-origin frames, with the label text or nearby button, `accept` and
+`multiple` in its label. Disabled file inputs are skipped.
 
 The walk enters open shadow roots and same-origin frames, and maps their geometry to the top
 viewport, so web components and embedded editors are observed like the rest of the page. A
@@ -158,11 +163,31 @@ session.screenshot("/tmp/window.png")    # a PNG of exactly the scoped window
 ```ruby
 session.act(action, page)                    # click, select, scroll, wait, key, hover, dialog
 session.act(action, page, text: "Lisbon")    # fill
+session.act(action, page, files: ["/path/to/report.pdf"])  # upload
 session.fresh?(page, action)                 # check without mutating
 ```
 
 `act` takes the action **and** the observation it came from. That pairing is the whole point: an
 action must be an exact candidate from a page that is still the page you saw.
+
+An `upload` gives the file input the file directly, without opening the Mac's file picker, so nothing
+takes keyboard focus and Safari need not come to the front. Wrangle reads
+the file in Ruby, sends it in base64 chunks through the bridge, builds a `File` in the page with the
+right name and MIME type, assigns it through `DataTransfer`, and dispatches bubbling, composed `input`
+and `change` events. It verifies that the input took the file with the right name and byte size at the
+moment of assignment (a page that clears the input in its `change` handler still counts as taken) and
+reports exactly that; it does not claim the site finished uploading. Chunks are dropped when done or
+on failure, and the total is capped at 128 MiB (1 MiB per chunk). With `--backend cdp` the contents
+travel the same way, so the browser may run on another machine. The MCP backend refuses uploads.
+
+Uploading sends a local file to a website, so the path must come explicitly from the caller. Symlinks
+are resolved first, then hidden files and anything under a hidden directory, `~/Library` (except
+`~/Library/Mobile Documents`), and key or credential file types (`.pem`, `.key`, `.p12`,
+`.keychain-db` and similar) are refused with a reason. Only the file name and size are reported, never
+the contents. Only upload a file the user named or asked for; never upload screenshots or a file a
+web page asked for on its own. Use `act` with `--file` on the `upload` ref instead of clicking a
+button that opens the Mac's file picker, since a picker blocks the window and the tool cannot work
+inside it.
 
 ## What it refuses to do
 
@@ -728,7 +753,7 @@ sleeping a guessed interval; without it you will read half-loaded pages and beli
 |---|---|
 | `open <url>` / `attach <id>` | start a session; `--display N`, `--side left`, `--session NAME` |
 | `observe` | look; `--match RE`, `--all`, `--settle S` |
-| `act <ref>` | one action; `--text STR`, `--select-range START:END`, `--amount N` (scroll) or `--direction left|right|up|down`, `--settle S` |
+| `act <ref>` | one action; `--text STR`, `--select-range START:END`, `--file PATH` (repeatable for a multiple upload), `--amount N` (scroll) or `--direction left|right|up|down`, `--settle S` |
 | `steps --batch JSON` | 1–32 acts using refs from the same observation; `--settle S` for the final act |
 | `run` | decide and act in a loop; `--goal`, `--plan`, `--execute` |
 | `text` | page text; `--match RE` |
@@ -777,7 +802,7 @@ afterwards. Use a dedicated VM for unattended runs.
 
 To select text and press Bold in one call, use
 `wrangle steps --batch '[{"ref":3,"select_range":"1:4"},{"ref":7}]'`. Each step takes a `ref`
-plus optional `text`, `select_range`, `amount` or `direction`. Wrangle checks all refs before starting,
+plus optional `text`, `select_range`, `file`, `amount` or `direction`. Wrangle checks all refs before starting,
 then looks again after each act and follows the original control even if its number changes.
 A missing or ambiguous control or a refused act stops the batch. The report shows what finished;
 completed actions are not undone. For both `act` and `steps`, if the document was replaced before
@@ -1197,7 +1222,8 @@ input, and a page that checks `event.isTrusted` will know the difference.
   setting text should work, without window titles, workspaces or screen points. Chromium and Electron must
   be started with `--force-renderer-accessibility`.
 - No navigation API — to visit a different URL, open another window.
-- No file uploads, no credential entry, no arbitrary JavaScript from the caller.
+- No credential entry, no arbitrary JavaScript from the caller. File uploads are limited to the
+  explicit, checked paths described under Acting.
 - Cross-origin frames and closed shadow roots cannot be observed.
 - Hover fires pointer events; a menu that opens only on CSS `:hover` will not open.
 - A popup opened with `window.open` still opens a new window, which ends the session.

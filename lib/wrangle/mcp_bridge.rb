@@ -95,6 +95,11 @@ module Wrangle
       end
     end
 
+    def refuse_uploads
+      raise BridgeCallError.new("unsupported", "The MCP backend does not support file uploads; " \
+                                               "use the default Apple Events backend or --backend cdp.")
+    end
+
     # Safari's own screenshot tool saves a PNG of the automation tab and answers with its path.
     def screenshot(_scope, path)
       @lock.synchronize do

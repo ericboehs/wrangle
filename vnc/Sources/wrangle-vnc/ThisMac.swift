@@ -9,6 +9,9 @@ import VNCCore
 enum ThisMac {
     static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg] or this-mac (--app NAME | --front) --shot OUT.png|jpg"
     private static var pinned = false
+    /// With --refuse-text: no click lands on a line of the screen that matches.
+    private static var refused: NSRegularExpression?
+    private static var onScreen: [OCRLine] = []
     private static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
@@ -28,9 +31,12 @@ enum ThisMac {
             if let inline { args.insert(inline, at: 0) }
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
-            guard ["--app", "--batch", "--shot"].contains(flag), !args.isEmpty else { throw VNCUsageError(usage) }
+            guard ["--app", "--batch", "--shot", "--refuse-text"].contains(flag), !args.isEmpty else {
+                throw VNCUsageError(usage)
+            }
             let value = args.removeFirst()
             switch flag {
+            case "--refuse-text": refused = try NSRegularExpression(pattern: value)
             case "--app": app = value
             case "--batch": batch = value
             default: shot = value
@@ -254,12 +260,29 @@ enum ThisMac {
                 refresh: { try await capture() },
                 pace: { step in try await pause(step.wait ?? 0.2) },
                 report: { print($0) },
-                recognize: { frame in try await read(frame) },
+                recognize: { frame in
+                    onScreen = try await read(frame)
+                    return onScreen
+                },
                 remark: { remark })
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)
             return false
+        }
+    }
+
+    /// What the model calls a button says nothing of what it does: the whole line under the click is read.
+    private static func checkLine(at target: VNCBatchPoint) throws {
+        guard let refused else { return }
+        for line in onScreen
+        where (line.x - 4...line.x + line.w + 4).contains(target.x) && (line.y - 4...line.y + line.h + 4).contains(target.y)
+        {
+            let range = NSRange(line.text.startIndex..., in: line.text)
+            if refused.firstMatch(in: line.text, range: range) != nil {
+                throw VNCTransportError(
+                    "Blocked: the text there reads \"\(line.text)\". Do not try to get around this; tell the user.")
+            }
         }
     }
 
@@ -280,6 +303,7 @@ enum ThisMac {
     private static let leaving: Set<UInt32> = [Keysyms.tab, 0x71, 0x68]
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
+        if let target, case .click = step.action { try checkLine(at: target) }
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):

@@ -584,11 +584,12 @@ immediately, without confirmation. Install and configure pi on your PATH or set 
 **The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
 That can include private text, other windows of the same app and any apps the agent opens. The agent can look
 and make up to 20 action requests in 150 seconds. Each action uses the `wrangle do` grammar. Before running
-any part of it, Wrangle checks for risky click labels and shortcuts, Return or newlines in known chat and mail
-apps, and actions in listed terminals, password stores, System Settings and automation apps. It also refuses
-pictures of those password stores. **This is not a sandbox.** Names and labels can be ambiguous; the checks
-can't recognize every app, webmail in a browser, sensitive content, or what a shortcut or click will do.
-Watch it work. These extra checks do not apply to ordinary `wrangle do` requests, even with `--agent` enabled.
+any part of it, Wrangle checks
+for risky click labels and shortcuts, and again reads the line of text a click lands on. It refuses Return in chat and
+mail apps, and in a browser unless it only ends an address. It touches nothing in terminals, editors with a
+terminal, password stores, System Settings or automation apps, and takes no picture of a password store. **This is
+not a sandbox.** A button may be an icon or say only "OK", text on a page can try to steer the model, and no check
+knows what every click or shortcut will do. Watch it work. These extra checks do not apply to ordinary `wrangle do` requests, even with `--agent` enabled.
 
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen Recording** for clicks by name
 in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`

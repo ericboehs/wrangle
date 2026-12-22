@@ -108,6 +108,10 @@ module Wrangle
         wrangle vnc ARGS...              run the headless VNC client (info, observe, screenshot,
                                           click, move, drag, scroll, type, key, steps, ground; refs
                                           from observe); ARGS pass straight through
+        wrangle do "REQUEST" [--dry-run]  a plain request sent to the VNC guest without a model: shortcuts
+                                          ("next tab", "undo"), "press ctrl+s", "click Save", "type hi",
+                                          "open example.com", joined by "then"; refused if any part
+                                          is not understood; other options go to vnc steps
         wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,
                                           enable, observe, press, set-text); see wrangle atspi --help
 
@@ -124,6 +128,7 @@ module Wrangle
       command = argv.shift
       return vnc(argv) if command == "vnc"
       return AtspiCommand.run(argv) if command == "atspi"
+      return instant(argv) if command == "do"
 
       dispatch(command, argv, parse(argv))
     rescue OptionParser::InvalidArgument => e
@@ -166,6 +171,24 @@ module Wrangle
     # so its arguments pass straight through and its exit code and output are its own.
     def vnc(argv)
       exec(Wrangle::VncTool.binary, *argv)
+    end
+
+    # A plain request ("next tab") sent to a VNC guest without asking a model. A username means Apple's
+    # login, so a Mac. Everything after the request goes to `wrangle vnc steps` as it is.
+    def instant(argv)
+      dry_run = argv.delete("--dry-run")
+      request = argv.shift
+      if request.to_s.empty? || request.start_with?("-")
+        return warn('usage: wrangle do "REQUEST" [--dry-run] [VNC OPTIONS]') || USAGE
+      end
+
+      mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
+      batch = JSON.generate(Wrangle::Instant.new(mac:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil)).steps(request))
+      return puts(batch) || OK if dry_run
+
+      exec(Wrangle::VncTool.binary, "steps", "--batch", batch, *argv)
+    rescue Wrangle::Instant::NotUnderstood => e
+      warn("#{e.message}; nothing was sent") || USAGE
     end
 
     def parse(argv)

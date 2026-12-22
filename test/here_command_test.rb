@@ -8,7 +8,7 @@ class HereCommandTest < Minitest::Test
   class FakeDesktop
     attr_reader :sent, :layout
     attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform, :close_after,
-                  :back_to, :browser
+                  :back_to, :browser, :looks, :early_look, :details, :on_press, :layers
 
     def initialize
       @sent = []
@@ -24,19 +24,44 @@ class HereCommandTest < Minitest::Test
 
     def window(address, name, pid, order)
       { "address" => address, "class" => name, "initialClass" => name, "pid" => pid, "mapped" => true, "title" => "T",
-        "focusHistoryID" => order, "at" => [100, 100], "size" => [800, 600], "workspace" => { "name" => "1" } }
+        "focusHistoryID" => order, "at" => [100, 100], "size" => [800, 600],
+        "workspace" => { "id" => 1, "name" => "1" }, "floating" => false, "fullscreen" => 0 }
     end
 
     def call(*command, input: "")
       case command.first
       when "hyprctl" then [hyprctl(*command.drop(1)), true]
-      when "grim" then [command.last == "-" ? "P6 picture" : "", @sent << command]
+      when "grim" then [grim(command), true]
       when "xdg-settings" then [browser, !browser.empty?]
       else
         @sent << (input.empty? ? command : [*command, input])
         steal
         ["", true]
       end
+    end
+
+    # A coarse look (the early one until the window's picture is taken), or its full pixels, to stdout or as the
+    # window's picture.
+    def grim(command)
+      if command.last == "-"
+        return details&.shift || ppm if command.include?("-g") && !command.include?("-s")
+
+        return (@pictured ? nil : early_look) || looks&.shift || "P6 picture"
+      end
+
+      @sent << command
+      if command.include?("-g")
+        @pictured = true
+        File.binwrite(command.last, details&.shift || ppm)
+      end
+      ""
+    end
+
+    # The window's pixels, all black but one at x, y.
+    def ppm(width = 1600, height = 1200, spot: nil)
+      bytes = "\0".b * (width * height * 3)
+      bytes.setbyte(((spot[1] * width) + spot[0]) * 3, 255) if spot
+      "P6\n#{width} #{height}\n255\n".b + bytes
     end
 
     # Another window takes the keyboard; one that is not there yet is a new window of chromium.
@@ -63,8 +88,10 @@ class HereCommandTest < Minitest::Test
         when "activewindow" then @windows.find { _1["address"] == @front } || {}
         when "locked" then { "locked" => @locked }
         when "cursorpos" then { "x" => @pointer[0], "y" => @pointer[1] }
+        when "layers" then @layers || {}
         else [{ "name" => "V-1", "width" => 3840, "height" => 2160, "scale" => 2.0, "x" => 0, "y" => 0,
-                "transform" => @transform, "focused" => true }]
+                "transform" => @transform, "focused" => true, "activeWorkspace" => { "id" => 1 },
+                "specialWorkspace" => { "id" => 0 } }]
         end
       )
     end
@@ -94,13 +121,40 @@ class HereCommandTest < Minitest::Test
       @sent << ["move", x, y, *extent]
     end
 
-    def press(button) = @sent << ["press", button]
+    def press(button)
+      @sent << ["press", button]
+      on_press&.call
+    end
+
     def release(button) = @sent << ["release", button]
     def scroll(notches, horizontal:) = @sent << ["scroll", notches, horizontal]
   end
 
+  # Stands in for ScreenText: answers each read with the next list of lines.
+  class FakeReader
+    attr_reader :sides
+    attr_accessor :answers, :missing, :while_reading, :dead
+
+    def initialize(*answers)
+      @answers = answers
+      @sides = []
+    end
+
+    def ensure! = missing && raise(Wrangle::DriverUnavailable, "clicking by name needs a text reader: pip install")
+    # A python without rapidocr is there, but the reader does not start.
+    def start! = ensure! || (dead && raise(Wrangle::DriverUnavailable, "the text reader failed: no rapidocr"))
+    def close = nil
+
+    def read(path)
+      @sides << File.binread(path)[/\AP6\s+\d+\s+\d+/]
+      while_reading&.call
+      (@answers.shift || []).map { |text, x, y| { "text" => text, "x" => x, "y" => y, "w" => 80, "h" => 20 } }
+    end
+  end
+
   def setup
     super
+    @reader = FakeReader.new
     @fake = FakeDesktop.new
     @out = StringIO.new
     @err = StringIO.new
@@ -126,7 +180,7 @@ class HereCommandTest < Minitest::Test
       @on_open&.call
     end
     Wrangle::HereCommand.new(desktop:, entries: Wrangle::DesktopEntries.new([@apps]), launch:, sleeper: ->(_) {},
-                             out: @out, err: @err, input: StringIO.new("from stdin"))
+                             out: @out, err: @err, input: StringIO.new("from stdin"), reader: @reader)
   end
 
   def ask(request, *argv) = command.steps(Wrangle::Instant.new(here: true, linux: true).steps(request), argv)
@@ -146,8 +200,8 @@ class HereCommandTest < Minitest::Test
   end
 
   def test_what_cannot_be_done_is_refused_before_anything_is_sent
-    { ["new tab"] => /--app NAME, or --front/, ["new tab then click Save", "--front"] => /cannot click by name/,
-      ["new tab", "--app", "Hidden"] => /no app named "Hidden"/, ["new tab", "--app", "x", "--front"] => /not both/ }
+    { ["new tab"] => /--app NAME, or --front/, ["new tab", "--app", "Hidden"] => /no app named "Hidden"/,
+      ["new tab", "--app", "x", "--front"] => /not both/ }
       .each do |(request, *argv), reason|
         assert_equal 2, ask(request, *argv)
         assert_match reason, @err.string
@@ -183,6 +237,17 @@ class HereCommandTest < Minitest::Test
     assert_equal 0, ask("press ctrl+s then type name", "--app", "chromium"), @out.string
     assert_equal "0xe", @fake.front
     assert_equal %w[wtype - name], @fake.sent.last
+  end
+
+  def test_a_dialog_listed_before_it_takes_the_keys_still_gets_them
+    desktop = Wrangle::Hyprland.new(run: @fake.method(:call), sleeper: ->(_) {})
+    desktop.check!
+    @fake.windows += [@fake.window("0xe", "foot", 20, 0)]
+    desktop.check! # the dialog is mapped, the keys are still with its parent
+    @fake.front = "0xe"
+    desktop.check!
+
+    assert_equal "0xe", desktop.expected
   end
 
   def test_after_the_dialog_closes_its_window_gets_the_next_key
@@ -315,5 +380,253 @@ class HereCommandTest < Minitest::Test
     assert_match(/^\* 20 +foot/, @out.string)
     assert_equal 2, here.run(%w[key hyper+x])
     assert_equal 2, here.run(%w[click 1])
+  end
+
+  def presses = @fake.sent.select { _1.first == "press" }
+
+  def test_a_name_is_clicked_in_its_middle_on_a_picture_of_the_front_window_alone
+    @reader.answers = [[["Cancel", 0, 0], ["Save", 200, 100]]]
+
+    assert_equal 0, ask("click Save", "--front"), @err.string
+    assert_equal ["grim", "-t", "ppm", "-g", "100,100 800x600"], @fake.sent.first[0..-2]
+    assert_equal(["move", 220, 155, 1920, 1080], @fake.sent.find { _1.first == "move" })
+    assert_equal [%w[press left]], presses
+    assert_equal ["P6\n1600 1200"], @reader.sides, "one read of the very picture the click is checked against"
+    assert_equal "step 1 click \"Save\" ok at 440,310\n", @out.string, "pixels of the screenshot, as click X Y takes"
+  end
+
+  def test_a_pointer_over_the_window_goes_to_its_corner_before_every_picture
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    @fake.pointer = [300, 300]
+
+    assert_equal 0, ask("click Save then click Save", "--front"), @out.string
+    moves = @fake.sent.select { _1.first == "move" }.map { _1[1, 2] }
+    assert_equal [[100, 100], [120, 105], [100, 100], [120, 105]], moves, "the lit button is left before each read"
+    assert_equal "0xb", @fake.front
+  end
+
+  def test_a_pointer_away_from_the_window_is_left_alone
+    @reader.answers = [[["Save", 0, 0]]]
+
+    assert_equal 0, command.run(%w[click-text Save]), @err.string
+    assert_equal([[120, 105]], @fake.sent.select { _1.first == "move" }.map { _1[1, 2] })
+  end
+
+  def test_double_and_right_clicks_by_name
+    @reader.answers = [[["Save", 0, 0]]] * 4
+
+    assert_equal 0, ask("double click Save then right click Save", "--front"), @err.string
+    assert_equal [%w[press left], %w[press left], %w[press right]], presses
+    assert_match(/step 1 double click "Save" ok.*\nstep 2 right click "Save" ok/, @out.string)
+  end
+
+  def test_a_name_that_is_there_twice_or_not_at_all_stops_the_batch
+    @reader.answers = [[["Twin", 0, 0], ["Twin", 0, 300]]]
+
+    assert_equal 1, ask("click Twin then type hi", "--front")
+    assert_match(/step 1 STOPPED: "Twin" is there 2 times \("Twin" at 240,210, "Twin" at 240,510, in pixels of the s/,
+                 @out.string)
+
+    @reader.answers = [[["Cancel", 0, 0]]]
+    assert_equal 1, ask("click Save then type hi", "--front")
+    assert_match(/STOPPED: no "Save" in the front window \(foot\); nothing was clicked; it reads "Cancel"/, @out.string)
+    @reader.answers = [[]]
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/no "Save" in the front window \(foot\); nothing was clicked$/, @err.string)
+    assert_empty presses
+    refute(@fake.sent.any? { _1.first == "wtype" })
+  end
+
+  def test_without_a_text_reader_the_whole_request_is_refused_before_anything_is_sent
+    @reader.missing = true
+
+    assert_equal 5, ask("new tab then click Save", "--front")
+    assert_match(/needs a text reader: pip install; nothing was sent/, @err.string)
+    assert_empty @fake.sent
+  end
+
+  def test_nothing_is_clicked_when_the_window_moved_or_changed_after_its_picture
+    @reader.answers = [[["Save", 0, 0]]] * 4
+    @reader.while_reading = -> { @fake.windows.last["at"] = [110, 100] }
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/moved or changed after its picture was taken; nothing was clicked/, @err.string)
+
+    @reader.while_reading = nil
+    @fake.looks = ["P6 picture", "P6 picture", "P6 #{"\xFF" * 400}".b]
+    @err.truncate(0)
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/moved or changed after its picture was taken/, @err.string)
+    assert_empty presses
+  end
+
+  def test_nothing_is_clicked_when_the_window_was_still_changing_while_its_picture_was_taken
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    @fake.early_look = "P6 #{"\xFF" * 400}".b
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/still changing while its picture was taken; nothing was clicked/, @err.string)
+    assert_empty presses
+  end
+
+  def test_nothing_is_clicked_when_the_pixels_around_the_name_changed
+    @reader.answers = [[["Save", 200, 100]]] * 3
+    @fake.details = [@fake.ppm, @fake.ppm(spot: [240, 110]), @fake.ppm(spot: [240, 110])]
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/moved or changed after its picture was taken/, @err.string)
+    assert_empty presses
+
+    @fake.details = [@fake.ppm, @fake.ppm(spot: [240, 110]), @fake.ppm]
+    assert_equal 0, command.run(%w[click-text Save]), "a text cursor that blinked off again a moment later"
+
+    @fake.details = [@fake.ppm, @fake.ppm(spot: [900, 900])]
+    assert_equal 0, command.run(%w[click-text Save]), "a change elsewhere is a blinking cursor, not this name"
+  end
+
+  def test_nothing_is_clicked_under_a_floating_or_pinned_window
+    @reader.answers = [[["Save", 0, 0]]] * 6
+    @fake.windows += [@fake.window("0xd", "pavucontrol", 40, 2).merge("floating" => true, "at" => [130, 90])]
+
+    assert_equal 1, ask("click Save then type hi", "--front")
+    assert_match(/STOPPED: pavucontrol lies over foot; nothing was clicked/, @out.string)
+    assert_empty presses
+
+    @fake.windows.last.merge!("workspace" => { "id" => 2 })
+    assert_equal 0, command.run(%w[click-text Save]), "on a workspace that does not show, it covers nothing"
+    @fake.windows.last.merge!("pinned" => true)
+    assert_equal 1, command.run(%w[click-text Save]), "a pinned one shows everywhere"
+  end
+
+  def test_a_floating_window_away_from_the_name_or_under_the_front_one_covers_nothing
+    @reader.answers = [[["Save", 0, 0]]] * 3
+    @fake.windows += [@fake.window("0xd", "pavucontrol", 40, 2).merge("floating" => true, "at" => [600, 500])]
+
+    assert_equal 0, command.run(%w[click-text Save]), "only the name's box counts, not the whole window"
+    @fake.windows.last["at"] = [130, 90]
+    @fake.windows[1]["floating"] = true
+    assert_equal 0, command.run(%w[click-text Save]), "the floating front window is raised over the other"
+    @fake.windows[1].merge!("floating" => false, "fullscreen" => 2)
+    assert_equal 0, command.run(%w[click-text Save]), "a fullscreen window hides the floating ones"
+    assert_equal 3, presses.length
+  end
+
+  def test_nothing_is_clicked_under_a_notification_or_launcher
+    @reader.answers = [[["Save", 0, 0]]] * 4
+    note = { "namespace" => "notifications", "x" => 110, "y" => 95, "w" => 300, "h" => 40 }
+    @fake.layers = { "V-1" => { "levels" => { "0" => [], "2" => [note] } } }
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/notifications lies over foot; nothing was clicked/, @err.string)
+    @fake.windows[1]["fullscreen"] = 1
+    assert_equal 1, command.run(%w[click-text Save]), "a maximised window leaves the top layer showing"
+    @fake.windows[1]["fullscreen"] = 2
+    assert_equal 0, command.run(%w[click-text Save]), "a top layer is hidden by a fullscreen window"
+    @fake.layers["V-1"]["levels"]["3"] = [note]
+    assert_equal 1, command.run(%w[click-text Save]), "an overlay one is not"
+    assert_equal 1, presses.length
+  end
+
+  def test_nothing_is_pressed_when_another_window_is_in_front_under_the_pointer
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    @fake.follow = { [120, 105] => "0xa" }
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/chromium came in front under the pointer; nothing was clicked/, @err.string)
+    assert_empty presses
+  end
+
+  # The click opens a dialog of foot; with follow_mouse, a pointer moved back onto foot would hand it the keys.
+  def opens_dialog
+    @fake.on_press = lambda do
+      @fake.windows += [@fake.window("0xd", "foot", 20, 0)]
+      @fake.front = "0xd"
+    end
+    @fake.follow = { [5, 5] => "0xb", [102, 102] => "0xb" }
+  end
+
+  def test_within_a_request_the_pointer_stays_where_it_clicked
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    opens_dialog
+
+    assert_equal 0, ask("click Save then type hi", "--front"), @out.string
+    assert_equal ["move", 120, 105, 1920, 1080], @fake.sent.select { _1.first == "move" }.last
+    assert_equal "0xd", @fake.front, "the dialog the click opened has the keys"
+  end
+
+  def test_a_click_on_its_own_leaves_the_pointer_and_the_dialog_it_opened_alone
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    opens_dialog
+
+    assert_equal 0, command.run(%w[click-text Save]), @err.string
+    assert_equal ["move", 120, 105, 1920, 1080], @fake.sent.select { _1.first == "move" }.last
+    assert_equal "0xd", @fake.front, "the keys stay with the dialog, however late it came"
+  end
+
+  def test_a_text_reader_that_does_not_start_is_found_before_anything_is_sent
+    @reader.dead = true
+
+    assert_equal 5, ask("new tab then click Save", "--front")
+    assert_match(/no rapidocr; nothing was sent/, @err.string)
+    assert_empty @fake.sent
+  end
+
+  def test_nothing_is_clicked_when_another_app_came_in_front
+    @reader.answers = [[["Save", 0, 0]]]
+    @reader.while_reading = -> { @fake.front = "0xa" }
+
+    assert_equal 1, ask("click Save", "--front")
+    assert_match(/chromium is in front now/, @out.string)
+    assert_empty presses
+  end
+
+  def test_a_program_warning_on_stderr_never_gets_into_its_output
+    ruby = RbConfig.ruby
+    assert_equal ["picture", true], Wrangle::Hyprland::RUN.call(ruby, "-e", "warn 'careful'; print 'picture'")
+    assert_equal ["out: err\n", false], Wrangle::Hyprland::RUN.call(ruby, "-e", "print 'out: '; warn 'err'; exit 1")
+  end
+
+  def test_help_without_a_command_is_a_usage_error_but_asked_for_it_is_not
+    assert_equal 2, command.run([])
+    assert_equal 0, command.run(%w[help])
+    assert_match(/wrangle here scroll NOTCHES/, @out.string)
+  end
+
+  def test_an_unknown_command_or_word_is_a_usage_error
+    assert_equal 2, command.run(%w[dance])
+    assert_match(/unknown: wrangle here dance/, @err.string)
+    assert_equal 2, ask("press ctrl+t", "--app", "chromium", "extra")
+    assert_match(/unexpected: extra; nothing was sent/, @err.string)
+  end
+
+  def test_windows_are_listed_with_none_in_front
+    @fake.front = nil
+    assert_equal 0, command.run(%w[windows])
+
+    refute_match(/^\*/, @out.string)
+    assert_match(/foot/, @out.string)
+  end
+
+  def test_scrolling_over_a_point_does_not_put_the_pointer_back
+    assert_equal 0, command.run(%w[scroll 2 200 400]), @err.string
+
+    assert_includes @fake.sent, ["move", 100, 200, 1920, 1080]
+    refute_includes @fake.sent, ["move", 5, 5, 1920, 1080]
+  end
+
+  def test_a_desktop_that_fails_after_a_step_says_which_step
+    def @fake.tap(held, code)
+      @sent << ["tap", held, code]
+      @locked = true
+    end
+    assert_equal 5, ask("press ctrl+t then press ctrl+w", "--front")
+
+    assert_match(/\Astep 2: the screen is locked/, @err.string)
+  end
+
+  def test_a_program_that_is_not_there_is_not_installed
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::HereCommand::LAUNCH.call("wrangle-no-such-program") }
+
+    assert_equal "wrangle-no-such-program is not installed", error.message
   end
 end

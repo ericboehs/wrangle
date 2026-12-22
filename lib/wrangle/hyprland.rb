@@ -14,13 +14,17 @@ module Wrangle
     # Another window came to the front. Nothing more is sent.
     class Moved < Error; end
 
-    # Runs a program: [stdout, ok]. Text to type goes through stdin, so it never shows in a process list.
+    # Runs a program: [stdout, ok], with its stderr only when it failed, so a warning never gets into a picture.
+    # Text to type goes through stdin, so it never shows in a process list.
     RUN = lambda do |*command, input: ""|
-      output, status = Open3.capture2e(*command, stdin_data: input, binmode: true)
-      [output, status.success?]
+      output, errors, status = Open3.capture3(*command, stdin_data: input, binmode: true)
+      [status.success? ? output : output + errors, status.success?]
     rescue SystemCallError
       raise DriverUnavailable, "#{command.first} is not installed"
     end
+
+    # What must not change between the picture of a window and a click in it.
+    SAME = %w[address at size title].freeze
 
     # The address of the window keys go to.
     attr_reader :expected
@@ -93,15 +97,59 @@ module Wrangle
     # x and y are pixels of the focused monitor, as in its screenshot.
     def click(x, y, button: "left", count: 1)
       check!
-      spot = on_desktop(x, y)
-      with_pointer(*spot) do |pointer|
-        count.times do
-          pointer.press(button)
-          @sleeper.call(0.03)
-          pointer.release(button)
-          @sleeper.call(0.05)
-        end
-      end
+      press_at(*on_desktop(x, y), button:, count:)
+    end
+
+    # The front window, and a picture of it alone at full resolution in path (PPM).
+    def picture_of_front(path)
+      window = front or raise DriverUnavailable, "no window is in front"
+      x, y = window["at"]
+      width, height = window["size"]
+      tool("grim", "-t", "ppm", "-g", "#{x},#{y} #{width}x#{height}", path)
+      window
+    end
+
+    # A pointer over the front window goes to its top-left corner, so no button under it is lit in the next
+    # picture. Only that window's own corner, so a desktop whose focus follows the mouse keeps it in front.
+    def clear_pointer
+      window = front
+      return unless window && inside?(pointer_at, window)
+
+      with_pointer(*window["at"]) { nil }
+      @sleeper.call(0.3)
+    end
+
+    # The front window's pixels at full resolution, as in its picture: [width, height, bytes].
+    def detail(window)
+      x, y = window["at"]
+      width, height = window["size"]
+      Hyprland.ppm(tool("grim", "-t", "ppm", "-g", "#{x},#{y} #{width}x#{height}", "-"))
+    end
+
+    # Clicks a point of the desktop only while the window of the picture is still in front, where it was, looks
+    # as it did then, has the very same pixels in box (of its detail), and nothing else lies over that box.
+    # The pointer stays there, so a dialog the click opens keeps the keys.
+    def click_in(window, spot, look:, detail:, box:, button: "left", count: 1)
+      check!
+      now = front
+      same = now && now.values_at(*SAME) == window.values_at(*SAME)
+      raise Moved, "the window moved or changed after its picture was taken; nothing was clicked" unless
+        same && self.class.same?(look, self.look) && steady?(window, detail, box)
+
+      area = on_desktop_box(window, detail, box)
+      over = covering(window, area)
+      raise Moved, "#{over["class"]} lies over #{window["class"]}; nothing was clicked" if over
+
+      layer = overlay(window, area)
+      raise Moved, "#{layer["namespace"]} lies over #{window["class"]}; nothing was clicked" if layer
+
+      press_at(*spot, button:, count:, window:)
+    end
+
+    # x and y of the desktop as pixels of the focused monitor's picture, as `click` takes them.
+    def on_picture(x, y)
+      screen = monitor
+      [((x - screen["x"]) * screen["scale"]).round, ((y - screen["y"]) * screen["scale"]).round]
     end
 
     # Turns the wheel over a point, or over the middle of the front window. With back: the pointer goes
@@ -138,6 +186,28 @@ module Wrangle
       picture.b.bytes.each_slice(31).map(&:first)
     end
 
+    # A PPM from grim: [width, height, bytes].
+    def self.ppm(data)
+      data = data.b
+      head = data.match(/\AP6\s+(\d+)\s+(\d+)\s+\d+\s/n) or raise DriverUnavailable, "grim gave no PPM picture"
+      [Integer(head[1]), Integer(head[2]), data.byteslice(head.end(0)..)]
+    end
+
+    # The very same bytes in box [x, y, w, h] of two details of the same size.
+    def self.same_within?(before, after, box)
+      return false unless before && after && before[0, 2] == after[0, 2]
+
+      width, height = before
+      left = box[0].clamp(0, width)
+      top = box[1].clamp(0, height)
+      right = (box[0] + box[2]).clamp(left, width)
+      bottom = (box[1] + box[3]).clamp(top, height)
+      (top...bottom).all? do |row|
+        at = ((row * width) + left) * 3
+        before[2].byteslice(at, (right - left) * 3) == after[2].byteslice(at, (right - left) * 3)
+      end
+    end
+
     # More than a blinking cursor.
     def self.same?(before, after)
       return false unless before && after && before.length == after.length
@@ -165,9 +235,13 @@ module Wrangle
       !@known.include?(address) || (@trail.include?(address) && windows.none? { _1["address"] == @expected })
     end
 
-    # Keys go to this window, and the windows there now are not new.
+    # Keys go to this window, and the windows there when it was first chosen are not new. Looking again while
+    # it is still in front must not add to them: a dialog can be listed a moment before it takes the keys.
     def expect(window)
-      @expected = window&.fetch("address")
+      address = window&.fetch("address")
+      return if address && address == @expected
+
+      @expected = address
       @trail |= [@expected].compact
       @pid = window&.fetch("pid")
       @known = windows.map { _1["address"] }
@@ -197,6 +271,77 @@ module Wrangle
       raise DriverUnavailable, "#{command.first} failed: #{output.strip[0, 160]}" unless ok
 
       output
+    end
+
+    # The very same pixels in box, or again a moment later: a text cursor next to the name may blink.
+    def steady?(window, detail, box)
+      return true if self.class.same_within?(detail, self.detail(window), box)
+
+      @sleeper.call(0.6)
+      self.class.same_within?(detail, self.detail(window), box)
+    end
+
+    # box [x, y, w, h] of the window's picture as [x, y, w, h] of the desktop.
+    def on_desktop_box(window, detail, box)
+      scale = detail[0].fdiv(window["size"][0])
+      [window["at"][0] + (box[0] / scale), window["at"][1] + (box[1] / scale), box[2] / scale, box[3] / scale]
+    end
+
+    # Another window drawn over area: pinned, on a special workspace that shows, or floating on a workspace
+    # that shows over a tiled window. Hyprland raises the floating window in front, and a fullscreen one
+    # hides the floating ones.
+    def covering(window, area)
+      shown = monitors.map { _1.dig("activeWorkspace", "id") }
+      special = monitors.filter_map { _1.dig("specialWorkspace", "id") } - [0]
+      above = !window["floating"] && !fullscreen?(window)
+      windows.find do |other|
+        place = other.dig("workspace", "id")
+        next false if other["address"] == window["address"] || other["hidden"]
+        next false unless other["pinned"] || special.include?(place) || (above && other["floating"] &&
+                                                                       shown.include?(place))
+
+        overlap?(area, [*other["at"], *other["size"]])
+      end
+    end
+
+    # A notification, launcher or on-screen display over area: a layer on top, or an overlay one over a
+    # fullscreen window.
+    def overlay(window, area)
+      levels = fullscreen?(window) ? %w[3] : %w[2 3]
+      ask("layers").values.flat_map { |screen| screen["levels"].values_at(*levels).compact.flatten }
+                   .find { |layer| overlap?(area, layer.values_at("x", "y", "w", "h")) }
+    end
+
+    # Two [x, y, w, h].
+    def overlap?(one, other)
+      [0, 1].all? { |at| other[at] < one[at] + one[at + 2] && one[at] < other[at] + other[at + 2] }
+    end
+
+    def inside?(spot, window)
+      spot.zip(window["at"], window["size"]).all? { |at, start, size| at.between?(start, start + size - 1) }
+    end
+
+    # With window: nothing is pressed unless it is in front once the pointer is there.
+    def press_at(*spot, button:, count:, window: nil)
+      with_pointer(*spot) do |pointer|
+        if window && front&.fetch("address") != window["address"]
+          raise Moved, "#{front&.fetch("class") || "nothing"} came in front under the pointer; nothing was clicked"
+        end
+
+        count.times do
+          pointer.press(button)
+          @sleeper.call(0.03)
+          pointer.release(button)
+          @sleeper.call(0.05)
+        end
+      end
+    end
+
+    # Hyprland says 0 for not at all, 1 for maximised, under which the bar and popups still show, and 2 or 3
+    # for the whole screen. Ruby takes 0 for true.
+    def fullscreen?(window)
+      mode = window["fullscreen"]
+      mode == true || (mode.is_a?(Integer) && mode.anybits?(2))
     end
 
     # A monitor turned a quarter shows its width as height, as its screenshot does.

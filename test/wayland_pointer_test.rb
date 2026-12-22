@@ -93,7 +93,7 @@ class WaylandPointerTest < Minitest::Test
   def test_a_desktop_without_a_virtual_pointer_says_so
     with_compositor(offers: ["wl_seat"]) do |path|
       error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::WaylandPointer.open(path) { flunk } }
-      assert_match(/no virtual pointer/, error.message)
+      assert_match(/offers no zwlr_virtual_pointer/, error.message)
     end
   end
 

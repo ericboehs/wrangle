@@ -6,7 +6,7 @@ require "test_helper"
 class HereCommandTest < Minitest::Test
   # Answers like a Hyprland desktop, and writes down what it was told to do.
   class FakeDesktop
-    attr_reader :sent
+    attr_reader :sent, :layout
     attr_accessor :windows, :front, :locked, :pointer, :steal_after
 
     def initialize
@@ -42,6 +42,7 @@ class HereCommandTest < Minitest::Test
         when "activewindow" then @windows.find { _1["address"] == @front } || {}
         when "locked" then { "locked" => @locked }
         when "cursorpos" then { "x" => @pointer[0], "y" => @pointer[1] }
+        when "devices" then { "keyboards" => [{ "main" => true, "layout" => "us,de", "active_layout_index" => 1 }] }
         else [{ "name" => "V-1", "width" => 3840, "height" => 2160, "scale" => 2.0, "x" => 0, "y" => 0,
                 "focused" => true }]
         end
@@ -53,8 +54,17 @@ class HereCommandTest < Minitest::Test
       "ok"
     end
 
-    # Stands in for WaylandPointer.
-    def open = yield(self)
+    # Stands in for WaylandPointer and WaylandKeyboard.
+    def open(**layout)
+      @layout = layout unless layout.empty?
+      yield(self)
+    end
+
+    def tap(held, code)
+      @sent << ["tap", held, code]
+      @front = "0xa" if steal_after == @sent.length
+    end
+
     def finish = nil
     def move(x, y, *extent) = (@pointer = [x, y]) && (@sent << ["move", x, y, *extent])
     def press(button) = @sent << ["press", button]
@@ -81,7 +91,7 @@ class HereCommandTest < Minitest::Test
   end
 
   def command
-    desktop = Wrangle::Hyprland.new(run: @fake.method(:call), pointer: @fake, sleeper: ->(_) {})
+    desktop = Wrangle::Hyprland.new(run: @fake.method(:call), pointer: @fake, keyboard: @fake, sleeper: ->(_) {})
     launch = lambda do |*words|
       @launched << words
       @fake.windows += [@fake.window("0xc", "new", 30, 0)]
@@ -95,7 +105,8 @@ class HereCommandTest < Minitest::Test
   def test_shortcuts_are_the_linux_ones_and_go_to_the_named_app
     assert_equal 0, ask("new tab then type hi", "--app", "Chromium")
     assert_equal "0xa", @fake.front
-    assert_equal [["wtype", "-M", "ctrl", "-k", "t", "-m", "ctrl"], ["wtype", "-", "hi"]], @fake.sent
+    assert_equal [["tap", ["ctrl"], 20], ["wtype", "-", "hi"]], @fake.sent
+    assert_equal({ layout: "de", variant: nil }, @fake.layout)
     assert_equal "step 1 key \"ctrl+t\" ok\nstep 2 type 2 characters ok\n", @out.string
   end
 
@@ -157,8 +168,8 @@ class HereCommandTest < Minitest::Test
     assert_equal 0, here.run(%W[type a\tb\n])
     assert_equal 0, here.run(%w[screenshot /tmp/x.jpg])
     assert_equal 0, here.run(%w[windows])
-    assert_equal %w[wtype -M ctrl -k plus -m ctrl], @fake.sent.first
-    assert_equal [%w[wtype - a], %w[wtype -k Tab], %w[wtype - b], %w[wtype -k Return]], @fake.sent[2, 4]
+    assert_equal ["tap", %w[ctrl shift], 13], @fake.sent.first
+    assert_equal [%w[wtype - a], ["tap", [], 15], %w[wtype - b], ["tap", [], 28]], @fake.sent[2, 4]
     assert_includes @fake.sent.last, "V-1"
     assert_match(/^\* 20 +foot/, @out.string)
     assert_equal 2, here.run(%w[key hyper+x])

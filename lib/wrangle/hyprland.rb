@@ -5,10 +5,9 @@ require "open3"
 require_relative "errors"
 
 module Wrangle
-  # This Linux desktop, when it is Hyprland: its windows from hyprctl, pictures from grim, keys and text
-  # from wtype, the pointer from WaylandPointer. Omarchy ships all of them.
+  # This Linux desktop, when it is Hyprland: its windows from hyprctl, pictures from grim, text
+  # from wtype, keys and clicks from our own Wayland keyboard and pointer. Omarchy ships the tools.
   class Hyprland
-    MODIFIERS = { "ctrl" => "ctrl", "shift" => "shift", "alt" => "alt", "super" => "logo" }.freeze
     # A typed text goes out in pieces, so it stops soon after another window takes the keyboard.
     PIECE = 16
 
@@ -25,9 +24,10 @@ module Wrangle
 
     attr_accessor :expected
 
-    def initialize(run: RUN, pointer: WaylandPointer, sleeper: Kernel.method(:sleep))
+    def initialize(run: RUN, pointer: WaylandPointer, keyboard: WaylandKeyboard, sleeper: Kernel.method(:sleep))
       @run = run
       @pointer = pointer
+      @keyboard = keyboard
       @sleeper = sleeper
       @expected = nil
     end
@@ -58,11 +58,10 @@ module Wrangle
     end
 
     def key(combo)
-      *held, name = combo.split("+", -1).then { |parts| parts.last.empty? ? [*parts[0..-3], "plus"] : parts }
-      held = held.map { |word| MODIFIERS.fetch(word) { raise ArgumentError, "unknown modifier: #{word}" } }
+      held, code = WaylandKeyboard.parse(combo)
       check!
-      tool("wtype", *held.flat_map { ["-M", _1] }, "-k", name, *held.reverse.flat_map { ["-m", _1] })
-      return unless held.include?("logo") || (held.include?("alt") && name == "Tab")
+      tap(held, code)
+      return unless held.include?("super") || (held.include?("alt") && code == WaylandKeyboard::CODES["Tab"])
 
       @sleeper.call(0.4) # a desktop shortcut is meant to change what is in front
       @expected = front&.fetch("pid")
@@ -72,8 +71,8 @@ module Wrangle
       text.scan(/\n|\t|[^\n\t]{1,#{PIECE}}/) do |piece|
         check!
         case piece
-        when "\n" then tool("wtype", "-k", "Return")
-        when "\t" then tool("wtype", "-k", "Tab")
+        when "\n" then tap([], WaylandKeyboard::CODES["Return"])
+        when "\t" then tap([], WaylandKeyboard::CODES["Tab"])
         else tool("wtype", "-", input: piece)
         end
       end
@@ -143,6 +142,15 @@ module Wrangle
     end
 
     private
+
+    # The layout of the desktop's main keyboard, so a shortcut means what it means when typed.
+    def layout
+      board = ask("devices").fetch("keyboards", []).find { _1["main"] } || {}
+      index = board["active_layout_index"].to_i
+      { layout: board["layout"].to_s.split(",")[index], variant: board["variant"].to_s.split(",")[index] }
+    end
+
+    def tap(held, code) = @keyboard.open(**layout) { _1.tap(held, code) }
 
     def ask(what)
       output, ok = @run.call("hyprctl", what, "-j")

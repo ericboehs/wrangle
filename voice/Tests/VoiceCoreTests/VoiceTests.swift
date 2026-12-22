@@ -59,6 +59,29 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(brief(String(repeating: "x", count: 4000)).count == 502)
 }
 
+@Test func agentOnlyAfterOptInAndTimelyConfirmation() {
+    let now = ContinuousClock.now
+    var session = Session.running
+    for (code, enabled, dry) in [(0, true, false), (5, true, false), (2, false, false), (2, true, true)] {
+        let result = session.fallback("request", status: Int32(code), enabled: enabled, dry: dry)
+        #expect(result == nil && session == .running)
+    }
+    for delay in [0, 7, 8] {
+        session = .running
+        let deadline = session.fallback("request", status: 2, enabled: true, dry: false, now: now)
+        #expect(deadline == now + .seconds(8))
+        #expect(session == .asking("request", until: now + .seconds(8)))
+        if delay == 0 { session.cancel() } else { _ = session.press(now: now + .seconds(delay)) }
+        if delay == 7 {
+            #expect(session == .agent("request"))
+            _ = session.release()
+            #expect(session == .agent("request"))
+            _ = session.press()
+        }
+        #expect(session == .idle)
+    }
+}
+
 @Test func transitions() throws {
     var session = Session.idle
     let p = try plan(#"[{"action":"click","says":"Send"}]"#)

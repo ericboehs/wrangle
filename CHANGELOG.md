@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- `wrangle voice --agent` offers a confirmed pi fallback for unrecognized requests. `wrangle agent` runs it
+  directly on macOS, with guarded actions and a look-only `this-mac --front|--app NAME --shot OUT.jpg` mode.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut to speak `wrangle do` requests on this Mac, with
   on-device recognition, a dry run and a second tap to confirm risky clicks and shortcuts.
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages

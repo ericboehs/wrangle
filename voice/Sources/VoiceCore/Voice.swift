@@ -91,10 +91,21 @@ public struct Plan: Equatable, Sendable {
 
 public enum Session: Equatable {
     case idle, listening, running, confirming(Plan, until: ContinuousClock.Instant)
+    case asking(String, until: ContinuousClock.Instant), agent(String)
+
+    public mutating func fallback(_ request: String, status: Int32, enabled: Bool, dry: Bool,
+                                  now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
+        guard self == .running, status == 2, enabled, !dry else { return nil }
+        let deadline = now + .seconds(8)
+        self = .asking(request, until: deadline)
+        return deadline
+    }
 
     public mutating func press(now: ContinuousClock.Instant = .now) -> Plan? {
         switch self {
         case .idle: self = .listening
+        case let .asking(request, deadline): self = now < deadline ? .agent(request) : .idle
+        case .agent: self = .idle
         case let .confirming(plan, deadline):
             guard now < deadline else { self = .idle; return nil }
             self = .running

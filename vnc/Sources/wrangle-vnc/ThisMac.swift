@@ -7,7 +7,8 @@ import VNCCore
 /// front, so it stops as soon as that is not the app it was working in.
 @MainActor
 enum ThisMac {
-    static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg]"
+    static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg] or this-mac (--app NAME | --front) --shot OUT.png|jpg"
+    private static var pinned = false
     private static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
@@ -26,6 +27,7 @@ enum ThisMac {
             let (flag, inline) = WrangleVNC.splitOption(first)
             if let inline { args.insert(inline, at: 0) }
             if flag == "--front" { front = true; continue }
+            if flag == "--require-front" { pinned = true; continue }
             guard ["--app", "--batch", "--shot"].contains(flag), !args.isEmpty else { throw VNCUsageError(usage) }
             let value = args.removeFirst()
             switch flag {
@@ -34,7 +36,22 @@ enum ThisMac {
             default: shot = value
             }
         }
-        guard let batch, app == nil || !front else { throw VNCUsageError(usage) }
+        guard app == nil || !front, !pinned || app != nil else { throw VNCUsageError(usage) }
+        guard let batch else {
+            guard let shot, app != nil || front else { throw VNCUsageError(usage) }
+            try checkAllowed(looks: true)
+            // Looking must never launch or activate an app.
+            expected = frontmost()
+            if let app, name(of: expected).caseInsensitiveCompare(app) != .orderedSame {
+                guard !pinned, let running = NSWorkspace.shared.runningApplications.first(where: {
+                    $0.localizedName?.caseInsensitiveCompare(app) == .orderedSame
+                }) else { throw VNCTransportError("\(app) is not in front") }
+                expected = running.processIdentifier
+            }
+            guard expected != 0 else { throw VNCTransportError("no front app") }
+            try await save(to: shot)
+            return 0
+        }
         var parts = try LocalBatch.parse(batch)
         switch parts[0] {
         case .steps, .wheel:
@@ -44,15 +61,26 @@ enum ThisMac {
         default: break
         }
         // Everything that can be wrong is found before anything is opened or sent.
-        for case .openApp(let name) in parts { _ = try path(of: name) }
-        if let app { _ = try path(of: app) }
+        for case .openApp(let name) in parts {
+            let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
+            if pinned, bundle.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) != .orderedSame {
+                throw VNCUsageError("use the app's full name, not an alias")
+            }
+        }
+        if let app, !pinned { _ = try path(of: app) }
         for case .steps(let steps, _) in parts {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
-        if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
+        if let app, pinned {
+            expected = frontmost()
+            guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
+                throw VNCTransportError("\(app) is no longer in front")
+            }
+        } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
         for part in parts {
+            if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url): try await open(url: url)
@@ -122,6 +150,9 @@ enum ThisMac {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
+        if pinned, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
+            throw VNCTransportError("opened app does not match \(app)")
+        }
         try await settle(on: running.processIdentifier, named: app)
         if announced { print("open \"\(app)\" ok") }
     }
@@ -129,7 +160,15 @@ enum ThisMac {
     private static func open(url: URL) async throws {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        let running = try await NSWorkspace.shared.open(url, configuration: configuration)
+        let running: NSRunningApplication
+        if pinned {
+            // The guard assumes an HTTP(S) open targets the browser, not an app claiming a universal link.
+            guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.invalid")!)
+            else { throw VNCTransportError("cannot identify the default browser") }
+            running = try await NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: configuration)
+        } else {
+            running = try await NSWorkspace.shared.open(url, configuration: configuration)
+        }
         try await settle(on: running.processIdentifier, named: running.localizedName ?? "the browser")
         print("open \(url.absoluteString) ok")
     }
@@ -246,7 +285,7 @@ enum ThisMac {
         case .key(let combo, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             try press(keysyms, combo: combo)
-            if keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
+            if !pinned, keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
                 try await pause(0.4)
                 expected = frontmost()
             }
@@ -412,6 +451,7 @@ enum ThisMac {
         for number in 1...max(1, count) {
             try checkFront()
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+            if pinned { try checkFront() }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))
@@ -564,7 +604,9 @@ enum ThisMac {
     }
 
     private static func save(to path: String) async throws {
+        if pinned { try checkFront() }
         let image = try await picture()
+        if pinned { try checkFront() }
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
     }

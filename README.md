@@ -575,6 +575,21 @@ seconds. Esc cancels listening or confirmation. Everything else runs at once, ty
 included, so mind what is in front. Use **Stop** in the menu to
 interrupt a request; it can't undo steps already sent.
 
+**Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
+request. Read the transcript, then tap the talk key again within eight seconds to approve, or press Esc to
+cancel. During the run, tap the talk key or choose **Stop** to interrupt it. `--dry-run` never starts pi.
+Use `--agent-model M` to override pi's model. From a terminal, `wrangle agent "REQUEST" [--model M]` starts
+immediately, without confirmation. Install and configure pi on your PATH or set `WRANGLE_PI` to its executable.
+
+**The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
+That can include private text, other windows of the same app and any apps the agent opens. The agent can look
+and make up to 20 action requests in 150 seconds. Each action uses the `wrangle do` grammar. Before running
+any part of it, Wrangle checks for risky click labels and shortcuts, Return or newlines in known chat and mail
+apps, and actions in listed terminals, password stores, System Settings and automation apps. It also refuses
+pictures of those password stores. **This is not a sandbox.** Names and labels can be ambiguous; the checks
+can't recognize every app, webmail in a browser, sensitive content, or what a shortcut or click will do.
+Watch it work. These extra checks do not apply to ordinary `wrangle do` requests, even with `--agent` enabled.
+
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen Recording** for clicks by name
 in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`
 for a different shortcut or to transcribe an audio file without acting.

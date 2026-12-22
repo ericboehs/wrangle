@@ -47,6 +47,7 @@ final class App: NSObject {
     private let ruby, wrangle, chord: String
     private let heard: String?
     private let dry: Bool
+    private let agent: (pi: String, path: String, model: String)?
 
     init(_ args: [String]) throws {
         guard args.count >= 6, args[0] == "--ruby", args[2] == "--wrangle", args[4] == "--key" else {
@@ -56,6 +57,10 @@ final class App: NSObject {
         var rest = args.dropFirst(6)
         dry = rest.first == "--dry-run"
         if dry { rest.removeFirst() }
+        if !dry, rest.first == "--agent", rest.count >= 4 {
+            rest.removeFirst()
+            agent = (rest.removeFirst(), rest.removeFirst(), rest.removeFirst())
+        } else { agent = nil }
         guard rest.isEmpty || (rest.count == 2 && rest.first == "--heard") else { throw Problem("Invalid voice arguments") }
         heard = rest.last
         super.init()
@@ -99,23 +104,32 @@ final class App: NSObject {
     private func finish(_ message: String, failure: Bool = false) {
         timer?.cancel()
         try? hotKeys.enableEscape(false)
+        let seconds: Int
+        if case .agent = session { seconds = 8 } else { seconds = failure ? 7 : 4 }
         session.cancel()
         mic = nil; recording = nil
         guard !message.isEmpty else { panel.orderOut(nil); return }
         panel.show(failure ? "Failed: \(message)" : message, failure: failure)
         timer = Task {
-            try? await Task.sleep(for: .seconds(failure ? 7 : 4))
+            try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { panel.orderOut(nil) }
         }
     }
 
     private func key(_ down: Bool) {
+        if case .agent = session {
+            if down { _ = session.press(); stop() }
+            return
+        }
         guard session != .running, process == nil else { return }
         if down {
             timer?.cancel()
             if let confirmed = session.press() {
                 try? hotKeys.enableEscape(false)
                 work = Task { await submit(confirmed) }
+            } else if case let .agent(request) = session {
+                try? hotKeys.enableEscape(false)
+                work = Task { await ask(request) }
             } else if session == .listening {
                 listen()
             } else { stop() }
@@ -156,48 +170,94 @@ final class App: NSObject {
                 let request = clean(text)
                 guard !request.isEmpty else { finish(""); return }
                 panel.show(request)
-                let batch = try await invoke([request, "--front", "--dry-run"])
+                let (batch, status) = try await invoke([request, "--front", "--dry-run"])
+                if let deadline = session.fallback(request, status: status, enabled: agent != nil, dry: dry) {
+                    guard request == brief(request, lines: 3, characters: 300) else {
+                        throw Problem("Too long to confirm. Try a shorter request.")
+                    }
+                    try confirm("""
+                        Not a simple command. Ask the agent?
+                        “\(request)”
+                        It looks at the front app and acts there.
+                        """, until: deadline)
+                    return
+                }
+                guard status == 0 else { throw Problem(batch) }
                 plan = try Plan(request: request, batch: batch)
                 if dry { finish("Dry run, would:\n\(plan.summary)"); return }
                 session.preview(plan)
                 if case let .confirming(_, deadline) = session {
-                    try hotKeys.enableEscape(true)
-                    panel.show("\(plan.summary)\n\nTap \(chord) again within 8 s to do it, or Esc to cancel.")
-                    timer = Task {
-                        try? await Task.sleep(until: deadline, clock: .continuous)
-                        if !Task.isCancelled { stop() }
-                    }
+                    try confirm(plan.summary, until: deadline)
                     return
                 }
             }
             panel.show("Running: \(plan.request)")
-            let output = try await invoke([plan.request, plan.flag], expected: plan.batch)
+            let (output, status) = try await invoke([plan.request, plan.flag], expected: plan.batch)
+            guard status == 0 else { throw Problem(output) }
             finish(plan.report(output))
         } catch {
             if !Task.isCancelled { finish(error.localizedDescription, failure: true) }
         }
     }
 
-    private func invoke(_ args: [String], expected: String? = nil) async throws -> String {
+    private func confirm(_ prompt: String, until deadline: ContinuousClock.Instant) throws {
+        try hotKeys.enableEscape(true)
+        panel.show("\(prompt)\n\nTap \(chord) again within 8 s to do it, or Esc to cancel.")
+        timer = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            if !Task.isCancelled { stop() }
+        }
+    }
+
+    private func ask(_ request: String) async {
+        guard let agent, !Task.isCancelled else { return }
+        panel.show("Asking the agent… Tap \(chord) to stop.")
+        do {
+            let args = [request] + (agent.model.isEmpty ? [] : ["--model", agent.model])
+            let (output, status) = try await invoke(args, streaming: true)
+            finish(output, failure: status != 0)
+        } catch {
+            if !Task.isCancelled { finish(error.localizedDescription, failure: true) }
+        }
+    }
+
+    private func invoke(_ args: [String], expected: String? = nil, streaming: Bool = false) async throws -> (String, Int32) {
         let child = Process(), pipe = Pipe()
         child.executableURL = URL(fileURLWithPath: ruby)
-        child.arguments = [wrangle, "do"] + args
+        child.arguments = [wrangle, streaming ? "agent" : "do"] + args
         var env = ProcessInfo.processInfo.environment
+        if streaming, let agent {
+            env["WRANGLE_PI"] = agent.pi
+            env["PATH"] = agent.path
+        }
         env["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
         child.environment = env
         child.standardOutput = pipe; child.standardError = pipe
         try child.run()
         process = child
-        defer { process = nil }
-        let output = await Task.detached {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            child.waitUntilExit()
-            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        }.value
+        defer {
+            if child.isRunning { child.terminate() }
+            process = nil
+        }
+        let output: String
+        if streaming {
+            var recent = [String]()
+            for try await line in pipe.fileHandleForReading.bytes.lines {
+                try Task.checkCancellation()
+                recent.append(brief(line, characters: 440))
+                while recent.count > 3 || recent.joined(separator: "\n").count > 450 { recent.removeFirst() }
+                panel.show("Tap \(chord) to stop.\n" + recent.joined(separator: "\n"))
+            }
+            output = recent.joined(separator: "\n")
+        } else {
+            let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
+            output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        await Task.detached { child.waitUntilExit() }.value
         try Task.checkCancellation()
         // The tool that acts calls its caller a terminal; here the permission belongs to this app.
         let said = output.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
-        guard child.terminationStatus == 0 else { throw Problem(said.isEmpty ? "Exit \(child.terminationStatus)" : said) }
-        return output
+        let status = child.terminationStatus
+        return (status == 0 ? output : said.isEmpty ? "Exit \(status)" : said, status)
     }
 }

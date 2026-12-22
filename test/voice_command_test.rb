@@ -20,6 +20,13 @@ class VoiceCommandTest < Minitest::Test
     assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
   end
 
+  def test_only_opted_in_live_runs_pass_pi_and_the_shell_path
+    assert_equal ["--agent", Wrangle::AgentCommand.binary, ENV.fetch("PATH"), "test/model"],
+                 @command.run(%w[--agent --agent-model test/model]).last(4)
+    refute_includes @command.run(%w[--dry-run --agent]), "--agent"
+    assert_output(nil, /usage/) { assert_equal 2, @command.run(%w[--agent-model test/model]) }
+  end
+
   def test_transcription_never_opens_the_app
     assert_equal [File.join(@command.bundle, Wrangle::VoiceCommand::BINARY), "--transcribe", "my file.wav"],
                  @command.run(["--transcribe", "my file.wav"])

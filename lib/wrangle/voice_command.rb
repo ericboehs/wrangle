@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "optparse"
 require "tmpdir"
 
@@ -18,19 +19,25 @@ module Wrangle
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
         p.on("--key CHORD", "Hold to talk (default ctrl+option+space)") { |v| options[:key] = v }
         p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
+        p.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
+        p.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
         p.on("--build-only", "Build without launching") { options[:build] = true }
         p.on("-h", "--help") { return puts(p) || 0 }
       end
       parser.parse!(argv)
-      return warn(parser) || 2 unless argv.empty?
-      return warn("wrangle voice requires macOS 26 or later") || 5 unless mac?
-
-      launch(bundle, options)
+      start(argv, options, parser)
     rescue OptionParser::ParseError => e
       warn e.message
       2
+    end
+
+    def start(argv, options, parser)
+      return warn(parser) || 2 unless argv.empty? && (!options[:model] || options[:agent])
+      return warn("wrangle voice requires macOS 26 or later") || 5 unless mac?
+
+      launch(bundle, options)
     end
 
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
@@ -41,6 +48,9 @@ module Wrangle
 
       args = ["--ruby", RbConfig.ruby, "--wrangle", EXE, "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--dry-run" if options[:dry]
+      if options[:agent] && !options[:dry]
+        args.push("--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s)
+      end
       args.push("--heard", options[:heard]) if options[:heard]
       exec("/usr/bin/open", "-n", app, "--args", *args)
     end

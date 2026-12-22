@@ -706,7 +706,22 @@ wrangle open https://example.com                       # Chromium is the default
 
 Anyone on the machine who can reach that port can drive that Chromium, so it gets a profile of its own.
 
-Not there yet: `wrangle vnc`, `wrangle do`, page screenshots and the agent pointer. They need Swift and Apple's
+On Hyprland, wrangle also drives the desktop it runs on, with the tools Omarchy ships (`hyprctl`, `grim`,
+`wtype`) and its own small Wayland pointer:
+
+```sh
+wrangle here windows                                   # the open windows, the front one marked
+wrangle here screenshot screen.png                     # the focused monitor
+wrangle here key ctrl+t                                # also: here type TEXT, here click X Y, here scroll -3
+wrangle do "new tab then type hello" --app chromium    # no model
+wrangle do "open files" --here
+```
+
+Nothing is sent while the screen is locked, and it stops when another app takes the front. `wrangle do` there does
+shortcuts, typing, scrolling and opening apps by their exact name. It cannot click by name yet, and refuses a request
+that asks for it before sending anything.
+
+Not there yet: `wrangle vnc`, clicking by name, page screenshots and the agent pointer. They need Swift and Apple's
 frameworks, and say so.
 
 ## Linux apps over AT-SPI

@@ -5,6 +5,8 @@
 ### Added
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
+- `wrangle here` on a Hyprland desktop lists windows, takes screenshots, presses keys, types, clicks and scrolls, and
+  `wrangle do` there does shortcuts, typing, scrolling and opening apps. Nothing is sent while the screen is locked.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
 

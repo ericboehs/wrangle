@@ -12,8 +12,9 @@ Gem::Specification.new do |spec|
   spec.description = <<~TEXT
     Wrangle shows an agent what is on a screen as numbered items, lets it act on one at a time, and
     reports what changed. It drives the Safari you are signed in to, macOS app windows, Chromium over
-    DevTools, Linux apps through their accessibility interface over ssh, and whole Linux or macOS VMs
-    over VNC. It runs on macOS and has no gem dependencies.
+    DevTools, Linux apps through their accessibility interface, there or over ssh, a Hyprland desktop,
+    and whole Linux or macOS VMs over VNC. It runs on macOS and, in part, Linux, and has no gem
+    dependencies.
   TEXT
   spec.homepage = "https://github.com/ericboehs/wrangle"
   spec.license = "MIT"

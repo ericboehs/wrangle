@@ -187,23 +187,34 @@ ACTIONS = {} # an element keeps its actions, and asking for them again is most o
 
 
 def press_action(node):
-    """[index, name] of the action a click would perform, or None."""
+    """[index, name] of the action a click would perform, or None. A busy app answers nothing, so that is
+    asked again next time; an app that answered it has none is not. The name is read again on later reads, as
+    "check" turns into "uncheck"."""
     key = (node.app.bus_name, node.path)
     if key not in ACTIONS:
-        ACTIONS[key] = find_press_action(node)
-    return ACTIONS[key]
+        answered, found = find_press_action(node)
+        if answered:
+            ACTIONS[key] = found and found[0]
+        return found
+    index = ACTIONS[key]
+    if index is None:
+        return None
+    return [index, quiet(Atspi.Action.get_action_name, node, index) or ""]
 
 
 def find_press_action(node):
+    """(answered, [index, name] or None): answered is False when the app did not say how many actions."""
     if quiet(node.get_action_iface) is None:
-        return None
-    names = [(quiet(Atspi.Action.get_action_name, node, i) or "")
-             for i in range(min(quiet(node.get_n_actions, default=0), 40))]
+        return False, None
+    count = quiet(node.get_n_actions)
+    if count is None:
+        return False, None
+    names = [(quiet(Atspi.Action.get_action_name, node, i) or "") for i in range(min(count, 40))]
     lowered = [name.lower() for name in names]
     for wanted in PRESSES:
         if wanted in lowered:
-            return [lowered.index(wanted), names[lowered.index(wanted)]]
-    return None
+            return True, [lowered.index(wanted), names[lowered.index(wanted)]]
+    return True, None
 
 
 def clip(text, limit):

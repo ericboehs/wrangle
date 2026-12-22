@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
+Wrangle now runs on a Linux desktop too, in part. On Omarchy (Hyprland) it reads and presses apps, drives Chromium,
+takes screenshots, types, clicks and runs plain requests.
+
 ### Added
 - Wrangle runs on a Linux desktop, in part: `wrangle atspi` reads and presses the apps right there without ssh, pages
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
@@ -17,7 +22,22 @@
 ### Changed
 - With a session, `wrangle vnc` waits after input until the screen is quiet instead of a fixed time, and
   `wrangle atspi` asks a check box itself whether it changed instead of reading the whole app. On the quick suite
-  the agent needed about an eighth fewer calls; the time per task stayed about the same.
+  the agent needed about an eighth fewer calls; the time per task stayed about the same. The VNC wait lasts at
+  least 0.5 s once the screen changes, so a button lighting up is not taken for the page.
+
+### Fixed
+- On Hyprland, shortcuts press the key they name on any layout: the keyboard is always the US one its keycodes
+  belong to, so `ctrl+a` is no longer `ctrl+q` on AZERTY.
+- On Hyprland, keys and clicks go only to the window they were meant for, not to another window of the same app,
+  such as the one under the pointer after a scroll; a dialog the app opens itself, as `ctrl+s` does, still gets
+  them, and once it closes, the window it came from gets them again. `wrangle do` leaves the pointer where it
+  scrolled. A file dialog of the desktop portal is another process, so it still stops a request.
+- Opening an address waits for the default browser's window it used last, never another app whose title changed;
+  without a known default browser, for the front window to change. Starting an app waits for that app's window
+  rather than any new one, and takes any new one only after a while.
+- `wrangle here` maps points on a rotated monitor, and takes negative numbers anywhere after `scroll` or `type`.
+- `wrangle atspi` asks again for a control's press action when the app was busy, instead of forgetting it,
+  and does not ask again of a control that said it has none.
 
 ## [0.9.1] - 2026-12-22
 

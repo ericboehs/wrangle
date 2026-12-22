@@ -386,5 +386,5 @@ test("guidance says when to send one steps call and where to stop", () => {
   assert.match(text, /never batch past something consequential/);
   assert.match(text, /Use says for a menu item or button/);
   assert.match(text, /prefer a ref for what you can already see/);
-  assert.match(text, /only when you do not know the exact words/);
+  assert.match(text, /When you do not know the exact words an unseen menu/);
 });

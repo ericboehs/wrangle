@@ -129,19 +129,22 @@ export default function vnc(pi: ExtensionAPI) {
 
     async execute(_toolCallId, params: Params, signal) {
       await ensureSession();
-      if (params.action === "steps") {
+      // These can stop on purpose (exit 1), and then the reply still shows where things stand.
+      if (params.action === "steps" || (params.action === "click" && params.says !== undefined)) {
         const config = vncConfig(process.env);
         const shot = shotPath();
         const [command, ...prefix] = wrangleCommand();
         const run = await pi.exec(command, [...prefix, ...vncArguments(params, config, shot)], { signal, timeout: 180_000 });
         const output = [run.stdout.trim(), run.stderr.trim()].filter(Boolean).join("\n");
-        const hint = run.code !== 0 && run.code !== 1 ? EXIT_HINTS[run.code] : undefined;
-        const text = [output, hint].filter(Boolean).join("\n");
+        if (run.code !== 0 && run.code !== 1) {
+          throw new Error(`${output || "no output"}\n${EXIT_HINTS[run.code] ?? "Wrangle failed."}`);
+        }
         const image = imageFor(shotPathFromOutput(output) ?? shot);
-        const suffix = "\n(screenshot taken right after the steps; each box in the image is labelled with its ref from the list above.)";
+        const note = image ? `\n(screenshot taken right after the ${params.action}; each box in the image is labelled with its ref from the list above.)` : "";
+        const text = `${output.replace(/^shot[ \t]+.*\n?/m, "").trimEnd()}${note}`;
         return {
-          content: [{ type: "text" as const, text: text ? `${text}${suffix}` : suffix.trim() }, ...(image ? [image] : [])],
-          details: { action: params.action, stopped: run.code === 1, exit: run.code },
+          content: [{ type: "text" as const, text }, ...(image ? [image] : [])],
+          details: { action: params.action, stopped: run.code === 1 },
         };
       }
       if (params.action === "ground") {
@@ -194,7 +197,7 @@ export default function vnc(pi: ExtensionAPI) {
             ? `#${args.from_ref}→#${args.to_ref}`
             : args.x !== undefined
               ? `${args.x},${args.y}`
-              : args.key ?? args.text ?? args.match;
+              : args.says ?? args.key ?? args.text ?? args.match;
       if (detail !== undefined) text += ` ${theme.fg("dim", String(detail).slice(0, 100))}`;
       return new Text(text, 0, 0);
     },

@@ -476,6 +476,7 @@ public enum VNCBatchRunner {
                     recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
                 switch resolution.decision {
                 case .found(let match):
+                    current = resolution.frame // what the next step compares with
                     resolvedPoints = [VNCBatchPoint(x: match.centerX, y: match.centerY)]
                 case .ambiguous(let matches):
                     let reason = "STOPPED: \(matches.count) matches, none new; look again"
@@ -539,8 +540,16 @@ public enum VNCBatchRunner {
         var currentFrame = frame
         var lines = try await recognize(currentFrame)
         var matches = VNCSays.matches(query: query, in: lines)
-        if matches.isEmpty {
-            let deadline = Date().addingTimeInterval(VNCSays.retrySeconds)
+        // The menu may still be opening while the same words stand in the document behind it.
+        func onlyAnOldMatch() -> Bool {
+            guard matches.count == 1, let previousFrame else { return false }
+            let box = ObservedBox(ref: 0, text: "", confidence: 1,
+                x: matches[0].x, y: matches[0].y, w: matches[0].w, h: matches[0].h)
+            return !ScreenChange.materiallyChanged(before: previousFrame, after: currentFrame, box: box)
+        }
+        if matches.isEmpty || onlyAnOldMatch() {
+            let patience = matches.isEmpty ? VNCSays.retrySeconds : VNCSays.staleSeconds
+            let deadline = Date().addingTimeInterval(patience)
             var lastHash = FrameHash.shortHash(currentFrame)
             while Date() < deadline {
                 let remaining = deadline.timeIntervalSinceNow
@@ -559,7 +568,7 @@ public enum VNCBatchRunner {
                 lastHash = hash
                 lines = try await recognize(currentFrame)
                 matches = VNCSays.matches(query: query, in: lines)
-                if !matches.isEmpty { break }
+                if !matches.isEmpty && !onlyAnOldMatch() { break }
             }
         }
         guard !matches.isEmpty else {

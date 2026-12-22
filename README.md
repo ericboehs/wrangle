@@ -471,6 +471,8 @@ case-insensitively with collapsed spaces and ignores a trailing `…` or `...`: 
 else the query as whole words inside a line, clicking the middle of the matched words (not the
 line). If several places match, the one new or changed since just before the previous step wins
 (an opened menu item against the same words behind it); otherwise the batch stops and lists them.
+If the only match was there before the previous step, it waits up to 1 s for a new one, in case a menu is
+still opening.
 If nothing matches it retries for about 2 s, re-reading only after the screen changed, then stops
 with "nothing on the screen says ...". `click --says TEXT` and `scroll --says TEXT` work the same
 way as single commands and exit 1 when they find several or none, printing what was found.

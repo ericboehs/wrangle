@@ -45,6 +45,8 @@ public enum VNCSaysDecision: Equatable, Sendable {
 public enum VNCSays {
     /// How long a batch keeps looking for a menu that may still be opening.
     public static let retrySeconds: Double = 2.0
+    /// How long it waits for something new when the only match was there before the previous step.
+    public static let staleSeconds: Double = 1.0
 
     /// Lowercased, whitespace collapsed, and trailing `…` or `...` ignored on both sides.
     public static func normalize(_ text: String) -> String {
@@ -76,15 +78,20 @@ public enum VNCSays {
                         lineX: line.x, lineY: line.y, lineW: line.w, lineH: line.h))
                 continue
             }
-            let lineTokens = lineText.split(separator: " ").map(String.init)
+            // An ellipsis can sit inside a line too: a menu reads as "Save As... Shift+Ctrl+S".
+            let lineTokens = lineText.split(separator: " ").map { (token: Substring) in
+                normalize(String(token))
+            }
             guard lineTokens.count >= queryTokens.count else { continue }
             let wordBoxes = tokenWordBoxes(line: line)
             let lastStart = lineTokens.count - queryTokens.count
             for start in 0...lastStart {
                 let end = start + queryTokens.count
                 if Array(lineTokens[start..<end]) != queryTokens { continue }
-                let words = wordBoxes[start..<end].flatMap { $0 }
-                let box = unionBox(words, line: line)
+                let boxes = Array(wordBoxes[start..<end])
+                let box = boxes.contains { $0.isEmpty }
+                    ? estimatedBox(tokens: start..<end, line: line)
+                    : unionBox(boxes.flatMap { $0 }, line: line)
                 found.append(
                     VNCSaysMatch(
                         text: line.text, exact: false, x: box.x, y: box.y, w: box.w, h: box.h,
@@ -113,13 +120,12 @@ public enum VNCSays {
         let fresh = found.filter { match in
             !old.contains { samePlace($0, match) }
         }
-        if fresh.count == 1 { return .found(fresh[0]) }
-        let exact = found.filter { $0.exact }
-        if !exact.isEmpty {
-            if exact.count == 1 { return .found(exact[0]) }
-            return .ambiguous(exact)
-        }
-        return .ambiguous(found)
+        // Among what just appeared, the item "Copy" beats "Copy Special", whatever was there before.
+        let pool = fresh.isEmpty ? found : fresh
+        if pool.count == 1 { return .found(pool[0]) }
+        let exact = pool.filter { $0.exact }
+        if exact.count == 1 { return .found(exact[0]) }
+        return .ambiguous(exact.isEmpty ? pool : exact)
     }
 
     static func samePlace(_ a: VNCSaysMatch, _ b: VNCSaysMatch) -> Bool {
@@ -154,6 +160,19 @@ public enum VNCSays {
             }
         }
         return boxes
+    }
+
+    /// Where words should be when OCR gave no box for one of them: their share of the line by letters.
+    /// The middle of the line could be another menu.
+    static func estimatedBox(
+        tokens: Range<Int>, line: OCRLine
+    ) -> (x: Int, y: Int, w: Int, h: Int) {
+        let words = line.text.split(whereSeparator: \.isWhitespace)
+        let total = max(1, words.reduce(0) { $0 + $1.count } + words.count - 1)
+        let before = words[..<tokens.lowerBound].reduce(0) { $0 + $1.count + 1 }
+        let inside = words[tokens].reduce(0) { $0 + $1.count } + tokens.count - 1
+        let left = line.x + line.w * before / total
+        return (left, line.y, max(1, line.w * inside / total), line.h)
     }
 
     static func unionBox(_ words: [OCRWord], line: OCRLine) -> (x: Int, y: Int, w: Int, h: Int) {

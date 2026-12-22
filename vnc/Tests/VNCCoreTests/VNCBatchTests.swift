@@ -355,6 +355,44 @@ final class VNCBatchTests: XCTestCase {
         XCTAssertEqual(outcome.lastPointer, VNCBatchPoint(x: 5, y: 5))
     }
 
+    /// Words in a document, and a menu with the same words that takes `opensAfter` looks to open.
+    private func clickSort(opensAfter: Int) async throws -> (at: VNCBatchPoint?, looks: Int) {
+        let steps = try VNCBatch.parse(
+            try json([["action": "click", "ref": 1], ["action": "click", "says": "Sort"]]), asciiOnly: false)
+        var closed = screen()
+        drawText(&closed, x: 10, y: 70)
+        var opened = closed
+        drawText(&opened, x: 120, y: 30)
+        let menuPixel = opened.pixel(x: 120, y: 30)
+        let inDocument = OCRLine(text: "Sort", confidence: 1, x: 10, y: 70, w: 46, h: 12)
+        let inMenu = OCRLine(text: "Sort", confidence: 1, x: 120, y: 30, w: 46, h: 12)
+        var looks = 0
+        var last: VNCBatchPoint?
+        _ = try await VNCBatchRunner.run(
+            steps: steps, baseline: closed, state: state(), lastPointer: nil,
+            send: { _, targets in last = targets.first },
+            refresh: {
+                looks += 1
+                return looks > opensAfter ? opened : closed
+            },
+            pace: { _ in }, report: { _ in },
+            recognize: { frame in
+                frame.pixel(x: 120, y: 30) == menuPixel ? [inDocument, inMenu] : [inDocument]
+            })
+        return (last, looks)
+    }
+
+    func testASlowMenuIsWaitedForInsteadOfClickingTheSameWordsBehindIt() async throws {
+        let clicked = try await clickSort(opensAfter: 3)
+        XCTAssertEqual(clicked.at, VNCBatchPoint(x: 143, y: 36))
+    }
+
+    func testWordsThatWereAlreadyThereAreClickedWhenNothingNewAppears() async throws {
+        let clicked = try await clickSort(opensAfter: 1000)
+        XCTAssertEqual(clicked.at, VNCBatchPoint(x: 33, y: 76))
+        XCTAssertGreaterThan(clicked.looks, 3)
+    }
+
     func testRunnerDoesNotRefreshBeforeTheFirstStep() async throws {
         let saved = state()
         let steps = try VNCBatch.parse(

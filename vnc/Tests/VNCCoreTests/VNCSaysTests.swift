@@ -124,6 +124,33 @@ final class VNCSaysTests: XCTestCase {
         XCTAssertEqual(match.centerY, 895)
     }
 
+    func testAnEllipsisInsideALineDoesNotHideAMenuItem() {
+        let words = [
+            word("Save", 100, 52, 40, 18), word("As...", 146, 52, 40, 18), word("Shift+Ctrl+S", 300, 52, 90, 18),
+        ]
+        let item = line("Save As... Shift+Ctrl+S", x: 100, y: 50, w: 290, h: 22, words: words)
+        let matches = VNCSays.matches(query: "Save As", in: [item])
+        XCTAssertEqual(matches.map(\.centerX), [143])
+    }
+
+    func testAWordWithoutABoxIsEstimatedFromItsPlaceInTheLine() {
+        let menus = line("File Edit View", x: 0, y: 0, w: 140, h: 20, words: [word("Fi1e", 0, 0, 40, 20)])
+        let match = VNCSays.matches(query: "View", in: [menus]).first
+        XCTAssertEqual(match?.x, 100)
+        XCTAssertEqual(match?.w, 40)
+    }
+
+    func testAmongNewMatchesTheExactOneWinsEvenWithAnOldExactOne() {
+        let old = line("Copy", x: 10, y: 10, w: 40, h: 20)
+        let item = line("Copy", x: 200, y: 50, w: 40, h: 20)
+        let special = line(
+            "Copy Special", x: 200, y: 80, w: 100, h: 20,
+            words: [word("Copy", 200, 80, 40, 20), word("Special", 246, 80, 54, 20)])
+        let decision = VNCSays.choose(query: "Copy", current: [old, item, special], previous: [old])
+        guard case .found(let match) = decision else { return XCTFail("\(decision)") }
+        XCTAssertEqual(match.y, 50)
+    }
+
     func testNoneWhenNothingMatches() {
         let target = sortLine(x: 100, y: 50)
         XCTAssertEqual(VNCSays.choose(query: "Export", current: [target], previous: []), .none)

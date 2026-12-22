@@ -20,6 +20,14 @@ ApplicationWindow {
         Button { text: "Do nothing" }
         Button { id: remove; text: "Remove me"; onClicked: remove.visible = false }
         CheckBox { text: "Option" }
+        Label { id: picked; text: "Picked: Alpha" }
+        ComboBox {
+            id: choice
+            Accessible.name: "Choice"
+            model: ["Alpha", "Beta", "Gamma"]
+            onActivated: picked.text = "Picked: " + currentText
+        }
+        Button { text: "Open choice"; onClicked: { choice.forceActiveFocus(); choice.popup.open() } }
         TextField { Accessible.name: "Field"; width: 300 }
         TextField { Accessible.name: "Shout"; width: 300; onTextChanged: Qt.callLater(() => { text = text.toUpperCase() }) }
         TextField { Accessible.name: "Password"; width: 300; echoMode: TextInput.Password; text: "hunter2-not-real" }

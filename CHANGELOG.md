@@ -2,13 +2,25 @@
 
 ## [Unreleased]
 
-- Radio buttons, checkboxes, switches and menu-item checks now show their real state in the listing
-  (`[selected]` / `[not selected]`, `[checked]` / `[not checked]`, `[mixed]`) instead of the form value
-  `"on"`, and clicking one radio reports the radios whose state changed. Unknown states show nothing.
-- README: a demo film of an agent doing six OSWorld office tasks on a Linux VM.
-- README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
+## [0.8.1] - 2026-12-21
+
+Fixes for actions that reported the wrong thing.
+
+### Fixed
+- `wrangle atspi press` in LibreOffice Calc said "confirmed" for a press that did nothing while cells were
+  selected: Calc gives selected cells a new identity on every read, and each counted as a change. Cells
+  with the same content in the same place are now the same cells.
+- Picking a drop-down item with `wrangle atspi press` works in LibreOffice, GTK3, Qt, Chromium and Electron,
+  and is confirmed only when the drop-down itself reads back the choice. A closed Qt drop-down must be
+  opened with a `wrangle vnc click` first. GTK4 items offer no press: click them over VNC at their point.
+- Safari: radio buttons, checkboxes, switches and checkable menu items show their real state (`[selected]`,
+  `[not checked]`, `[mixed]` and so on) instead of the form value "on", also when a long label is cut.
+
+### Changed
+- README: wrangle is described as full computer use, with what drives a Mac, a Linux desktop or a VM, what
+  each needs and what it holds back; a demo film; and install steps that no longer pin 0.2.0.
 - Bench: `--suite quick --record` films a run on the Omarchy guest, with an overlay of what the agent does.
-- Wrangle is now described as full computer use, with what each tool does and does not hold back.
+- CI runs on Linux, with one macOS workflow for what only a Mac can run.
 
 ## [0.8.0] - 2026-12-21
 

@@ -63,6 +63,7 @@ export const atspiGuidance: string[] = [
   "atspi refs and vnc refs are different numbers: use each only with its own tool. atspi refs keep their number while the control exists.",
   "'at X,Y' in an atspi list is where that element is on the screen: click it with vnc x and y. Text and cells have no press, so select or place the cursor that way.",
   "A press replies 'confirmed' with what changed, so no extra look is needed. 'NOT CONFIRMED' means it was delivered but nothing proved it worked: look before repeating it.",
+  "To pick a drop-down item, open the combo box if needed (press it, or a vnc click at its point for a Qt combo box), observe again, then press the item. It is confirmed only when the combo box reads back that item. GTK4 drop-down items have no press: click the item at its point with vnc.",
   "set_text replaces a field's whole text and reads it back. Do not use it on a document's paragraphs, where it would drop their formatting.",
   "Stop and ask before anything consequential, and never enter passwords or secrets.",
 ];

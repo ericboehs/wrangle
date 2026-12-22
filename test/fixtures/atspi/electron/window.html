@@ -7,6 +7,8 @@
 <button>Do nothing</button>
 <button onclick="this.remove()">Remove me</button></p>
 <p><label><input type="checkbox"> Option</label></p>
+<p id="picked">Picked: Alpha</p>
+<p><select aria-label="Choice" onchange="picked.textContent = 'Picked: ' + this.value"><option>Alpha</option><option>Beta</option><option>Gamma</option></select></p>
 <p><input aria-label="Field"></p>
 <p><input type="password" aria-label="Password" value="hunter2-not-real"></p>
 <script>

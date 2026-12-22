@@ -199,9 +199,23 @@ read-back would credit every press with the previous one's effect. A hit test on
 **GTK4 check boxes expose no action**, and GTK4 calls a password field plain `text` (its text reads as
 bullets).
 
+**Drop-downs, per toolkit** (added after the 0.8.0 probe):
+- **Calc:** combo items are `table cell`s in a separate popup window with actions `expand or contract`,
+  `edit` and `activate`. Picking needs `edit` (select and focus) then `activate` (commit); the combo
+  exposes no value, so read-back reopens the combo and checks the item's `selected` state.
+- **GTK3:** items are `menu item`s under the combo with a `click` action; the combo's Selection interface
+  names the chosen item.
+- **Qt 6:** the combo has no press action and its items appear as `menu item`s in a separate dialog when
+  opened (open it with a VNC click); `Press` on the item works and the combo's child `text` reads the value.
+- **Chromium and Electron:** items are `menu item`s under the combo with a `select` action; the chosen
+  item's `selected` state reads back.
+- **GTK4:** `Gtk.DropDown` list items expose no press action (only `listitem.scroll-to`), so picking still
+  needs a VNC click at the item's point.
+
 **LibreOffice** exposes its dialogs, toolbars and cells (name, text and bounds), but a Calc sheet
 claims 2,147,483,647 children and its cells offer neither an action nor editable text. Read the
-visible cells only; enter values over VNC.
+visible cells only; enter values over VNC. Calc recreates selected cells with new paths on every read,
+so `tree_changes` pairs gone/new records with the same fingerprint and place to avoid false proof.
 
 What this means for the design:
 

@@ -5,6 +5,8 @@
 ### Fixed
 - `wrangle vnc` and `wrangle do` work from the installed gem. No earlier gem with `wrangle vnc` could build its
   client: the gem leaves out the Swift tests, but the package still asked for them. Only a source checkout worked.
+- `wrangle do` on this Mac clicks where the text is when the menu bar is not in the picture (hidden, or on another
+  display). It clicked too high by the distance from the top of the display to the window, and said "ok".
 - A failed Swift build reports a short error instead of the path of every source file.
 
 ## [0.9.0] - 2026-12-22

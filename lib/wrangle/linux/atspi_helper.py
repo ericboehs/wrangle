@@ -27,7 +27,8 @@ MAX_CELLS = 400
 MAX_DEPTH = 60
 READ_SECONDS = 6.0
 CONFIRM_SECONDS = 2.0
-NAME_SECONDS = 2.0
+NAME_SECONDS = 2.0 # how long a name may take to appear
+STALE_SECONDS = 1.0 # how long to wait for a new match when only old ones are there after a press
 MAX_BATCH = 16
 RESTLESS_READS = 3 # changed in this many reads after one press: it moves by itself
 NAME_CHARS = 160
@@ -667,6 +668,7 @@ def run_press(row, node, record, before, moving, windows_before):
     if not quiet(Atspi.Action.do_action, node, record["action"][0], default=False):
         raise Refused("unavailable", "the app refused %r on %s %r" % (record["action"][1], record["role"], record["name"]))
     verdict, detail = watch.judge()
+    moving |= watch.restless # a batch judges its later steps, and its summary, with what this one learned
     return dict(snapshot(row, watch.reader), verdict=verdict, detail=detail, changes=watch.changes)
 
 
@@ -833,20 +835,31 @@ def named_matches(records, name, action):
 
 
 def choose_named(records, name, action, earlier=()):
-    """Pick one element for a name step; never guess between matches. Pure."""
+    """Pick one element for a name step; never guess between matches. Pure. Gives the element or None,
+    whether it is new since `earlier`, and every match that was in the running."""
     matches = named_matches(records, name, action)
-    if not matches:
-        return None, "none", []
-    if len(matches) == 1:
-        return matches[0], None, matches
-    new_paths = {change["path"] for change in tree_changes(list(earlier), list(records))
-                 if change["kind"] == "new"}
-    # An earlier read without --all lacks closed menus; those are old, not new.
-    fresh = [record for record in matches if record["path"] in new_paths and
-             not (record.get("showing") is False and record.get("role") in MENUS)]
-    if len(fresh) == 1:
-        return fresh[0], None, matches
-    return None, "ambiguous", matches
+    arrived = new_matches(matches, records, name, action, earlier)
+    pool = arrived or matches
+    if len(pool) > 1: # what just appeared goes first, then "Sort..." asked for as "Sort..." beats "Sort"
+        pool = exact_matches(pool, records, name) or pool
+    return (pool[0] if len(pool) == 1 else None), bool(arrived), pool
+
+
+def closed_item(record):
+    return record.get("showing") is False and record.get("role") in MENUS
+
+
+def new_matches(matches, records, name, action, earlier):
+    """The matches that could not be used before: they were not there, were in a closed menu, were
+    disabled, or had another name. An element recreated in its old place is not new."""
+    usable = {r["path"] for r in named_matches(list(earlier), name, action) if not closed_item(r)}
+    _gone, recreated = recreated_pairs({r["path"]: r for r in earlier}, {r["path"]: r for r in records})
+    return [r for r in matches if not closed_item(r) and r["path"] not in usable and r["path"] not in recreated]
+
+
+def exact_matches(matches, records, name):
+    wanted, by_path = " ".join(name.split()), {r["path"]: r for r in records}
+    return [r for r in matches if wanted in (" ".join(r.get("name", "").split()), menu_title(r, by_path))]
 
 
 def match_label(record, by_path):
@@ -862,25 +875,26 @@ def named_refusal(name, matches, records):
                    (name, len(matches), listed))
 
 
-def find_named(row, name, action, earlier):
-    deadline = time.monotonic() + NAME_SECONDS
-    full_checked = False
+def find_named(row, name, action, earlier, settling):
+    """The one element with this name. After a press that may still be opening something (`settling`),
+    a match that was there all along is taken only once nothing new has turned up for a moment."""
+    started, closed = time.monotonic(), None
+    settling = settling and " > " not in name # a menu path can only mean that item
     while True:
         reader = fresh_read(row)
-        record, problem, matches = choose_named(reader.records, name, action, earlier or ())
-        if record:
-            return reader.objects[record["path"]], record, reader
-        if problem == "ambiguous":
-            raise named_refusal(name, matches, reader.records)
-        if not full_checked:
-            full_checked = True
+        record, new, matches = choose_named(reader.records, name, action, earlier)
+        late = time.monotonic() - started >= (NAME_SECONDS if not (matches or closed) else STALE_SECONDS)
+        if not matches and (closed is None or late): # closed menus are slow to read, so not each time
             full = fresh_read(row, everything=True)
-            record, problem, matches = choose_named(full.records, name, action, earlier or ())
-            if record:
-                return full.objects[record["path"]], record, full
-            if problem == "ambiguous":
-                raise named_refusal(name, matches, full.records)
-        if time.monotonic() >= deadline:
+            found = choose_named(full.records, name, action, earlier)
+            closed = (full,) + found if found[2] else closed
+        if not matches and closed:
+            reader, record, new, matches = closed
+        if matches and (new and record or not settling or late):
+            if record is None:
+                raise named_refusal(name, matches, reader.records)
+            return reader.objects[record["path"]], record
+        if not matches and late:
             raise Refused("stale", "no element named %r takes %s within %g s; observe again" %
                           (name, "press" if action == "press" else "text", NAME_SECONDS))
         time.sleep(0.15)
@@ -918,34 +932,29 @@ def step_label(step, record):
     return "#%s" % step.get("ref", "?")
 
 
-def step_once(row, step, index, state):
+def step_once(row, step, state):
     """Run one step through the same checks and actions as a single command."""
     action = step["action"]
-    next_is_name = state["next_is_name"]
-    before_current = None
     if "name" in step:
-        node, record, reader = find_named(row, step["name"], action, state["earlier_all"])
-        label = step_label(step, record)
-        if next_is_name:
-            before_current = reader.records
+        node, record = find_named(row, step["name"], action, state["before"], state["settling"])
     else:
         node, record = locate(row, step["target"])
-        label = step_label(step, record)
-        if next_is_name:
-            before_current = fresh_read(row).records
     if action == "press":
         check_pressable(record)
-        if index == 0:
-            before, moving, win_before = state["initial_before"], state["initial_moving"], state["windows_start"]
-        else:
-            win_before = windows()
-            before, moving = baseline(row, state["looks"])
-        reply = run_press(row, node, record, before, moving, win_before)
+        # Read now, not before the name was found: what turned up meanwhile must not count as proof.
+        windows_before = windows()
+        before, moving = baseline(row, state["looks"])
+        reply = run_press(row, node, record, before, moving, windows_before)
+        state["restless"] |= moving
     else:
         check_settable(record)
-        before = state["initial_before"] if index == 0 else fresh_read(row).records
+        before = fresh_read(row).records
         reply = run_set_text(row, node, record, step["text"], before)
-    return label, reply, before_current
+    state["before"] = before
+    # A flipped check box or a chosen combo box item is done; any other press may still open something.
+    state["settling"] = action == "press" and record["role"] not in FLIPS and \
+        "the combo box" not in reply["detail"]
+    return step_label(step, record), reply
 
 
 def steps(request):
@@ -953,27 +962,18 @@ def steps(request):
     row = acting_app(request)
     windows_start = windows()
     looks = request.get("looks", {})
-    initial_before, initial_moving = baseline(row, looks)
-    earlier_all = fresh_read(row).records if "name" in items[0] else None
-    state = {"next_is_name": False, "earlier_all": earlier_all, "looks": looks,
-             "initial_before": initial_before, "initial_moving": initial_moving,
-             "windows_start": windows_start}
-    restless_paths = set(initial_moving)
+    start, moving = baseline(row, looks)
+    state = {"before": start, "looks": looks, "restless": moving, "settling": False}
     results, completed = [], 0
     for index, step in enumerate(items):
-        action = step["action"]
-        state["next_is_name"] = index + 1 < len(items) and "name" in items[index + 1]
-        label = step_label(step, None)
+        action, label = step["action"], step_label(step, None)
         try:
-            label, reply, before_current = step_once(row, step, index, state)
+            label, reply = step_once(row, step, state)
         except Refused as error:
             results.append({"index": index, "action": action, "label": label, "status": "stopped",
                             "verdict": "refused", "kind": error.kind, "detail": str(error)})
             break
         verdict = reply["verdict"]
-        for change in reply.get("changes", []):
-            if change.get("restless"):
-                restless_paths.update((change.get("path"), change.get("parent")))
         results.append({"index": index, "action": action, "label": label,
                         "status": "confirmed" if verdict == "confirmed" else "stopped",
                         "verdict": verdict, "detail": reply["detail"]})
@@ -981,25 +981,23 @@ def steps(request):
             break
         completed += 1
         state["looks"] = {r["path"]: r["look"] for r in reply["nodes"] if not r.get("editable")}
-        if state["next_is_name"]:
-            state["earlier_all"] = before_current
-    final_reader = fresh_read(row)
-    changes = tree_changes(initial_before, final_reader.records) + window_changes(windows_start, windows())
+    return steps_reply(row, results, completed, len(items), start, windows_start, state["restless"])
+
+
+def steps_reply(row, results, completed, total, start, windows_start, restless_paths):
+    reader = fresh_read(row)
+    changes = tree_changes(start, reader.records) + window_changes(windows_start, windows())
     for change in changes:
         change["restless"] = change.get("path") in restless_paths or change.get("parent") in restless_paths
+    changes.sort(key=lambda change: change["restless"])
     last = results[-1]
-    if completed == len(items):
-        verdict, detail, kind = "confirmed", "%d of %d steps confirmed" % (completed, len(items)), None
-    elif last["verdict"] == "refused":
-        verdict = "refused"
-        detail, kind = "step %d: %s" % (last["index"] + 1, last["detail"]), last.get("kind")
-    else:
-        verdict, detail, kind = "unconfirmed", "step %d: %s" % (last["index"] + 1, last["detail"]), None
-    reply = dict(snapshot(row, final_reader), steps=results, completed=completed, total=len(items),
-                 verdict=verdict, detail=detail, changes=changes)
-    if kind:
-        reply["kind"] = kind
-    return reply
+    reply = dict(snapshot(row, reader), steps=results, completed=completed, total=total, changes=changes)
+    if completed == total:
+        return dict(reply, verdict="confirmed", detail="%d of %d steps confirmed" % (completed, total))
+    reply["detail"] = "step %d: %s" % (last["index"] + 1, last["detail"])
+    if last["verdict"] == "refused":
+        return dict(reply, verdict="refused", kind=last["kind"])
+    return dict(reply, verdict="unconfirmed")
 
 
 # --- replies ---------------------------------------------------------------------------------------

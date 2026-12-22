@@ -279,7 +279,7 @@ class AtspiTest < Minitest::Test
     FileUtils.rm_f(File.join(@dir, "argv"))
     code, _, err = run_command("steps", "--batch", '[{"action":"press","ref":99}]')
     assert_equal 3, code
-    assert_match(/no ref 99/, err)
+    assert_match(/step 1: no ref 99/, err)
     refute File.exist?(File.join(@dir, "argv"))
   end
 

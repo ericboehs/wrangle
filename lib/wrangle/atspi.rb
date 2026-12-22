@@ -59,7 +59,7 @@ module Wrangle
     def steps(list)
       steps = parse_steps(list)
       state = load_state
-      steps = steps.map { |step| resolve_step(step, state) }
+      steps = steps.each_with_index.map { |step, index| resolve_step(step, index + 1, state) }
       request = { "op" => "steps", "steps" => steps, "looks" => state["looks"] }
       reply = call(request.merge(state["app"].slice("pid", "bus")), timeout: @batch_timeout, acting: true)
       remember(reply, state)
@@ -119,12 +119,12 @@ module Wrangle
       { "ref" => ref }
     end
 
-    def resolve_step(step, state)
+    def resolve_step(step, number, state)
       return step unless step.key?("ref")
 
       step.merge("target" => target_for(state, step["ref"]))
     rescue Refusal
-      raise Refusal.new("stale", "step #{step["ref"]}: no ref #{step["ref"]}; observe again")
+      raise Refusal.new("stale", "step #{number}: no ref #{step["ref"]}; observe again")
     end
 
     def step_name(step, number)

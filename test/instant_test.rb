@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "json"
+require "open3"
 require "wrangle/instant"
 
 class InstantTest < Minitest::Test
@@ -50,6 +52,26 @@ class InstantTest < Minitest::Test
     refused("delete this page")
     refused("find the cheapest flight")
     assert_match(/16 is the most/, refused((["undo"] * 17).join(" then ")))
+  end
+
+  def test_this_mac_opens_apps_and_addresses_itself
+    here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
+    assert_equal [%w[open TextEdit], %w[type hi]], here.call("open TextEdit, then type hi")
+    assert_equal [%w[open https://example.com]], here.call("open example.com")
+    assert_equal [%w[open http://localhost:3000/a]], here.call("go to localhost:3000/a")
+    assert_equal [%w[key super+t]], here.call("new tab")
+  end
+
+  def test_the_command_line_picks_the_mac_or_the_guest
+    exe = File.expand_path("../exe/wrangle", __dir__)
+    run = lambda do |*argv|
+      out, = Open3.capture2e({ "WRANGLE_VNC_USERNAME" => nil }, RbConfig.ruby, exe, "do", *argv, "--dry-run")
+      JSON.parse(out).first
+    end
+    assert_equal "ctrl+t", run.call("new tab")["key"]
+    [%w[--here], %w[--app Safari], %w[--front]].each do |flags|
+      assert_equal "super+t", run.call("new tab", *flags)["key"]
+    end
   end
 
   def test_clicks_and_apps

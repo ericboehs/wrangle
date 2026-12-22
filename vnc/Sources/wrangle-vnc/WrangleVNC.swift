@@ -243,6 +243,8 @@ struct WrangleVNC {
             return await runSessionDaemon(endpointString: endpointString, passwordPath: passwordPath)
         }
 
+        if command == "this-mac" { return try await ThisMac.run(args) }
+
         let endpoint = try parseEndpoint(endpointString)
         let label = "\(endpoint.host):\(endpoint.port)"
         let home = wrangleHome()

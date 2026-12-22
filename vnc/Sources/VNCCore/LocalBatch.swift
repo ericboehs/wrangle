@@ -1,0 +1,54 @@
+import Foundation
+
+/// What `wrangle do --here` runs on this Mac: the same steps as a VNC batch, plus opening an app or a
+/// web address, which a Mac can do itself without a launcher.
+public enum LocalPart: Equatable, Sendable {
+    case openApp(String)
+    case openURL(URL)
+    /// Steps up to the next opening, and the number of the first one in the whole request.
+    case steps([VNCBatchStep], first: Int)
+}
+
+public enum LocalBatch {
+    public static func parse(_ json: String) throws -> [LocalPart] {
+        guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
+        else { throw VNCUsageError("--batch must be a JSON list of steps") }
+        guard (1...VNCBatch.maxSteps).contains(list.count) else {
+            throw VNCUsageError("--batch takes 1 to \(VNCBatch.maxSteps) steps")
+        }
+        var parts: [LocalPart] = []
+        var pending: [[String: Any]] = []
+        func flush(before number: Int) throws {
+            guard !pending.isEmpty else { return }
+            let data = try JSONSerialization.data(withJSONObject: pending)
+            let steps = try VNCBatch.parse(String(decoding: data, as: UTF8.self), asciiOnly: false)
+            let first = number - pending.count
+            for (offset, step) in steps.enumerated() {
+                switch step.action {
+                case .type, .key, .click(.says, _, _): continue
+                default: throw VNCUsageError("step \(first + offset): on this Mac a step opens, types, presses a key or clicks what the screen says")
+                }
+            }
+            parts.append(.steps(steps, first: first))
+            pending = []
+        }
+        for (index, item) in list.enumerated() {
+            guard item["action"] as? String == "open" else {
+                pending.append(item)
+                continue
+            }
+            try flush(before: index + 1)
+            if let app = item["app"] as? String, !app.isEmpty {
+                parts.append(.openApp(app))
+            } else if let text = item["url"] as? String, let url = URL(string: text), url.host != nil,
+                ["http", "https"].contains(url.scheme)
+            {
+                parts.append(.openURL(url))
+            } else {
+                throw VNCUsageError("step \(index + 1): open takes an app or an http(s) url")
+            }
+        }
+        try flush(before: list.count + 1)
+        return parts
+    }
+}

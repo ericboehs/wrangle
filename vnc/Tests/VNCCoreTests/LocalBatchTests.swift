@@ -1,0 +1,27 @@
+import XCTest
+
+@testable import VNCCore
+
+final class LocalBatchTests: XCTestCase {
+    func testOpeningsSplitTheStepsAndTheirNumbersGoOn() throws {
+        let parts = try LocalBatch.parse(
+            #"[{"action":"key","key":"super+t"},{"action":"open","app":"TextEdit"},{"action":"type","text":"hi"},{"action":"click","says":"File"},{"action":"open","url":"https://example.com"}]"#)
+        XCTAssertEqual(parts.count, 4)
+        guard case .steps(let one, first: 1) = parts[0], case .steps(let two, first: 3) = parts[2] else {
+            return XCTFail("\(parts)")
+        }
+        XCTAssertEqual([one.count, two.count], [1, 2])
+        XCTAssertEqual(parts[1], .openApp("TextEdit"))
+        XCTAssertEqual(parts[3], .openURL(URL(string: "https://example.com")!))
+    }
+
+    func testWhatThisMacDoesNotTakeIsRefusedWhole() {
+        for bad in [
+            "{}", "[]", #"[{"action":"open"}]"#, #"[{"action":"open","url":"file:///etc/passwd"}]"#,
+            #"[{"action":"click","x":1,"y":2}]"#, #"[{"action":"click","ref":2}]"#,
+            #"[{"action":"key","key":"a"},{"action":"scroll","says":"File"}]"#,
+        ] {
+            XCTAssertThrowsError(try LocalBatch.parse(bad), bad)
+        }
+    }
+}

@@ -82,6 +82,11 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     }
 }
 
+@Test func answers() {
+    #expect(answer(["Looking…", "Act: scroll down", "Done, I scrolled."]) == "Done, I scrolled.")
+    #expect(answer(["One line.", "Act: is what I call it."]) == "One line.\nAct: is what I call it.")
+}
+
 @Test func transitions() throws {
     var session = Session.idle
     let p = try plan(#"[{"action":"click","says":"Send"}]"#)

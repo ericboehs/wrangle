@@ -248,7 +248,7 @@ final class App: NSObject {
                 while recent.count > 3 || recent.joined(separator: "\n").count > 450 { recent.removeFirst() }
                 panel.show("Tap \(chord) to stop.\n" + recent.joined(separator: "\n"))
             }
-            output = recent.joined(separator: "\n")
+            output = answer(recent)
         } else {
             let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
             output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

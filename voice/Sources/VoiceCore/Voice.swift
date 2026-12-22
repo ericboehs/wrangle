@@ -26,6 +26,11 @@ public func brief(_ message: String, lines: Int = 8, characters: Int = 500) -> S
     return short.count < message.count ? short + " …" : short
 }
 
+// What the agent said, without the steps it reported on the way.
+public func answer(_ lines: [String]) -> String {
+    lines.drop(while: { $0 == "Looking…" || $0.hasPrefix("Act: ") }).joined(separator: "\n")
+}
+
 public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String

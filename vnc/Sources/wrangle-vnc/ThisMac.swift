@@ -382,10 +382,14 @@ enum ThisMac {
         }
     }
 
+    private static func move(to point: CGPoint) {
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+    }
+
     private static func click(at point: CGPoint, right: Bool, count: Int) async throws {
         let button: CGMouseButton = right ? .right : .left
-        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: button)?
-            .post(tap: .cghidEventTap)
+        move(to: point)
         try await pause(0.05)
         for number in 1...max(1, count) {
             try checkFront()
@@ -409,8 +413,10 @@ enum ThisMac {
         let sees = CGPreflightScreenCaptureAccess()
         let before = sees ? try await capture() : nil
         let point = CGPoint(x: window.midX, y: window.midY)
-        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
+        // The pointer goes back afterwards, so that nothing it happens to rest on pops up.
+        var home = CGEvent(source: nil)?.location
+        move(to: point)
+        defer { if let home { move(to: home) } }
         try await pause(0.05)
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         // Most of a window in small turns, or far enough for a very long page.
@@ -425,6 +431,8 @@ enum ThisMac {
             )?.post(tap: .cghidEventTap)
             try await pause(0.012)
         }
+        if let back = home { move(to: back) }
+        home = nil
         guard let before else { return nil }
         try await pause(0.25)
         let after = try await capture()

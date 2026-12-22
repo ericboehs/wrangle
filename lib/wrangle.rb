@@ -43,6 +43,7 @@ require_relative "wrangle/desktop_task_host"
 require_relative "wrangle/vnc_tool"
 require_relative "wrangle/atspi"
 require_relative "wrangle/atspi_command"
+require_relative "wrangle/instant"
 
 # Computer use for AI agents: Safari, macOS apps, Linux apps and VMs.
 #

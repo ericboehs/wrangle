@@ -1,0 +1,134 @@
+# frozen_string_literal: true
+
+require "json"
+require_relative "errors"
+
+module Wrangle
+  # Plain requests that need no model: "next tab", "press ctrl+s", "click Save", "type \"hi\" then press
+  # enter". Each phrase is looked up, never interpreted, and becomes steps for `wrangle vnc steps`. A
+  # request with any part that is not understood is refused whole, before anything is sent.
+  class Instant
+    class NotUnderstood < Error; end
+
+    # phrase => [Linux key, macOS key]
+    KEYS = {
+      "next tab" => %w[ctrl+Tab ctrl+Tab], "previous tab" => %w[ctrl+shift+Tab ctrl+shift+Tab],
+      "new tab" => %w[ctrl+t super+t], "close tab" => %w[ctrl+w super+w],
+      "reopen tab" => %w[ctrl+shift+t super+shift+t],
+      "reload" => %w[ctrl+r super+r], "back" => %w[alt+Left super+bracketleft],
+      "forward" => %w[alt+Right super+bracketright],
+      "zoom in" => %w[ctrl+plus super+plus], "zoom out" => %w[ctrl+minus super+minus],
+      "actual size" => %w[ctrl+0 super+0],
+      "undo" => %w[ctrl+z super+z], "redo" => %w[ctrl+shift+z super+shift+z],
+      "copy" => %w[ctrl+c super+c], "paste" => %w[ctrl+v super+v], "cut" => %w[ctrl+x super+x],
+      "select all" => %w[ctrl+a super+a], "save" => %w[ctrl+s super+s], "find" => %w[ctrl+f super+f],
+      "scroll down" => %w[Page_Down Page_Down], "scroll up" => %w[Page_Up Page_Up],
+      "scroll to top" => %w[ctrl+Home super+Up], "scroll to bottom" => %w[ctrl+End super+Down]
+    }.freeze
+    ALSO = {
+      "prev tab" => "previous tab", "last tab" => "previous tab", "refresh" => "reload",
+      "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
+      "scroll to end" => "scroll to bottom"
+    }.freeze
+    KEY_NAMES = {
+      "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
+      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "up" => "Up", "down" => "Down",
+      "left" => "Left", "right" => "Right", "home" => "Home", "end" => "End",
+      "page up" => "Page_Up", "page down" => "Page_Down"
+    }.freeze
+    MODIFIERS = {
+      "ctrl" => "ctrl", "control" => "ctrl", "shift" => "shift", "alt" => "alt", "option" => "alt",
+      "super" => "super", "cmd" => "super", "command" => "super", "win" => "super"
+    }.freeze
+    CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
+    FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
+    SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
+    HOST = %r{\A(?:https?://)?(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?::\d+)?(?:/\S*)?\z}i
+    MAX_STEPS = 16
+
+    def initialize(mac: false, launcher: nil)
+      @mac = mac
+      @launcher = launcher || ("super+space" if mac)
+    end
+
+    def steps(request)
+      parts = split(request.to_s.strip)
+      raise NotUnderstood, "nothing to do" if parts.empty?
+
+      steps = parts.flat_map { |part| part_steps(part) }
+      raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
+
+      steps
+    end
+
+    private
+
+    # Splits at "then", "and" and commas, but never inside quotes.
+    def split(request)
+      quotes = []
+      masked = request.gsub(/"[^"]*"|“[^”]*”/) { |quote| quotes.push(quote) && "\u0000#{quotes.length - 1}\u0000" }
+      masked.split(SPLIT).map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
+            .reject(&:empty?)
+    end
+
+    def part_steps(part)
+      phrase = part.downcase.delete_suffix(".").squeeze(" ")
+      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || opened(part.delete_suffix(".")) ||
+        raise(NotUnderstood, "#{part.inspect} is not something wrangle does without a model")
+    end
+
+    def named_key(phrase)
+      [phrase, phrase.sub(FILLER, "")].each do |words|
+        keys = KEYS[ALSO.fetch(words, words)]
+        return [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }] if keys
+      end
+      nil
+    end
+
+    def pressed(phrase)
+      words = phrase[/\A(?:press|hit)\s+(?:the\s+)?(.+?)(?:\s+key)?\z/, 1] or return
+      *held, last = words.include?("+") ? words.split(/\s*\+\s*/) : modified(words)
+      held = held.map { |name| MODIFIERS[name] }
+      key = KEY_NAMES[last] || (last if last&.match?(/\A(?:[a-z0-9]|f(?:[1-9]|1[0-2]))\z/))
+      return unless key && held.all?
+
+      key = key.upcase if key.match?(/\Af\d/)
+      [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
+    end
+
+    def modified(words)
+      held = words.split.take_while { |word| MODIFIERS.key?(word) }
+      [*held, words.split.drop(held.length).join(" ")]
+    end
+
+    def typed(part)
+      text = part[/\Atype\s+(.+)\z/im, 1] or return
+      [{ "action" => "type", "text" => unquote(text) }]
+    end
+
+    def clicked(part)
+      verb, target = part.match(/\A((?:double |right )?click)\s+(?:on\s+)?(.+)\z/i)&.captures
+      return unless verb
+
+      label = unquote(target)
+      [{ "action" => "click", "says" => label, **CLICKS.fetch(verb.downcase), "wait" => 0.2 }]
+    end
+
+    def opened(part)
+      target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] or return
+      target = unquote(target)
+      if target.match?(HOST)
+        return [{ "action" => "key", "key" => @mac ? "super+l" : "ctrl+l", "wait" => 0.2 },
+                { "action" => "type", "text" => "#{target}\n", "wait" => 1 }]
+      end
+      return unless target.match?(/\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/)
+      raise NotUnderstood, "to open apps by name, set WRANGLE_VNC_LAUNCHER to the guest's launcher key" unless @launcher
+
+      [{ "action" => "key", "key" => @launcher, "wait" => 0.7 },
+       { "action" => "type", "text" => target, "wait" => 0.7 },
+       { "action" => "key", "key" => "Return", "wait" => 1 }]
+    end
+
+    def unquote(text) = text[/\A["“](.*)["”]\z/m, 1] || text
+  end
+end

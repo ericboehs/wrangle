@@ -165,6 +165,13 @@ class BenchQuickTest < Minitest::Test
     assert_equal [["calc-sort", 1], ["impress-font", 1], ["calc-sort", 2], ["impress-font", 2]], tries
   end
 
+  # How the film reads a run needs no Pillow, screen or guest, so it runs here.
+  def test_the_films_own_checks
+    out, status = Open3.capture2e("python3", File.expand_path("bench_film_check.py", __dir__))
+
+    assert_predicate status, :success?, out
+  end
+
   def test_unknown_tools_and_tasks_are_refused
     assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { tools: "vnc,safari" }, desk: FakeDesk.new) }
     assert_raises(ArgumentError) { run_suite({ "score" => 1.0 }, only: ["nope"]) }

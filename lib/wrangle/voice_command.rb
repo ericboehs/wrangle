@@ -114,7 +114,7 @@ module Wrangle
 
     def source_key
       digest = Digest::SHA256.new
-      Dir.glob("{AppIcon.icns,Info.plist,Package.swift,Sources/**/*.swift}", base: ROOT).sort.each do |file|
+      Dir.glob("{*.icns,*.png,Info.plist,Package.swift,Sources/**/*.swift}", base: ROOT).sort.each do |file|
         digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
       end
       digest.hexdigest
@@ -129,7 +129,7 @@ module Wrangle
         FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
         FileUtils.cp(File.join(ROOT, "Info.plist"), File.join(staged, "Contents"))
         resources = FileUtils.mkdir_p(File.join(staged, "Contents/Resources")).first
-        FileUtils.cp(File.join(ROOT, "AppIcon.icns"), resources)
+        FileUtils.cp(%w[AppIcon.icns MenuBarIcon.png].map { File.join(ROOT, _1) }, resources)
         sign(staged)
         FileUtils.rm_rf(app)
         File.rename(staged, app)

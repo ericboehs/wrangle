@@ -89,7 +89,7 @@ class VoiceCommandTest < Minitest::Test
       assert_output(nil, /permissions again/) { app = command.bundle(dir) }
 
       assert_equal ["Apple Development: A (1)", "-"], signed
-      assert_path_exists File.join(app, "Contents/Resources/AppIcon.icns")
+      %w[AppIcon.icns MenuBarIcon.png].each { assert_path_exists File.join(app, "Contents/Resources", _1) }
     end
   end
 

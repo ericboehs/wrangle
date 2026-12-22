@@ -32,8 +32,15 @@ public func fromAgent(_ text: String) -> String {
 }
 
 // What the panel asks before a risky plan or the agent runs. It names the app, settled during the preview.
-public func confirmation(_ body: String, app: String, chord: String) -> String {
-    "In \(app):\n\(body)\n\nTap \(chord) to do it. Hold it to speak again, or press Esc to cancel."
+/// The shortcut as a Mac writes it: ctrl+option+space is ⌃⌥Space.
+public func keys(_ chord: String) -> String {
+    let symbols = ["ctrl": "⌃", "control": "⌃", "option": "⌥", "alt": "⌥", "shift": "⇧", "cmd": "⌘", "command": "⌘"]
+    return chord.lowercased().split(separator: "+").map { symbols[String($0)] ?? $0.capitalized }.joined()
+}
+
+/// Under a question: how to answer it.
+public func answers(_ chord: String) -> String {
+    "Tap \(keys(chord)) to do it  ·  hold to speak again  ·  esc to cancel"
 }
 
 // What the agent said, without the steps it reported on the way.

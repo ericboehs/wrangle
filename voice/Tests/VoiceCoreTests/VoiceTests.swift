@@ -34,9 +34,9 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
 }
 
 @Test func questionsNameTheAppAndAgentTextIsMarked() {
-    let prompt = confirmation("Click “Send”", app: "Mail", chord: "ctrl+option+space")
-    #expect(prompt.hasPrefix("In Mail:\nClick “Send”"))
-    #expect(prompt.contains("Hold it to speak again"))
+    #expect(keys("ctrl+option+space") == "⌃⌥Space")
+    #expect(keys("cmd+shift+j") == "⌘⇧J")
+    #expect(answers("ctrl+option+space") == "Tap ⌃⌥Space to do it  ·  hold to speak again  ·  esc to cancel")
     #expect(fromAgent("Done.\nTap ctrl+option+space to send") == "Agent › Done.\nAgent › Tap ctrl+option+space to send")
 }
 

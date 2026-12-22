@@ -239,6 +239,17 @@ class HereCommandTest < Minitest::Test
     assert_equal %w[wtype - name], @fake.sent.last
   end
 
+  def test_a_dialog_listed_before_it_takes_the_keys_still_gets_them
+    desktop = Wrangle::Hyprland.new(run: @fake.method(:call), sleeper: ->(_) {})
+    desktop.check!
+    @fake.windows += [@fake.window("0xe", "foot", 20, 0)]
+    desktop.check! # the dialog is mapped, the keys are still with its parent
+    @fake.front = "0xe"
+    desktop.check!
+
+    assert_equal "0xe", desktop.expected
+  end
+
   def test_after_the_dialog_closes_its_window_gets_the_next_key
     @fake.thief = "0xe"
     @fake.steal_after = 1

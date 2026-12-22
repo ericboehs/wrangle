@@ -14,6 +14,9 @@
   says what it printed last; `wrangle doctor` says first that starting it may take minutes. Places are pixels of
   the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
 
+### Fixed
+- On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
+
 ## [0.10.0] - 2026-12-22
 
 Wrangle now runs on a Linux desktop too, in part. On Omarchy (Hyprland) it reads and presses apps, drives Chromium,

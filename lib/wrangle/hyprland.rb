@@ -235,9 +235,13 @@ module Wrangle
       !@known.include?(address) || (@trail.include?(address) && windows.none? { _1["address"] == @expected })
     end
 
-    # Keys go to this window, and the windows there now are not new.
+    # Keys go to this window, and the windows there when it was first chosen are not new. Looking again while
+    # it is still in front must not add to them: a dialog can be listed a moment before it takes the keys.
     def expect(window)
-      @expected = window&.fetch("address")
+      address = window&.fetch("address")
+      return if address && address == @expected
+
+      @expected = address
       @trail |= [@expected].compact
       @pid = window&.fetch("pid")
       @known = windows.map { _1["address"] }

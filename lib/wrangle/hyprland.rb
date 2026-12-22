@@ -293,7 +293,7 @@ module Wrangle
     def covering(window, area)
       shown = monitors.map { _1.dig("activeWorkspace", "id") }
       special = monitors.filter_map { _1.dig("specialWorkspace", "id") } - [0]
-      above = !window["floating"] && !window["fullscreen"]
+      above = !window["floating"] && !fullscreen?(window)
       windows.find do |other|
         place = other.dig("workspace", "id")
         next false if other["address"] == window["address"] || other["hidden"]
@@ -307,7 +307,7 @@ module Wrangle
     # A notification, launcher or on-screen display over area: a layer on top, or an overlay one over a
     # fullscreen window.
     def overlay(window, area)
-      levels = window["fullscreen"] ? %w[3] : %w[2 3]
+      levels = fullscreen?(window) ? %w[3] : %w[2 3]
       ask("layers").values.flat_map { |screen| screen["levels"].values_at(*levels).compact.flatten }
                    .find { |layer| overlap?(area, layer.values_at("x", "y", "w", "h")) }
     end
@@ -335,6 +335,13 @@ module Wrangle
           @sleeper.call(0.05)
         end
       end
+    end
+
+    # Hyprland says 0 for not at all, 1 for maximised, under which the bar and popups still show, and 2 or 3
+    # for the whole screen. Ruby takes 0 for true.
+    def fullscreen?(window)
+      mode = window["fullscreen"]
+      mode == true || (mode.is_a?(Integer) && mode.anybits?(2))
     end
 
     # A monitor turned a quarter shows its width as height, as its screenshot does.

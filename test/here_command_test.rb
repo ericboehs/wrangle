@@ -25,7 +25,7 @@ class HereCommandTest < Minitest::Test
     def window(address, name, pid, order)
       { "address" => address, "class" => name, "initialClass" => name, "pid" => pid, "mapped" => true, "title" => "T",
         "focusHistoryID" => order, "at" => [100, 100], "size" => [800, 600],
-        "workspace" => { "id" => 1, "name" => "1" } }
+        "workspace" => { "id" => 1, "name" => "1" }, "floating" => false, "fullscreen" => 0 }
     end
 
     def call(*command, input: "")
@@ -506,19 +506,21 @@ class HereCommandTest < Minitest::Test
     @fake.windows.last["at"] = [130, 90]
     @fake.windows[1]["floating"] = true
     assert_equal 0, command.run(%w[click-text Save]), "the floating front window is raised over the other"
-    @fake.windows[1].merge!("floating" => false, "fullscreen" => 1)
+    @fake.windows[1].merge!("floating" => false, "fullscreen" => 2)
     assert_equal 0, command.run(%w[click-text Save]), "a fullscreen window hides the floating ones"
     assert_equal 3, presses.length
   end
 
   def test_nothing_is_clicked_under_a_notification_or_launcher
-    @reader.answers = [[["Save", 0, 0]]] * 3
+    @reader.answers = [[["Save", 0, 0]]] * 4
     note = { "namespace" => "notifications", "x" => 110, "y" => 95, "w" => 300, "h" => 40 }
     @fake.layers = { "V-1" => { "levels" => { "0" => [], "2" => [note] } } }
 
     assert_equal 1, command.run(%w[click-text Save])
     assert_match(/notifications lies over foot; nothing was clicked/, @err.string)
     @fake.windows[1]["fullscreen"] = 1
+    assert_equal 1, command.run(%w[click-text Save]), "a maximised window leaves the top layer showing"
+    @fake.windows[1]["fullscreen"] = 2
     assert_equal 0, command.run(%w[click-text Save]), "a top layer is hidden by a fullscreen window"
     @fake.layers["V-1"]["levels"]["3"] = [note]
     assert_equal 1, command.run(%w[click-text Save]), "an overlay one is not"

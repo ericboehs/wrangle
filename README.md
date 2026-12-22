@@ -593,7 +593,7 @@ While the agent works:
 - **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the
   whole text it will type or the whole address it will open. A tap allows **exactly that one step, once**; Esc is no
   and the agent carries on (told not to do the same thing another way); holding the key says no and lets you speak a
-  correction. A tap that begins within 0.7 s of the question appearing is ignored, in case you were reaching to talk,
+  correction. A tap that begins within 1.2 s of the question appearing is ignored, in case you were reaching to talk,
   and an unanswered question is a no after 30 s. Time spent on questions and corrections does not count against the
   agent's five minutes.
 
@@ -613,18 +613,22 @@ words (Send, Delete, OK, Continue, Archive and more) in click labels, and again 
 on and the control under the pointer just before the button goes down.
 
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
-the pointer or with the keyboard, Return where a dialog's default button is risky, a right click, Return or a
-newline outside TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say,
-single letter, digit or sign keys, Command–Q, –L, –T, –N, –V (paste), –D, –Delete, –Backspace, –Return, Mail's
-archive and junk shortcuts, and Delete or typing right after Select All. A question too long to show in full (the
-panel shows about eight lines) is refused instead. An approved step runs as a confirmed voice command would: still
-only in the app in front, still never into a password field, without the screen checks above for that one step.
-The approval is bound to a digest of the step, its place in the action, the app in front and a one-time nonce,
-written by `wrangle agent` itself; nothing the model sends can make or reuse one.
+the pointer or with the keyboard, Return where a dialog's default button is risky, Return or a newline outside
+TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
+Command–Return, and Delete or typing right after Select All. The question quotes only the risky word it found (at
+most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.
+A question too long to show in full (the panel shows about eight lines) is refused instead. An approved step keeps
+every screen check: `this-mac --allow-ask REASON` lets only a question with exactly that reason through, so a new or
+different reason (another control under the pointer, a dialog that appeared) is asked again, and nothing in the
+never list can be approved. The approval is bound to a digest of the step, its place in the action, the app in
+front, its window title, what has the keyboard, the reasons asked about and a one-time nonce, written by
+`wrangle agent` itself; nothing the model sends can make or reuse one.
 
 **Never, with no question:** password stores and password fields, terminals, editors, launchers, System Settings
 and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
-Command–Space, Control–F-keys, Force Quit, a locked screen, the browser's address field, keys whose target can't be
+Command–Space, Control–F-keys, Force Quit, a right click, single letter, digit or sign keys, Command–L, –T, –N,
+–V (paste), –D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:
+the question cannot show the clipboard, the dialog or the selection they act on), a locked screen, the browser's address field, keys whose target can't be
 read, and another app coming to the front. In Finder no double click, Command–O, Command–Down or Open (they open
 the selected file). In more detail:
 

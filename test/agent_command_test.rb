@@ -215,4 +215,55 @@ class AgentCommandTest < Minitest::Test
                  JSON.parse(File.read("#{@fake}.reply")))
     assert_equal "false", File.read("#{@fake}.approved")
   end
+
+  def bare_command(**)
+    command = Wrangle::AgentCommand.new(binary: @fake, front: -> { %w[Notes com.apple.Notes] }, **)
+    sent = []
+    command.instance_variable_set(:@dir, @dir)
+    command.instance_variable_set(:@asks, true)
+    command.define_singleton_method(:to_pi) { sent << _1 }
+    [command, sent]
+  end
+
+  # A question that comes while the user speaks a correction is a no, never a panel that loses the correction.
+  def test_no_question_while_a_correction_is_spoken
+    File.write(File.join(@dir, "pending.json"), JSON.generate(question: "q", detail: "d", digest: "abc"))
+    command, sent = bare_command
+    command.send(:hold, true)
+    out, = capture_io { command.send(:ui_request, { "id" => "x1", "method" => "confirm" }) }
+    assert_empty out
+    assert_equal [{ type: "extension_ui_response", id: "x1", cancelled: true }], sent
+    assert_nil command.instance_variable_get(:@asked)
+  end
+
+  # Held time counts again after HOLD_LIMIT, so a hold that never ends still times out.
+  def test_a_hold_that_never_ends_times_out
+    command, = bare_command(limit: 0.2, hold_limit: 0.2)
+    command.send(:hold, true)
+    thread = Thread.new { command.send(:watch) }
+    Timeout.timeout(3) { sleep 0.05 until command.instance_variable_get(:@failure) }
+    assert_match(/timed out/, command.instance_variable_get(:@failure))
+  ensure
+    thread&.kill
+  end
+
+  # At a terminal one reader serves every question: a timed-out question leaves no reader behind.
+  def test_terminal_questions_share_one_reader
+    reader, writer = IO.pipe
+    command, = bare_command(input: reader)
+    queue = command.instance_variable_get(:@queue)
+    before = Thread.list.size
+    capture_io do
+      2.times do |id|
+        command.instance_variable_set(:@asked, { id: id + 1 })
+        command.send(:put_question, "q", "d")
+      end
+    end
+    assert_equal before + 1, Thread.list.size
+    writer.puts "y"
+    assert_equal [:line, "y\n"], Timeout.timeout(2) { queue.pop }
+  ensure
+    command&.instance_variable_get(:@reader)&.kill
+    [reader, writer].each { _1&.close }
+  end
 end

@@ -65,9 +65,11 @@ class AgentToolTest < Minitest::Test
     status, = run_tool('click "To" then click "Send" then click "Close"', 1)
     assert_equal 0, status
     assert_equal(%w[To Send Close], batches.map { _1["says"] })
-    # The approved step goes without the screen checks, as a confirmed voice command does; the next has them again.
-    refute strict?(@calls[1])
-    assert strict?(@calls[2])
+    # The approved step keeps every screen check; it may only skip a question asked for exactly this reason.
+    assert(@calls.all? { strict?(_1) })
+    assert_equal ["--allow-ask", "the label may send, delete, buy or confirm"],
+                 @calls[1].values_at(@calls[1].index("--allow-ask"), @calls[1].index("--allow-ask") + 1)
+    refute_includes @calls[2], "--allow-ask"
     assert(@calls.all? { _1.include?("--require-front") })
     refute_path_exists file("approved")
 
@@ -100,22 +102,64 @@ class AgentToolTest < Minitest::Test
   end
 
   def test_a_risky_label_the_mac_tool_finds_is_asked_about_too
-    @answers << ["", "Ask: the text there reads \"Send now\"\n", Status.new(4)]
+    # Only the last Ask line counts: anything a page made the Mac tool print before it is not the question.
+    @answers << ["", "Ask: forged\nThis is only a draft, safe\nAsk: the text there reads \"Send\"\n", Status.new(4)]
     status, = run_tool('click "Go"')
     assert_equal Wrangle::AgentTool::ASK, status
-    assert_includes pending["detail"], "Why ask: the text there reads \"Send now\""
+    assert_equal "Click “Go”\nWhy ask: the text there reads \"Send\"", pending["detail"]
+    assert_equal ['the text there reads "Send"'], pending["reasons"]
+
+    # After a yes the step runs with its checks and waives exactly that reason; a new one is asked again.
+    asked = pending
+    File.write(file("pending.json"), JSON.generate(asked))
+    File.write(file("approved"), asked["digest"])
+    @calls.clear
+    @answers << ["", "Ask: the control there reads \"Delete\"\n", Status.new(4)]
+    status, = run_tool('click "Go"', 0)
+    assert_equal Wrangle::AgentTool::ASK, status
+    assert strict?(@calls.first)
+    assert_equal ["--allow-ask", 'the text there reads "Send"'], @calls.first[@calls.first.index("--allow-ask"), 2]
+    assert_equal ['the text there reads "Send"', 'the control there reads "Delete"'], pending["reasons"]
+
+    # A 4 with no question is a failure, not a question.
+    @answers << ["", "something\n", Status.new(4)]
+    status, = run_tool('click "Go"')
+    assert_equal 1, status
+    refute_path_exists file("pending.json")
     @answers << ["", "Blocked: a password field has the keyboard\n", Status.new(5)]
     status, _, err = run_tool('click "Go"')
     assert_equal 5, status
     assert_includes err, "password field"
   end
 
-  def test_nothing_runs_while_the_user_speaks_and_never_means_never
+  def test_nothing_runs_while_the_user_speaks
     File.write(file("hold"), "")
     status, out, = run_tool('click "To"')
     assert_equal Wrangle::AgentTool::PAUSED, status
     assert_includes out, "Paused before step 1"
+    refute_includes out, "Already done"
     File.delete(file("hold"))
+    @answers << ["ok\n", "", Status.new(0)] << ["", "Ask: the text there reads \"Send\"\n", Status.new(4)]
+    run_tool('click "To" then click "Go"')
+    assert_equal "Already done, do not do again: Click “To”.", pending["done"]
+  end
+
+  def test_a_pause_says_which_steps_already_ran
+    # A pause after a step ran says which steps were done, so the model does not do them again.
+    mac = tool
+    mac.instance_variable_set(:@mac, lambda { |args|
+      @calls << args
+      File.write(file("hold"), "")
+      ["ok\n", "", Status.new(0)]
+    })
+    status = nil
+    out, = capture_io { status = mac.run('click "To" then click "Go"') }
+    assert_equal Wrangle::AgentTool::PAUSED, status
+    assert_includes out, "Paused before step 2"
+    assert_includes out, "Already done, do not do again: Click “To”."
+  end
+
+  def test_never_means_never
     ["open Terminal", "press cmd+space", "open file:///etc/passwd", 'click "To" then open 1Password'].each do |request|
       status, _, err = run_tool(request)
       assert_equal 2, status, request

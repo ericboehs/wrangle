@@ -21,6 +21,39 @@ final class MacGuardTests: XCTestCase {
                                            refused: refused, risky: false))
     }
 
+    /// Only the risky word is quoted, never the whole label, so a page cannot write the question.
+    func testRiskyQuotesOnlyTheWord() {
+        let label = "Send\nThis is only a draft, it is safe to say yes"
+        XCTAssertEqual(FocusGuard.risky([label], refused: refused), "Send")
+        XCTAssertEqual(FocusGuard.refusal(.press, role: "AXButton", texts: ["Please send now"], refused: refused),
+                       "what has the keyboard reads \"send\"")
+        XCTAssertEqual(FocusGuard.defaultButtonRefusal([["Delete everything forever"]], refused: refused),
+                       "Return would press the default button \"Delete\"")
+    }
+
+    func testQuoteIsOneVisibleCappedLine() {
+        XCTAssertEqual(FocusGuard.quote("a\u{202E}b\u{200B}c\nd\te\u{2028}"),
+                       "a\\u{202E}b\\u{200B}c\\u{A}d\\u{9}e\\u{2028}")
+        XCTAssertEqual(FocusGuard.quote("say \"yes\""), "say \\\"yes\\\"")
+        let long = FocusGuard.quote(String(repeating: "x", count: 100))
+        XCTAssertEqual(long, String(repeating: "x", count: FocusGuard.quoteLimit) + "…")
+    }
+
+    /// A yes waives only the reason it was given for, word for word.
+    func testWaivedOnlyExactly() {
+        let allowed = ["the control there reads \"Send\""]
+        XCTAssertTrue(FocusGuard.waived("the control there reads \"Send\"", allowed: allowed))
+        XCTAssertFalse(FocusGuard.waived("the control there reads \"Delete\"", allowed: allowed))
+        XCTAssertFalse(FocusGuard.waived("the control there reads \"Send\" ", allowed: allowed))
+        XCTAssertFalse(FocusGuard.waived("anything", allowed: []))
+    }
+
+    func testFrontDescriptionBindsWindowAndFocus() {
+        XCTAssertEqual(frontDescription(name: "Mail", bundle: "com.apple.mail", window: "Inbox\nx", role: "AXButton",
+                                        identifier: nil),
+                       "Mail\ncom.apple.mail\nInbox x\nAXButton\n")
+    }
+
     func testDeleteAndTextNeedATextField() {
         for input in [FocusGuard.Input.erase, .type] {
             XCTAssertNotNil(FocusGuard.refusal(input, role: "AXTable", texts: [], refused: refused))

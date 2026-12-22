@@ -170,13 +170,15 @@ public enum Session: Equatable {
     case asking(String, app: String, until: ContinuousClock.Instant), agent(String, app: String)
     /// Listening for a correction while the agent works. The agent holds: no further step runs meanwhile.
     case correcting(String, app: String)
+    /// The correction is being written out. No question is shown meanwhile: it would hide the correction.
+    case sending(String, app: String)
     /// The agent asks before one step. A tap that begins within `arming` of it appearing never approves.
     case question(Int, request: String, app: String, shown: ContinuousClock.Instant, until: ContinuousClock.Instant)
     /// The key went down on a question. A short tap answers it; holding on drops it and starts listening.
     indirect case tapping(Session, since: ContinuousClock.Instant)
 
     public static let tap = Duration.milliseconds(400)
-    public static let arming = Duration.milliseconds(700)
+    public static let arming = Duration.milliseconds(1200)
     public static let answerWait = Duration.seconds(30)
 
     public enum Press: Equatable { case listen, submit, wait, stop, none, correct, say }
@@ -211,7 +213,7 @@ public enum Session: Equatable {
         case .question: self = .tapping(self, since: now); return .wait
         // While the agent works a tap listens for a correction, and the next sends it.
         case let .agent(request, app): self = .correcting(request, app: app); return .correct
-        case let .correcting(request, app): self = .agent(request, app: app); return .say
+        case let .correcting(request, app): self = .sending(request, app: app); return .say
         case .running: self = .idle; return .stop
         default: return .none
         }
@@ -262,6 +264,14 @@ public enum Session: Equatable {
         }
     }
 
+    /// The correction is sent (or dropped): the agent is at work again. False when the session moved on.
+    @discardableResult
+    public mutating func sent() -> Bool {
+        guard case let .sending(request, app) = self else { return false }
+        self = .agent(request, app: app)
+        return true
+    }
+
     /// The agent asks. Only while it is plainly at work; otherwise the answer is no at once.
     public mutating func ask(_ id: Int, now: ContinuousClock.Instant = .now) -> Bool {
         guard case let .agent(request, app) = self else { return false }
@@ -285,4 +295,27 @@ public enum Session: Equatable {
     }
 
     public mutating func cancel() { self = .idle }
+}
+
+/// The app's long-running jobs, kept apart: the agent's run is never replaced by a correction's job, so a stop
+/// always reaches both.
+@MainActor
+public final class Jobs {
+    public var work: Task<Void, Never>?
+    public var agent: Task<Void, Never>?
+
+    public init() {}
+
+    public func cancel() {
+        work?.cancel()
+        agent?.cancel()
+    }
+}
+
+/// What a finished agent run shows. Only stdout carries protocol lines; stderr is shown as plain text when the
+/// run ended without a message of its own, and is never parsed.
+public func agentOutcome(ended: (text: String, status: Int32)?, stderr: String, steps: [String]) -> (String, Int32?) {
+    if let ended { return (ended.text, ended.status) }
+    let said = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (said.isEmpty ? steps.joined(separator: "\n") : said, nil)
 }

@@ -241,10 +241,10 @@ class AgentGuardTest < Minitest::Test
   # With someone to answer, what was refused for being risky becomes a question; what is never allowed stays refused.
   def test_ask_or_never
     {
-      'click "Send"' => /label/, "right click Edit" => /right click/, "press return" => /Return may send/,
+      'click "Send"' => /label/, "press return" => /Return may send/,
       'type "hi\nyou"' => /newline/, "type hello" => /did not say/, "open example.com" => /did not name/,
-      "open github.com/x" => /path/, "open https://github.com/?q=a" => /\?/, "press cmd+v" => /paste/,
-      "press cmd+q" => /close/, "press cmd+l" => /leave/, "press e" => /single key/
+      "open github.com/x" => /path/, "open https://github.com/?q=a" => /\?/, "press cmd+q" => /quit/,
+      "press cmd+Return" => /send/
     }.each do |request, reason|
       result = asks(request, spoken: request.include?("type") ? "" : "github")
       assert_match reason, result.flatten.join(" "), request
@@ -252,7 +252,10 @@ class AgentGuardTest < Minitest::Test
     assert_equal [[], []], asks("press cmd+a then click Edit")
     assert_match(/select all/, asks("press cmd+a then press Delete").last.join)
     ["open Terminal", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
-     "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help"].each do |request|
+     "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help",
+     # A yes to these would not be informed: the clipboard, the dialog or the selection they act on is not shown.
+     "right click Edit", "press cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",
+     "press cmd+Delete", "press cmd+BackSpace", "press ctrl+cmd+a", "press cmd+shift+j", "press e"].each do |request|
       front = request == "click Help" ? "System Settings" : "Safari"
       assert_raises(Wrangle::AgentGuard::Refused, request) { asks(request, front, spoken: "github") }
     end
@@ -281,6 +284,26 @@ class AgentGuardTest < Minitest::Test
     refute_equal base, guard.call(%w[Mail other]).digest(step, 0, "n")
     other = guard.call(%w[Mail com.apple.mail]).checked('click "Delete"').first
     refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(other, 0, "n")
+    # The window, what has the keyboard and the reasons asked about are bound too.
+    with = guard.call(["Mail", "com.apple.mail", "Inbox", "AXButton", "send"])
+    refute_equal base, with.digest(step, 0, "n")
+    refute_equal with.digest(step, 0, "n"),
+                 guard.call(["Mail", "com.apple.mail", "Drafts", "AXButton", "send"]).digest(step, 0, "n")
+    refute_equal with.digest(step, 0, "n"),
+                 guard.call(["Mail", "com.apple.mail", "Inbox", "AXTextArea", "send"]).digest(step, 0, "n")
+    refute_equal with.digest(step, 0, "n"),
+                 guard.call(["Mail", "com.apple.mail", "Inbox", "AXButton", "other"]).digest(step, 0, "n")
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n", step.asks + ["more"])
+  end
+
+  # Bidi, zero-width, control and separator characters are shown, never passed on.
+  def test_question_shows_hidden_characters
+    step = Wrangle::AgentGuard::Checked.new(step: { "action" => "type", "text" => "a\u202Eb\u200Bc\td\e[2Je\u2028" },
+                                            asks: ["r\u202Es\nnew line"], app: "Ma\u200Bil", selected: false)
+    question, detail = Wrangle::AgentGuard.question(step)
+    assert_equal "Let the agent do this in Ma\\u{200B}il?", question
+    assert_equal "Type exactly “a\\u{202E}b\\u{200B}c⇥d\\u{1B}[2Je\\u{2028}”\nWhy ask: r\\u{202E}s⏎new line", detail
+    refute_match(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}&&[^\n]]/, question + detail)
   end
 
   # Corrections the user spoke count as said.

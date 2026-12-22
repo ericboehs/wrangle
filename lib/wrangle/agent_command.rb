@@ -15,7 +15,7 @@ module Wrangle
       path, ? or # the user did not say. Never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
       Always type only words the user said; avoid paste and keys for single letters, digits or signs. Return is
       for TextEdit and Notes. No Delete or typing right after select all, no cmd+d, no double click or cmd+o in
-      Finder. Before a risky step runs (sending, posting, deleting, buying, a click on such a label, Return in a
+      Finder. No right click. Before a risky step runs (sending, posting, deleting, buying, a click on such a label, Return in a
       chat) the user is asked; put it in an act call of its own. If the user says no, do not do the same thing
       another way. Some things are never allowed (terminals, password stores, settings, other apps): if blocked,
       stop and say so. The user may correct you while you work: follow the latest correction. Answer in one or
@@ -48,15 +48,18 @@ module Wrangle
     GRACE = 1
     # An unanswered question is a no after this long.
     ANSWER_WAIT = 30
+    # Held for a correction this long in all, and held time counts against the limit again: no run hangs.
+    HOLD_LIMIT = 120
 
     # protocol: talk to the voice app in JSON lines (see #app_event and #emit) instead of plain lines and a terminal.
     def initialize(binary: self.class.binary, limit: 300, front: -> { AgentGuard.front }, input: $stdin,
-                   wait: ANSWER_WAIT)
+                   wait: ANSWER_WAIT, hold_limit: HOLD_LIMIT)
       @pi = binary
       @limit = limit
       @front = front
       @input = input
       @wait = wait
+      @hold_limit = hold_limit
       @queue = Queue.new
       @asked = nil
       @held = false
@@ -147,6 +150,7 @@ module Wrangle
         when :end then break
         when :pi then pi_event(JSON.parse(value))
         when :app then app_event(parse_line(value))
+        when :line then answered(@asked[:id], value.match?(/\Ay/i)) if @asked
         else answered(value, false)
         end
       end
@@ -157,7 +161,7 @@ module Wrangle
         stop("Agent stopped")
         Process.wait(@pid)
       end
-      threads&.each(&:kill)
+      [*threads, @reader].compact.each(&:kill)
       traps&.each { |sig, previous| Signal.trap(sig, previous) }
       pipes.each { _1&.close unless _1&.closed? }
     end
@@ -203,13 +207,17 @@ module Wrangle
       signal("TERM")
     end
 
-    # Time spent waiting for the user, on a question or a correction, does not count.
+    # Time spent waiting for the user, on a question or a correction, does not count; a correction only up to
+    # HOLD_LIMIT in all.
     def watch
       used = 0
+      held = 0
       last = clock
       until @stopping || used > @limit
         sleep 0.05
-        used += clock - last unless @asked || @held
+        passed = clock - last
+        held += passed if @held
+        used += passed unless @asked || (@held && held <= @hold_limit)
         last = clock
       end
       stop("Agent timed out after #{@limit} seconds")
@@ -249,13 +257,14 @@ module Wrangle
       signal("TERM")
     end
 
-    # Only a confirm is answered, and its words come from the question the guard wrote, not from what pi sent.
+    # Only a confirm is answered, never while the user speaks a correction (that is a no), and its words come
+    # from the question the guard wrote, not from what pi sent.
     def ui_request(data)
       return unless %w[select confirm input editor].include?(data["method"])
 
       pending = File.exist?(path("pending.json")) && JSON.parse(File.read(path("pending.json")))
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless
-        data["method"] == "confirm" && pending && @asks && !@asked
+        data["method"] == "confirm" && pending && @asks && !@asked && !@held
 
       @asked = { id: (@asks_made = @asks_made.to_i + 1), pi: data["id"], digest: pending["digest"] }
       Thread.new(@asked[:id]) { |id| sleep @wait and @queue << [:timeout, id] }
@@ -266,8 +275,16 @@ module Wrangle
       return emit("ask", id: @asked[:id], question:, detail:) if @protocol
 
       $stderr.print "#{question}\n#{detail}\nAllow? [y/N] "
-      Thread.new(@asked[:id]) do |id|
-        @queue << [:app, JSON.generate(type: "answer", id:, yes: @input.gets.to_s.match?(/\Ay/i))]
+      # One reader for the whole run: a line answers whatever is asked then, and a line typed after a timeout
+      # answers nothing.
+      reader
+    end
+
+    def reader
+      @reader ||= Thread.new do
+        while (line = @input.gets)
+          @queue << [:line, line]
+        end
       end
     end
 

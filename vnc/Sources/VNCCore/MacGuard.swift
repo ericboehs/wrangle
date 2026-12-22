@@ -62,6 +62,35 @@ public enum FocusGuard {
         return risky(texts, refused: refused).map { "what has the keyboard reads \"\($0)\"" }
     }
 
+    /// The most a quoted risky word may be, so screen text can never write the question.
+    public static let quoteLimit = 40
+
+    /// Only the risky word itself, on one line, capped, with any control, format or separator character shown
+    /// as its code: a page can put anything in a label, and the question must say only what the guard says.
+    public static func quote(_ text: String) -> String {
+        var out = ""
+        var count = 0
+        for scalar in text.unicodeScalars {
+            let shown: String
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned:
+                shown = String(format: "\\u{%X}", scalar.value)
+            default:
+                shown = scalar == "\"" ? "\\\"" : scalar == "\\" ? "\\\\" : String(scalar)
+            }
+            if count >= quoteLimit { return out + "…" }
+            out += shown
+            count += 1
+        }
+        return out
+    }
+
+    /// An AskFirst reason the user already said yes to, word for word, for this one step. Anything else is asked
+    /// again. Only reasons that may be asked ever reach this: the never-allowed refusals do not.
+    public static func waived(_ reason: String, allowed: [String]) -> Bool {
+        allowed.contains(reason)
+    }
+
     /// Return in a dialog presses its default button, whatever has the keyboard: its label is read too.
     public static func defaultButtonRefusal(_ buttons: [[String]], refused: NSRegularExpression) -> String? {
         buttons.lazy.compactMap { risky($0, refused: refused) }.first.map {
@@ -69,9 +98,14 @@ public enum FocusGuard {
         }
     }
 
-    /// The first text that matches, if any.
+    /// The risky word in the first text that matches, quoted, if any. Never the whole text.
     public static func risky(_ texts: [String], refused: NSRegularExpression) -> String? {
-        texts.first { refused.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+        for text in texts {
+            guard let match = refused.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range, in: text) else { continue }
+            return quote(String(text[range]))
+        }
+        return nil
     }
 }
 
@@ -113,7 +147,26 @@ public func aliasRefused(asked: String, fileName: String, strict: Bool) -> Bool 
     strict && fileName.caseInsensitiveCompare(asked) != .orderedSame
 }
 
-/// `this-mac --front-name`: the name, then the bundle identifier, which does not change with the language.
-public func frontDescription(name: String, bundle: String?) -> String {
-    "\(name)\n\(bundle ?? "")"
+/// `this-mac --front-name`: the name, then the bundle identifier, which does not change with the language. Then,
+/// when they could be read, the front window's title and the focused element's role and identifier, which the
+/// agent's yes is bound to. Each on one line.
+public func frontDescription(name: String, bundle: String?, window: String? = nil, role: String? = nil,
+                             identifier: String? = nil) -> String
+{
+    let line = { (text: String?) in FocusGuard.quoteLine(text ?? "") }
+    let head = "\(line(name))\n\(line(bundle))"
+    guard window != nil || role != nil || identifier != nil else { return head }
+    return [head, line(window), line(role), line(identifier)].joined(separator: "\n")
+}
+
+extension FocusGuard {
+    /// Any text kept to one line: line breaks and other control characters become spaces.
+    public static func quoteLine(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map {
+            switch $0.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: " "
+            default: $0
+            }
+        }))
+    }
 }

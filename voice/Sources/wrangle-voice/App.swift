@@ -10,7 +10,9 @@ final class App: NSObject {
     private var session = Session.idle
     private var mic: Microphone?
     private var recording: Task<String, Error>?
-    private var work, timer, holding: Task<Void, Never>?
+    private var timer, holding: Task<Void, Never>?
+    /// The agent's run and any other job, apart: a correction never replaces the run, so stop reaches both.
+    private let jobs = Jobs()
     private var process: Process?
     /// What the app tells a running `wrangle agent --protocol`.
     private var agentInput: FileHandle?
@@ -81,7 +83,7 @@ final class App: NSObject {
         tell(.stop)
         agentInput = nil
         question?.cancel()
-        work?.cancel()
+        jobs.cancel()
         recording?.cancel()
         mic?.finish()
         // TERM first: the Mac tool lets go of any key or button it holds. Whatever is left is killed.
@@ -161,12 +163,12 @@ final class App: NSObject {
             case .say:
                 timer?.cancel()
                 mic?.finish()
-                work = Task { await correct() }
+                jobs.work = Task { await correct() }
             case .submit:
                 timer?.cancel()
                 try? hotKeys.enableEscape(false)
                 mic?.finish()
-                work = Task { await submit(nil) }
+                jobs.work = Task { await submit(nil) }
             case .stop: stop()
             case .none: break
             case .wait:
@@ -191,11 +193,11 @@ final class App: NSObject {
         case .confirmed(let plan):
             timer?.cancel()
             try? hotKeys.enableEscape(false)
-            work = Task { await submit(plan) }
+            jobs.work = Task { await submit(plan) }
         case let .ask(request, app):
             timer?.cancel()
             try? hotKeys.enableEscape(false)
-            work = Task { await ask(request, app: app) }
+            jobs.agent = Task { await ask(request, app: app) }
         case let .answer(id, yes):
             question?.cancel()
             tell(.answer(id, yes: yes))
@@ -291,10 +293,12 @@ final class App: NSObject {
     private func correct() async {
         let text = clean((try? await recording?.value) ?? heard ?? "")
         mic = nil; recording = nil
+        // Always answered, whatever happened meanwhile: the agent holds until it hears say or resume.
+        let sending = session.sent()
+        if sending, !Task.isCancelled, isStop(text) { stop(); return }
+        tell(text.isEmpty || !sending ? .resume : .say(text))
         guard !Task.isCancelled, case .agent = session else { return }
         try? hotKeys.enableEscape(true)
-        if isStop(text) { stop(); return }
-        tell(text.isEmpty ? .resume : .say(text))
         showAgent()
     }
 
@@ -336,7 +340,7 @@ final class App: NSObject {
     }
 
     private func invoke(_ args: [String], expected: String? = nil, streaming: Bool = false) async throws -> (String, Int32) {
-        let child = Process(), pipe = Pipe(), input = Pipe()
+        let child = Process(), pipe = Pipe(), input = Pipe(), errors = Pipe()
         child.executableURL = URL(fileURLWithPath: ruby)
         child.arguments = [wrangle, streaming ? "agent" : "do"] + args
         var env = ProcessInfo.processInfo.environment
@@ -347,7 +351,8 @@ final class App: NSObject {
         }
         env["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
         child.environment = env
-        child.standardOutput = pipe; child.standardError = pipe
+        // The agent's protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
+        child.standardOutput = pipe; child.standardError = streaming ? errors : pipe
         try child.run()
         process = child
         if streaming { agentInput = input.fileHandleForWriting }
@@ -358,13 +363,14 @@ final class App: NSObject {
         }
         var output: String
         if streaming {
-            output = ""
-            var ended: Int32?
+            let said = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
+            var ended: (text: String, status: Int32)?
             for try await line in pipe.fileHandleForReading.bytes.lines {
                 try Task.checkCancellation()
-                if let (text, status) = hear(AgentMessage(line)) { output = text; ended = status }
+                if let (text, status) = hear(AgentMessage(line)) { ended = (text, status) }
             }
-            if ended == nil { output = steps.joined(separator: "\n") }
+            let stderr = String(decoding: await said.value, as: UTF8.self)
+            output = agentOutcome(ended: ended, stderr: ended == nil ? stderr : "", steps: steps).0
         } else {
             let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
             output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

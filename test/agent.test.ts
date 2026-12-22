@@ -57,7 +57,8 @@ test("only screen and act, one at a time, with a hard limit on act", async () =>
 // The question is the one the guard wrote; a yes goes on from that very step, a no stops there and says so.
 test("asks with the guard's words and resumes from the step asked about", async () => {
   const tools = await load();
-  const pending = { from: 1, question: "Let the agent do this in Mail?", detail: "Click “Send”\nWhy ask: label" };
+  const pending = { from: 1, question: "Let the agent do this in Mail?", detail: "Click “Send”\nWhy ask: label",
+                    done: "Already done, do not do again: Click “To”." };
   (globalThis as any).respond = (cmd: string, args: string[]) => {
     if (cmd === "/usr/bin/sips") return;
     files.set("/run/screen.jpg", "fake");
@@ -76,7 +77,7 @@ test("asks with the guard's words and resumes from the step asked about", async 
       assert.match(result.content[0].text, /To.*ok\n.*Send.*ok/s);
     } else {
       assert.equal(runs.length, 1);
-      assert.match(result.content[0].text, /said no to: Click “Send”.*Do not try another way/s);
+      assert.match(result.content[0].text, /said no to: Click “Send”.*Already done, do not do again: Click “To”.*Do not try another way/s);
     }
   }
   assert.deepEqual(asked, [[pending.question, pending.detail], [pending.question, pending.detail]]);

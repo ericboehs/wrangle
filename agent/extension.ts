@@ -79,7 +79,7 @@ export default function (pi: ExtensionAPI) {
         // The words are the guard's, from the step it checked; `wrangle agent` reads them from the same file.
         const pending = JSON.parse(await read("pending.json"));
         if (!(await ctx.ui.confirm(pending.question, pending.detail, { signal }))) {
-          return result(`${output}\nThe user said no to: ${pending.detail.split("\n")[0]}. That step and the rest were not done. ` +
+          return result(`${output}\nThe user said no to: ${pending.detail.split("\n")[0]}. That step and the rest were not done. ${pending.done ? `${pending.done} ` : ""}` +
             "Do not try another way to do the same thing; ask in your answer if it is still needed.", signal);
         }
         args = ["act", request, "--from", String(pending.from)];

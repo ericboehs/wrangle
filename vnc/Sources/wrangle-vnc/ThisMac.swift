@@ -20,6 +20,9 @@ enum ThisMac {
     private static var strict: Bool { refused != nil }
     /// With --refuse-text: no click lands on a line of the screen that matches.
     private static var refused: NSRegularExpression?
+    /// With --allow-ask: the reasons the user said yes to for this one step. Only an AskFirst whose reason is
+    /// exactly one of them goes on; the never-allowed refusals cannot be waived.
+    private static var allowedAsks: [String] = []
     private static var onScreen: [OCRLine] = []
     private static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -33,7 +36,14 @@ enum ThisMac {
         if arguments == ["--front-name"] {
             let pid = frontmost()
             guard pid != 0 else { throw VNCTransportError("no front app") }
-            print(frontDescription(name: name(of: pid), bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier))
+            let app = AXUIElementCreateApplication(pid)
+            let window = element(attribute(app, kAXFocusedWindowAttribute))
+            let focused = element(attribute(app, kAXFocusedUIElementAttribute))
+            print(frontDescription(
+                name: name(of: pid), bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+                window: window.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "",
+                role: focused.flatMap(role) ?? "",
+                identifier: focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String } ?? ""))
             return 0
         }
         // For the agent's pin: the app an opened address lands in.
@@ -56,18 +66,21 @@ enum ThisMac {
             if let inline { args.insert(inline, at: 0) }
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
-            guard ["--app", "--batch", "--shot", "--refuse-text"].contains(flag), !args.isEmpty else {
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
             let value = args.removeFirst()
             switch flag {
             case "--refuse-text": refused = try NSRegularExpression(pattern: value)
+            case "--allow-ask": allowedAsks.append(value)
             case "--app": app = value
             case "--batch": batch = value
             default: shot = value
             }
         }
-        guard app == nil || !front, !pinned || app != nil else { throw VNCUsageError(usage) }
+        guard app == nil || !front, !pinned || app != nil, allowedAsks.isEmpty || refused != nil else {
+            throw VNCUsageError(usage)
+        }
         guard let batch else {
             guard let shot, app != nil || front else { throw VNCUsageError(usage) }
             try checkAllowed(looks: true)
@@ -330,9 +343,8 @@ enum ThisMac {
         for line in onScreen
         where (line.x - 4...line.x + line.w + 4).contains(target.x) && (line.y - 4...line.y + line.h + 4).contains(target.y)
         {
-            let range = NSRange(line.text.startIndex..., in: line.text)
-            if refused.firstMatch(in: line.text, range: range) != nil {
-                throw AskFirst("the text there reads \"\(line.text)\"")
+            if let word = FocusGuard.risky([line.text], refused: refused) {
+                try askFirst("the text there reads \"\(word)\"")
             }
         }
     }
@@ -414,6 +426,7 @@ enum ThisMac {
             .map { "what has the keyboard reads \"\($0)\"" }
             ?? (enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil)
         if let reason {
+            if FocusGuard.waived(reason, allowed: allowedAsks) { return }
             if askable { throw AskFirst(reason) }
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
@@ -431,7 +444,13 @@ enum ThisMac {
         if let parent = element(attribute(hit, kAXParentAttribute)), controls.contains(role(parent) ?? "") {
             said += texts(of: parent)
         }
-        if let text = FocusGuard.risky(said, refused: refused) { throw AskFirst("the control there reads \"\(text)\"") }
+        if let text = FocusGuard.risky(said, refused: refused) { try askFirst("the control there reads \"\(text)\"") }
+    }
+
+    /// Put to the user unless they already said yes to exactly this reason for this step.
+    private static func askFirst(_ reason: String) throws {
+        if FocusGuard.waived(reason, allowed: allowedAsks) { return }
+        throw AskFirst(reason)
     }
 
     private static var held = HeldInput()

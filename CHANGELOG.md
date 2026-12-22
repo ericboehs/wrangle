@@ -10,13 +10,15 @@
   words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
   and password stores. The README says what the guard does not cover.
 - The voice agent asks instead of refusing, and takes corrections. Before a risky step (a Send or Delete label,
-  Return in a chat, text or a site you did not say, paste, a single-key shortcut) the panel shows the app and exactly
+  Return in a chat, text or a site you did not say, Command–Q or –Return) the panel shows the app and exactly
   what will happen; a tap allows that one step once, Esc says no, holding speaks a correction instead. A tap begun
-  within 0.7 s of the question never approves, and no answer in 30 s is a no. Tap the talk key while it works to
+  within 1.2 s of the question never approves, and no answer in 30 s is a no. Tap the talk key while it works to
   speak a correction, which it follows before its next step; saying "stop" stops it. Password stores and fields,
   terminals, editors, launchers, settings, other apps and non-`http(s)` addresses are still never touched.
   `wrangle agent` asks at a terminal (y/N), runs pi in RPC mode, and with `--protocol` talks line-JSON to the app.
-  The agent now has five minutes, not counting time waiting for you.
+  The agent now has five minutes, not counting time waiting for you (a correction pauses it for two minutes at
+  most). An approved step still gets every screen check and waives only the exact question asked
+  (`this-mac --allow-ask`); questions quote only the risky word and show hidden characters as codes.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 

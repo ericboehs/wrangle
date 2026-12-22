@@ -7,7 +7,14 @@ import VNCCore
 /// Exits with 4, which nothing else uses.
 struct AskFirst: Error {
     let message: String
-    init(_ reason: String) { message = "Ask: \(reason)" }
+    /// Every reason found before anything of the step was sent, on one line, so a yes covers them all at once.
+    init(_ reasons: [String]) { message = FocusGuard.askLine(reasons) }
+    init(_ reason: String) { self.init([reason]) }
+}
+
+/// `--check-only`: what the step's checks found. Thrown in place of sending the step, so nothing ever follows it.
+private struct CheckedOnly: Error {
+    let reasons: [String]
 }
 
 /// `wrangle do --here`: plain requests carried out on this Mac instead of over VNC. Keys go to the app in
@@ -23,6 +30,8 @@ enum ThisMac {
     /// With --allow-ask: the reasons the user said yes to for this one step. Only an AskFirst whose reason is
     /// exactly one of them goes on; the never-allowed refusals cannot be waived.
     private static var allowedAsks: [String] = []
+    /// With --check-only: the one step's checks run and report every reason to ask, and no input is ever sent.
+    private static var checkOnly = false
     private static var onScreen: [OCRLine] = []
     private static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -66,6 +75,7 @@ enum ThisMac {
             if let inline { args.insert(inline, at: 0) }
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
+            if flag == "--check-only" { checkOnly = true; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
@@ -97,6 +107,13 @@ enum ThisMac {
             return 0
         }
         var parts = try LocalBatch.parse(batch)
+        if checkOnly {
+            // Only an agent run's one step, in the app already in front: nothing to open, hide, scroll or save.
+            let steps: Int? = parts.count == 1 ? { if case .steps(let steps, _) = parts[0] { steps.count } else { nil } }() : nil
+            guard FocusGuard.checkOnlyUsable(strict: strict, pinned: pinned, app: app != nil, waivers: allowedAsks.count,
+                                             shot: shot != nil, steps: steps)
+            else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
+        }
         switch parts[0] {
         case .steps, .wheel:
             guard app != nil || front else {
@@ -192,6 +209,7 @@ enum ThisMac {
     }
 
     private static func open(app: String, announced: Bool) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let bundle = URL(fileURLWithPath: try path(of: app)).resolvingSymlinksInPath()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
@@ -219,6 +237,7 @@ enum ThisMac {
 
     /// Hiding never opens the app. A pinned run does not follow to whatever comes forward instead.
     private static func hide(app name: String) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let target = try running(named: name)
         // hide() answers false from a command line tool even when it works, so the app is asked instead.
         _ = target.hide()
@@ -229,6 +248,7 @@ enum ThisMac {
     }
 
     private static func open(url: URL) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let running: NSRunningApplication
@@ -320,6 +340,7 @@ enum ThisMac {
                 send: { step, targets in
                     number += 1
                     remark = nil
+                    if checkOnly { throw CheckedOnly(reasons: try preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
                 },
                 refresh: { try await capture() },
@@ -334,12 +355,17 @@ enum ThisMac {
         } catch let moved as Moved {
             stopped(at: number, by: moved)
             return false
+        } catch let checked as CheckedOnly {
+            guard checked.reasons.isEmpty else { throw AskFirst(checked.reasons) }
+            print("step \(number) nothing to ask; not sent")
+            return true
         }
     }
 
     /// What the model calls a button says nothing of what it does: the whole line under the click is read.
-    private static func checkLine(at target: VNCBatchPoint) throws {
-        guard let refused else { return }
+    private static func lineReasons(at target: VNCBatchPoint) -> [String] {
+        guard let refused else { return [] }
+        var found: [String] = []
         for line in onScreen
         where (line.x - 4...line.x + line.w + 4).contains(target.x) && (line.y - 4...line.y + line.h + 4).contains(target.y)
         {
@@ -349,9 +375,10 @@ enum ThisMac {
             let said = controlTexts(at: point)
             if let reason = FocusGuard.reason("the text there reads", texts: [line.text], refused: refused,
                                               tagged: said.isEmpty ? nil : said) {
-                try askFirst(reason)
+                found.append(reason)
             }
         }
+        return found
     }
 
     // MARK: Guarding the keyboard
@@ -418,7 +445,21 @@ enum ThisMac {
     /// key is Return, which also presses the dialog's default button.
     /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
     private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, askable: Bool = true) throws {
-        guard let refused else { return }
+        let (reasons, same) = try focusReasons(input, enter: enter, askable: askable)
+        switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+    }
+
+    /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
+    /// still the element checked first.
+    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, askable: Bool) throws
+        -> (reasons: [String?], same: Bool)
+    {
+        guard let refused else { return ([], true) }
         let app = AXUIElementCreateApplication(expected)
         wake(app)
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
@@ -434,12 +475,45 @@ enum ThisMac {
         ]
         if askable { checkedFocus = focused }
         let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
-        switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
-        case .proceed: return
-        case .ask(let reason): throw AskFirst(reason)
-        case .block(let reason):
-            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        return (reasons, same)
+    }
+
+    /// Every check that can be made before anything of the step is sent, all of them run: a never-allowed refusal
+    /// throws, and every reason to ask is returned, so the user is asked once about all of them. Sends nothing.
+    private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) throws -> [String] {
+        try checkFront()
+        var reasons: [String?] = []
+        switch step.action {
+        case .click:
+            guard let target, let refused else { break }
+            reasons += lineReasons(at: target)
+            let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            reasons.append(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused))
+        case .key(_, let keysyms):
+            if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
+            if let input = FocusGuard.input(forKey: keysyms) {
+                reasons += try focusReasons(input, enter: keysyms.last == Keysyms.return, askable: true).reasons
+            }
+        case .type(_, let runs):
+            let characters = runs.flatMap { run -> [String] in
+                switch run {
+                case .keys(let keysyms): return keysyms.map(text(of:))
+                case .paste(let text): return text.map(String.init)
+                }
+            }
+            guard !characters.isEmpty else { break }
+            try checkNoPassword()
+            // A Return anywhere in the text presses the default button: asked now, not halfway through.
+            reasons += try focusReasons(.type, enter: characters.contains("\n"), askable: true).reasons
+        default: break
         }
+        return FocusGuard.unwaived(reasons, allowed: [])
+    }
+
+    /// Asks once about every reason not already said yes to.
+    private static func askAll(_ reasons: [String]) throws {
+        let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
+        if !open.isEmpty { throw AskFirst(open) }
     }
 
     /// What had the keyboard at the step's first check: a yes holds mid-type only while it still does.
@@ -516,7 +590,8 @@ enum ThisMac {
     /// These are meant to leave the app. After anything else, a new app in front is one that barged in.
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
-        if let target, case .click = step.action { try checkLine(at: target) }
+        precondition(!checkOnly, "--check-only never sends")
+        try askAll(try preInput(step, to: target))
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):
@@ -621,6 +696,7 @@ enum ThisMac {
     }
 
     private static func press(_ keysyms: [UInt32], combo: String) throws {
+        precondition(!checkOnly, "--check-only never sends")
         let (code, held) = try key(for: keysyms, combo: combo)
         // Modifiers are pressed and let go as keys of their own. Setting only the flags on the key, up and
         // down, leaves macOS believing Command is still held, for the user's own typing too.
@@ -644,6 +720,7 @@ enum ThisMac {
     ]
 
     private static func post(_ code: Int, down: Bool, flags: CGEventFlags) {
+        precondition(!checkOnly, "--check-only never sends")
         let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
         // Arrows and page keys carry marks of their own, which stay.
         let own = event?.flags.intersection([.maskSecondaryFn, .maskNumericPad]) ?? []
@@ -661,6 +738,7 @@ enum ThisMac {
     }
 
     private static func type(_ characters: [String], first: Bool) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         for (index, character) in characters.enumerated() {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
@@ -682,11 +760,13 @@ enum ThisMac {
     }
 
     private static func move(to point: CGPoint) {
+        precondition(!checkOnly, "--check-only never sends")
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
             .post(tap: .cghidEventTap)
     }
 
     private static func click(at point: CGPoint, right: Bool, count: Int) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left
         move(to: point)
         try await pause(0.05)
@@ -708,6 +788,7 @@ enum ThisMac {
     /// Turns the wheel over the middle of the front window. False if the window looks the same afterwards, nil if
     /// this terminal may not look.
     private static func wheel(_ to: WheelMove) async throws -> Bool? {
+        precondition(!checkOnly, "--check-only never sends")
         try checkFront()
         guard let window = frontWindow(of: expected) else {
             throw VNCTransportError("\(name(of: expected)) shows no window to scroll")

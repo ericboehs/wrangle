@@ -135,10 +135,23 @@ module Wrangle
     # What the user is asked, composed here from the checked step and never from the model's words. Nil when it is
     # too long to show whole, which refuses instead.
     def self.question(checked, reasons = checked.asks)
-      detail = "#{visible(words(checked.step))}\nWhy ask: #{visible(reasons.uniq.join("; "))}"
+      detail = "#{visible(words(checked.step))}\nWhy ask: #{visible(shown(reasons).join("; "))}"
       return if detail.lines.size > 6 || detail.size > 400
 
       ["Let the agent do this in #{visible(checked.app)}?", detail]
+    end
+
+    # The reasons as the question says them: the text and the control under one click that read the same words
+    # with the same tag are one control, said once. Only the wording merges; each reason is still waived alone.
+    def self.shown(reasons)
+      reasons = reasons.uniq
+      reasons.filter_map do |reason|
+        kind, rest = reason.match(/\Athe (text|control) there reads (.+)\z/m)&.captures
+        next reason unless kind && reasons.include?("the #{kind == "text" ? "control" : "text"} there reads #{rest}")
+        next if kind == "control"
+
+        "the text and control there read #{rest}"
+      end
     end
 
     # Control, format (bidi, zero width) and separator characters, shown instead of passed on: the question goes to

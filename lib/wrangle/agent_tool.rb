@@ -49,6 +49,18 @@ module Wrangle
       2
     end
 
+    # The reasons on the Mac tool's last question line, or nil. Only the last counts: a page cannot add one.
+    def self.asked(err)
+      line = err.to_s.lines.grep(/\AAsks?: /).last&.chomp
+      return unless line
+      return [line.delete_prefix("Ask: ").strip] if line.start_with?("Ask: ")
+
+      reasons = JSON.parse(line.delete_prefix("Asks: "))
+      reasons if reasons.is_a?(Array) && reasons.any? && reasons.all?(String)
+    rescue JSON::ParserError
+      nil
+    end
+
     private
 
     # Nonzero stops the call: a question, a pause or a failure. Zero carries on with the next step. `approved`: the
@@ -56,15 +68,28 @@ module Wrangle
     # a question it asks with exactly one of those reasons, never what it always refuses.
     def step(guard, checked, index, approved)
       return paused(index) if File.exist?(path("hold"))
-      return ask(guard, checked, index, checked.asks) if checked.asks.any? && !approved
+      return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
       err, status = mac(guard, checked, approved)
-      asked = status.exitstatus == ASK && err.to_s.scan(/^Ask: (.*)$/).last&.first&.strip
-      return ask(guard, checked, index, (checked.asks + Array(approved) + [asked]).uniq) if asked
+      asked = status.exitstatus == ASK && self.class.asked(err)
+      return ask(guard, checked, index, (checked.asks + Array(approved) + asked).uniq) if asked
       return 0 if status.success?
 
       warn(err)
       # 4 means a question is waiting; with no Ask line there is none, so it is a plain failure.
+      status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
+    end
+
+    # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
+    # first with --check-only, which sends nothing, so the user is asked once about all of them.
+    def before_asking(guard, checked, index)
+      out, err, status = @mac.call(guard.look + AgentGuard::STRICT +
+                                   ["--check-only", "--batch", JSON.generate([checked.step])])
+      found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))
+      return ask(guard, checked, index, (checked.asks + found).uniq) if found
+
+      $stdout.print(out)
+      warn(err)
       status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
     end
 

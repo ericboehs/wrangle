@@ -141,6 +141,28 @@ public enum FocusGuard {
         risky(texts, refused: refused).map { "\(prefix) \($0) (#\(tag(tagged ?? texts)))" }
     }
 
+    /// The reasons found that the user has not said yes to, word for word, once each and in order.
+    public static func unwaived(_ reasons: [String?], allowed: [String]) -> [String] {
+        var seen: Set<String> = []
+        return reasons.compactMap { $0 }.filter { !waived($0, allowed: allowed) && seen.insert($0).inserted }
+    }
+
+    /// The one line that puts reasons to the user: `Asks: ["…", …]`, JSON, so no reason can split or add one.
+    public static func askLine(_ reasons: [String]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let json = (try? encoder.encode(reasons)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        return "Asks: " + json
+    }
+
+    /// `this-mac --check-only` only ever reads: an agent run (strict, pinned to the app in front, named) of
+    /// exactly one step, with no waiver to apply and no picture to save.
+    public static func checkOnlyUsable(strict: Bool, pinned: Bool, app: Bool, waivers: Int, shot: Bool,
+                                       steps: Int?) -> Bool
+    {
+        strict && pinned && app && waivers == 0 && !shot && steps == 1
+    }
+
     public enum Verdict: Equatable, Sendable {
         case proceed
         case ask(String)

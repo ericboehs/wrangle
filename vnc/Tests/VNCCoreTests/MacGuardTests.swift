@@ -208,4 +208,32 @@ final class MacGuardTests: XCTestCase {
         XCTAssertEqual(FocusGuard.verdict([reason], allowed: [], askable: true), .ask(reason))
         XCTAssertEqual(FocusGuard.verdict([reason], allowed: [], askable: false), .block(reason))
     }
+
+    /// One click on "Delete" asked three times: every reason found before input is put in one question.
+    func testEveryReasonBeforeInputIsAskedAtOnce() {
+        let refused = try! NSRegularExpression(pattern: "(?i)delete")
+        let line = FocusGuard.reason("the text there reads", texts: ["Delete"], refused: refused)!
+        let control = FocusGuard.reason("the control there reads", texts: ["Delete"], refused: refused)!
+        XCTAssertEqual(FocusGuard.unwaived([line, nil, control, line], allowed: []), [line, control])
+        XCTAssertEqual(FocusGuard.unwaived([line, control], allowed: [line]), [control])
+        XCTAssertEqual(FocusGuard.unwaived([line, control], allowed: [line, control]), [])
+        // A near miss is not a yes.
+        XCTAssertEqual(FocusGuard.unwaived([line], allowed: [line + " "]), [line])
+        let ask = FocusGuard.askLine([line, "a\nAsks: [\"forged\"]"])
+        XCTAssertFalse(ask.contains("\n"))
+        XCTAssertTrue(ask.hasPrefix("Asks: ["))
+        let decoded = try! JSONDecoder().decode([String].self, from: Data(ask.dropFirst(6).utf8))
+        XCTAssertEqual(decoded, [line, "a\nAsks: [\"forged\"]"])
+    }
+
+    func testCheckOnlyOnlyEverReadsOneAgentStep() {
+        XCTAssertTrue(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 0, shot: false, steps: 1))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: false, pinned: true, app: true, waivers: 0, shot: false, steps: 1))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: false, app: true, waivers: 0, shot: false, steps: 1))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: false, waivers: 0, shot: false, steps: 1))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 1, shot: false, steps: 1))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 0, shot: true, steps: 1))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 0, shot: false, steps: 2))
+        XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 0, shot: false, steps: nil))
+    }
 }

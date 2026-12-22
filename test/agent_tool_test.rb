@@ -37,6 +37,13 @@ class AgentToolTest < Minitest::Test
   def batches = @calls.map { JSON.parse(_1[_1.index("--batch") + 1]).first }
   def strict?(call) = call.include?("--refuse-text")
 
+  def assert_only_checked(call)
+    assert_includes call, "--check-only"
+    assert strict?(call)
+    refute_includes call, "--shot"
+    refute_includes call, "--allow-ask"
+  end
+
   def run_tool(request, from = nil, **)
     result = nil
     out, err = capture_io { result = tool(**).run(request, from) }
@@ -47,8 +54,10 @@ class AgentToolTest < Minitest::Test
     status, out, = run_tool('click "To" then click "Send" then click "Close"')
     assert_equal Wrangle::AgentTool::ASK, status
     assert_equal "step 1 ok\n", out
-    assert_equal [{ "action" => "click", "says" => "To", "wait" => 0.2 }], batches
-    assert strict?(@calls.first)
+    # Step 2 is only checked, never run, before the question: --check-only, no picture, no waiver.
+    assert_equal(%w[To Send], batches.map { _1["says"] })
+    assert strict?(@calls.first) && !@calls.first.include?("--check-only")
+    assert_only_checked @calls[1]
     assert_equal 1, pending["from"]
     assert_equal "Let the agent do this in Mail?", pending["question"]
     assert_match(/\AClick “Send”\nWhy ask: the label may send/, pending["detail"])
@@ -62,14 +71,16 @@ class AgentToolTest < Minitest::Test
 
     File.write(file("pending.json"), JSON.generate(asked))
     File.write(file("approved"), asked["digest"])
+    @calls.clear
     status, = run_tool('click "To" then click "Send" then click "Close"', 1)
     assert_equal 0, status
-    assert_equal(%w[To Send Close], batches.map { _1["says"] })
+    assert_equal(%w[Send Close], batches.map { _1["says"] })
+    refute(@calls.any? { _1.include?("--check-only") })
     # The approved step keeps every screen check; it may only skip a question asked for exactly this reason.
     assert(@calls.all? { strict?(_1) })
     assert_equal ["--allow-ask", "the label may send, delete, buy or confirm"],
-                 @calls[1].values_at(@calls[1].index("--allow-ask"), @calls[1].index("--allow-ask") + 1)
-    refute_includes @calls[2], "--allow-ask"
+                 @calls[0].values_at(@calls[0].index("--allow-ask"), @calls[0].index("--allow-ask") + 1)
+    refute_includes @calls[1], "--allow-ask"
     assert(@calls.all? { _1.include?("--require-front") })
     refute_path_exists file("approved")
 
@@ -130,6 +141,46 @@ class AgentToolTest < Minitest::Test
     status, _, err = run_tool('click "Go"')
     assert_equal 5, status
     assert_includes err, "password field"
+  end
+
+  # A live run asked three times about one click on "Delete account": the guard's reason, then the text's, then
+  # the control's. Every reason is found first, without sending anything, and asked about once.
+  def test_one_risky_click_is_asked_about_once_with_every_reason
+    text = 'the text there reads "Delete" (#ff7411)'
+    control = 'the control there reads "Delete" (#ff7411)'
+    @answers << ["", "Asks: #{JSON.generate([text, control])}\n", Status.new(4)]
+    status, = run_tool('click "Delete account"')
+    assert_equal Wrangle::AgentTool::ASK, status
+    assert_equal 1, @calls.size
+    assert_includes @calls.first, "--check-only"
+    label = "the label may send, delete, buy or confirm"
+    assert_equal [label, text, control], pending["reasons"]
+    assert_equal "Click “Delete account”\nWhy ask: #{label}; the text and control there read \"Delete\" (#ff7411)",
+                 pending["detail"]
+
+    # One yes: the step runs once with a waiver for each reason, and nothing is asked again.
+    File.write(file("approved"), pending["digest"])
+    @calls.clear
+    status, = run_tool('click "Delete account"', 0)
+    assert_equal 0, status
+    assert_equal 1, @calls.size
+    refute_includes @calls.first, "--check-only"
+    waived = @calls.first.each_index.select { @calls.first[_1] == "--allow-ask" }.map { @calls.first[_1 + 1] }
+    assert_equal [label, text, control], waived
+    refute_path_exists file("pending.json")
+  end
+
+  def test_a_failed_check_asks_nothing_and_runs_nothing
+    @answers << ["", "Blocked: a password field has the keyboard\n", Status.new(5)]
+    status, _, err = run_tool('click "Send"')
+    assert_equal 5, status
+    assert_includes err, "password field"
+    assert_equal 1, @calls.size
+    refute_path_exists file("pending.json")
+    # A 4 with no readable question is a failure too.
+    @answers << ["", "Asks: [1]\n", Status.new(4)]
+    assert_equal 1, run_tool('click "Send"').first
+    refute_path_exists file("pending.json")
   end
 
   def test_nothing_runs_while_the_user_speaks

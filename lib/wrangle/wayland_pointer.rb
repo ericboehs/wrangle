@@ -12,10 +12,7 @@ module Wrangle
     INTERFACE = "zwlr_virtual_pointer_manager_v1"
     NOTCH = 15 # what one notch of a wheel is worth on Wayland
 
-    DISPLAY_ID = 1
-    REGISTRY_ID = 2
-    MANAGER_ID = 3
-    POINTER_ID = 4
+    DISPLAY_ID = 1 # the only object that exists before anything is asked for
 
     def self.socket_path(env = ENV)
       name = env["WAYLAND_DISPLAY"].to_s
@@ -39,17 +36,20 @@ module Wrangle
       @socket = socket
       @timeout = timeout
       @buffer = +"".b
-      @next_id = POINTER_ID + 1
-      send_message(DISPLAY_ID, 1, [REGISTRY_ID].pack("L")) # get_registry
-      manager = globals[INTERFACE] or
+      @last_id = DISPLAY_ID
+      @registry = new_id
+      send_message(DISPLAY_ID, 1, [@registry].pack("L")) # get_registry
+      offered = globals[INTERFACE] or
         raise DriverUnavailable, "this desktop offers no virtual pointer (#{INTERFACE})"
-      send_message(REGISTRY_ID, 0, [manager].pack("L") + string(INTERFACE) + [1, MANAGER_ID].pack("LL")) # bind
-      send_message(MANAGER_ID, 0, [0, POINTER_ID].pack("LL")) # create_virtual_pointer
+      manager = new_id
+      send_message(@registry, 0, [offered].pack("L") + string(INTERFACE) + [1, manager].pack("LL")) # bind
+      @pointer = new_id
+      send_message(manager, 0, [0, @pointer].pack("LL")) # create_virtual_pointer
     end
 
     # A point in a space of width x height that stands for the whole desktop.
     def move(x, y, width, height)
-      send_message(POINTER_ID, 1, [time, x, y, width, height].pack("L5"))
+      send_message(@pointer, 1, [time, x, y, width, height].pack("L5"))
       frame
     end
 
@@ -59,8 +59,8 @@ module Wrangle
     # Down and right are positive.
     def scroll(notches, horizontal: false)
       axis = horizontal ? 1 : 0
-      send_message(POINTER_ID, 5, [0].pack("L")) # axis_source: a wheel
-      send_message(POINTER_ID, 7, [time, axis, notches * NOTCH * 256, notches].pack("LLll")) # axis_discrete
+      send_message(@pointer, 5, [0].pack("L")) # axis_source: a wheel
+      send_message(@pointer, 7, [time, axis, notches * NOTCH * 256, notches].pack("LLll")) # axis_discrete
       frame
     end
 
@@ -68,12 +68,15 @@ module Wrangle
 
     private
 
+    # The compositor takes new numbers only in order.
+    def new_id = @last_id += 1
+
     def button_state(button, state)
-      send_message(POINTER_ID, 2, [time, BUTTONS.fetch(button), state].pack("L3"))
+      send_message(@pointer, 2, [time, BUTTONS.fetch(button), state].pack("L3"))
       frame
     end
 
-    def frame = send_message(POINTER_ID, 4, "")
+    def frame = send_message(@pointer, 4, "")
     def time = (Process.clock_gettime(Process::CLOCK_MONOTONIC) * 1000).to_i & 0xFFFFFFFF
 
     def string(text)
@@ -89,7 +92,7 @@ module Wrangle
     def globals
       found = {}
       roundtrip do |object, opcode, body|
-        next unless object == REGISTRY_ID && opcode.zero?
+        next unless object == @registry && opcode.zero?
 
         number, length = body.unpack("LL")
         found[body.byteslice(8, length - 1)] = number
@@ -99,8 +102,7 @@ module Wrangle
 
     # Asks for a sign of life and reads up to it. What was sent before has been handled by then.
     def roundtrip
-      callback = @next_id
-      @next_id += 1
+      callback = new_id
       send_message(DISPLAY_ID, 0, [callback].pack("L")) # sync
       loop do
         object, opcode, body = read_message

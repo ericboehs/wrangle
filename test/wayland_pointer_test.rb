@@ -19,28 +19,53 @@ class WaylandPointerTest < Minitest::Test
     end
   end
 
+  # Like libwayland, it takes a new object number only when it is the next one.
   def serve(socket, offers, heard)
+    last = 1
+    registry = manager = nil
     while (head = socket.read(8))
       object, word = head.unpack("LL")
       body = socket.read((word >> 16) - 8) || ""
       heard << [object, word & 0xFFFF, body]
-      if object == 1 && (word & 0xFFFF) == 1
-        offers.each_with_index { |name, index| socket.write(global(index + 7, name)) }
+      opcode = word & 0xFFFF
+      fresh = new_object(object, opcode, body, registry, manager)
+      next unless fresh
+      return socket.write(refusal) unless fresh == last + 1
+
+      last = fresh
+      if object == 1 && opcode == 1
+        registry = fresh
+        offers.each_with_index { |name, index| socket.write(global(registry, index + 7, name)) }
       elsif object == 1
-        socket.write([body.unpack1("L"), 12 << 16, 0].pack("L3"))
+        socket.write([fresh, 12 << 16, 0].pack("L3"))
+      elsif object == registry
+        manager = fresh
       end
     end
   rescue SystemCallError
     nil
   end
 
-  def global(number, name)
-    bytes = "#{name}\0".b
-    body = [number, bytes.bytesize].pack("LL") + bytes + ("\0" * (-bytes.bytesize % 4)) + [2].pack("L")
-    [2, (8 + body.bytesize) << 16].pack("LL") + body
+  def new_object(object, opcode, body, registry, manager)
+    return body.unpack1("L") if object == 1
+    return body.byteslice(-4, 4).unpack1("L") if object == registry
+
+    body.unpack("LL").last if object == manager && opcode.zero?
   end
 
-  def pointer_events(heard) = heard.select { _1[0] == 4 }
+  def refusal
+    body = [1, 1, 8].pack("L3") + "invalid\0".b
+    [1, (8 + body.bytesize) << 16].pack("LL") + body
+  end
+
+  def global(registry, number, name)
+    bytes = "#{name}\0".b
+    body = [number, bytes.bytesize].pack("LL") + bytes + ("\0" * (-bytes.bytesize % 4)) + [2].pack("L")
+    [registry, (8 + body.bytesize) << 16].pack("LL") + body
+  end
+
+  # The pointer is the newest object made before the first move.
+  def pointer_events(heard) = heard.select { _1[0] == 5 }
 
   def test_a_click_moves_then_presses_and_releases
     heard = with_compositor do |path|

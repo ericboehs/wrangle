@@ -531,6 +531,21 @@ server offering None is refused. macOS limits apply, and macOS ignores input sen
 that fails that way before sending any input is retried once. Screenshots after input apply
 incremental updates until the screen is quiet, because a Mac never sends a full repaint.
 
+For requests that need no thought, `wrangle do` asks no model. It looks each phrase up and sends the keys, so a
+shortcut takes about a second:
+
+```sh
+export WRANGLE_VNC=127.0.0.1:5912 WRANGLE_VNC_PASSWORD_FILE=~/.wrangle/vnc/vm.pass
+wrangle do "next tab"
+wrangle do "new tab, then open example.com"
+wrangle do 'click File, then click "Save As", type "report" and press enter'
+wrangle do "open calculator"          # Linux: WRANGLE_VNC_LAUNCHER=super+space (the guest's launcher key)
+wrangle do "undo" --dry-run           # prints the steps instead
+```
+
+It refuses the whole request, before sending anything, if any part is not one it knows. It does not check which app
+is in front: "reload" sends `ctrl+r` to whatever has the focus.
+
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
 `$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of

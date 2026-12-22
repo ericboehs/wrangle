@@ -341,7 +341,7 @@ module Wrangle
     end
 
     def check_site(url)
-      host, path = url.match(%r{\A\w+://([^/]+)(/.*)?\z}m)&.captures
+      host, path = url.match(%r{\A\w+://([^/?#]+)([/?#].*)?\z}m)&.captures
       host = host.to_s.downcase
       ask("you did not name #{host}") unless spoken_host?(host)
       ask("you did not say the path #{path}") unless spoken_path?(host, path.to_s)

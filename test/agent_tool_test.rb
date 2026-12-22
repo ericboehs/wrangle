@@ -67,6 +67,14 @@ class AgentToolTest < Minitest::Test
     assert_includes @calls.first, "--allow-ask"
   end
 
+  # "?q=1" right after the site is part of the address, not of the site's name.
+  def test_a_query_without_a_slash_is_asked_about_and_names_the_site
+    status, = run_tool("open https://example.org?q=1", spoken: "open example dot org")
+    assert_equal Wrangle::AgentTool::ASK, status
+    assert_match(/\AOpen https:\/\/example\.org\?q=1\nWhy ask:/, pending["detail"])
+    refute_includes pending["detail"], "you did not name"
+  end
+
   def test_asks_before_the_risky_step_and_runs_only_it_after_a_yes
     status, out, = run_tool('click "To" then click "Send" then click "Close"')
     assert_equal Wrangle::AgentTool::ASK, status

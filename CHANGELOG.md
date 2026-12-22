@@ -27,6 +27,19 @@
   chosen one, and `--keep DIR` saves each recording and what both heard. Parakeet's punctuation ("Command-Shift-T.",
   "Double-click", "github dot com", two sentences) is rewritten so `wrangle do` reads it.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
+- Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
+  and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
+  reader set up as `wrangle doctor` says (`WRANGLE_OCR`, a path or a name on `PATH`, or `~/.wrangle/ocr/venv`). A
+  name that is there twice is refused. The window is read once at its own size (up to 1920 pixels), after a pointer
+  over it moves to its corner so a lit button does not hide its text. Nothing is clicked when the window was still
+  moving while its picture was taken, when another window or a notification lies over the name, when another window
+  is in front under the pointer, or when the window or the pixels around the name changed after the picture (a
+  blinking cursor is waited out once). A reader that cannot start stops the request before anything is sent, and
+  says what it printed last; `wrangle doctor` says first that starting it may take minutes. Places are pixels of
+  the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
+
+### Fixed
+- On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
 
 ## [0.10.0] - 2026-12-22
 

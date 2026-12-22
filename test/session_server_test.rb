@@ -132,6 +132,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_cli_reports_a_stopped_safari_batch
+    needs_swift
     client = scripted_client(nil, ArgumentError.new("Moved"))
     exe = File.expand_path("../exe/wrangle", __dir__)
     batch = '[{"ref":1,"shot":"window"},{"ref":3,"shot":true}]'
@@ -808,6 +809,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_color_samples_the_unpadded_ref_and_reads_its_node
+    needs_swift
     value = color_client.call("color", ref: 1).fetch("value")
     assert_equal "#C82828", value.dig("page", "background", "hex")
     assert_equal "#C82828", value.dig("pixels", "center")
@@ -817,6 +819,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_color_region_and_errors
+    needs_swift
     client = color_client
     value = client.call("color", region: "0,0.8,1,0.2").fetch("value")
     refute value.key?("page")
@@ -827,6 +830,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_color_reads_the_masked_picture
+    needs_swift
     server = Wrangle::SessionServer.new(@socket, {}, session: ShotSession.new({}))
     server.define_singleton_method(:mask_secrets) do |path, _frame|
       mask = { "ref" => 1, "mask" => true, "x" => 0, "y" => 0, "w" => 400, "h" => 340 }
@@ -837,6 +841,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_color_cli
+    needs_swift
     color_client
     exe = File.expand_path("../exe/wrangle", __dir__)
     command = [RbConfig.ruby, exe, "color", "--session", "test", "--ref", "1"]
@@ -853,6 +858,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_batch_captures_masked_tiles_in_step_order
+    needs_swift
     page = dedicated.observe.merge("w" => 200, "h" => 150, "ow" => 200, "oh" => 170)
     page["actions"].first["rect"] = { "x" => 50, "y" => 40, "w" => 60, "h" => 20 }
     session = ShotSession.new(page)
@@ -883,6 +889,7 @@ class SessionServerTest < Minitest::Test
   end
 
   def test_zoom_cuts_out_one_control_or_area_and_enlarges_it
+    needs_swift
     page = { "w" => 200, "h" => 150, "ow" => 200, "oh" => 170,
              "actions" => [{ "node" => 1, "rect" => { "x" => 50, "y" => 40, "w" => 60, "h" => 20 } }] }
     server = Wrangle::SessionServer.new(@socket, {}, session: ShotSession.new(page))

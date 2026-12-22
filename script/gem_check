@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Try the gem as people get it: build it, install it in an empty folder, and compile every Swift
+# program from there. Run it before every release; the checkout holds files the gem leaves out.
+#
+#   script/gem_check [GEM]     (builds one from this checkout when none is given)
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/tmp}/wrangle-gem-check.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+if [ $# -gt 0 ]; then
+  gem=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+else
+  gem=$work/wrangle.gem
+  (cd "$root" && gem build wrangle.gemspec -o "$gem" >/dev/null)
+fi
+
+unset RUBYOPT RUBYLIB BUNDLE_GEMFILE BUNDLE_PATH
+export GEM_HOME=$work/gems GEM_PATH=$work/gems WRANGLE_HOME=$work/home
+cd "$work"
+gem install --local --no-document "$gem" >/dev/null
+echo "installed wrangle $("$GEM_HOME/bin/wrangle" --version)"
+
+installed=$(echo "$GEM_HOME"/gems/wrangle-*)
+for source in "$installed"/lib/wrangle/macos/*.swift; do
+  /usr/bin/swiftc -typecheck "$source"
+  echo "ok $(basename "$source")"
+done
+
+binary=$(ruby -e 'require "wrangle"; puts Wrangle::VncTool.binary')
+case "$binary" in
+  "$WRANGLE_HOME"/*) test -x "$binary" ;;
+  *) echo "gem_check: unexpected VNC client: $binary" >&2; exit 1 ;;
+esac
+echo "ok wrangle-vnc builds from the gem"

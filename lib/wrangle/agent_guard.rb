@@ -29,7 +29,7 @@ module Wrangle
     # Asked of the Mac tool itself, so it is the very name the tool later checks before every key.
     def self.front
       name, status = Open3.capture2(VncTool.binary, "this-mac", "--front-name")
-      name.strip if status.success?
+      name.force_encoding(Encoding::UTF_8).scrub.strip if status.success?
     rescue SystemCallError
       nil
     end

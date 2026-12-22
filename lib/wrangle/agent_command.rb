@@ -39,7 +39,8 @@ module Wrangle
     end
 
     def run(argv)
-      request, flag, model = argv
+      # With no language set, as in an app that `open` started, these arrive marked as plain ASCII.
+      request, flag, model = argv.map { _1.dup.force_encoding(Encoding::UTF_8).scrub }
       unless !request.to_s.strip.empty? && (argv.size == 1 || (argv.size == 3 && flag == "--model" && !model.empty?))
         return warn('usage: wrangle agent "REQUEST" [--model M]') || 2
       end
@@ -68,7 +69,7 @@ module Wrangle
     end
 
     def stream(env, args)
-      reader, writer = IO.pipe
+      reader, writer = IO.pipe(Encoding::UTF_8)
       traps = %w[TERM INT].to_h { |sig| [sig, Signal.trap(sig) { stop("Agent interrupted") }] }
       @pid = Process.spawn(env, @pi, *args, in: File::NULL, out: writer, pgroup: true)
       writer.close

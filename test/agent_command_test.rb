@@ -23,6 +23,19 @@ class AgentCommandTest < Minitest::Test
     File.chmod(0o700, @fake)
   end
 
+  # An app started by `open` has no language, so Ruby would read pi and the command line as plain ASCII.
+  def test_text_outside_ascii_with_no_locale
+    fake(<<~RUBY)
+      puts JSON.generate(type: 'tool_execution_start', toolName: 'act', args: {request: 'type “café” — 🎉'})
+      text = 'Done — it’s “ready”.'
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: text}]})
+    RUBY
+    env = @command.first.merge("LANG" => nil, "LC_ALL" => "C", "LC_CTYPE" => nil)
+    output, status = Open3.capture2e(env, *@command.drop(1), "écris un poème — s’il te plaît")
+    assert_predicate status, :success?, output
+    assert_equal "Act: type “café” — 🎉\nDone — it’s “ready”.\n", output.force_encoding(Encoding::UTF_8)
+  end
+
   def test_only_our_tools_and_literal_speech
     fake(<<~'RUBY')
       File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV.values_at('WRANGLE_AGENT_SCRIPT','WRANGLE_AGENT_RUBY')]))

@@ -163,6 +163,34 @@ class ComboTest(unittest.TestCase):
                    record("/i", "Beta", "menu item", "/m")]
         self.assertFalse(helper.combo_value_reading(options, "/c", "Beta", "/missing"))
 
+    def test_a_highlighted_item_in_an_open_popup_is_not_yet_chosen(self):
+        item = record("/i", "Beta", "table cell", "/popup", ["selected"])
+        still_open = record("/c", "", "combo box", states=["checked"])
+        self.assertFalse(helper.combo_value_reading([still_open, item], "/c", "Beta", "/i"))
+
+    def test_only_the_reopened_popup_can_show_the_choice(self):
+        sheet = record("/s1", "Amount", "table cell", "/sheet", ["selected"])
+        recreated = record("/s2", "Amount", "table cell", "/sheet", ["selected"])
+        popup = [record("/p1", "Date", "table cell", "/popup", ["selected"]),
+                 record("/p2", "Amount", "table cell", "/popup")]
+        self.assertFalse(helper.selected_in_popup([sheet], [recreated, *popup], "Amount"))
+        self.assertTrue(helper.selected_in_popup([sheet], [recreated, *popup], "Date"))
+
+    def test_a_menu_item_is_never_taken_for_a_combo_boxs(self):
+        class Node:
+            def __init__(self, role, parent=None):
+                self.role, self.parent = role, parent
+
+            def get_role_name(self):
+                return self.role
+
+            def get_parent(self):
+                return self.parent
+
+        self.assertFalse(helper.in_a_popup(Node("menu item", Node("menu", Node("menu bar")))))
+        self.assertFalse(helper.in_a_popup(Node("table cell", Node("table", Node("document spreadsheet")))))
+        self.assertTrue(helper.in_a_popup(Node("table cell", Node("table", Node("window")))))
+
     def test_an_open_combo_is_found_by_its_state(self):
         self.assertEqual("/c1", helper.open_combo_path([record("/c1", "A", "combo box", states=["expanded"]),
                                                        record("/c2", "B", "combo box")]))

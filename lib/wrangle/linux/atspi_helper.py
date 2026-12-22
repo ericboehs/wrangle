@@ -497,11 +497,32 @@ def combo_owner_path(node, record):
     return None
 
 
+OPEN = ("expanded", "checked", "pressed")
+ELSEWHERE = ("menu", "menu bar", "tool bar", "document") # what an item in a combo box's popup is never under
+
+
+def is_open(record):
+    return any(s in record["states"] for s in OPEN)
+
+
+def in_a_popup(node):
+    """Whether an item can be in a combo box's popup. A menu's item or a sheet's cell cannot, whatever
+    has the focus."""
+    above = quiet(node.get_parent)
+    for _ in range(40):
+        if above is None:
+            break
+        if (quiet(above.get_role_name, default="") or "").startswith(ELSEWHERE):
+            return False
+        above = quiet(above.get_parent)
+    return True
+
+
 def open_combo_path(records):
     """The combo box whose popup a detached item belongs to: open combos are expanded, checked or
     pressed, or at least focused (Qt's popup is a separate dialog)."""
     combos = [r for r in records if r["role"] == "combo box"]
-    for states in (("expanded", "checked", "pressed"), ("focused",)):
+    for states in (OPEN, ("focused",)):
         active = [r["path"] for r in combos if any(s in r["states"] for s in states)]
         if len(active) == 1:
             return active[0]
@@ -549,8 +570,8 @@ def combo_value_reading(records, combo_path, item_name, target_path, selected_na
             return "the combo box reads %r" % item_name
     if selected_name == item_name:
         return "the combo box has %r selected" % item_name
-    target = by_path.get(target_path)
-    if target and "selected" in target["states"]:
+    target = by_path.get(target_path) # in an open popup, selected is only highlighted
+    if target and "selected" in target["states"] and not is_open(combo):
         return "%r is selected in the combo box" % item_name
     return False
 
@@ -571,26 +592,29 @@ def combo_reads(reader, combo_path, item_name, target_path):
                                selected_child_name(node))
 
 
+def selected_in_popup(closed, opened, item_name):
+    added = {change["path"] for change in tree_changes(closed, opened) if change["kind"] == "new"}
+    return any(r["path"] in added and r["role"] in ITEM_ROLES and r["name"] == item_name
+               and "selected" in r["states"] for r in opened)
+
+
 def reopen_combo_check(row, combo_path, item_name):
     """LibreOffice exposes no value on the combo box and drops the popup item when it commits. Reopen
-    the combo, read the item's selected state, then close it again."""
+    the combo, read the item's selected state, then close it again. Only what opening it added counts:
+    the app may show the same name elsewhere, selected."""
     reader = fresh_read(row, everything=True)
     combo = next((r for r in reader.records if r["path"] == combo_path), None)
     node = reader.objects.get(combo_path)
     if not combo or node is None or "press" not in combo["ops"] or not combo.get("action"):
         return False
-    open_states = ("expanded", "checked", "pressed")
-    if not any(s in combo["states"] for s in open_states):
-        if not quiet(Atspi.Action.do_action, node, combo["action"][0], default=False):
-            return False
-        time.sleep(0.15)
-        reader = fresh_read(row, everything=True)
-    selected = any(r["name"] == item_name and "selected" in r["states"]
-                   and r["role"] in ITEM_ROLES
-                   for r in reader.records)
+    if is_open(combo) or not quiet(Atspi.Action.do_action, node, combo["action"][0], default=False):
+        return False # still open: the app did not take the choice
+    time.sleep(0.15)
+    closed, reader = reader.records, fresh_read(row, everything=True)
+    selected = selected_in_popup(closed, reader.records, item_name)
     combo = next((r for r in reader.records if r["path"] == combo_path), None)
     node = reader.objects.get(combo_path)
-    if combo and node and any(s in combo["states"] for s in open_states) and combo.get("action"):
+    if combo and node and is_open(combo) and combo.get("action"):
         quiet(Atspi.Action.do_action, node, combo["action"][0], default=False)
         time.sleep(0.1)
     return "the combo box has %r selected" % item_name if selected else False
@@ -611,8 +635,9 @@ def press_combo_item(row, node, record, combo_path, before, windows_before):
     detail = False
     while time.monotonic() < deadline:
         time.sleep(0.08)
-        detail = combo_reads(fresh_read(row, everything=True), combo_path, item_name, record["path"])
-        if detail:
+        reader = fresh_read(row, everything=True)
+        detail = combo_reads(reader, combo_path, item_name, record["path"])
+        if detail or record["path"] not in reader.objects: # its popup is gone, so nothing more will show
             break
     if not detail:
         detail = reopen_combo_check(row, combo_path, item_name)
@@ -633,7 +658,7 @@ def press(request):
     combo_path = combo_owner_path(node, record) if record["role"] in ITEM_ROLES else None
     windows_before = windows()
     before, moving = baseline(row, request.get("looks", {}))
-    if combo_path is None and record["role"] in ITEM_ROLES:
+    if combo_path is None and record["role"] in ITEM_ROLES and in_a_popup(node):
         combo_path = open_combo_path(before)
     if combo_path:
         return press_combo_item(row, node, record, combo_path, before, windows_before)

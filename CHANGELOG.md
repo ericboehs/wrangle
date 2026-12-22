@@ -40,8 +40,8 @@ a hidden workspace.
   desktops, but that is untried.
 - Chromium and Electron must be started with `--force-renderer-accessibility`, and their text fields take
   no `set-text`. GTK4 check boxes offer no press. Use `wrangle vnc` for these.
-- LibreOffice: pressing a top menu can open another one, which is reported as not confirmed. Pressing a
-  menu's item directly works.
+- LibreOffice: picking an item from a drop-down may not work (use the keyboard), and pressing a top menu
+  can open another one, which is reported as not confirmed. Pressing a menu's item directly works.
 
 ### Bench
 - `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by

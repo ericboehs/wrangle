@@ -43,7 +43,7 @@ module Wrangle
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
-    HOST = %r{\A(?:https?://)?(?:localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?::\d+)?(?:/\S*)?\z}i
+    HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?::\d+)?(?:/\S*)?\z}i
     MAX_STEPS = 16
 
     def initialize(mac: false, launcher: nil)

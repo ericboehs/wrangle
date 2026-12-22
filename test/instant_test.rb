@@ -57,5 +57,6 @@ class InstantTest < Minitest::Test
     assert_equal [%w[click Photo right]], linux("right click on Photo")
     assert_equal [%w[key super+space], %w[type calculator], %w[key Return]], linux("open calculator")
     assert_match(/WRANGLE_VNC_LAUNCHER/, refused("open calculator"))
+    assert_equal [%w[key ctrl+l], ["type", "127.0.0.1:8123\n"]], linux("open 127.0.0.1:8123")
   end
 end

@@ -520,8 +520,9 @@ guest clipboard (for a Tart VM: `tart exec -i wrangle-bench env LANG=en_US.UTF-8
 keeps `pbcopy` from decoding UTF-8 as MacRoman); otherwise it uses the Extended Clipboard
 pseudo-encoding (UTF-8, TigerVNC/RealVNC) when the server advertises it, or Latin-1
 `ClientCutText` for a Latin-1 run. macOS Screen Sharing supports neither RFB path — probed
-2026-12-21: it sends no Extended Clipboard caps and ignores `ClientCutText`, while `pbcopy` over
-`tart exec -i` pastes emoji correctly — so a macOS guest needs `WRANGLE_VNC_CLIPBOARD_CMD`.
+2026-12-21: it sends no Extended Clipboard caps, while `pbcopy` over `tart exec -i` pastes emoji
+correctly — so a macOS guest needs `WRANGLE_VNC_CLIPBOARD_CMD`. `ClientCutText` does not set its
+clipboard either: on 2026-12-22 it left the guest's clipboard empty.
 
 For a macOS guest's Screen Sharing, pass `--username NAME` (or set `WRANGLE_VNC_USERNAME`): the
 password file then holds that account's password, the login is Apple's (RFB security 30), and a

@@ -10,6 +10,11 @@
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
 
+### Changed
+- With a session, `wrangle vnc` waits after input until the screen is quiet instead of a fixed time, and
+  `wrangle atspi` asks a check box itself whether it changed instead of reading the whole app. On the quick suite
+  the agent needed about an eighth fewer calls; the time per task stayed about the same.
+
 ## [0.9.1] - 2026-12-22
 
 **Upgrade from any gem since 0.7.0:** in those, `wrangle vnc` could not start from the installed gem.

@@ -92,9 +92,9 @@ class BenchQuickTest < Minitest::Test
   end
 
   # A home with the task's JSON and a grader that answers without OSWorld.
-  def with_home(reply)
+  def with_home(reply, suite: "quick")
     Dir.mktmpdir do |home|
-      QuickSuite.tasks.each do |task|
+      QuickSuite.tasks(suite).each do |task|
         path = File.join(home, "OSWorld/evaluation_examples/examples/#{task["osworld"]}.json")
         FileUtils.mkdir_p(File.dirname(path))
         file = { url: "https://x/resolve/main/f/a.xlsx", path: "/home/user/a.xlsx" }
@@ -111,13 +111,14 @@ class BenchQuickTest < Minitest::Test
     end
   end
 
-  def run_suite(reply, desk: FakeDesk.new, **options)
-    with_home(reply) do |home|
+  def run_suite(reply, desk: FakeDesk.new, results: QuickSuite::RESULTS, **options)
+    name = options.fetch(:suite, "quick")
+    with_home(reply, suite: name) do |home|
       bench = FakeBench.new
       out = StringIO.new
-      output = File.join(home, "quick-now.json")
+      output = options.fetch(:output, File.join(home, "#{name}-now.json"))
       suite = QuickSuite.new(bench, { model: "m/x", only: ["calc-sort"], output: output, against: [] }.merge(options),
-                             desk:, home:, out:)
+                             desk:, home:, out:, results:)
       return [suite.run, bench, desk, out.string]
     end
   end
@@ -172,9 +173,55 @@ class BenchQuickTest < Minitest::Test
     assert_predicate status, :success?, out
   end
 
-  def test_unknown_tools_and_tasks_are_refused
+  def test_unknown_tools_tasks_and_suites_are_refused
     assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { tools: "vnc,safari" }, desk: FakeDesk.new) }
+    assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { suite: "nope" }, desk: FakeDesk.new) }
+    assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { suite: "../quick" }, desk: FakeDesk.new) }
     assert_raises(ArgumentError) { run_suite({ "score" => 1.0 }, only: ["nope"]) }
+  end
+
+  def test_any_manifest_suite_runs_with_its_own_name_and_output_prefix
+    Dir.mktmpdir do |results|
+      report, = run_suite({ "score" => 1.0 }, suite: "candidates", only: ["calc-total-revenue"],
+                                              output: nil, results:)
+
+      assert_equal "candidates", report["suite"]
+      ids = report["results"].map { _1["id"] }
+      assert_equal ["calc-total-revenue"], ids
+      assert_match(/\Acandidates-\d{8}-\d{6}\.json\z/, Dir.children(results).first)
+    end
+  end
+
+  def test_candidates_manifest_matches_quick_and_has_unique_tasks_and_files
+    manifest = JSON.parse(File.read(QuickSuite.manifest("candidates")))
+    quick = JSON.parse(File.read(QuickSuite.manifest))
+
+    assert_equal quick["osworld_revision"], manifest["osworld_revision"]
+    tasks = manifest["tasks"]
+    ids = tasks.map { _1["id"] }
+    osworld = tasks.map { _1["osworld"] }
+    assert_equal ids.uniq, ids
+    assert_equal osworld.uniq, osworld
+    quick_ids = quick["tasks"].map { _1["osworld"] }
+    assert_empty osworld & quick_ids
+    tasks.each do |task|
+      assert_match(%r{\Alibreoffice_(calc|writer|impress)/}, task["osworld"])
+      assert_includes %w[Calc Writer Impress], task["app"]
+      refute_empty task["title"].to_s
+      refute_empty task["files"]
+      task["files"].each do |url, sha|
+        assert_match(%r{\Ahttps://huggingface\.co/}, url)
+        assert_match(/\A[0-9a-f]{64}\z/, sha)
+      end
+    end
+  end
+
+  def test_setup_takes_an_optional_suite_name
+    setup = File.expand_path("../bench/osworld/setup", __dir__)
+    out, status = Open3.capture2e("sh", setup, "does-not-exist")
+
+    refute_predicate status, :success?
+    assert_match(/no such suite: does-not-exist/, out)
   end
 
   def test_transcripts_keep_each_message_once

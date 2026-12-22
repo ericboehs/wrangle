@@ -1,11 +1,14 @@
 #!/bin/sh
-# Fetches what `bench/run.rb --suite quick` needs, once: OSWorld (Apache-2.0) at the pinned revision for
+# Fetches what `bench/run.rb --suite NAME` needs, once: OSWorld (Apache-2.0) at the pinned revision for
 # its tasks and checkers, a Python environment for the checkers (about 1 GB), and each task's files,
-# checked against quick.json. Nothing of OSWorld's is copied into this repository.
+# checked against NAME.json (default quick). Nothing of OSWorld's is copied into this repository.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+suite=${1:-quick}
+manifest="$here/$suite.json"
+[ -f "$manifest" ] || { echo "no such suite: $suite" >&2; exit 1; }
 home=${WRANGLE_OSWORLD_HOME:-$HOME/.wrangle/osworld}
-revision=$(sed -n 's/.*"osworld_revision": "\([0-9a-f]*\)".*/\1/p' "$here/quick.json")
+revision=$(sed -n 's/.*"osworld_revision": "\([0-9a-f]*\)".*/\1/p' "$manifest")
 mkdir -p "$home"
 if [ "$(git -C "$home/OSWorld" rev-parse HEAD 2>/dev/null)" != "$revision" ]; then
   git init -q "$home/OSWorld"
@@ -14,4 +17,4 @@ if [ "$(git -C "$home/OSWorld" rev-parse HEAD 2>/dev/null)" != "$revision" ]; th
 fi
 [ -x "$home/venv/bin/python" ] || uv venv -q --python 3.12 "$home/venv"
 uv pip install -q --python "$home/venv/bin/python" -r "$here/requirements.txt"
-"$home/venv/bin/python" "$here/grade.py" fetch "$here/quick.json" "$home"
+"$home/venv/bin/python" "$here/grade.py" fetch "$manifest" "$home"

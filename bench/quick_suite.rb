@@ -9,35 +9,42 @@ require_relative "comparison"
 require_relative "film"
 require_relative "office_desk"
 
-# `--suite quick`: six OSWorld tasks in LibreOffice on the Omarchy guest, about five minutes in all.
+# `--suite NAME`: an OSWorld office task list in LibreOffice on the Omarchy guest. `quick` is six tasks,
+# about five minutes in all; any other bench/osworld/NAME.json works the same way.
 #
 # Each starts from the same file in the same window and is scored by OSWorld's checker, which compares the
 # saved document with a reference; what the agent says counts for nothing. The start and the score never
-# vary, so whatever differs between two runs is the agent. `bench/osworld/setup` fetches what it needs.
+# vary, so whatever differs between two runs is the agent. `bench/osworld/setup NAME` fetches what it needs.
 class QuickSuite
-  MANIFEST = File.expand_path("osworld/quick.json", __dir__)
+  SUITE_NAME = /\A[a-z0-9][a-z0-9-]*\z/
   GRADER = File.expand_path("osworld/grade.py", __dir__)
   RESULTS = File.expand_path("results", __dir__)
   LIMIT = 120
   TOOLS = [%w[vnc], %w[vnc atspi]].freeze
 
   def self.home = ENV.fetch("WRANGLE_OSWORLD_HOME", File.expand_path("~/.wrangle/osworld"))
-  def self.tasks = JSON.parse(File.read(MANIFEST)).fetch("tasks")
+  def self.manifest(suite = "quick") = File.expand_path("osworld/#{suite}.json", __dir__)
+  def self.tasks(suite = "quick") = JSON.parse(File.read(manifest(suite))).fetch("tasks")
 
   # bench: the Bench module (or a stand-in), for running pi and reading its events.
-  def initialize(bench, options, desk: OfficeDesk.new, home: self.class.home, out: $stdout)
+  def initialize(bench, options, desk: OfficeDesk.new, home: self.class.home, out: $stdout, results: RESULTS)
     @bench = bench
     @options = options
+    @suite = options.fetch(:suite, "quick")
+    raise ArgumentError, "no such suite: #{@suite}" unless
+      @suite.match?(SUITE_NAME) && File.exist?(self.class.manifest(@suite))
+
     @tools = options.fetch(:tools, "vnc").split(",")
     @desk = desk
     @home = home
     @out = out
+    @results = results
     raise ArgumentError, "--tools takes vnc or vnc,atspi" unless TOOLS.include?(@tools)
   end
 
   def run
-    tasks = self.class.tasks.select { @options[:only].nil? || @options[:only].include?(_1["id"]) }
-    raise ArgumentError, "no such quick task: #{@options[:only].join(", ")}" if tasks.empty?
+    tasks = self.class.tasks(@suite).select { @options[:only].nil? || @options[:only].include?(_1["id"]) }
+    raise ArgumentError, "no such #{@suite} task: #{@options[:only].join(", ")}" if tasks.empty?
 
     check_setup!
     started = Time.now
@@ -51,11 +58,11 @@ class QuickSuite
   end
 
   def finish(results, started)
-    report = { "suite" => "quick", "settings" => settings, "at" => started.utc.iso8601,
+    report = { "suite" => @suite, "settings" => settings, "at" => started.utc.iso8601,
                "wrangle_revision" => @bench.sh("git", "-C", Bench::ROOT, "rev-parse", "--short", "HEAD").first.strip,
                "minutes" => ((Time.now - started) / 60).round(1), "passed" => results.count { _1["passed"] },
                "total" => results.length, "results" => results }
-    path = @options[:output] || File.join(RESULTS, "quick-#{started.strftime("%Y%m%d-%H%M%S")}.json")
+    path = @options[:output] || File.join(@results, "#{@suite}-#{started.strftime("%Y%m%d-%H%M%S")}.json")
     File.write(path, "#{JSON.pretty_generate(report)}\n")
     @out.puts("#{report["passed"]}/#{report["total"]} passed in #{report["minutes"]} min → #{path}")
     compare(report, path)
@@ -65,7 +72,7 @@ class QuickSuite
 
   def film(report)
     @film.stop
-    video = File.join(RESULTS, "videos", "#{@film_name}.mp4")
+    video = File.join(@results, "videos", "#{@film_name}.mp4")
     @out.puts("", "drawing the film…")
     report["video"] = @film.render(video)
   end
@@ -82,14 +89,14 @@ class QuickSuite
   def python = File.join(@home, "venv/bin/python")
 
   def start_film(started)
-    @film_name = "quick-#{started.strftime("%Y%m%d-%H%M%S")}"
-    @film = Film.new(File.join(RESULTS, "videos", @film_name), python:,
-                                                               capture: @desk.capture_command(Film::CAPTURE))
+    @film_name = "#{@suite}-#{started.strftime("%Y%m%d-%H%M%S")}"
+    @film = Film.new(File.join(@results, "videos", @film_name),
+                     python:, capture: @desk.capture_command(Film::CAPTURE))
     @film.note("run", model: @options.fetch(:model_name, @options[:model].split("/").last), tools: @tools.join(" + "))
   end
 
   def compare(report, path)
-    before = @options[:against] || [Comparison.last_run(RESULTS, report, except: path)].compact
+    before = @options[:against] || [Comparison.last_run(@results, report, except: path)].compact
     return @out.puts("no earlier run with the same settings to compare with") if before.empty?
 
     @out.puts("", "against #{before.map { File.basename(_1) }.join(", ")}",
@@ -121,7 +128,7 @@ class QuickSuite
                         instruction: source["instruction"])
     spent = seconds { out, code = play(task, source["instruction"]) }
     @film&.note("played")
-    @bench.save_transcript({ "id" => "quick-#{task["id"]}" }, out)
+    @bench.save_transcript({ "id" => "#{@suite}-#{task["id"]}" }, out)
     row = { "id" => task["id"], "title" => task["title"], "app" => task["app"], "try" => try,
             "seconds" => spent, "setup_seconds" => setup, "ended" => code&.zero? ? "done" : "stopped" }
     row = row.merge(grade(task), measures(out))
@@ -145,7 +152,7 @@ class QuickSuite
     path = File.join(@home, "files", url.split("/resolve/main/").last)
     return path if File.basename(path) == opened
 
-    copy = File.join(Dir.mktmpdir("wrangle-quick"), opened)
+    copy = File.join(Dir.mktmpdir("wrangle-#{@suite}"), opened)
     FileUtils.cp(path, copy)
     copy
   end
@@ -169,7 +176,7 @@ class QuickSuite
   end
 
   def grade(task)
-    Dir.mktmpdir("wrangle-quick") do |dir|
+    Dir.mktmpdir("wrangle-#{@suite}") do |dir|
       return { "passed" => false, "check" => "the document could not be saved" } unless @desk.saved?
 
       @desk.collect(dir)

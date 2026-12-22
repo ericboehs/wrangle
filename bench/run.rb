@@ -12,7 +12,7 @@
 #   stepper      pi driving the safari, desktop and youtube tools, a frontier model choosing every step.
 #   stepper-vnc  pi driving only the vnc tool against the guest's screen, a frontier model choosing every step.
 #
-# `--suite quick` runs six OSWorld office tasks on the Omarchy VM instead (quick_suite.rb).
+# `--suite NAME` runs an OSWorld office task list on the Omarchy VM instead (quick_suite.rb).
 #
 # Answer tasks: the stepper must state the answer; Jev cannot write prose, so for Jev the answer
 # counts when it is visible in the window at the end (the run surfaced it).
@@ -1024,12 +1024,12 @@ module Bench
         ENV["WRANGLE_VM_SHOW_POINTER"] = "1"
         ENV["WRANGLE_POINTER_WAIT"] = "1"
       end
-      parser.on("--suite NAME", ["quick"], "quick: six office tasks, compared with the last run") do |name|
+      parser.on("--suite NAME", "run bench/osworld/NAME.json: quick (default) or candidates") do |name|
         options[:suite] = name
       end
-      parser.on("--model-name NAME", "quick --record: what the film calls the model") { options[:model_name] = _1 }
-      parser.on("--tools LIST", "quick: vnc (default) or vnc,atspi") { options[:tools] = _1 }
-      parser.on("--repeat N", Integer, "quick: run every task N times") { options[:repeat] = _1 }
+      parser.on("--model-name NAME", "--record: what the film calls the model") { options[:model_name] = _1 }
+      parser.on("--tools LIST", "suite: vnc (default) or vnc,atspi") { options[:tools] = _1 }
+      parser.on("--repeat N", Integer, "suite: run every task N times") { options[:repeat] = _1 }
       parser.on("--against FILES", Array, "compare with these reports, not the last run") { options[:against] = _1 }
       parser.on("--compare FILES", Array, "only compare these reports with --against") { options[:compare] = _1 }
       parser.on("--vm NAME", "run wrangle inside this Tart VM (pi and models stay here)") { ENV["WRANGLE_VM"] = _1 }
@@ -1050,7 +1050,7 @@ module Bench
 
   def run_quick(options)
     ENV["WRANGLE_VM"] ||= OmarchyGuest::NAME
-    raise OptionParser::InvalidArgument, "--suite quick runs on --vm #{OmarchyGuest::NAME}" unless omarchy?
+    raise OptionParser::InvalidArgument, "--suite #{options[:suite]} runs on --vm #{OmarchyGuest::NAME}" unless omarchy?
     raise OptionParser::InvalidArgument, "--repeat needs a positive count" unless options.fetch(:repeat, 1).positive?
 
     omarchy.check_tunnels!

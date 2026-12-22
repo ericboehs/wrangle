@@ -568,8 +568,8 @@ installing or updating wrangle can take up to a minute, while macOS prepares its
 takes about 0.1 s.
 
 **Push to talk (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
-Quit from the microphone menu, then start `wrangle voice` to act. Hold **Control–Option–Space**, speak, and
-release; a small panel at the bottom of the screen shows what happens. Try “new tab” or “open Calculator, then type 12 plus 7”. Recognition uses Apple's installed US English
+Quit from the microphone menu, then start `wrangle voice` to act. Tap **Control–Option–Space**, speak, and
+tap it again to send (a recording left open is dropped after a minute); a small panel at the bottom of the screen shows what happens. Try “new tab”, “hide Slack” or “open Calculator, then type 12 plus 7”. Recognition uses Apple's installed US English
 model on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
 front. Clicks like Send, Delete, Archive or Log Out and Command–Q, Command–Delete or Command–Backspace need a short

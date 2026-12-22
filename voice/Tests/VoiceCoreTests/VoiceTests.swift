@@ -41,6 +41,7 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
 }
 
 @Test func stepsInWords() throws {
+    #expect(try plan(#"[{"action":"hide","app":"Slack"}]"#).summary == "Hide Slack")
     let p = try plan(#"[{"action":"open","app":"Notes"},{"action":"key","key":"super+shift+t"},{"action":"key","key":"super+BackSpace"},{"action":"type","text":"hi\n"},{"action":"click","says":"Send"},{"action":"click","says":"a","count":2},{"action":"click","says":"b","button":"right"},{"action":"wheel","to":"down"},{"action":"wheel","to":"top"}]"#)
     #expect(p.summary == """
         Open Notes
@@ -101,7 +102,9 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
         do { let r = session.hold(now: now + .milliseconds(100)); #expect(!r) }
         do { let r = session.hold(now: now + .milliseconds(400)); #expect(r) }
         #expect(session == .listening)
-        do { let r = session.release(now: now + .seconds(2)); #expect(r == .submit) }
+        // Letting go after the hold sends nothing; the next tap does.
+        do { let r = session.release(now: now + .seconds(2)); #expect(r == Session.Release.none) }
+        do { let r = session.press(now: now + .seconds(3)); #expect(r == .submit) }
         #expect(session == .running)
 
         session = pending
@@ -127,8 +130,10 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     let p = try plan(#"[{"action":"click","says":"Send"}]"#)
     let now = ContinuousClock.now
     _ = session.press()
+    do { let r = session.release(); #expect(r == Session.Release.none) }
     #expect(session == .listening)
-    do { let r = session.release(); #expect(r == .submit && session == .running) }
+    do { let r = session.press(); #expect(r == .submit && session == .running) }
+    _ = session.release()
     session.preview(p, now: now)
     #expect(session == .confirming(p, until: now + .seconds(8)))
     session.cancel()
@@ -137,6 +142,8 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     session.cancel()
     do { let r = session.release(); #expect(r == Session.Release.none) }
     for delay in [8, 7] {
+        _ = session.press()
+        _ = session.release()
         _ = session.press()
         _ = session.release()
         session.preview(p, now: now)

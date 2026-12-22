@@ -69,7 +69,7 @@ final class App: NSObject {
     func run() {
         status.button?.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Wrangle Voice")
         let menu = NSMenu()
-        menu.addItem(withTitle: "Hold \(chord)" + (dry ? " (dry run)" : ""), action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Tap \(chord) to talk" + (dry ? " (dry run)" : ""), action: nil, keyEquivalent: "")
         menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q").target = self
         status.menu = menu
@@ -129,6 +129,11 @@ final class App: NSObject {
         if down {
             switch session.press(now: now) {
             case .listen: timer?.cancel(); listen()
+            case .submit:
+                timer?.cancel()
+                try? hotKeys.enableEscape(false)
+                mic?.finish()
+                work = Task { await submit(nil) }
             case .stop: stop()
             case .none: break
             case .wait:
@@ -144,10 +149,6 @@ final class App: NSObject {
         }
         holding?.cancel()
         switch session.release(now: now) {
-        case .submit:
-            try? hotKeys.enableEscape(false)
-            mic?.finish()
-            work = Task { await submit(nil) }
         case .confirmed(let plan):
             timer?.cancel()
             try? hotKeys.enableEscape(false)
@@ -163,7 +164,12 @@ final class App: NSObject {
 
      private func listen() {
         do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, failure: true); return }
-        panel.show("Listening…")
+        let hint = "Listening… Tap \(chord) to send."
+        panel.show(hint)
+        timer = Task {
+            try? await Task.sleep(for: Session.longest)
+            if !Task.isCancelled, session == .listening { stop() }
+        }
         guard heard == nil else { return }
         let microphone = Microphone()
         mic = microphone
@@ -171,7 +177,7 @@ final class App: NSObject {
             do {
                 return try await microphone.listen { [weak self] text in
                     guard let self, self.mic === microphone, self.session == .listening else { return }
-                    self.panel.show("Listening…\n\(text)")
+                    self.panel.show("\(hint)\n\(text)")
                 }
             } catch {
                 if mic === microphone, session == .listening { finish(error.localizedDescription, failure: true) }

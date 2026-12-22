@@ -3,13 +3,14 @@
 ## [Unreleased]
 
 ### Added
-- `wrangle voice` (macOS 26+) adds a menu-bar shortcut to speak `wrangle do` requests on this Mac, with
+- `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with
   on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
 - `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`
   runs it directly on macOS. It is opt-in and guarded: it stays in the apps confirmed or opened, types only whole
   words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
   and password stores. The README says what the guard does not cover.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.
+- `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 
 ## [0.10.0] - 2026-12-22
 

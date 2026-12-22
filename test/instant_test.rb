@@ -84,6 +84,18 @@ class InstantTest < Minitest::Test
     end
   end
 
+  def test_hiding_an_app_by_name_is_only_for_this_mac
+    mac = Wrangle::Instant.new(here: true)
+    assert_equal [{ "action" => "hide", "app" => "Slack" }], mac.steps("Hide Slack.")
+    ["hide", "hide this app", "hide the window"].each { assert_equal "super+h", mac.steps(_1).first["key"] }
+    ["hide the sidebar", "hide all", "hide others"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood) { mac.steps(request) }
+    end
+    [Wrangle::Instant.new(here: true, linux: true), Wrangle::Instant.new(mac: true)].each do |other|
+      assert_raises(Wrangle::Instant::NotUnderstood) { other.steps("hide Slack") }
+    end
+  end
+
   def test_clicks_and_apps
     assert_equal [["click", "Photo", 2]], linux("double click Photo")
     assert_equal [%w[click Photo right]], linux("right click on Photo")

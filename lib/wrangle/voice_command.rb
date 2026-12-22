@@ -46,7 +46,7 @@ module Wrangle
       options = {}
       parser = OptionParser.new do |p|
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
-        p.on("--key CHORD", "Hold to talk (default ctrl+option+space)") { |v| options[:key] = v }
+        p.on("--key CHORD", "Tap to talk, tap again to send (default ctrl+option+space)") { |v| options[:key] = v }
         p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
         p.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
         p.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }

@@ -51,6 +51,8 @@ module Wrangle
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?::\d+)?(?:/\S*)?\z}i
     LOCAL = /\A(?:localhost|\d)/i
     APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
+    HIDE_FRONT = /\Ahide(?:\s+(?:it|this|(?:this|the) (?:app|window)))?\.?\z/i
+    HIDE_APP = /\Ahide\s+(?!(?:the|this|that|my|all|others?)\b)(.+?)\.?\z/i
     MAX_STEPS = 16
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
@@ -86,8 +88,9 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || opened(part.delete_suffix(".")) ||
-        raise(NotUnderstood, "#{part.inspect} is not something wrangle does without a model")
+      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || hidden(part) ||
+        opened(part.delete_suffix(".")) || raise(NotUnderstood,
+                                                 "#{part.inspect} is not something wrangle does without a model")
     end
 
     def named_key(phrase)
@@ -128,6 +131,15 @@ module Wrangle
 
       label = unquote(target)
       [{ "action" => "click", "says" => label, **CLICKS.fetch(verb.downcase), "wait" => 0.2 }]
+    end
+
+    # Only on this Mac, which can hide an app by name without opening it; "hide" alone is Command-H.
+    def hidden(part)
+      return unless @here && @mac
+      return [{ "action" => "key", "key" => "super+h", "wait" => 0.3 }] if part.match?(HIDE_FRONT)
+
+      target = unquote(part[HIDE_APP, 1] || return)
+      [{ "action" => "hide", "app" => target }] if target.match?(APP)
     end
 
     def opened(part)

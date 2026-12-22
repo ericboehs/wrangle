@@ -30,4 +30,11 @@ final class LocalBatchTests: XCTestCase {
             XCTAssertThrowsError(try LocalBatch.parse(bad), bad)
         }
     }
+
+    func testHidingAnApp() throws {
+        let parts = try LocalBatch.parse(#"[{"action":"hide","app":"Slack"},{"action":"key","key":"super+t"}]"#)
+        XCTAssertEqual(parts.first, .hideApp("Slack"))
+        XCTAssertEqual(parts.count, 2)
+        XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"hide"}]"#))
+    }
 }

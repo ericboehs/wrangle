@@ -92,6 +92,7 @@ enum ThisMac {
             }
         }
         if let app, !pinned { _ = try path(of: app) }
+        for case .hideApp(let name) in parts { _ = try running(named: name) }
         for case .steps(let steps, _) in parts {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
@@ -108,6 +109,7 @@ enum ThisMac {
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url): try await open(url: url)
+            case .hideApp(let name): try await hide(app: name)
             case .wheel, .steps:
                 if expected == 0 { expected = frontmost() }
                 if try await run(part) == false {
@@ -179,6 +181,31 @@ enum ThisMac {
         }
         try await settle(on: running.processIdentifier, named: app)
         if announced { print("open \"\(app)\" ok") }
+    }
+
+    private static func running(named name: String) throws -> NSRunningApplication {
+        CFRunLoopRunInMode(.defaultMode, 0.005, false)
+        guard let found = NSWorkspace.shared.runningApplications.first(where: {
+            $0.activationPolicy == .regular && $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame
+        }) else { throw VNCUsageError("\(name) is not running") }
+        return found
+    }
+
+    /// Like the front app, this is only up to date once the run loop has turned.
+    private static func isHidden(_ app: NSRunningApplication) -> Bool {
+        CFRunLoopRunInMode(.defaultMode, 0.005, false)
+        return app.isHidden
+    }
+
+    /// Hiding never opens the app. A pinned run does not follow to whatever comes forward instead.
+    private static func hide(app name: String) async throws {
+        let target = try running(named: name)
+        // hide() answers false from a command line tool even when it works, so the app is asked instead.
+        _ = target.hide()
+        try await pause(0.4)
+        guard isHidden(target) else { throw VNCTransportError("could not hide \(name)") }
+        if !pinned, expected == target.processIdentifier { expected = frontmost() }
+        print("hide \"\(name)\" ok")
     }
 
     private static func open(url: URL) async throws {

@@ -54,6 +54,7 @@ public struct Plan: Equatable, Sendable {
                 let verb = button == "right" ? "Right-click" : count == 2 ? "Double-click" : "Click"
                 return "\(verb) “\(says ?? "")”"
             case "key": return "Press \(spelled(key ?? ""))"
+            case "hide": return "Hide \(app ?? "")"
             case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
             case "wheel": return to == "top" || to == "bottom" ? "Scroll to the \(to ?? "")" : "Scroll \(to ?? "")"
             case "open": return "Open \(app ?? url ?? "")"
@@ -114,8 +115,10 @@ public enum Session: Equatable {
 
     public static let tap = Duration.milliseconds(400)
 
-    public enum Press: Equatable { case listen, wait, stop, none }
-    public enum Release: Equatable { case none, submit, confirmed(Plan), ask(String, app: String), dropped }
+    public enum Press: Equatable { case listen, submit, wait, stop, none }
+    public enum Release: Equatable { case none, confirmed(Plan), ask(String, app: String), dropped }
+    /// A forgotten microphone is closed, and what it heard dropped, after this long.
+    public static let longest = Duration.seconds(60)
 
     public mutating func fallback(_ request: String, app: String, status: Int32, enabled: Bool, dry: Bool,
                                   now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
@@ -127,7 +130,9 @@ public enum Session: Equatable {
 
     public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
         switch self {
+        // A tap starts listening, and the next one sends what was heard.
         case .idle: self = .listening; return .listen
+        case .listening: self = .running; return .submit
         case .asking(_, _, let deadline), .confirming(_, let deadline):
             guard now < deadline else { self = .idle; return .stop }
             self = .tapping(self, since: now)
@@ -147,7 +152,6 @@ public enum Session: Equatable {
 
     public mutating func release(now: ContinuousClock.Instant = .now) -> Release {
         switch self {
-        case .listening: self = .running; return .submit
         case let .tapping(.confirming(plan, deadline), since) where now - since < Session.tap && now < deadline:
             self = .running
             return .confirmed(plan)

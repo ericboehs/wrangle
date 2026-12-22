@@ -48,6 +48,20 @@ def build(window):
     button("Remove me", lambda widget: box.remove(widget))
     add(Gtk.CheckButton(label="Option"))
     field("Field")
+    picked = Gtk.Label(label="Picked: Alpha")
+    add(picked)
+    if FOUR:
+        choice = Gtk.DropDown.new_from_strings(["Alpha", "Beta", "Gamma"])
+        choice.update_property([Gtk.AccessibleProperty.LABEL], ["Choice"])
+        choice.connect("notify::selected", lambda w, _: picked.set_text("Picked: %s" % w.get_selected_item().get_string()))
+    else:
+        choice = Gtk.ComboBoxText()
+        for item in ("Alpha", "Beta", "Gamma"):
+            choice.append_text(item)
+        choice.set_active(0)
+        choice.get_accessible().set_name("Choice")
+        choice.connect("changed", lambda w: picked.set_text("Picked: %s" % w.get_active_text()))
+    add(choice)
     upper = field("Shout")
     upper.connect("changed", lambda w: GLib.idle_add(lambda: w.get_text() != w.get_text().upper() and w.set_text(w.get_text().upper()) and False))
     secret = field("Password", visibility=False)

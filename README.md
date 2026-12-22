@@ -597,9 +597,12 @@ wrangle atspi set-text 12 "hello"           # "-" reads the text from stdin
 - **Refs** are the elements themselves, so one keeps its number while it lives. An action refuses
   (exit 3) when the element is gone, renamed or disabled; it never picks a similar one.
 - **Every action is checked by reading the app again.** `press` needs a change in the app: a check box
-  must have flipped, and a clock ticking by itself doesn't count. `set-text` needs the field to read
-  back exactly. Otherwise it prints `NOT CONFIRMED` and exits 1; the action may still have worked, so
-  look before repeating it.
+  must have flipped, and a clock ticking by itself doesn't count. Cells recreated with a new path but the
+  same content and place are not a change. `set-text` needs the field to read back exactly. Otherwise it
+  prints `NOT CONFIRMED` and exits 1; the action may still have worked, so look before repeating it.
+- **Drop-downs:** press the combo box to open it (a Qt combo box may need a `wrangle vnc click` at its
+  point first), then press the item. The press is confirmed only when the combo box reads back the chosen
+  item. GTK4 drop-down items offer no AT-SPI press; click the item at its point over VNC.
 - **Closed menus** are readable with `--all`, and an item such as `"Data > Sort Ascending"` can be pressed
   without opening anything: `wrangle atspi observe calc --all --match sort`.
 - **`at X,Y`** is where an element is on the screen, for a `wrangle vnc click` on what has no press (a

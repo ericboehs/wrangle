@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Fixed: `wrangle atspi press` in LibreOffice Calc no longer reports a no-op press as confirmed just because
+  Calc recreated selected cells with new accessibility paths. Cells with the same content and place are
+  the same cells; a new value, selection, dialog or sorted column still confirms.
+- Fixed: picking a drop-down item with `wrangle atspi press` now works in LibreOffice Calc, GTK3, Qt,
+  Chromium and Electron, and is confirmed only when the combo box reads back the chosen item. GTK4
+  drop-down items have no AT-SPI press; click them over VNC at their point.
 - README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
 - Bench: `--suite quick --record` films a run on the Omarchy guest, with an overlay of what the agent does.
 - Wrangle is now described as full computer use, with what each tool does and does not hold back.
@@ -34,8 +40,8 @@ a hidden workspace.
   desktops, but that is untried.
 - Chromium and Electron must be started with `--force-renderer-accessibility`, and their text fields take
   no `set-text`. GTK4 check boxes offer no press. Use `wrangle vnc` for these.
-- LibreOffice: picking an item from a drop-down may not work (use the keyboard), and pressing a top menu
-  can open another one, which is reported as not confirmed. Pressing a menu's item directly works.
+- LibreOffice: pressing a top menu can open another one, which is reported as not confirmed. Pressing a
+  menu's item directly works.
 
 ### Bench
 - `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by

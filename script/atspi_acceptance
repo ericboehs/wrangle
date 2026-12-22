@@ -97,8 +97,14 @@ class Check
   def node(name) = @seen["nodes"].find { _1["name"] == name && (_1["ref"] || _1["protected"]) }
   def says?(words, reply = @seen) = reply["nodes"].any? { [_1["name"], _1["text"]].include?(words) }
 
-  def look
-    @seen = @atspi.observe(@pid.to_s)
+  def look(all: false)
+    @seen = @atspi.observe(@pid.to_s, all: all)
+  end
+
+  def sort_combo
+    @seen["nodes"]
+      .select { _1["role"] == "combo box" && _1["hint"].to_s.include?("primary sort key") }
+      .min_by { _1.dig("box", 1) || 9999 }
   end
 
   def refusal
@@ -112,6 +118,7 @@ class Check
     look
     expect("lists its window on workspace 9", @seen["windows"].map { _1["workspace"] } == ["9"])
     presses
+    combo
     fields
     expect("the window stayed hidden", showing != "9", showing)
     # Qt withholds a password field's name too, so any protected element will do.
@@ -142,6 +149,36 @@ class Check
     expect("a check box reports its flip", reply["detail"] == "checked: no -> yes", reply["detail"])
   end
 
+  def combo
+    return combo_gtk4 if @name == "gtk4"
+
+    if @name == "qt"
+      reply = @atspi.press(node("Open choice")["ref"])
+      expect("the combo box opens", reply["verdict"] == "confirmed", reply["detail"])
+    end
+    look(all: true)
+    pick_combo("Beta")
+  end
+
+  def combo_gtk4
+    reply = @atspi.press(node("Alpha")["ref"])
+    expect("the drop-down opens", reply["verdict"] == "confirmed", reply["detail"])
+    look
+    item = @seen["nodes"].find { _1["name"] == "Beta" && _1["role"] == "label" }
+    expect("a drop-down item offers no press, only its box", item && item["ref"].nil? && item["box"], item)
+    reply = @atspi.press(node("Alpha")["ref"])
+    expect("the drop-down closes again", reply["verdict"] == "confirmed", reply["detail"])
+  end
+
+  def pick_combo(name)
+    reply = @atspi.press(node(name)["ref"])
+    expect("picking a drop-down item is confirmed by the combo box",
+           reply["verdict"] == "confirmed" && reply["detail"].include?("combo box") && reply["detail"].include?(name),
+           reply["detail"])
+    expect("the app shows the chosen item",
+           reply["nodes"].any? { [_1["name"], _1["text"]].include?("Picked: #{name}") })
+  end
+
   def fields
     field = node("Field")
     unless field && field["ops"].include?("set-text")
@@ -156,14 +193,101 @@ class Check
   end
 end
 
-wanted = ARGV.empty? ? TOOLKITS.keys : ARGV
-abort("unknown toolkit: #{(wanted - TOOLKITS.keys).join(", ")}") unless (wanted - TOOLKITS.keys).empty?
+CALC_PORT = 2003
+CALC_PROFILE = "/tmp/wrangle-atspi-calc-profile"
+
+def wait_for_window?(title, pid)
+  80.times do
+    return true if windows(title).any? { |window| window["pid"] == pid }
+
+    sleep 0.25
+  end
+  false
+end
+
+def launch_calc
+  guest("rm -rf #{CALC_PROFILE}; mkdir -p #{CALC_PROFILE}/user; " \
+        "hyprctl dispatch 'hl.dsp.focus({ workspace = \"1\" })'; " \
+        "cd #{DIR}/calc; setsid -f soffice -env:UserInstallation=file://#{CALC_PROFILE} " \
+        "--accept='socket,host=127.0.0.1,port=#{CALC_PORT};urp;' --norestore --nologo data.csv " \
+        ">#{DIR}/calc/soffice.log 2>&1 </dev/null")
+  80.times do
+    window = windows("Text Import").first
+    return window["pid"] if window
+
+    sleep 0.25
+  end
+  nil
+end
+
+def stop_calc(pid)
+  guest("kill #{pid} 2>/dev/null; true") if pid
+  20.times { windows("data.csv").empty? ? break : sleep(0.25) }
+  guest("rm -rf #{CALC_PROFILE}; true")
+end
+
+def calc_no_op(check, atspi)
+  check.look
+  reply = atspi.press(check.node("Top to bottom (sort rows)")["ref"])
+  check.expect("a no-op press with selected cells is not confirmed",
+               reply["verdict"] == "unconfirmed" && reply["changes"].none? { _1["role"] == "table cell" },
+               reply["detail"])
+end
+
+def calc_pick_amount(check, atspi)
+  reply = atspi.press(check.sort_combo["ref"])
+  check.expect("the Sort Key 1 combo box opens", reply["verdict"] == "confirmed", reply["detail"])
+  check.look(all: true)
+  reply = atspi.press(check.node("Amount")["ref"])
+  check.expect("picking Amount in the Sort dialog is confirmed by the combo box",
+               reply["verdict"] == "confirmed" && reply["detail"].include?("combo box") &&
+                 reply["detail"].include?("Amount"), reply["detail"])
+  check.look
+  atspi.press(check.sort_combo["ref"])
+  check.look(all: true)
+  amount = check.node("Amount")
+  check.expect("the combo box reads back Amount", amount && amount["states"].include?("selected"), amount)
+end
+
+def calc_checks(check, atspi, pid)
+  check.look
+  reply = atspi.press(check.node("OK")["ref"])
+  check.expect("the CSV import dialog closes", reply["verdict"] == "confirmed", reply["detail"])
+  abort("Calc's sheet did not open") unless wait_for_window?("data.csv", pid)
+  guest("/usr/bin/python3 #{DIR}/calc/sort.py #{CALC_PORT}")
+  abort("the Sort dialog did not open") unless wait_for_window?("Sort", pid)
+  check.look
+  reply = atspi.press(check.node("Range contains column labels")["ref"])
+  check.expect("column labels are on for the combo items", reply["verdict"] == "confirmed", reply["detail"])
+  calc_no_op(check, atspi)
+  calc_pick_amount(check, atspi)
+  check.failures
+end
+
+# LibreOffice Calc: selected cells get new paths on every read, and a combo box item is a popup cell.
+def check_calc(atspi)
+  pid = launch_calc
+  abort("Calc did not open") unless pid
+
+  check = Check.new("calc", atspi, pid)
+  calc_checks(check, atspi, pid)
+ensure
+  stop_calc(pid)
+end
+
+names = TOOLKITS.keys + ["calc"]
+wanted = ARGV.empty? ? names : ARGV
+abort("unknown toolkit: #{(wanted - names).join(", ")}") unless (wanted - names).empty?
 failures = 0
 Dir.mktmpdir do |home|
   atspi = Wrangle::Atspi.new(home: home)
   install
   abort("accessibility would not turn on") unless atspi.enable["enabled"]
   wanted.each do |name|
+    if name == "calc"
+      failures += check_calc(atspi)
+      next
+    end
     title, command = TOOLKITS.fetch(name)
     abort("a window titled #{title} is already open") if windows(title).any?
     pid = launch(title, command)

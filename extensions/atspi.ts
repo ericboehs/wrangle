@@ -30,7 +30,7 @@ export default function atspi(pi: ExtensionAPI) {
     label: "AT-SPI",
     description:
       "Read and act on one app of the remote Linux desktop through its accessibility interface: list its controls and text as " +
-      "numbered refs, press buttons and menu items (closed menus too) and set field text. Each action is checked by reading the app again.",
+      "numbered refs, press buttons, menu items and drop-down items (closed menus too) and set field text. Each action is checked by reading the app again.",
     promptSnippet: "Read and press a remote Linux app's controls and menu items by name, with each action verified",
     promptGuidelines: atspiGuidance,
     parameters: Parameters,

@@ -1,4 +1,4 @@
-# wrangle
+<h1><img src="docs/images/banner.webp" alt="wrangle: computer use for AI agents, on macOS, Linux and VNC" width="100%"></h1>
 
 [![CI](https://github.com/ericboehs/wrangle/actions/workflows/ci.yml/badge.svg)](https://github.com/ericboehs/wrangle/actions/workflows/ci.yml)
 [![Gem Version](https://badge.fury.io/rb/wrangle.svg)](https://rubygems.org/gems/wrangle)

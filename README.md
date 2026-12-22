@@ -625,7 +625,7 @@ browser not listed may not be recognised, the blocklist is not an allowlist, and
 the agent's own steps. Watch it work. These extra checks do not apply to ordinary voice commands or `wrangle do`
 requests, even with `--agent` enabled, and those open an app by a localized name or an alias as before.
 
-Allow **Microphone** for speech, **Accessibility** for control, and **Screen Recording** for clicks by name
+Allow **Microphone** for speech, **Accessibility** for control, and **Screen & System Audio Recording** for clicks by name
 in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`
 for a different shortcut or to transcribe an audio file without acting.
 

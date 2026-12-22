@@ -167,6 +167,27 @@ class VncToolTest < Minitest::Test
     assert_includes out, "args: screenshot /tmp/out.png"
   end
 
+  def test_wrangle_vnc_steps_passes_the_batch_and_exit_one_through
+    home = File.join(@tmpdir, "home")
+    cache = File.join(home, "bin")
+    FileUtils.mkdir_p(cache)
+    binary = Wrangle::VncTool.binary_path(Wrangle::VncTool.cache_key, cache: cache)
+    File.write(binary, <<~SH)
+      #!/bin/sh
+      printf 'args: %s\n' "$*"
+      exit "${FAKE_VNC_EXIT:-0}"
+    SH
+    File.chmod(0o755, binary)
+
+    batch = '[{"action":"click","ref":2}]'
+    out, status = Open3.capture2e(
+      { "WRANGLE_HOME" => home, "FAKE_VNC_EXIT" => "1" }, RbConfig.ruby, "--disable-gems", "-I", LIB, EXE,
+      "vnc", "steps", "--batch", batch, "--observe", "--shot", "/tmp/s.png"
+    )
+    assert_equal 1, status.exitstatus
+    assert_includes out, "args: steps --batch #{batch} --observe --shot /tmp/s.png"
+  end
+
   def test_help_documents_the_vnc_command
     out, status = Open3.capture2e(RbConfig.ruby, "--disable-gems", "-I", LIB, EXE, "--help")
     assert_equal 0, status.exitstatus

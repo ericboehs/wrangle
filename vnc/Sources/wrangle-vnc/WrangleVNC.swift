@@ -111,10 +111,14 @@ struct WrangleVNC {
                                                 small text
           observe [--match RE] [--min-confidence F] [--shot OUT.png]
                                                 OCR the framebuffer into numbered refs, save them
-          click X Y | click --ref N [--button left|middle|right] [--count N]
+          click X Y | click --ref N | click --says TEXT [--button left|middle|right] [--count N]
           move X Y | move --ref N
           drag X1 Y1 X2 Y2 | drag --from-ref A --to-ref B [--steps N] [--button left]
-          scroll X Y | scroll --ref N [--dy N] [--dx N]   positive dy = down, positive dx = right
+          scroll X Y | scroll --ref N | scroll --says TEXT [--dy N] [--dx N]
+                                                positive dy = down, positive dx = right
+          click/scroll --says TEXT              find the visible text on the current screen with
+                                                OCR (exact line first, else whole words; case and
+                                                spacing ignored) and act on its middle
           type TEXT [--paste] [--paste-key COMBO]
                                                 a literal \\n presses Return; text keysyms cannot
                                                 type (emoji, symbols outside Latin-1) is set on the
@@ -124,6 +128,22 @@ struct WrangleVNC {
                                                 needs WRANGLE_VNC_CLIPBOARD_CMD (stdin -> clipboard)
                                                 because Screen Sharing ignores RFB cut text.
           key COMBO                             e.g. super+return, ctrl+shift+t, Escape, F5
+          steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png] [--settle S]
+                                                run 1 to 16 click/type/key/scroll/drag steps in one
+                                                command; JSON is a list of objects with action and
+                                                fields (click ref|x,y|says,button,count; type text;
+                                                key key; scroll ref|x,y|says,dy,dx; drag
+                                                from_ref/to_ref | from_x/from_y/to_x/to_y), each
+                                                with optional wait 0-5 s. Refs come from the last
+                                                observe; before a later ref step the screen is
+                                                checked there and the batch stops without sending
+                                                that step if it changed. A says step reads the
+                                                current screen with OCR when it runs; if several
+                                                places match it takes the one new since the
+                                                previous step, else stops and lists them; if none
+                                                match it retries for about 2 s, then stops. One
+                                                observation and shot at the end. Exit 1 when a step
+                                                stopped the batch (refs and shot still returned).
           --observe on click/type/key/scroll/drag: build and print observe refs from the post-action frame in the same session
           --match RE on observe and --observe: list only refs whose text matches (case-insensitive); ref numbers are kept
           --brief on input --observe: list only refs whose text is new/changed since the previous observe plus refs
@@ -143,8 +163,9 @@ struct WrangleVNC {
         --escalate auto (default) asks the escalation endpoint unless the first point lands on a
         text ref whose text matches the description (it escalates on an [icon] ref, no ref, or
         non-matching text); always asks it, never skips it.
-        Exit codes: 0 ok, 2 usage, 3 no/stale observe state, 4 no point from grounder,
-        5 connect/auth/protocol.
+        Exit codes: 0 ok, 1 steps batch stopped before a changed ref or unresolved says, or a
+        click/scroll --says could not pick one match, 2 usage, 3 no/stale observe state,
+        4 no point from grounder, 5 connect/auth/protocol.
         """
 
     static func main() async {
@@ -250,7 +271,8 @@ struct WrangleVNC {
         }
 
         let knownCommands: Set<String> = [
-            "observe", "screenshot", "click", "move", "drag", "scroll", "type", "key", "ground", "info"
+            "observe", "screenshot", "click", "move", "drag", "scroll", "type", "key", "ground", "info",
+            "steps"
         ]
         guard knownCommands.contains(command) else {
             throw VNCUsageError("unknown command \(command)\n\n\(usageText)")
@@ -263,6 +285,7 @@ struct WrangleVNC {
             return 0
         }
 
+        if command == "steps" { _ = try parseStepsArguments(args) }
         let password = try loadPassword(passwordPath)
         let (client, _, server) = try await open(endpoint, password)
         defer { client.close() }
@@ -368,7 +391,7 @@ struct WrangleVNC {
 
         case "click":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref", "--match"],
+                args, valueFlags: ["--button", "--count", "--shot", "--settle", "--ref", "--says", "--match"],
                 boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let button = try VNCInput.button(named: options["--button"] ?? "left")
@@ -378,15 +401,18 @@ struct WrangleVNC {
             let observe = options["--observe"] != nil
             let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let resolved = try resolveTarget(
-                positionals, options, label: label, home: home, kind: "click")
+            let target = try await resolveCommandTarget(
+                kind: "click", positionals: positionals, options: options, client: client,
+                server: server, label: label, home: home, shot: shot, observe: observe,
+                match: match, matchPattern: options["--match"], brief: brief)
+            guard case .resolved(let resolved) = target else {
+                if case .stopped(let code) = target { return code }
+                throw VNCUsageError("unreachable")
+            }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot, observe: observe)
-            try client.pointer(x: x, y: y, buttons: 0)
-            for _ in 0..<count {
-                try await pressButton(client, x: x, y: y, button: button)
-            }
+            try await performClick(client, x: x, y: y, button: button, count: count)
             try await finishInput(
                 client, server: server, label: label, home: home,
                 shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
@@ -454,16 +480,8 @@ struct WrangleVNC {
             try requirePoint(x1, y1, server)
             try requirePoint(x2, y2, server)
             try await prepareShot(client, shot, observe: observe)
-            try client.pointer(x: x1, y: y1, buttons: 0)
-            try await pause(eventGap() * 4)
-            try client.pointer(x: x1, y: y1, buttons: button)
-            for step in 1...steps {
-                let x = x1 + (x2 - x1) * step / steps
-                let y = y1 + (y2 - y1) * step / steps
-                try client.pointer(x: x, y: y, buttons: button)
-                try await Task.sleep(nanoseconds: 15_000_000)
-            }
-            try client.pointer(x: x2, y: y2, buttons: 0)
+            try await performDrag(
+                client, x1: x1, y1: y1, x2: x2, y2: y2, steps: steps, button: button)
             try await finishInput(
                 client, server: server, label: label, home: home,
                 shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
@@ -472,28 +490,29 @@ struct WrangleVNC {
 
         case "scroll":
             let (positionals, options) = try parseCommand(
-                args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref", "--match"],
+                args, valueFlags: ["--dy", "--dx", "--shot", "--settle", "--ref", "--says", "--match"],
                 boolFlags: ["--observe", "--brief"], command: command)
             let match = try parseMatchOption(options["--match"])
             let dyText = options["--dy"]
             let dxText = options["--dx"]
             let dy = try dyText.map { try VNCInput.parseInt($0, name: "--dy") } ?? (dxText == nil ? 1 : 0)
             let dx = try dxText.map { try VNCInput.parseInt($0, name: "--dx") } ?? 0
-            let buttons = VNCInput.scrollButtons(dy: dy, dx: dx)
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
             let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
-            let resolved = try resolveTarget(
-                positionals, options, label: label, home: home, kind: "scroll")
+            let target = try await resolveCommandTarget(
+                kind: "scroll", positionals: positionals, options: options, client: client,
+                server: server, label: label, home: home, shot: shot, observe: observe,
+                match: match, matchPattern: options["--match"], brief: brief)
+            guard case .resolved(let resolved) = target else {
+                if case .stopped(let code) = target { return code }
+                throw VNCUsageError("unreachable")
+            }
             let (x, y) = try resolved.point(server)
             try requirePoint(x, y, server)
             try await prepareShot(client, shot, observe: observe)
-            try client.pointer(x: x, y: y, buttons: 0)
-            for button in buttons {
-                try await pressButton(client, x: x, y: y, button: button)
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
+            try await performScroll(client, x: x, y: y, dy: dy, dx: dx)
             try await finishInput(
                 client, server: server, label: label, home: home,
                 shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
@@ -508,29 +527,14 @@ struct WrangleVNC {
                 throw VNCUsageError("usage: type TEXT [--paste] [--paste-key COMBO]")
             }
             let match = try parseMatchOption(options["--match"])
-            let runs = try VNCInput.splitTypeText(
-                positionals[0], paste: options["--paste"] != nil, asciiOnly: username == nil)
-            let pasteKey: [UInt32]
-            if let combo = options["--paste-key"] {
-                pasteKey = try VNCInput.parseKeyCombo(combo)
-            } else {
-                pasteKey = username != nil ? [Keysyms.meta, 0x76] : [Keysyms.control, 0x76]
-            }
+            let (runs, pasteKey) = try parseType(
+                positionals[0], paste: options["--paste"] != nil, pasteKeyCombo: options["--paste-key"])
             let shot = options["--shot"]
             let observe = options["--observe"] != nil
             let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             try await prepareShot(client, shot, observe: observe)
-            for run in runs {
-                switch run {
-                case .keys(let keysyms):
-                    for keysym in keysyms { try await tapKey(client, keysym) }
-                case .paste(let text):
-                    try await setGuestClipboard(text, client: client)
-                    try await Task.sleep(nanoseconds: 150_000_000)
-                    try await sendChord(client, keysyms: pasteKey)
-                }
-            }
+            try await performType(client, runs: runs, pasteKey: pasteKey)
             try await finishInput(
                 client, server: server, label: label, home: home,
                 shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
@@ -549,12 +553,16 @@ struct WrangleVNC {
             let brief = options["--brief"] != nil
             let settle = try settleSeconds(options["--settle"])
             try await prepareShot(client, shot, observe: observe)
-            try await sendChord(client, keysyms: keysyms)
+            try await performKey(client, keysyms: keysyms)
             try await finishInput(
                 client, server: server, label: label, home: home,
                 shot: shot, settle: settle, observe: observe, match: match, matchPattern: options["--match"],
                 brief: brief)
             return 0
+
+        case "steps":
+            return try await runSteps(
+                args, client: client, server: server, label: label, home: home)
 
         case "ground":
             let request = try parseGroundArguments(args)
@@ -920,6 +928,72 @@ struct WrangleVNC {
         }
     }
 
+    static func defaultPasteKey() -> [UInt32] {
+        username != nil ? [Keysyms.meta, 0x76] : [Keysyms.control, 0x76]
+    }
+
+    static func parseType(
+        _ text: String, paste: Bool, pasteKeyCombo: String?
+    ) throws -> (runs: [VNCInput.TypeRun], pasteKey: [UInt32]) {
+        let runs = try VNCInput.splitTypeText(text, paste: paste, asciiOnly: username == nil)
+        let pasteKey =
+            try pasteKeyCombo.map { try VNCInput.parseKeyCombo($0) } ?? defaultPasteKey()
+        return (runs, pasteKey)
+    }
+
+    static func performClick(
+        _ client: RFBClient, x: Int, y: Int, button: UInt8, count: Int
+    ) async throws {
+        try client.pointer(x: x, y: y, buttons: 0)
+        for _ in 0..<count {
+            try await pressButton(client, x: x, y: y, button: button)
+        }
+    }
+
+    static func performDrag(
+        _ client: RFBClient, x1: Int, y1: Int, x2: Int, y2: Int, steps: Int, button: UInt8
+    ) async throws {
+        try client.pointer(x: x1, y: y1, buttons: 0)
+        try await pause(eventGap() * 4)
+        try client.pointer(x: x1, y: y1, buttons: button)
+        for step in 1...steps {
+            let x = x1 + (x2 - x1) * step / steps
+            let y = y1 + (y2 - y1) * step / steps
+            try client.pointer(x: x, y: y, buttons: button)
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        try client.pointer(x: x2, y: y2, buttons: 0)
+    }
+
+    static func performScroll(
+        _ client: RFBClient, x: Int, y: Int, dy: Int, dx: Int
+    ) async throws {
+        try client.pointer(x: x, y: y, buttons: 0)
+        for button in VNCInput.scrollButtons(dy: dy, dx: dx) {
+            try await pressButton(client, x: x, y: y, button: button)
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    static func performType(
+        _ client: RFBClient, runs: [VNCInput.TypeRun], pasteKey: [UInt32]
+    ) async throws {
+        for run in runs {
+            switch run {
+            case .keys(let keysyms):
+                for keysym in keysyms { try await tapKey(client, keysym) }
+            case .paste(let text):
+                try await setGuestClipboard(text, client: client)
+                try await Task.sleep(nanoseconds: 150_000_000)
+                try await sendChord(client, keysyms: pasteKey)
+            }
+        }
+    }
+
+    static func performKey(_ client: RFBClient, keysyms: [UInt32]) async throws {
+        try await sendChord(client, keysyms: keysyms)
+    }
+
     /// Sets the guest clipboard for a paste run: the host hook when configured, else the RFB
     /// Extended Clipboard (UTF-8), else Latin-1 ClientCutText. A macOS Screen Sharing server
     /// supports neither RFB path (probed 2026-12-21), so it needs the hook.
@@ -1009,6 +1083,91 @@ struct WrangleVNC {
                     for: box, state: state, currentWidth: server.width, currentHeight: server.height)
             }
         }
+    }
+
+    enum CommandTarget {
+        case resolved(ResolvedTarget)
+        case stopped(Int32)
+    }
+
+    static func parseSaysText(_ text: String) throws -> String {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw VNCUsageError("--says must not be empty")
+        }
+        return text
+    }
+
+    /// OCR text lines from a frame with the same Vision pass observe uses, without the icon
+    /// detector.
+    static func recognizeText(_ frame: Framebuffer) async throws -> [OCRLine] {
+        let image = try makeCGImage(frame)
+        return try recognizeLines(in: image).filter { $0.confidence >= 0.3 }
+    }
+
+    static func resolveSaysForCommand(
+        query: String, client: RFBClient
+    ) async throws -> VNCBatchRunner.SaysResolution {
+        let frame = try await freshFrame(client)
+        return try await VNCBatchRunner.resolveSays(
+            query: query, frame: frame, previousFrame: nil,
+            recognize: { frame in try await recognizeText(frame) },
+            refresh: {
+                preFramed
+                    ? try await refreshSessionFrame(client)
+                    : try await refreshAfterInput(client, quiet: 0.1, limit: 0.35)
+            })
+    }
+
+    static func stopSaysCommand(
+        kind: String, query: String, decision: VNCSaysDecision, frame: Framebuffer,
+        server: RFBClient.ServerInit, label: String, home: String, shot: String?,
+        observe: Bool, match: NSRegularExpression?, matchPattern: String?, brief: Bool
+    ) async throws -> Int32 {
+        switch decision {
+        case .ambiguous(let matches):
+            output.err(
+                "\(kind) --says \(VNCBatchReport.quotedText(query)): \(matches.count) matches on the screen; say more words")
+            for match in matches { output.err(VNCBatchReport.matchLine(match)) }
+        case .none:
+            output.err(
+                "\(kind) --says \(VNCBatchReport.quotedText(query)): nothing on the screen says \(VNCBatchReport.quotedText(query))")
+        case .found:
+            return 0
+        }
+        if observe {
+            let image = try makeCGImage(frame)
+            _ = try await emitObserve(
+                frame: frame, image: image, server: server, label: label, home: home,
+                minConfidence: 0.3, match: match, matchPattern: matchPattern, shot: shot, brief: brief)
+        } else if let shot {
+            try writePNG(frame, to: shot)
+            output.out("shot \(shot) \(frame.width)x\(frame.height)")
+        }
+        return 1
+    }
+
+    static func resolveCommandTarget(
+        kind: String, positionals: [String], options: [String: String], client: RFBClient,
+        server: RFBClient.ServerInit, label: String, home: String, shot: String?, observe: Bool,
+        match: NSRegularExpression?, matchPattern: String?, brief: Bool
+    ) async throws -> CommandTarget {
+        guard let saysText = options["--says"] else {
+            return .resolved(
+                try resolveTarget(positionals, options, label: label, home: home, kind: kind))
+        }
+        guard positionals.isEmpty, options["--ref"] == nil else {
+            throw VNCUsageError("\(kind) takes either X Y, --ref N, or --says TEXT, not both")
+        }
+        let query = try parseSaysText(saysText)
+        let result = try await resolveSaysForCommand(query: query, client: client)
+        if case .found(let found) = result.decision {
+            return .resolved(.fixed(found.centerX, found.centerY))
+        }
+        let code = try await stopSaysCommand(
+            kind: kind, query: query, decision: result.decision, frame: result.frame,
+            server: server, label: label, home: home, shot: shot, observe: observe,
+            match: match, matchPattern: matchPattern, brief: brief)
+        return .stopped(code)
     }
 
     static func resolveTarget(
@@ -1162,6 +1321,135 @@ struct WrangleVNC {
         let frame = preFramed ? try await waitForSessionPostInput(client) : try await refreshAfterInput(client)
         try writePNG(frame, to: shot)
         output.out("shot \(shot) \(frame.width)x\(frame.height)")
+    }
+
+    struct StepsArguments {
+        var steps: [VNCBatchStep]
+        var observe: Bool
+        var brief: Bool
+        var match: NSRegularExpression?
+        var matchPattern: String?
+        var shot: String?
+        var settle: Double
+    }
+
+    static func parseStepsArguments(_ args: [String]) throws -> StepsArguments {
+        let (positionals, options) = try parseCommand(
+            args, valueFlags: ["--batch", "--match", "--shot", "--settle"],
+            boolFlags: ["--observe", "--brief"], command: "steps")
+        guard positionals.isEmpty else {
+            throw VNCUsageError(
+                "usage: steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png] [--settle S]")
+        }
+        guard let batch = options["--batch"] else {
+            throw VNCUsageError("steps needs --batch with a JSON list of 1 to 16 steps")
+        }
+        let steps = try VNCBatch.parse(batch, asciiOnly: username == nil)
+        let match = try parseMatchOption(options["--match"])
+        let settle = try settleSeconds(options["--settle"])
+        return StepsArguments(
+            steps: steps, observe: options["--observe"] != nil, brief: options["--brief"] != nil,
+            match: match, matchPattern: options["--match"], shot: options["--shot"], settle: settle)
+    }
+
+    static func needsPaste(_ step: VNCBatchStep) -> Bool {
+        guard case .type(_, let runs) = step.action else { return false }
+        return runs.contains { run in
+            if case .paste = run { return true }
+            return false
+        }
+    }
+
+    /// Sleeps out the Mac's input delay and marks input as sent; the caller has already read the
+    /// pre-batch frame, so this must not read another one.
+    static func prepareBatchInput() async throws {
+        let remaining = inputDelay() - Date().timeIntervalSince(connectedAt)
+        if remaining > 0 { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
+        inputSent = true
+        inputUpdateBaseline = activeUpdates?.value
+    }
+
+    static func runSteps(
+        _ args: [String], client: RFBClient, server: RFBClient.ServerInit, label: String, home: String
+    ) async throws -> Int32 {
+        let parsed = try parseStepsArguments(args)
+        let state = try ObserveStateStore.load(endpoint: label, home: home)
+        try VNCBatchValidator.validate(
+            parsed.steps, state: state, width: server.width, height: server.height, endpoint: label)
+        if username != nil, parsed.steps.contains(where: needsPaste),
+            environmentValue("WRANGLE_VNC_CLIPBOARD_CMD")?
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+        {
+            throw VNCUsageError(
+                "a macOS Screen Sharing guest ignores RFB cut text; set WRANGLE_VNC_CLIPBOARD_CMD to a host command that sets the guest clipboard from stdin (for a Tart VM: tart exec -i NAME env LANG=en_US.UTF-8 pbcopy)")
+        }
+        let baseline = try await freshFrame(client)
+        try await prepareBatchInput()
+        let pasteKey = defaultPasteKey()
+        let mac = username != nil
+        let outcome = try await VNCBatchRunner.run(
+            steps: parsed.steps,
+            baseline: baseline,
+            state: state,
+            lastPointer: state?.pointer.map { VNCBatchPoint(x: $0.x, y: $0.y) },
+            send: { step, targets in
+                inputUpdateBaseline = activeUpdates?.value
+                switch step.action {
+                case .click(_, let button, let count):
+                    try await performClick(
+                        client, x: targets[0].x, y: targets[0].y, button: button, count: count)
+                case .drag:
+                    try await performDrag(
+                        client, x1: targets[0].x, y1: targets[0].y, x2: targets[1].x, y2: targets[1].y,
+                        steps: 10, button: 1)
+                case .scroll(_, let dy, let dx):
+                    try await performScroll(
+                        client, x: targets[0].x, y: targets[0].y, dy: dy, dx: dx)
+                case .type(_, let runs):
+                    try await performType(client, runs: runs, pasteKey: pasteKey)
+                case .key(_, let keysyms):
+                    try await performKey(client, keysyms: keysyms)
+                }
+            },
+            refresh: {
+                preFramed ? try await refreshSessionFrame(client) : try await refreshAfterInput(client)
+            },
+            pace: { step in
+                let wait = step.wait ?? VNCBatchPacing.defaultWait(for: step, mac: mac)
+                if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            },
+            report: { output.out($0) },
+            recognize: { frame in try await recognizeText(frame) },
+            refreshQuick: {
+                preFramed
+                    ? try await refreshSessionFrame(client)
+                    : try await refreshAfterInput(client, quiet: 0.1, limit: 0.35)
+            })
+        output.out(VNCBatchReport.batchLine(completed: outcome.completed, total: parsed.steps.count))
+        let lastPointer = outcome.lastPointer.map { (x: $0.x, y: $0.y) }
+        if outcome.stoppedAt != nil {
+            let frame = outcome.finalFrame ?? baseline
+            if parsed.observe {
+                let image = try makeCGImage(frame)
+                _ = try await emitObserve(
+                    frame: frame, image: image, server: server, label: label, home: home,
+                    minConfidence: 0.3, match: parsed.match, matchPattern: parsed.matchPattern,
+                    shot: parsed.shot, brief: parsed.brief, pointer: lastPointer)
+            } else if let shot = parsed.shot {
+                try writePNG(frame, to: shot)
+                output.out("shot \(shot) \(frame.width)x\(frame.height)")
+            }
+            return 1
+        }
+        if let wait = parsed.steps.last?.wait, wait > 0 {
+            try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        }
+        try await finishInput(
+            client, server: server, label: label, home: home,
+            shot: parsed.shot, settle: parsed.settle, observe: parsed.observe,
+            match: parsed.match, matchPattern: parsed.matchPattern, brief: parsed.brief,
+            pointer: lastPointer)
+        return 0
     }
 
     /// wrangle: after input the framebuffer is already complete (prepareShot read a full frame), so

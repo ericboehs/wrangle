@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- `wrangle vnc steps --batch JSON`, and `steps` in the pi `vnc` tool: 1 to 16 clicks, keys, typing, scrolls and
+  drags in one command, with one look at the end. The whole batch is checked before anything is sent, and it
+  stops before a ref whose place on the screen has changed.
+- `says` clicks what the screen says: `wrangle vnc click --says "Sort Ascending"`, or in a step, so one batch
+  can open a menu and pick from it. Of several places it takes the one that just appeared; if that does not
+  settle it, it stops and lists them.
+
 ## [0.8.1] - 2026-12-21
 
 Fixes for actions that reported the wrong thing.

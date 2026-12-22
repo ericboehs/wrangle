@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes bench/osworld/candidates.json from the OSWorld checkout and its downloaded files.
+"""Writes bench/osworld/candidates.json: the OSWorld office tasks a harder suite can be picked from.
 
 The verified tasks are listed by OSWorld id with a short local id and a title written for this bench.
 Run after bench/osworld/setup (missing files are downloaded into the same home)."""
@@ -111,7 +111,7 @@ def main():
             files[url] = hashlib.sha256(path.read_bytes()).hexdigest()
         tasks.append({"id": short, "title": title, "app": APP[domain],
                       "osworld": f"{domain}/{osworld_id}", "files": files})
-    out = {"osworld_revision": revision, "tasks": tasks}
+    out = {"osworld_revision": revision, "limit": 300, "tasks": tasks}
     (ROOT / "candidates.json").write_text(json.dumps(out, indent=2) + "\n")
 
 if __name__ == "__main__":

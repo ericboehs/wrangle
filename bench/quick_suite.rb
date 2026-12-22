@@ -24,6 +24,7 @@ class QuickSuite
 
   def self.home = ENV.fetch("WRANGLE_OSWORLD_HOME", File.expand_path("~/.wrangle/osworld"))
   def self.manifest(suite = "quick") = File.expand_path("osworld/#{suite}.json", __dir__)
+  def self.limit(suite) = JSON.parse(File.read(manifest(suite))).fetch("limit", LIMIT)
   def self.tasks(suite = "quick") = JSON.parse(File.read(manifest(suite))).fetch("tasks")
 
   # bench: the Bench module (or a stand-in), for running pi and reading its events.
@@ -111,7 +112,8 @@ class QuickSuite
     @ready = true
   end
 
-  def limit = [@options[:task_timeout], LIMIT].compact.min
+  # A list of harder tasks sets its own limit, in seconds.
+  def limit = [@options[:task_timeout], self.class.limit(@suite)].compact.min
 
   def env
     @env ||= begin

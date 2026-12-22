@@ -1,5 +1,6 @@
 {
   "osworld_revision": "0065455c1ebde950bb1fe0572b998be7c2570d36",
+  "limit": 300,
   "tasks": [
     {
       "id": "calc-total-revenue",

@@ -173,6 +173,11 @@ class BenchQuickTest < Minitest::Test
     assert_predicate status, :success?, out
   end
 
+  def test_a_task_list_can_set_its_own_time_limit
+    assert_equal 120, QuickSuite.limit("quick")
+    assert_equal 300, QuickSuite.limit("candidates")
+  end
+
   def test_unknown_tools_tasks_and_suites_are_refused
     assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { tools: "vnc,safari" }, desk: FakeDesk.new) }
     assert_raises(ArgumentError) { QuickSuite.new(FakeBench.new, { suite: "nope" }, desk: FakeDesk.new) }

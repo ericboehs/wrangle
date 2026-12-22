@@ -1515,7 +1515,8 @@ struct WrangleVNC {
             }
         }
         reader.cancel()
-        _ = try? await reader.value
+        // Anything but the cancellation means the connection is of no more use; the picture would be an old one.
+        if case .failure(let error) = await reader.result, !(error is CancellationError) { throw error }
         return client.withFramebuffer { $0 }
     }
 

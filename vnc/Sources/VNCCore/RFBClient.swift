@@ -548,6 +548,26 @@ public final class RFBClient: @unchecked Sendable {
     @discardableResult
     public func readMessage() async throws -> RFBMessage {
         let type = try await reader.readUInt8()
+        // wrangle: only the wait for a message can be cancelled. A message left half read put every later
+        // read out of step, so on a screen that kept moving the rest of a batch worked from an old picture.
+        let body = Task { try await readBody(type) }
+        return try await withTaskCancellationHandler {
+            try await body.value
+        } onCancel: {
+            let transport = transport
+            Task {
+                // A server that stalls in the middle must not hold the caller for good.
+                let stall = Task {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                    transport.close()
+                }
+                _ = await body.result
+                stall.cancel()
+            }
+        }
+    }
+
+    private func readBody(_ type: UInt8) async throws -> RFBMessage {
         switch type {
         case RFB.ServerMessage.framebufferUpdate.rawValue:
             let (rects, resized) = try await readFramebufferUpdate()

@@ -15,6 +15,8 @@
   value but kept the old one until the focus left the field, so wrangle now moves the focus away and back. A number
   box that rewrites the value in its own unit (`20 mm` as `0.79"`) is confirmed when it is the same amount, and a
   colour when it comes back in capitals.
+- `wrangle vnc steps` and `wrangle do` keep seeing a VM's screen while something on it moves. Without a session, an
+  update was cut off halfway, and the rest of the batch worked from an old picture without saying so.
 - A failed Swift build reports a short error instead of the path of every source file.
 
 ## [0.9.0] - 2026-12-22

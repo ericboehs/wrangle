@@ -2,7 +2,8 @@
 """Writes bench/osworld/candidates.json: the OSWorld office tasks a harder suite can be picked from.
 
 The verified tasks are listed by OSWorld id with a short local id and a title written for this bench.
-Run after bench/osworld/setup (missing files are downloaded into the same home)."""
+Run after bench/osworld/setup (missing files are downloaded into the same home). Sixteen Impress tasks are left
+out: their own right answers fail once LibreOffice 26.2 has saved them (see control.py)."""
 import hashlib, json, os, pathlib, urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -59,31 +60,15 @@ MAPPING = {
 "e246f6d8-78d7-44ac-b668-fcf47946cb50": ("writer-italic-size", "Enlarge italic text to 14 pt"),
 "e528b65e-1107-4b8c-8988-490e4fece599": ("writer-title-case", "Capitalize each word"),
 # impress
-"af23762e-2bfd-4a1d-aada-20fa8de9ce07": ("impress-summary-slide", "Make a summary slide"),
-"9ec204e4-f0a3-42f8-8458-b772a6797cab": ("impress-duplicate-slides", "Duplicate the last two slides in alternation"),
-"358aa0a7-6677-453f-ae35-e440f004c31e": ("impress-font-all", "Set the font on every text box"),
-"73c99fb9-f828-43ce-b87a-01dc07faa224": ("impress-page-one", "Add Page 1 to slide 2"),
-"986fc832-6af2-417c-8845-9272b3a1528b": ("impress-underline-dark-red", "Underline body and recolor text"),
 "a434992a-89df-4577-925c-0c58b747f0f4": ("impress-orange-red", "Resize and recolor the slide"),
-"7dbc52a6-11e0-4c9a-a2cb-1e36cfda80d8": ("impress-note-title", "Add a title note and bold the title"),
-"841b50aa-df53-47bd-a73a-22d3a9f73160": ("impress-app-note-purple", "Add an APP note and purple background"),
 "8979838c-54a5-4454-a2b8-3d135a1a5c8f": ("impress-purple-title-note", "Purple background with title note"),
-"b8adbc24-cef2-4b15-99d5-ecbe7ff445eb": ("impress-online-shopping", "Rename slide 2 title in matching style"),
-"9cf05d24-6bd9-4dae-8967-f67d88f5d38a": ("impress-green-background", "Give slide 1 a green background"),
-"08aced46-45a2-48d7-993b-ed3fb5b32302": ("impress-right-align-note", "Right-align the slide 2 title"),
 "39be0d19-634d-4475-8768-09c130f5425d": ("impress-features-table", "Insert a table on the Features slide"),
-"f23acfd2-c485-4b7c-a1e7-d4303ddfe864": ("impress-add-bullet", "Add a bullet to the content"),
-"70bca0cc-c117-427e-b0be-4df7299ebeb6": ("impress-match-title-color", "Match slide 2 background to its title"),
-"af2d657a-e6b3-4c6a-9f67-9e3ed015974c": ("impress-happy-family", "Add a title in a specific font"),
 "57667013-ea97-417c-9dce-2713091e6e2a": ("impress-yellow-text", "Make slide 5 text yellow"),
 "0a211154-fda0-48d0-9274-eaac4ce5486d": ("impress-people-slides", "Recolor people slides and rename slide 2"),
 "a53f80cd-4a90-4490-8310-097b011433f6": ("impress-bold-clean-slide", "Bold titles and clean personal info"),
-"7ae48c60-f143-4119-b659-15b8f485eb9a": ("impress-picture-heights", "Set picture heights per slide"),
 "5cfb9197-e72b-454b-900e-c06b0c802b40": ("impress-table-header", "Replace the slide 4 table header"),
 "05dd4c1d-c489-4c85-8389-a7836c4f0567": ("impress-text-alignment", "Align text boxes on three slides"),
-"4ed5abd0-8b5d-47bd-839f-cacfa15ca37a": ("impress-title-black-underline", "Make titles black and underlined"),
 "e4ef0baf-4b52-4590-a47e-d4d464cca2d7": ("impress-height-and-text-size", "Resize picture and slide 6 text"),
-"3161d64e-3120-47b4-aaad-6a764a92493b": ("impress-two-font-sizes", "Set two font sizes on slide 14"),
 }
 
 

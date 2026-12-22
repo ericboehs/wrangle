@@ -35,7 +35,7 @@ pointed at. Neither asks first, so give them a machine and an account you are ha
 twice. It passed 11 of 12, scored by OSWorld's own checkers. The film plays at 1.8× speed; its clock shows real
 time.
 
-> **Release status:** 0.9.0 includes the stable Safari engine described below and the macOS desktop
+> **Release status:** 0.9.1 includes the stable Safari engine described below and the macOS desktop
 > alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
 > `execute`), the hybrid planner, bound approval, lookup tabs (`open --tab-of`), secrets on screen
 > as placeholders (`copy-secret`), window placement (`place`), close-ups (`screenshot --ref`/
@@ -560,7 +560,8 @@ A click reads the front app's own windows and the menu bar, never another app's.
 takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
-Scrolling turns the wheel over the front window, and says so if nothing moved. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
+Scrolling turns the wheel over the front window, and says so if nothing moved. A click says so if nothing on the
+screen changed within a second, on a VM too; it says nothing when the screen was already moving by itself. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 

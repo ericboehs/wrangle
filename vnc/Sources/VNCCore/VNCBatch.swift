@@ -364,6 +364,8 @@ public enum VNCBatchReport {
         return "step \(number) \(describe(step, state: state))\(whereText) \(status)"
     }
 
+    public static let nothingChanged = "but nothing on the screen changed"
+
     public static func matchLine(_ match: VNCSaysMatch) -> String {
         "  \(quoted(shorten(match.text))) at \(match.x),\(match.y) \(match.w)x\(match.h)"
     }
@@ -450,6 +452,7 @@ public enum VNCBatchRunner {
         report: (String) -> Void,
         recognize: ((Framebuffer) async throws -> [OCRLine])? = nil,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
+        remark: () -> String? = { nil },
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
         var completed = 0
@@ -528,7 +531,8 @@ public enum VNCBatchRunner {
             }
             report(
                 VNCBatchReport.stepLine(
-                    number: index + firstNumber, step: step, state: state, stopped: false, point: pointForLine))
+                    number: index + firstNumber, step: step, state: state, stopped: false, point: pointForLine)
+                    + (remark().map { ", \($0)" } ?? ""))
             completed += 1
             if let current { previousStepFrame = current }
             if index < steps.count - 1, step.expect == nil { try await pace(step) }

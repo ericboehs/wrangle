@@ -191,7 +191,7 @@ module Wrangle
       batch = JSON.generate(rules.steps(request))
       return puts(batch) || OK if dry_run
 
-      exec(Wrangle::VncTool.binary, here ? "this-mac" : "steps", "--batch", batch, *argv)
+      exec(Wrangle::VncTool.binary, *(here ? ["this-mac"] : ["steps", "--watch-clicks"]), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE
     end

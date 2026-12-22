@@ -1350,12 +1350,14 @@ struct WrangleVNC {
         var matchPattern: String?
         var shot: String?
         var settle: Double
+        /// Say so when a click changed nothing: for `wrangle do`, whose caller sees only these lines.
+        var watchClicks: Bool
     }
 
     static func parseStepsArguments(_ args: [String]) throws -> StepsArguments {
         let (positionals, options) = try parseCommand(
             args, valueFlags: ["--batch", "--match", "--shot", "--settle"],
-            boolFlags: ["--observe", "--brief"], command: "steps")
+            boolFlags: ["--observe", "--brief", "--watch-clicks"], command: "steps")
         guard positionals.isEmpty else {
             throw VNCUsageError(
                 "usage: steps --batch JSON [--observe] [--brief] [--match RE] [--shot OUT.png|jpg] [--settle S]")
@@ -1368,7 +1370,8 @@ struct WrangleVNC {
         let settle = try settleSeconds(options["--settle"])
         return StepsArguments(
             steps: steps, observe: options["--observe"] != nil, brief: options["--brief"] != nil,
-            match: match, matchPattern: options["--match"], shot: options["--shot"], settle: settle)
+            match: match, matchPattern: options["--match"], shot: options["--shot"], settle: settle,
+            watchClicks: options["--watch-clicks"] != nil)
     }
 
     static func needsPaste(_ step: VNCBatchStep) -> Bool {
@@ -1406,6 +1409,12 @@ struct WrangleVNC {
         try await prepareBatchInput()
         let pasteKey = defaultPasteKey()
         let mac = username != nil
+        var remark: String?
+        let look = {
+            preFramed
+                ? try await refreshSessionFrame(client)
+                : try await refreshAfterInput(client, quiet: 0.1, limit: 0.35)
+        }
         let outcome = try await VNCBatchRunner.run(
             steps: parsed.steps,
             baseline: baseline,
@@ -1413,10 +1422,16 @@ struct WrangleVNC {
             lastPointer: state?.pointer.map { VNCBatchPoint(x: $0.x, y: $0.y) },
             send: { step, targets in
                 inputUpdateBaseline = activeUpdates?.value
+                remark = nil
                 switch step.action {
                 case .click(_, let button, let count):
-                    try await performClick(
-                        client, x: targets[0].x, y: targets[0].y, button: button, count: count)
+                    let (x, y) = (targets[0].x, targets[0].y)
+                    let click = { try await performClick(client, x: x, y: y, button: button, count: count) }
+                    guard parsed.watchClicks, step.expect == nil else { return try await click() }
+                    try client.pointer(x: x, y: y, buttons: 0)
+                    if try await ClickEffect.watch(x: x, y: y, look: look, click: click) == false {
+                        remark = VNCBatchReport.nothingChanged
+                    }
                 case .drag:
                     try await performDrag(
                         client, x1: targets[0].x, y1: targets[0].y, x2: targets[1].x, y2: targets[1].y,
@@ -1439,11 +1454,8 @@ struct WrangleVNC {
             },
             report: { output.out($0) },
             recognize: { frame in try await recognizeText(frame) },
-            refreshQuick: {
-                preFramed
-                    ? try await refreshSessionFrame(client)
-                    : try await refreshAfterInput(client, quiet: 0.1, limit: 0.35)
-            })
+            refreshQuick: look,
+            remark: { remark })
         output.out(VNCBatchReport.batchLine(completed: outcome.completed, total: parsed.steps.count))
         let lastPointer = outcome.lastPointer.map { (x: $0.x, y: $0.y) }
         if outcome.stoppedAt != nil {
@@ -1503,7 +1515,8 @@ struct WrangleVNC {
             }
         }
         reader.cancel()
-        _ = try? await reader.value
+        // Anything but the cancellation means the connection is of no more use; the picture would be an old one.
+        if case .failure(let error) = await reader.result, !(error is CancellationError) { throw error }
         return client.withFramebuffer { $0 }
     }
 

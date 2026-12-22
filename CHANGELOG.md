@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-22
+
+**Upgrade from any gem since 0.7.0:** in those, `wrangle vnc` could not start from the installed gem.
+
+### Added
+- `wrangle do` says when a click changed nothing on the screen, on this Mac and on a VM. "ok" alone only meant that
+  the click was sent. When the screen was already moving by itself it cannot tell, and says nothing.
+
 ### Fixed
 - `wrangle vnc` and `wrangle do` work from the installed gem. No earlier gem with `wrangle vnc` could build its
   client: the gem leaves out the Swift tests, but the package still asked for them. Only a source checkout worked.
@@ -11,6 +19,8 @@
   value but kept the old one until the focus left the field, so wrangle now moves the focus away and back. A number
   box that rewrites the value in its own unit (`20 mm` as `0.79"`) is confirmed when it is the same amount, and a
   colour when it comes back in capitals.
+- `wrangle vnc steps` and `wrangle do` keep seeing a VM's screen while something on it moves. Without a session, an
+  update was cut off halfway, and the rest of the batch worked from an old picture without saying so.
 - A failed Swift build reports a short error instead of the path of every source file.
 
 ## [0.9.0] - 2026-12-22

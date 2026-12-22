@@ -14,16 +14,50 @@ public enum FocusGuard {
 
     public static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
+    /// What a key needs checked. Nil with Command or Control held: that is a shortcut, which the agent's guard
+    /// lists. Any other key that is not Return, Space, Delete or a named key types a character, which a web app
+    /// such as Gmail takes as a command (e archives, # deletes), so it must go into a text field.
+    public static func input(forKey keysyms: [UInt32]) -> Input? {
+        guard let last = keysyms.last, !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control)
+        else { return nil }
+        switch last {
+        case Keysyms.return, 0x20: return .press
+        case Keysyms.backspace, Keysyms.delete: return .erase
+        case 0xFF00...0xFFFF: return .press
+        default: return .type
+        }
+    }
+
+    /// A browser's address field navigates whatever is put in it, even with no Return: a suggestion is a click.
+    public static let addressIdentifiers: Set<String> = ["WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD"]
+    public static let addressLabels = ["address and search bar", "search or enter address", "search or enter url",
+                                       "smart search field", "address bar"]
+
+    public static func isAddressField(identifier: String?, texts: [String]) -> Bool {
+        if let identifier, addressIdentifiers.contains(identifier) { return true }
+        return texts.contains { text in addressLabels.contains { text.lowercased().contains($0) } }
+    }
+
     /// Nil when allowed, else the reason. `role` is nil when nothing could be read, which refuses: fail closed.
-    public static func refusal(_ input: Input, role: String?, texts: [String], refused: NSRegularExpression)
-        -> String?
+    public static func refusal(_ input: Input, role: String?, texts: [String], refused: NSRegularExpression,
+                               identifier: String? = nil) -> String?
     {
         guard let role else { return "cannot tell what has the keyboard" }
+        if isAddressField(identifier: identifier, texts: texts) {
+            return "the browser's address field has the keyboard; open ADDRESS goes to a page"
+        }
         if input != .press, !textRoles.contains(role) {
             return input == .erase ? "Delete only goes to a text field, not \(role)"
                 : "text only goes to a text field, not \(role)"
         }
         return risky(texts, refused: refused).map { "what has the keyboard reads \"\($0)\"" }
+    }
+
+    /// Return in a dialog presses its default button, whatever has the keyboard: its label is read too.
+    public static func defaultButtonRefusal(_ buttons: [[String]], refused: NSRegularExpression) -> String? {
+        buttons.lazy.compactMap { risky($0, refused: refused) }.first.map {
+            "Return would press the default button \"\($0)\""
+        }
     }
 
     /// The first text that matches, if any.
@@ -50,6 +84,24 @@ public struct HeldInput: Equatable, Sendable {
 
     /// Last pressed first, as a person lets go.
     public var releases: [Int] { keys.reversed() }
+}
+
+/// Chromium and Electron apps build their accessibility tree only when asked; until then what has the keyboard
+/// reads as nothing, or as the whole page. Tries each attribute until one is accepted.
+public enum AccessibilityWake {
+    public static let attributes = ["AXManualAccessibility", "AXEnhancedUserInterface"]
+
+    /// `set` sets one attribute to true and says whether the app took it. Returns the one that took.
+    @discardableResult
+    public static func wake(set: (String) -> Bool) -> String? {
+        attributes.first(where: set)
+    }
+}
+
+/// Opening an app by another name than its own (a localized name, an alias) is fine for plain requests; the
+/// agent's runs, which a model names, must use the app's own file name.
+public func aliasRefused(asked: String, fileName: String, strict: Bool) -> Bool {
+    strict && fileName.caseInsensitiveCompare(asked) != .orderedSame
 }
 
 /// `this-mac --front-name`: the name, then the bundle identifier, which does not change with the language.

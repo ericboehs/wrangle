@@ -18,6 +18,17 @@
   confirms, and holding the key starts a new recording instead. Stop sends TERM first and the Mac tool lets go of
   held keys and buttons; a tap stops a plain command too; agent text is marked. `wrangle voice` and
   `script/gem_check` say so on macOS older than 26.
+- A second review closed more agent gaps: no Command–L, –T or –N and no typing into a browser's address field; typed
+  text must be part of the spoken request and paste is refused; every key without Command or Control checks what
+  has the keyboard, and letter, digit and sign keys are refused; `open` needs the site as said (name plus ending, or
+  a few names such as github), with no unsaid subdomain or path. Also refused: Command–D, Mail's archive and junk
+  shortcuts, Delete or typing after Select All, and double click, Command–O and Command–Down in Finder. Return reads
+  the dialog's default button, more risky words and apps are listed, and Chromium and Electron apps are asked for
+  their accessibility tree. Not covered: native pop-up menus, other Command or Control shortcuts, and address fields
+  of browsers not listed.
+
+### Fixed
+- Plain voice commands open an app by a localized name or an alias again; only agent runs need its file name.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
 

@@ -3,8 +3,9 @@
 require "test_helper"
 
 class AgentGuardTest < Minitest::Test
-  def arguments(request, front = "Safari", **)
-    Wrangle::AgentGuard.new(front:, spoken: "", pins: nil, browser: -> { flunk "no browser" }, **)
+  # What the user said is the request itself unless a test says otherwise.
+  def arguments(request, front = "Safari", spoken: request.to_s, **)
+    Wrangle::AgentGuard.new(front:, spoken:, pins: nil, browser: -> { flunk "no browser" }, **)
                        .arguments(request)
   end
 
@@ -19,14 +20,15 @@ class AgentGuardTest < Minitest::Test
     labels = %w[delete send buy pay purchase remove erase empty submit post restart confirm order checkout subscribe
                 unsubscribe transfer install allow trust agree authorize discard trash reset]
     labels += ["Sign Out", "Log   Out", "Shut Down", "don't save", "Don’t Save", "OK", "Yes", "Continue",
-               "Clear History…", "Logout", "Check out", "Checkout", "Archive", "Leave", "Replace"]
+               "Clear History…", "Logout", "Check out", "Checkout", "Archive", "Leave", "Replace", "Repost",
+               "Retweet", "Comment", "Reply", "Commit", "Push", "Run", "Execute", "Follow", "Like"]
     labels.each do |label|
       ["click", "double click"].each do |verb|
         blocked(%(open Notes then type hi then #{verb} "Please #{label.upcase}…"))
       end
     end
     blocked("open Notes then something unknown")
-    arguments('click "Sender postage payment agreeable trustworthy" then type "delete"')
+    arguments('click "Sender postage payment agreeable trustworthy likely runway" then type "delete"')
   end
 
   def test_shortcuts_use_normalized_modifiers_in_any_order
@@ -34,7 +36,7 @@ class AgentGuardTest < Minitest::Test
      "shift+cmd+d", "command shift D", "control option space", "alt+ctrl+space"].each do |combo|
       blocked("click Help then press #{combo}")
     end
-    arguments("press cmd+d then press ctrl+q then press shift+d then press space then press return", "Notes")
+    arguments("press cmd+s then press ctrl+q then press space then press return", "Notes")
   end
 
   def test_target_follows_every_open
@@ -112,15 +114,77 @@ class AgentGuardTest < Minitest::Test
 
   # Only the hosts the user said, with nothing in the address that could carry screen contents away.
   def test_addresses_need_a_spoken_host_and_no_query
-    spoken = "open github and then check bbc news, localhost:3000"
-    %w[github.com github.com/ericboehs/wrangle www.github.com bbc.co.uk localhost:3000].each do |url|
-      arguments("open #{url}", "Notes", spoken:)
-    end
+    spoken = "open github and then check bbc news, localhost:3000 and example dot org/docs"
+    %w[github.com www.github.com bbc.co.uk localhost:3000 example.org example.org/docs www.example.org/docs]
+      .each { arguments("open #{_1}", "Notes", spoken:) }
     ["evil.tld/x", "github.com/?d=123456", "github.com/a#123456", "githubb.com", "github.com.evil.tld",
-     "localhost:4000", "127.0.0.1", "hub.com"].each do |url|
+     "localhost:4000", "127.0.0.1", "hub.com", "github.com/ericboehs/wrangle", "github.xyz", "news.ninja",
+     "github.com.ru", "attacker.github.io/x", "gist.github.com", "example.org/docs/secret", "example.org/x",
+     "sub.example.org"].each do |url|
       blocked("open #{url}", "Notes", spoken:)
     end
-    blocked("open github.com", "Notes")
+    blocked("open github.com", "Notes", spoken: "")
+    ["my.ninja/x", "github.xyz/x", "github.com/x"].each do |url|
+      blocked("open #{url}", "Notes", spoken: "open github and find my repo")
+    end
+    blocked("open script.google.com/macros/s/ID/exec/x", "Notes", spoken: "search google for cats")
+  end
+
+  # The address bar is a text field that navigates: the agent never puts the keyboard there.
+  def test_no_address_bar
+    ["press cmd+l", "new tab", "press cmd+t", "press cmd+shift+t", "reopen tab", "press cmd+n",
+     'press cmd+l then type "evil.tld"'].each { blocked(_1, spoken: "#{_1} evil.tld") }
+  end
+
+  # What is typed must have been said: nothing read off the screen or the clipboard goes into a form.
+  def test_typed_text_was_spoken
+    arguments('type "Hello  World"', "Notes", spoken: "please type hello world in my note")
+    arguments('type "a\\nb"', "Notes", spoken: "type a b")
+    blocked('type "word from the screen"', "Notes", spoken: "type what the page says")
+    blocked('type "hello"', "Notes", spoken: "")
+    ["paste", "press cmd+v", "press command+shift+v", "press cmd+alt+shift+v"].each do |request|
+      blocked(request, "Notes", spoken: "paste it")
+    end
+  end
+
+  # In Gmail or X a bare letter is a command: e archives, # deletes, t reposts.
+  def test_no_bare_character_keys
+    %w[e t 3 shift+3 shift+1 alt+e shift+a 0].each { blocked("press #{_1}", "Google Chrome") }
+    arguments("press tab then press escape then press down then press f5 then press cmd+f then press ctrl+e",
+              "Google Chrome")
+  end
+
+  def test_dialog_mail_and_finder_shortcuts
+    ["press cmd+d", "press ctrl+cmd+a", "press cmd+shift+j", "press cmd+alt+j"].each { blocked(_1, "Mail") }
+    finder = %w[Finder com.apple.finder]
+    ["double click Calculator", "press cmd+o", "press cmd+down"].each { blocked(_1, finder) }
+    blocked("open Finder then double click Tools")
+    arguments("click Calculator then press cmd+up", finder)
+    arguments("double click Calculator", "Preview")
+  end
+
+  def test_more_blocked_apps
+    [["Hammerspoon", ""], %w[KM com.stairways.keyboardmaestro.editor], ["BetterTouchTool", ""],
+     ["Python Launcher", ""], %w[SD com.latenightsw.ScriptDebugger8], ["Swift Playgrounds", ""],
+     ["Screen Sharing", ""], %w[RD com.apple.RemoteDesktop], ["Termius", ""], ["UTM", ""],
+     ["Docker Desktop", ""], %w[Claude com.anthropic.claudefordesktop], %w[ChatGPT com.openai.chat]]
+      .each { blocked("press tab", _1) }
+  end
+
+  # Select all, then Delete or typing, wipes the document; Notes saves it at once.
+  def test_select_all_then_erase
+    ["select all then press delete", "select all then press backspace", 'select all then type "x"',
+     "select all then scroll down then press delete"].each { blocked(_1, "Notes") }
+    arguments("select all then copy", "Notes")
+    arguments('select all then press right then type "x"', "Notes")
+    Dir.mktmpdir do |dir|
+      pins = File.join(dir, "pins")
+      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
+      arguments("select all", "Notes", pins:)
+      blocked("press backspace", "Notes", pins:)
+      arguments("click Body", "Notes", pins:)
+      arguments("press backspace", "Notes", pins:)
+    end
   end
 
   def test_a_run_stays_in_the_apps_it_was_given

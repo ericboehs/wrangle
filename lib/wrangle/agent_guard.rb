@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "open3"
+require "fileutils"
 require "uri"
 
 module Wrangle
@@ -32,20 +33,34 @@ module Wrangle
                 "com.apple.console", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.panic.nova",
                 "com.barebones.bbedit", "com.raycast.macos", "com.runningwithcrayons.alfred",
                 "at.obdev.launchbar", "com.google.android.studio", "org.gnu.emacs", "org.vim.macvim",
-                "com.exafunction.windsurf"]).freeze
+                "com.exafunction.windsurf", "hammerspoon", "keyboard maestro", "keyboard maestro engine",
+                "bettertouchtool", "python launcher", "script debugger", "swift playgrounds", "screen sharing",
+                "remote desktop", "microsoft remote desktop", "windows app", "termius", "utm", "docker",
+                "docker desktop", "claude", "chatgpt", "org.hammerspoon.hammerspoon", "com.hegenberg.bettertouchtool",
+                "org.python.pythonlauncher", "com.apple.playgroundsmac", "com.apple.screensharing",
+                "com.apple.remotedesktop", "com.microsoft.rdc.macos", "com.termius-dmg.mac", "com.utmapp.utm",
+                "com.docker.docker", "com.anthropic.claudefordesktop", "com.openai.chat"]).freeze
     # Whole families, by the start of the bundle identifier.
-    BLOCKED_FAMILIES = %w[com.jetbrains. com.microsoft.vscode com.sublimetext. com.apple.terminal].freeze
+    BLOCKED_FAMILIES = %w[com.jetbrains. com.microsoft.vscode com.sublimetext. com.apple.terminal
+                          com.stairways.keyboardmaestro com.latenightsw.scriptdebugger].freeze
+    FINDER = ["finder", "com.apple.finder"].freeze
+    # Keys that only move or close: every other key without Command or Control types a character, which a web app
+    # such as Gmail or X takes as a shortcut (e archives, # deletes, t reposts).
+    NAMED_KEYS = %w[Return Tab Escape space BackSpace Delete Up Down Left Right Home End Page_Up Page_Down].freeze
+    # A site said by name alone. Any other must be said as name plus ending, such as "example.org".
+    SITES = { "github" => ["github.com"], "gitlab" => ["gitlab.com"], "google" => ["google.com"],
+              "youtube" => ["youtube.com"], "wikipedia" => ["wikipedia.org"], "apple" => ["apple.com"],
+              "amazon" => ["amazon.com"], "reddit" => ["reddit.com"], "bbc" => ["bbc.co.uk", "bbc.com"] }.freeze
     # Return and newlines are refused everywhere else: in a browser, a chat or a web app they send.
     RETURN_OK = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"].freeze
     WORDS = ["delete", "send", "buy", "pay", "purchase", "remove", "erase", "empty", "submit", "post", 'sign\\s+out',
              'log\\s*out', 'shut\\s+down', "restart", "confirm", "order", 'check\\s*out', "subscribe", "unsubscribe",
              "transfer", "install", "uninstall", "allow", "trust", "agree", "authorize", "discard", "trash", "reset",
              "don['’]t\\s+save", "publish", "merge", "approve", "accept", "share", "deploy", 'force\\s+quit', "ok",
-             "yes", "continue", "clear", "archive", "leave", "replace"].freeze
+             "yes", "continue", "clear", "archive", "leave", "replace", "repost", "retweet", "comment", "reply",
+             "commit", "push", "run", "execute", "follow", "like"].freeze
     # Also handed to the Mac tool, which checks the line of text a click really lands on.
     RISK = "\\b(?:#{WORDS.join("|")})\\b".freeze
-    # Labels a domain can sit under, so that "bbc.co.uk" is named by "bbc".
-    SUFFIXES = %w[co com org net gov edu ac].freeze
 
     # Asked of the Mac tool itself, so it is the very app the tool later checks before every key: name, bundle.
     def self.front = describe("--front-name")
@@ -82,6 +97,7 @@ module Wrangle
       steps = Instant.new(here: true).steps(request)
       check_all(steps)
       pin(steps)
+      remember_selection
       args + ["--refuse-text", "(?i)#{RISK}", "--batch", JSON.generate(steps)]
     rescue Instant::NotUnderstood => e
       refuse(e.message)
@@ -136,10 +152,30 @@ module Wrangle
 
     def check_all(steps)
       app = [@front, @bundle]
+      @selected = @pins && File.exist?(selection_file)
       steps.each do |step|
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         check(step, *app)
+        check_selection(step)
       end
+    end
+
+    # Select all, then Delete or typed text, replaces a whole document, and Notes saves it at once. Across calls too.
+    def check_selection(step)
+      key = step["key"].to_s
+      all = key.split("+").sort == %w[a super]
+      if @selected && (step["action"] == "type" || key.match?(/(?:\A|\+)(?:Delete|BackSpace)\z/))
+        refuse("Delete or typing after select all would replace everything")
+      end
+      @selected = all || (@selected && step["action"] == "wheel")
+    end
+
+    def selection_file = "#{@pins}.selected"
+
+    def remember_selection
+      return unless @pins
+
+      @selected ? File.write(selection_file, "", perm: 0o600) : FileUtils.rm_f(selection_file)
     end
 
     # The Mac tool also turns the two characters backslash-n into Return.
@@ -152,20 +188,42 @@ module Wrangle
     def check(step, app, bundle)
       refuse("cannot control #{app}") if blocked?(app, bundle)
       case step["action"]
-      when "click" then check_click(step)
-      when "key"
-        refuse("unsafe shortcut: #{step["key"]}") if unsafe_key?(step["key"])
-        refuse("Return may send in #{app}") if step["key"].end_with?("Return") && !return_ok?(app, bundle)
+      when "click" then check_click(step, finder?(app, bundle))
+      when "key" then check_key(step["key"], app, bundle)
       when "type"
         refuse("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
+        refuse("type only text the user said") unless said?(step["text"])
       when "open" then check_open(step)
       when "wheel" then nil
       else refuse("unknown action")
       end
     end
 
-    def check_click(step)
+    def finder?(app, bundle) = listed?(FINDER, app, bundle)
+
+    def check_key(combo, app, bundle)
+      *held, key = combo.split("+")
+      refuse("unsafe shortcut: #{combo}") if unsafe_key?(combo)
+      refuse("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
+      if !held.intersect?(%w[super ctrl]) && !NAMED_KEYS.include?(key) && !key.match?(/\AF\d+\z/)
+        refuse("a letter, digit or sign key is a shortcut in many web apps; use type for text")
+      end
+      return unless finder?(app, bundle) && held.include?("super") && %w[o Down].include?(key)
+
+      refuse("in Finder #{combo} opens the selected file")
+    end
+
+    # Text the agent types must come from the request itself, never from the screen or the clipboard.
+    def said?(text)
+      typed = squash(text)
+      typed.empty? || squash(@spoken).include?(typed)
+    end
+
+    def squash(text) = text.to_s.unicode_normalize(:nfkc).downcase.gsub(/[[:space:]]+|\\n/, " ").strip
+
+    def check_click(step, finder)
       refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
+      refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
       refuse("unsafe click: #{step["says"]}") if step["says"].match?(/#{RISK}/i)
     end
 
@@ -177,23 +235,41 @@ module Wrangle
       refuse("an address with ? or # can carry what is on screen away") if uri.query || uri.fragment ||
                                                                            step["url"].match?(/[?#]/)
       refuse("an address with a user name") if uri.userinfo || step["url"].include?("@")
-      authority = step["url"][%r{\A\w+://([^/]+)}, 1].to_s.downcase
-      refuse("the user did not name #{authority}") unless spoken?(authority)
+      check_site(step["url"])
     rescue URI::Error
       refuse("not an address")
     end
 
-    # "github" in the request names github.com; an IP address or localhost must be said whole.
-    def spoken?(host)
-      said = @spoken.downcase
-      return true if !host.empty? && said.match?(/(?<![\w.-])#{Regexp.escape(host)}(?![\w-])/)
+    def check_site(url)
+      host, path = url.match(%r{\A\w+://([^/]+)(/.*)?\z}m)&.captures
+      host = host.to_s.downcase
+      refuse("the user did not name #{host}") unless spoken_host?(host)
+      refuse("the user did not say the path #{path}") unless spoken_path?(host, path.to_s)
+    end
 
-      labels = host.split(".")
-      return false if labels.length < 2 || host.match?(/\A[\d.]+\z|:/)
+    # Addresses as said: "example dot org" is example.org.
+    def spoken_words = @spoken.downcase.gsub(/\s+dot\s+/, ".")
 
-      name = labels[-2]
-      name = labels[-3] if labels.length > 2 && SUFFIXES.include?(name) && labels[-1].length == 2
-      name.length > 1 && said.match?(/\b#{Regexp.escape(name)}\b/)
+    # Whole addresses in the request, such as "example.org", "localhost:3000" or "github.com/rails/rails".
+    def spoken_addresses
+      spoken_words.scan(%r{[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d+)?(?:/[^\s,;"”]*)?}).map { _1.delete_suffix(".") }
+    end
+
+    # The site as said, with its ending, or a name from SITES. "www." adds nothing; any other part in front of the
+    # site, or another ending, must be said too.
+    def spoken_host?(host)
+      return false if host.empty?
+
+      said = spoken_addresses.map { _1.split("/", 2).first }
+      named = SITES.select { |name, _| spoken_words.match?(/\b#{name}\b/) }.values.flatten
+      [host, host.delete_prefix("www.")].any? { said.include?(_1) || named.include?(_1) }
+    end
+
+    # A path is free for page scripts to read: only one said whole, after the site, may go.
+    def spoken_path?(host, path)
+      return true if path.empty? || path == "/"
+
+      [host, host.delete_prefix("www.")].any? { spoken_addresses.include?("#{_1}#{path.downcase}") }
     end
 
     def unsafe_key?(combo)
@@ -204,7 +280,10 @@ module Wrangle
       return true if key == "Escape" && held.include?("super") && held.include?("alt")
       return false unless held.include?("super")
 
-      %w[q Delete BackSpace Return].include?(key) || (key == "d" && held.include?("shift"))
+      # l and t (and n, a new window) put the keyboard in the address bar; v pastes what nobody said; d is
+      # Don't Save; in Mail Control-Command-A archives and Command-Shift-J or Command-Option-J deal with junk.
+      %w[q Delete BackSpace Return l t n v d].include?(key) || (key == "a" && held.include?("ctrl")) ||
+        (key == "j" && held.intersect?(%w[shift alt]))
     end
 
     def refuse(reason)

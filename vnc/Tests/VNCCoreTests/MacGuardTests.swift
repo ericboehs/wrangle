@@ -27,6 +27,56 @@ final class MacGuardTests: XCTestCase {
         }
     }
 
+    // Every key without Command or Control is checked; a character key needs a text field like typed text.
+    func testEveryPlainKeyIsChecked() {
+        let shift = Keysyms.shift
+        XCTAssertEqual(FocusGuard.input(forKey: [0x65]), .type)
+        XCTAssertEqual(FocusGuard.input(forKey: [shift, 0x23]), .type)
+        XCTAssertEqual(FocusGuard.input(forKey: [Keysyms.alt, 0x33]), .type)
+        XCTAssertEqual(FocusGuard.input(forKey: [Keysyms.return]), .press)
+        XCTAssertEqual(FocusGuard.input(forKey: [0x20]), .press)
+        XCTAssertEqual(FocusGuard.input(forKey: [Keysyms.backspace]), .erase)
+        XCTAssertEqual(FocusGuard.input(forKey: [shift, Keysyms.tab]), .press)
+        XCTAssertEqual(FocusGuard.input(forKey: [Keysyms.down]), .press)
+        XCTAssertNil(FocusGuard.input(forKey: [Keysyms.meta, 0x66]))
+        XCTAssertNil(FocusGuard.input(forKey: [Keysyms.control, 0x65]))
+        XCTAssertNotNil(FocusGuard.refusal(.type, role: "AXWebArea", texts: [], refused: refused))
+    }
+
+    func testNoTypingIntoTheAddressField() {
+        for input in [FocusGuard.Input.type, .erase, .press] {
+            XCTAssertNotNil(FocusGuard.refusal(input, role: "AXTextField", texts: [], refused: refused,
+                                               identifier: "WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD"))
+            XCTAssertNotNil(FocusGuard.refusal(input, role: "AXTextField", texts: ["Address and search bar"],
+                                               refused: refused))
+            XCTAssertNotNil(FocusGuard.refusal(input, role: "AXComboBox", texts: ["Search or enter address"],
+                                               refused: refused))
+        }
+        XCTAssertNil(FocusGuard.refusal(.type, role: "AXTextField", texts: ["Search"], refused: refused,
+                                        identifier: "search-box"))
+    }
+
+    func testReturnReadsTheDefaultButton() {
+        XCTAssertNotNil(FocusGuard.defaultButtonRefusal([[], ["Delete"]], refused: refused))
+        XCTAssertNil(FocusGuard.defaultButtonRefusal([["Save"]], refused: refused))
+        XCTAssertNil(FocusGuard.defaultButtonRefusal([], refused: refused))
+    }
+
+    func testWakeTriesEachAttributeUntilOneTakes() {
+        var tried: [String] = []
+        XCTAssertEqual(AccessibilityWake.wake { tried.append($0); return $0 == "AXEnhancedUserInterface" },
+                       "AXEnhancedUserInterface")
+        XCTAssertEqual(tried, ["AXManualAccessibility", "AXEnhancedUserInterface"])
+        XCTAssertEqual(AccessibilityWake.wake { _ in true }, "AXManualAccessibility")
+    }
+
+    // Plain voice commands open "Notizen" or an alias as before; only the agent needs the file name.
+    func testAliasesOnlyRefusedForTheAgent() {
+        XCTAssertFalse(aliasRefused(asked: "Notizen", fileName: "Notes", strict: false))
+        XCTAssertTrue(aliasRefused(asked: "Notizen", fileName: "Notes", strict: true))
+        XCTAssertFalse(aliasRefused(asked: "notes", fileName: "Notes", strict: true))
+    }
+
     func testHeldInputIsLetGoInReverse() {
         var held = HeldInput()
         held.key(59, down: true)

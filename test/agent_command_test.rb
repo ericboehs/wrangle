@@ -19,6 +19,13 @@ class AgentCommandTest < Minitest::Test
     @command = [{ "WRANGLE_PI" => @fake, "WRANGLE_HOME" => home }, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent"]
   end
 
+  # The model is told the limits the guard enforces, so it does not spend its actions finding them.
+  def test_prompt_names_the_limits
+    prompt = Wrangle::AgentCommand::PROMPT.gsub(/\s+/, " ")
+    ["cmd+l", "cmd+t", "paste", "single letters", "type only words the user said", "subdomain, path",
+     "select all", "cmd+d", "Finder"].each { assert_includes prompt, _1 }
+  end
+
   def teardown
     FileUtils.remove_entry(@dir) if @dir
     super

@@ -595,17 +595,33 @@ click lands on and the control under the pointer just before the button goes dow
   in front stops it.
 - Return and typed newlines work only in TextEdit and Notes. In every other app, browsers included, they are
   refused: pages are reached with `open ADDRESS`, never by typing into the address bar.
-- It opens only `http(s)` addresses whose site you named ("github" for github.com), with no `?`, `#` or user name.
-- Before Return, Space, Delete or Backspace it reads what has the keyboard, and a highlighted menu item, and refuses a
-  risky one. Delete, Backspace and typed text go only to a text field or text area; if that can't be read, it refuses.
-- No right click, no Control–F-key (menu bar and Dock), no Option–Space or Command–Space (launchers), no Force Quit.
+- It opens only `http(s)` addresses for the site you said: the name with its ending ("example.org", "example dot
+  org"), or one of a few names alone ("github" for github.com, also GitLab, Google, YouTube, Wikipedia, Apple, Amazon,
+  Reddit, BBC). No subdomain other than `www.`, and no path, unless you said it; no `?`, `#` or user name.
+- It never puts the keyboard in the address bar: Command–L, –T and –N are refused, and so is typing into a browser's
+  address field (Safari, and Chromium and Firefox by its label).
+- It types only text you said (case and spaces aside), and never pastes, so nothing read off the screen or the
+  clipboard goes into a form.
+- Before every key without Command or Control it reads what has the keyboard, and a highlighted menu item, and
+  refuses a risky one; Return also reads the window's default button. Letter, digit and sign keys without Command or
+  Control are refused outright (in Gmail `e` archives and `#` deletes), and like Delete, Backspace and typed text
+  go only to a text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their
+  accessibility tree first.
+- No right click, no Control–F-key (menu bar and Dock), no Option–Space or Command–Space (launchers), no Force Quit,
+  no Command–D (Don't Save), no Mail archive or junk shortcuts, no Delete or typing right after Select All, and in
+  Finder no double click, Command–O or Command–Down (they open the selected file).
+- Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow and Like.
 - It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
-  Settings or automation apps, matched by name and by bundle identifier, and takes no picture of a password store.
+  Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs, Docker,
+  or the Claude and ChatGPT apps, matched by name and by bundle identifier, and takes no picture of a password store.
 
 What it does **not** do: **this is not a sandbox.** A button may be only an icon, an app may report no label for what
 has the keyboard, text on a page can steer the model, and a site you named can still receive what is typed into
-it. No check knows what every click or shortcut will do. Watch it work. These extra checks do not apply to ordinary
-`wrangle do` requests, even with `--agent` enabled.
+it, including text you said yourself. No check knows what every click or shortcut will do: Command or Control
+shortcuts other than those listed pass, a native pop-up menu's highlighted item is not read, the address field of a
+browser not listed may not be recognised, the blocklist is not an allowlist, and Select All is tracked only through
+the agent's own steps. Watch it work. These extra checks do not apply to ordinary voice commands or `wrangle do`
+requests, even with `--agent` enabled, and those open an app by a localized name or an alias as before.
 
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen Recording** for clicks by name
 in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`

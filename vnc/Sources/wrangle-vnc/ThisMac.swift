@@ -9,6 +9,8 @@ import VNCCore
 enum ThisMac {
     static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg] or this-mac (--app NAME | --front) --shot OUT.png|jpg"
     private static var pinned = false
+    /// The agent's runs: only they pass --refuse-text. Plain voice and `wrangle do` requests stay as they were.
+    private static var strict: Bool { refused != nil }
     /// With --refuse-text: no click lands on a line of the screen that matches.
     private static var refused: NSRegularExpression?
     private static var onScreen: [OCRLine] = []
@@ -85,7 +87,7 @@ enum ThisMac {
         // Everything that can be wrong is found before anything is opened or sent.
         for case .openApp(let name) in parts {
             let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
-            if pinned, bundle.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name) != .orderedSame {
+            if aliasRefused(asked: name, fileName: bundle.deletingPathExtension().lastPathComponent, strict: strict) {
                 throw VNCUsageError("use the app's full name, not an alias")
             }
         }
@@ -172,7 +174,7 @@ enum ThisMac {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
-        if pinned, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
+        if strict, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
             throw VNCTransportError("opened app does not match \(app)")
         }
         try await settle(on: running.processIdentifier, named: app)
@@ -344,13 +346,35 @@ enum ThisMac {
         return found
     }
 
-    /// With --refuse-text, before Return, Space, Delete, BackSpace and every typed character.
-    private static func checkFocus(_ input: FocusGuard.Input) throws {
+    private static var woken: Set<pid_t> = []
+
+    /// Chromium and Electron build their accessibility tree only when asked.
+    private static func wake(_ app: AXUIElement) {
+        guard !woken.contains(expected) else { return }
+        woken.insert(expected)
+        AccessibilityWake.wake { name in
+            AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue) == .success
+        }
+    }
+
+    /// The default buttons of the focused window and its sheets, each as what it says of itself.
+    private static func defaultButtons(in app: AXUIElement) -> [[String]] {
+        guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return [] }
+        let sheets = children(window).filter { role($0) == "AXSheet" }
+        return ([window] + sheets).compactMap { element(attribute($0, kAXDefaultButtonAttribute)) }.map(texts)
+    }
+
+    /// With --refuse-text, before every key without Command or Control and every typed character. `enter`: the
+    /// key is Return, which also presses the dialog's default button.
+    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false) throws {
         guard let refused else { return }
         let app = AXUIElementCreateApplication(expected)
+        wake(app)
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
         let reason = FocusGuard.refusal(
-            input, role: focused.flatMap(role), texts: focused.map(texts) ?? [], refused: refused)
+            input, role: focused.flatMap(role), texts: focused.map(texts) ?? [], refused: refused,
+            identifier: focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String })
+            ?? (enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil)
         if let reason { throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.") }
     }
 
@@ -416,10 +440,8 @@ enum ThisMac {
         switch step.action {
         case .key(let combo, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
-            switch keysyms.last {
-            case Keysyms.return, 0x20: try checkFocus(.press)
-            case Keysyms.backspace, Keysyms.delete: try checkFocus(.erase)
-            default: break
+            if let input = FocusGuard.input(forKey: keysyms) {
+                try checkFocus(input, enter: keysyms.last == Keysyms.return)
             }
             try press(keysyms, combo: combo)
             if !pinned, keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
@@ -562,7 +584,7 @@ enum ThisMac {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
-            try checkFocus(.type)
+            try checkFocus(.type, enter: character == "\n")
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {

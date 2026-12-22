@@ -19,6 +19,8 @@ ApplicationWindow {
         Button { text: "Add one"; onClicked: win.count++ }
         Button { text: "Do nothing" }
         Button { id: remove; text: "Remove me"; onClicked: remove.visible = false }
+        Button { text: "Twin" }
+        Button { text: "Twin" }
         CheckBox { text: "Option" }
         Label { id: picked; text: "Picked: Alpha" }
         ComboBox {

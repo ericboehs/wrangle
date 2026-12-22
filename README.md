@@ -605,7 +605,17 @@ wrangle atspi apps
 wrangle atspi observe calc --match 'bold|save'
 wrangle atspi press 56
 wrangle atspi set-text 12 "hello"           # "-" reads the text from stdin
+wrangle atspi steps --batch '[{"action":"press","ref":56},{"action":"press","name":"Amount"}]'
 ```
+
+| Command | |
+|---|---|
+| `apps` | list apps, and windows that expose nothing |
+| `enable` | turn accessibility on in the guest's session |
+| `observe APP` | number what can be acted on; `--match RE`, `--all` |
+| `press REF` | press it, then check that something changed |
+| `set-text REF TEXT` | replace a field's text, then read it back (`TEXT -` reads stdin) |
+| `steps --batch JSON` | 1–16 `press`/`set_text` steps in one ssh call, each with `ref` or `name`; stops at the first step not confirmed |
 
 - **Refs** are the elements themselves, so one keeps its number while it lives. An action refuses
   (exit 3) when the element is gone, renamed or disabled; it never picks a similar one.
@@ -618,9 +628,18 @@ wrangle atspi set-text 12 "hello"           # "-" reads the text from stdin
   item. GTK4 drop-down items offer no AT-SPI press; click the item at its point over VNC.
 - **Closed menus** are readable with `--all`, and an item such as `"Data > Sort Ascending"` can be pressed
   without opening anything: `wrangle atspi observe calc --all --match sort`.
+- **Batches:** `steps --batch JSON` runs 1 to 16 `press` and `set_text` steps in one ssh call. Each step
+  takes exactly one of `ref` (from the last observe) or `name`: a name is matched fresh when the step
+  runs, whole and case-insensitive, ignoring a trailing ellipsis, and also as a closed menu path such
+  as `"Data > Sort Ascending"`. If several match, the one new since just before the previous step is
+  taken; otherwise the batch stops and lists them. Every step is checked like a single action, and the
+  first unconfirmed, refused or stale step stops the batch. Exit 0 means all steps confirmed, 1 stopped
+  at an unconfirmed step, and 3 stopped at a step refused before it was sent. The reply has one line per
+  step, then `batch N of M done`, then what changed over the whole batch and the refs.
 - **`at X,Y`** is where an element is on the screen, for a `wrangle vnc click` on what has no press (a
   cell, a paragraph). It is shown only while the app's workspace is.
-- **In pi**, the `atspi` tool offers the same when `WRANGLE_ATSPI_SSH` is set.
+- **In pi**, the `atspi` tool offers the same, including a `steps` action with a `steps` array, when
+  `WRANGLE_ATSPI_SSH` is set.
 - **Password fields** are never read or offered, and keys and tokens in any text are masked.
 - **Chromium and Electron** apps must be started with `--force-renderer-accessibility`, and take no
   `set-text`. GTK4 check boxes offer no press. `observe` still lists these; use `wrangle vnc` for them.

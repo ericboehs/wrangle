@@ -26,6 +26,8 @@ module Wrangle
                                                  app name, window class or title
         wrangle atspi press REF                  press it, then check that something changed
         wrangle atspi set-text REF TEXT          replace a field's text, then read it back (TEXT - is stdin)
+        wrangle atspi steps --batch JSON         run 1 to 16 press/set_text steps in one call; each step
+                                                 has action and ref or name (and text for set_text)
 
       Options: --label NAME (default "default"), --ssh COMMAND, --json
 
@@ -64,6 +66,7 @@ module Wrangle
       OptionParser.new do |parser|
         parser.on("--match RE") { |v| options[:match] = Regexp.new(v, Regexp::IGNORECASE) }
         parser.on("--all") { options[:all] = true }
+        parser.on("--batch JSON") { |v| options[:batch] = v }
         parser.on("--json") { options[:json] = true }
         parser.on("--label NAME") { |v| options[:label] = v }
         parser.on("--ssh COMMAND") { |v| options[:ssh] = v }
@@ -82,21 +85,47 @@ module Wrangle
     end
 
     def execute(command, arguments, options)
-      count = { "apps" => 0, "enable" => 0, "observe" => 1, "press" => 1, "set-text" => 2 }[command]
+      count = { "apps" => 0, "enable" => 0, "observe" => 1, "press" => 1, "set-text" => 2, "steps" => 0 }[command]
       raise ArgumentError, "unknown atspi command: #{command}" unless count
       raise ArgumentError, "#{command} takes #{count} argument(s); see wrangle atspi --help" unless
         arguments.length == count
 
       guest = Atspi.new(ssh: options[:ssh], label: options[:label])
-      reply = case command
-              when "apps" then guest.apps
-              when "enable" then guest.enable
-              when "observe" then guest.observe(arguments.first, all: options[:all] || false)
-              when "press" then guest.press(ref(arguments.first))
-              else guest.set_text(ref(arguments.first), text(arguments.last))
-              end
+      reply = run_guest(guest, command, arguments, options)
       options[:json] ? @out.puts(JSON.pretty_generate(reply)) : print_reply(command, reply, options)
+      exit_code(command, reply)
+    end
+
+    def exit_code(command, reply)
+      return batch_exit(reply) if command == "steps"
+
       reply.fetch("verdict", "confirmed") == "confirmed" ? OK : UNCONFIRMED
+    end
+
+    def run_guest(guest, command, arguments, options)
+      case command
+      when "apps" then guest.apps
+      when "enable" then guest.enable
+      when "observe" then guest.observe(arguments.first, all: options[:all] || false)
+      when "press" then guest.press(ref(arguments.first))
+      when "set-text" then guest.set_text(ref(arguments.first), text(arguments.last))
+      else guest.steps(batch(options))
+      end
+    end
+
+    def batch(options)
+      raw = options[:batch] || raise(ArgumentError, "steps needs --batch with a JSON list of 1 to 16 steps")
+      JSON.parse(raw)
+    rescue JSON::ParserError
+      raise ArgumentError, "steps --batch must be JSON"
+    end
+
+    def batch_exit(reply)
+      case reply["verdict"]
+      when "confirmed" then OK
+      when "refused" then REFUSALS.fetch(reply["kind"], UNAVAILABLE)
+      else UNCONFIRMED
+      end
     end
 
     def ref(value) = Integer(value, 10, exception: false) || raise(ArgumentError, "a ref is a number: #{value}")
@@ -107,6 +136,7 @@ module Wrangle
       when "apps" then print_apps(reply)
       when "enable" then @out.puts("accessibility is #{reply["enabled"] ? "on" : "still off"} in the guest")
       when "observe" then print_observation(reply, options)
+      when "steps" then print_steps(reply)
       else print_outcome(reply)
       end
     end
@@ -146,12 +176,26 @@ module Wrangle
       confirmed = reply["verdict"] == "confirmed"
       @out.puts("#{confirmed ? "confirmed" : "NOT CONFIRMED"}: #{reply["detail"]}")
       @out.puts("It may still have worked. Look before doing it again.") unless confirmed
+      print_changes(reply)
+      print_notes(reply)
+    end
+
+    def print_steps(reply)
+      reply["steps"].each do |step|
+        status = step["status"] == "confirmed" ? "confirmed" : "STOPPED"
+        @out.puts("step #{step["index"] + 1} #{step["action"]} #{step["label"].inspect} #{status}: #{step["detail"]}")
+      end
+      @out.puts("batch   #{reply["completed"]} of #{reply["total"]} done")
+      print_changes(reply)
+      print_notes(reply)
+    end
+
+    def print_changes(reply)
       changes = reply["changes"].reject { _1["ref"].nil? && [_1["from"], _1["to"]].compact == ["(empty)"] }
       changes.first(CHANGES).each { |change| @out.puts(change_line(change)) }
       @out.puts("  … and #{changes.length - CHANGES} more changes") if changes.length > CHANGES
       refs = reply["nodes"].count { _1["ref"] }
       @out.puts("refs #{refs} now; elements keep their numbers (observe lists them)")
-      print_notes(reply)
     end
 
     def change_line(change)

@@ -283,5 +283,61 @@ class ComboTest(unittest.TestCase):
         self.assertIn("does not read back as 'Beta'", reply["detail"])
 
 
+class NamedStepTest(unittest.TestCase):
+    def test_names_ignore_case_spaces_and_a_trailing_ellipsis(self):
+        self.assertEqual("sort key", helper.normalize_name("  Sort   Key\u2026 "))
+        self.assertEqual("data > sort ascending", helper.normalize_name("Data >  Sort Ascending..."))
+        self.assertEqual("sort", helper.normalize_name("SORT..."))
+        self.assertEqual("sort", helper.normalize_name("Sort \u2026"))
+
+    def test_a_closed_menu_path_matches_as_observe_lists_it(self):
+        records = [
+            record("/bar", "", "menu bar", None, ops=[]),
+            record("/data", "Data", "menu", "/bar", ops=["press"]),
+            record("/sort", "Sort", "menu", "/data", ops=["press"]),
+            record("/item", "Ascending", "menu item", "/sort", ("showing",), ops=["press"]),
+        ]
+        self.assertEqual("/item", helper.choose_named(records, "Data > Sort > Ascending", "press")[0]["path"])
+        self.assertEqual("/item", helper.choose_named(records, " data  > sort > ascending... ", "press")[0]["path"])
+
+    def test_a_name_must_equal_whole_words_and_take_the_action(self):
+        button = record("/b", "Save changes", "button", ops=["press"])
+        field = record("/f", "Field", "entry", ops=["set-text"])
+        hidden = record("/h", "Hidden", "button", ops=[], states=["hidden"])
+        disabled = record("/d", "Disabled", "button", ops=[], states=["disabled"])
+        records = [button, field, hidden, disabled]
+        self.assertEqual("none", helper.choose_named(records, "Save", "press")[1])
+        self.assertEqual("/b", helper.choose_named(records, "save changes", "press")[0]["path"])
+        self.assertEqual("none", helper.choose_named(records, "Save changes", "set_text")[1])
+        self.assertEqual("/f", helper.choose_named(records, "Field", "set_text")[0]["path"])
+        self.assertEqual("none", helper.choose_named(records, "Hidden", "press")[1])
+        self.assertEqual("none", helper.choose_named(records, "Disabled", "press")[1])
+
+    def test_one_new_match_wins_over_recreated_sheet_cells(self):
+        def cell(path, place):
+            return record(path, "Amount", "table cell", "/sheet", ops=["press"], place=place, box=[1, place[1], 9, 9])
+
+        earlier = [record("/sheet", "Sheet", "table", "/doc", ops=[]), cell("/old1", [0, 1]), cell("/old2", [0, 2])]
+        popup = record("/popup", "Amount", "table cell", "/popup", ops=["press"], place=[0, 0], box=[2, 2, 9, 9])
+        current = [record("/sheet", "Sheet", "table", "/doc", ops=[]), cell("/new1", [0, 1]),
+                   cell("/new2", [0, 2]), popup]
+        chosen, problem, matches = helper.choose_named(current, "Amount", "press", earlier)
+        self.assertEqual("/popup", chosen["path"])
+        self.assertIsNone(problem)
+        self.assertEqual(3, len(matches))
+
+    def test_several_matches_without_exactly_one_new_are_never_guessed(self):
+        same = [record("/a", "Twin", "button", ops=["press"]), record("/b", "Twin", "button", ops=["press"])]
+        chosen, problem, matches = helper.choose_named(same, "Twin", "press", same)
+        self.assertIsNone(chosen)
+        self.assertEqual("ambiguous", problem)
+        self.assertEqual(2, len(matches))
+        earlier = [record("/a", "Twin", "button", ops=["press"])]
+        self.assertEqual("/b", helper.choose_named(same, "Twin", "press", earlier)[0]["path"])
+        two_new = [record("/c", "Twin", "button", ops=["press"]), record("/d", "Twin", "button", ops=["press"])]
+        self.assertEqual("ambiguous", helper.choose_named(two_new, "Twin", "press", [])[1])
+        self.assertEqual("none", helper.choose_named(same, "Missing", "press", earlier)[1])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=0)

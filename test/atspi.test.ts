@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_LINES, atspiArguments, atspiConfigured, atspiReply } from "../extensions/lib/atspi.ts";
+import { MAX_LINES, atspiArguments, atspiConfigured, atspiGuidance, atspiReply } from "../extensions/lib/atspi.ts";
 
 test("the tool needs an ssh command", () => {
   assert.equal(atspiConfigured({}), false);
@@ -39,4 +39,31 @@ test("an unconfirmed action is a reply, a stale ref is an error", () => {
 test("a long list is cut with a count", () => {
   const long = Array.from({ length: MAX_LINES + 5 }, (_, i) => `line ${i}`).join("\n");
   assert.match(atspiReply(0, long, ""), /\n\(5 more lines; narrow it with match\)$/);
+});
+
+test("steps passes the whole batch as JSON", () => {
+  const steps = [
+    { action: "press" as const, ref: 4 },
+    { action: "press" as const, name: "Amount" },
+    { action: "set_text" as const, name: "Field", text: "--all" },
+  ];
+  assert.deepEqual(atspiArguments({ action: "steps", steps }), [
+    "atspi", "steps", "--label=pi", "--batch", JSON.stringify(steps),
+  ]);
+  assert.throws(() => atspiArguments({ action: "steps" }), /non-empty steps list/);
+  assert.throws(() => atspiArguments({ action: "steps", steps: [] }), /non-empty steps list/);
+});
+
+test("a stopped batch is a normal reply", () => {
+  assert.match(atspiReply(1, "step 2 press \"Go\" STOPPED: nothing changed\nbatch   1 of 2 done\n", "", true), /batch/);
+  assert.match(atspiReply(3, "", "step 1: no ref 9; observe again", true), /no ref 9/);
+  assert.throws(() => atspiReply(3, "", "that element is gone"), /That ref is stale/);
+  assert.throws(() => atspiReply(5, "", "no guest", true), /unavailable/);
+});
+
+test("guidance says when to batch and where to stop", () => {
+  const text = atspiGuidance.join(" ");
+  assert.match(text, /send it as one steps call/);
+  assert.match(text, /Use name for what an earlier step brings up/);
+  assert.match(text, /Never batch past something consequential/);
 });

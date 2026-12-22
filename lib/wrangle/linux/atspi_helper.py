@@ -27,6 +27,8 @@ MAX_CELLS = 400
 MAX_DEPTH = 60
 READ_SECONDS = 6.0
 CONFIRM_SECONDS = 2.0
+NAME_SECONDS = 2.0
+MAX_BATCH = 16
 RESTLESS_READS = 3 # changed in this many reads after one press: it moves by itself
 NAME_CHARS = 160
 TEXT_CHARS = 400
@@ -649,15 +651,14 @@ def press_combo_item(row, node, record, combo_path, before, windows_before):
                 detail="the combo box does not read back as %r" % item_name, changes=changes)
 
 
-def press(request):
-    row = acting_app(request)
-    node, record = locate(row, request["target"])
+def check_pressable(record):
     if "press" not in record["ops"]:
         reason = next(("is " + s for s in ("hidden", "disabled") if s in record["states"]), "has no press action")
         raise Refused("stale", "%s %r %s" % (record["role"], record["name"], reason))
+
+
+def run_press(row, node, record, before, moving, windows_before):
     combo_path = combo_owner_path(node, record) if record["role"] in ITEM_ROLES else None
-    windows_before = windows()
-    before, moving = baseline(row, request.get("looks", {}))
     if combo_path is None and record["role"] in ITEM_ROLES and in_a_popup(node):
         combo_path = open_combo_path(before)
     if combo_path:
@@ -667,6 +668,15 @@ def press(request):
         raise Refused("unavailable", "the app refused %r on %s %r" % (record["action"][1], record["role"], record["name"]))
     verdict, detail = watch.judge()
     return dict(snapshot(row, watch.reader), verdict=verdict, detail=detail, changes=watch.changes)
+
+
+def press(request):
+    row = acting_app(request)
+    node, record = locate(row, request["target"])
+    check_pressable(record)
+    windows_before = windows()
+    before, moving = baseline(row, request.get("looks", {}))
+    return run_press(row, node, record, before, moving, windows_before)
 
 
 def baseline(row, looks):
@@ -749,15 +759,12 @@ class Watch:
         return "unconfirmed", "the app accepted the press, but nothing in it changed within %g s" % CONFIRM_SECONDS
 
 
-def set_text(request):
-    wanted = request["text"]
-    if len(wanted) > MAX_SET_TEXT:
-        raise Refused("usage", "text is longer than %d characters" % MAX_SET_TEXT)
-    row = acting_app(request)
-    node, record = locate(row, request["target"])
+def check_settable(record):
     if "set-text" not in record["ops"]:
         raise Refused("stale", "%s %r does not take text through AT-SPI" % (record["role"], record["name"]))
-    before = fresh_read(row).records
+
+
+def run_set_text(row, node, record, wanted, before):
     if not quiet(Atspi.EditableText.set_text_contents, node, wanted, default=False):
         raise Refused("unavailable", "the app refused text for %s %r" % (record["role"], record["name"]))
     reads, deadline = None, time.monotonic() + CONFIRM_SECONDS
@@ -774,6 +781,219 @@ def set_text(request):
         shown = "nothing" if reads is None else repr(clip(reads, TEXT_CHARS))
         verdict, detail = "unconfirmed", "the field reads %s instead" % shown
     return dict(snapshot(row, reader), verdict=verdict, detail=detail, changes=changes)
+
+
+def set_text(request):
+    wanted = request["text"]
+    if len(wanted) > MAX_SET_TEXT:
+        raise Refused("usage", "text is longer than %d characters" % MAX_SET_TEXT)
+    row = acting_app(request)
+    node, record = locate(row, request["target"])
+    check_settable(record)
+    before = fresh_read(row).records
+    return run_set_text(row, node, record, wanted, before)
+
+
+# --- steps -----------------------------------------------------------------------------------------
+
+def normalize_name(value):
+    text = " ".join((value or "").split()).casefold()
+    for suffix in ("...", "\u2026"):
+        if text.endswith(suffix):
+            return text[:-len(suffix)].rstrip()
+    return text
+
+
+def menu_title(record, by_path):
+    """A closed menu item's path as observe lists it: "Data > Sort > Descending"."""
+    names = [record.get("name", "")]
+    parent = by_path.get(record.get("parent"))
+    role = record.get("role", "")
+    while "menu" in role and parent and "menu" in parent.get("role", ""):
+        if parent.get("role") == "menu":
+            names.insert(0, parent.get("name", ""))
+        parent = by_path.get(parent.get("parent"))
+    return " > ".join(name for name in names if name)
+
+
+def named_matches(records, name, action):
+    wanted = normalize_name(name)
+    needed = "set-text" if action in ("set_text", "set-text") else "press"
+    by_path = {record["path"]: record for record in records}
+    matches = []
+    for record in records:
+        if needed not in record.get("ops", []):
+            continue
+        if any(state in record.get("states", []) for state in ("hidden", "disabled")):
+            continue
+        if normalize_name(record.get("name", "")) == wanted or \
+                normalize_name(menu_title(record, by_path)) == wanted:
+            matches.append(record)
+    return matches
+
+
+def choose_named(records, name, action, earlier=()):
+    """Pick one element for a name step; never guess between matches. Pure."""
+    matches = named_matches(records, name, action)
+    if not matches:
+        return None, "none", []
+    if len(matches) == 1:
+        return matches[0], None, matches
+    new_paths = {change["path"] for change in tree_changes(list(earlier), list(records))
+                 if change["kind"] == "new"}
+    # An earlier read without --all lacks closed menus; those are old, not new.
+    fresh = [record for record in matches if record["path"] in new_paths and
+             not (record.get("showing") is False and record.get("role") in MENUS)]
+    if len(fresh) == 1:
+        return fresh[0], None, matches
+    return None, "ambiguous", matches
+
+
+def match_label(record, by_path):
+    parent = by_path.get(record.get("parent"))
+    where = " under %s %r" % (parent.get("role"), parent.get("name")) if parent else ""
+    return "%s %r%s" % (record.get("role"), record.get("name"), where)
+
+
+def named_refusal(name, matches, records):
+    by_path = {item["path"]: item for item in records}
+    listed = "; ".join(match_label(item, by_path) for item in matches)
+    return Refused("stale", "%r matches %d elements: %s; use a ref or a more exact name" %
+                   (name, len(matches), listed))
+
+
+def find_named(row, name, action, earlier):
+    deadline = time.monotonic() + NAME_SECONDS
+    full_checked = False
+    while True:
+        reader = fresh_read(row)
+        record, problem, matches = choose_named(reader.records, name, action, earlier or ())
+        if record:
+            return reader.objects[record["path"]], record, reader
+        if problem == "ambiguous":
+            raise named_refusal(name, matches, reader.records)
+        if not full_checked:
+            full_checked = True
+            full = fresh_read(row, everything=True)
+            record, problem, matches = choose_named(full.records, name, action, earlier or ())
+            if record:
+                return full.objects[record["path"]], record, full
+            if problem == "ambiguous":
+                raise named_refusal(name, matches, full.records)
+        if time.monotonic() >= deadline:
+            raise Refused("stale", "no element named %r takes %s within %g s; observe again" %
+                          (name, "press" if action == "press" else "text", NAME_SECONDS))
+        time.sleep(0.15)
+
+
+def validate_steps(items):
+    if not isinstance(items, list) or not (1 <= len(items) <= MAX_BATCH):
+        raise Refused("usage", "steps takes 1 to %d steps" % MAX_BATCH)
+    for index, step in enumerate(items, 1):
+        if not isinstance(step, dict):
+            raise Refused("usage", "step %d: must be an object" % index)
+        action = step.get("action")
+        if action not in ("press", "set_text"):
+            raise Refused("usage", "step %d: unknown action %r" % (index, action))
+        has_ref, has_name = "ref" in step, "name" in step
+        if has_ref == has_name:
+            raise Refused("usage", "step %d: takes exactly one of ref or name" % index)
+        if has_ref and "target" not in step:
+            raise Refused("usage", "step %d: missing target" % index)
+        if has_name and not isinstance(step.get("name"), str):
+            raise Refused("usage", "step %d: name must be a string" % index)
+        if action == "set_text":
+            if not isinstance(step.get("text"), str):
+                raise Refused("usage", "step %d: missing text" % index)
+            if len(step["text"]) > MAX_SET_TEXT:
+                raise Refused("usage", "step %d: text is longer than %d characters" % (index, MAX_SET_TEXT))
+    return items
+
+
+def step_label(step, record):
+    if record is not None and record.get("name"):
+        return record["name"]
+    if step.get("name"):
+        return step["name"]
+    return "#%s" % step.get("ref", "?")
+
+
+def step_once(row, step, index, state):
+    """Run one step through the same checks and actions as a single command."""
+    action = step["action"]
+    next_is_name = state["next_is_name"]
+    before_current = None
+    if "name" in step:
+        node, record, reader = find_named(row, step["name"], action, state["earlier_all"])
+        label = step_label(step, record)
+        if next_is_name:
+            before_current = reader.records
+    else:
+        node, record = locate(row, step["target"])
+        label = step_label(step, record)
+        if next_is_name:
+            before_current = fresh_read(row).records
+    if action == "press":
+        check_pressable(record)
+        if index == 0:
+            before, moving, win_before = state["initial_before"], state["initial_moving"], state["windows_start"]
+        else:
+            win_before = windows()
+            before, moving = baseline(row, state["looks"])
+        reply = run_press(row, node, record, before, moving, win_before)
+    else:
+        check_settable(record)
+        before = state["initial_before"] if index == 0 else fresh_read(row).records
+        reply = run_set_text(row, node, record, step["text"], before)
+    return label, reply, before_current
+
+
+def steps(request):
+    items = validate_steps(request.get("steps"))
+    row = acting_app(request)
+    windows_start = windows()
+    looks = request.get("looks", {})
+    initial_before, initial_moving = baseline(row, looks)
+    earlier_all = fresh_read(row).records if "name" in items[0] else None
+    state = {"next_is_name": False, "earlier_all": earlier_all, "looks": looks,
+             "initial_before": initial_before, "initial_moving": initial_moving,
+             "windows_start": windows_start}
+    results, completed = [], 0
+    for index, step in enumerate(items):
+        action = step["action"]
+        state["next_is_name"] = index + 1 < len(items) and "name" in items[index + 1]
+        label = step_label(step, None)
+        try:
+            label, reply, before_current = step_once(row, step, index, state)
+        except Refused as error:
+            results.append({"index": index, "action": action, "label": label, "status": "stopped",
+                            "verdict": "refused", "kind": error.kind, "detail": str(error)})
+            break
+        verdict = reply["verdict"]
+        results.append({"index": index, "action": action, "label": label,
+                        "status": "confirmed" if verdict == "confirmed" else "stopped",
+                        "verdict": verdict, "detail": reply["detail"]})
+        if verdict != "confirmed":
+            break
+        completed += 1
+        state["looks"] = {r["path"]: r["look"] for r in reply["nodes"] if not r.get("editable")}
+        if state["next_is_name"]:
+            state["earlier_all"] = before_current
+    final_reader = fresh_read(row)
+    changes = tree_changes(initial_before, final_reader.records) + window_changes(windows_start, windows())
+    last = results[-1]
+    if completed == len(items):
+        verdict, detail, kind = "confirmed", "%d of %d steps confirmed" % (completed, len(items)), None
+    elif last["verdict"] == "refused":
+        verdict = "refused"
+        detail, kind = "step %d: %s" % (last["index"] + 1, last["detail"]), last.get("kind")
+    else:
+        verdict, detail, kind = "unconfirmed", "step %d: %s" % (last["index"] + 1, last["detail"]), None
+    reply = dict(snapshot(row, final_reader), steps=results, completed=completed, total=len(items),
+                 verdict=verdict, detail=detail, changes=changes)
+    if kind:
+        reply["kind"] = kind
+    return reply
 
 
 # --- replies ---------------------------------------------------------------------------------------
@@ -827,6 +1047,8 @@ def answer(request):
         return press(request)
     if op == "set-text":
         return set_text(request)
+    if op == "steps":
+        return steps(request)
     raise Refused("usage", "unknown operation %r" % (op,))
 
 

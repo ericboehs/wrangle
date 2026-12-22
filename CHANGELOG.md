@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+- `wrangle atspi steps --batch JSON` and the pi `atspi` tool's `steps` action run up to 16 presses and
+  text sets in one ssh call, can pick what an earlier step opens by name, and stop at the first step
+  that is not confirmed.
+
 ## [0.8.1] - 2026-12-21
 
 Fixes for actions that reported the wrong thing.

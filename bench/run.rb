@@ -714,11 +714,12 @@ module Bench
     File.write(File.join(dir, "#{task.fetch("id")}-#{Time.now.strftime("%Y%m%d-%H%M%S")}.jsonl"), whole_events(out))
   end
 
-  # A message_update repeats the whole message so far, screenshots included: 30 to 80 MB for a one-minute
-  # task. The finished message follows in message_end.
-  def whole_events(out)
-    out.lines.reject { _1.start_with?('{"type":"message_update"', '{"type":"tool_execution_update"') }.join
-  end
+  # pi writes each message, screenshots included, once in message_end and again in these: a one-minute task
+  # took 150 MB. A tool's result, with its isError, has a message_end of its own.
+  REPEATS = %w[message_start message_update tool_execution_update tool_execution_end turn_end agent_end].freeze
+  REPEATED = /\A\{"type":"(?:#{REPEATS.join("|")})"/
+
+  def whole_events(out) = out.lines.grep_v(REPEATED).join
 
   def stepper_env(task, no_text)
     env = no_text ? { "WRANGLE_DESKTOP_NO_TEXT" => "1" } : {}

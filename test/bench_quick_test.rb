@@ -170,10 +170,13 @@ class BenchQuickTest < Minitest::Test
     assert_raises(ArgumentError) { run_suite({ "score" => 1.0 }, only: ["nope"]) }
   end
 
-  def test_transcripts_leave_out_partial_messages
+  def test_transcripts_keep_each_message_once
     bench = Class.new { include Bench }.new
-    events = "{\"type\":\"message_update\",\"x\":1}\n{\"type\":\"message_end\"}\n"
+    types = %w[session message_start message_update message_end tool_execution_start tool_execution_end turn_end
+               agent_end]
+    kept = bench.send(:whole_events, types.map { "{\"type\":\"#{_1}\",\"x\":1}\n" }.join)
 
-    assert_equal "{\"type\":\"message_end\"}\n", bench.send(:whole_events, events)
+    kept_types = kept.lines.map { JSON.parse(_1)["type"] }
+    assert_equal %w[session message_end tool_execution_start], kept_types
   end
 end

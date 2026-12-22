@@ -1,0 +1,162 @@
+{
+  "suite": "quick",
+  "settings": {
+    "model": "baseten/deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast",
+    "guest": "qemu:omarchy",
+    "tools": [
+      "vnc",
+      "atspi"
+    ],
+    "limit": 120,
+    "detector": true,
+    "grounder": false
+  },
+  "at": "2026-12-22T01:21:07Z",
+  "wrangle_revision": "f737f5e",
+  "minutes": 4.0,
+  "passed": 6,
+  "total": 6,
+  "results": [
+    {
+      "id": "calc-sort",
+      "title": "Sort by amount",
+      "app": "Calc",
+      "try": 1,
+      "seconds": 39.8,
+      "setup_seconds": 3.1,
+      "ended": "done",
+      "passed": true,
+      "score": 1.0,
+      "check": "score 1.0",
+      "tool_calls": 16,
+      "actions": {
+        "vnc observe": 2,
+        "atspi observe": 6,
+        "vnc click": 3,
+        "vnc type": 1,
+        "atspi press": 2,
+        "vnc screenshot": 2
+      },
+      "tool_errors": 0,
+      "tokens": 345155,
+      "cost": 0.0221
+    },
+    {
+      "id": "calc-profit",
+      "title": "Add a Profit column",
+      "app": "Calc",
+      "try": 1,
+      "seconds": 21.3,
+      "setup_seconds": 3.3,
+      "ended": "done",
+      "passed": true,
+      "score": 1.0,
+      "check": "score 1.0",
+      "tool_calls": 7,
+      "actions": {
+        "atspi observe": 3,
+        "vnc click": 1,
+        "vnc type": 3
+      },
+      "tool_errors": 0,
+      "tokens": 83558,
+      "cost": 0.0094
+    },
+    {
+      "id": "calc-copy-column",
+      "title": "Copy a column to a new sheet",
+      "app": "Calc",
+      "try": 1,
+      "seconds": 35.2,
+      "setup_seconds": 3.3,
+      "ended": "done",
+      "passed": true,
+      "score": 1.0,
+      "check": "score 1.0",
+      "tool_calls": 14,
+      "actions": {
+        "vnc observe": 1,
+        "vnc screenshot": 2,
+        "atspi observe": 5,
+        "vnc click": 1,
+        "vnc type": 1,
+        "vnc key": 2,
+        "atspi press": 2
+      },
+      "tool_errors": 0,
+      "tokens": 207381,
+      "cost": 0.0161
+    },
+    {
+      "id": "writer-spacing",
+      "title": "Double-space the first two paragraphs",
+      "app": "Writer",
+      "try": 1,
+      "seconds": 60.2,
+      "setup_seconds": 4.6,
+      "ended": "done",
+      "passed": true,
+      "score": 1.0,
+      "check": "score 1.0",
+      "tool_calls": 21,
+      "actions": {
+        "vnc observe": 4,
+        "vnc click": 4,
+        "vnc key": 5,
+        "atspi observe": 5,
+        "atspi press": 3
+      },
+      "tool_errors": 0,
+      "tokens": 525803,
+      "cost": 0.0429
+    },
+    {
+      "id": "writer-strike",
+      "title": "Strike through the last paragraph",
+      "app": "Writer",
+      "try": 1,
+      "seconds": 19.3,
+      "setup_seconds": 5.2,
+      "ended": "done",
+      "passed": true,
+      "score": 1.0,
+      "check": "score 1.0",
+      "tool_calls": 8,
+      "actions": {
+        "vnc observe": 2,
+        "atspi observe": 1,
+        "vnc click": 1,
+        "vnc key": 2,
+        "atspi press": 1,
+        "vnc screenshot": 1
+      },
+      "tool_errors": 0,
+      "tokens": 124632,
+      "cost": 0.0131
+    },
+    {
+      "id": "impress-font",
+      "title": "Font on the last slide",
+      "app": "Impress",
+      "try": 1,
+      "seconds": 35.2,
+      "setup_seconds": 3.3,
+      "ended": "done",
+      "passed": true,
+      "score": 1.0,
+      "check": "score 1.0",
+      "tool_calls": 13,
+      "actions": {
+        "vnc observe": 1,
+        "vnc click": 6,
+        "atspi observe": 2,
+        "vnc screenshot": 1,
+        "vnc key": 2,
+        "atspi set_text": 1
+      },
+      "tool_errors": 0,
+      "tokens": 244407,
+      "cost": 0.02
+    }
+  ]
+}

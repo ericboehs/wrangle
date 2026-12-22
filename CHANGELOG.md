@@ -11,7 +11,7 @@
 - Bench: `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by
   OSWorld's own checkers and compared task by task with the last run (`--against`, `--compare`,
   `--repeat`, `--tools vnc,atspi`). `bench/osworld/setup` fetches what it needs.
-- Bench transcripts leave out partial messages (they were 30 to 80 MB a minute).
+- Bench transcripts keep each message once, a fifth of the size or less (pi repeats every screenshot).
 
 ## [0.7.1] - 2026-12-21
 

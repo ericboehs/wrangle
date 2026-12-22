@@ -1,0 +1,80 @@
+import XCTest
+
+@testable import VNCCore
+
+final class ClickEffectTests: XCTestCase {
+    private func screen(_ marks: [Framebuffer.Rect] = [], colour: UInt32 = 0xFF00_0000) -> Framebuffer {
+        var frame = Framebuffer(width: 400, height: 300)
+        frame.putImage(x: 0, y: 0, width: 400, height: 300, pixels: Array(repeating: 0xFFFF_FFFF, count: 120_000))
+        for mark in marks {
+            frame.putImage(
+                x: mark.x, y: mark.y, width: mark.width, height: mark.height,
+                pixels: Array(repeating: colour, count: mark.width * mark.height))
+        }
+        return frame
+    }
+
+    private func changed(_ after: Framebuffer, x: Int = 100, y: Int = 200) -> Bool {
+        ClickEffect.changed(before: screen(), after: after, x: x, y: y, ignoringTop: 24)
+    }
+
+    func testTheSamePictureIsNoChange() {
+        XCTAssertFalse(changed(screen()))
+        XCTAssertFalse(changed(screen([.init(x: 90, y: 190, width: 30, height: 20)], colour: 0xFFFA_FAFA)))
+    }
+
+    func testACursorCountsOnlyNearTheClick() {
+        XCTAssertTrue(changed(screen([.init(x: 105, y: 195, width: 1, height: 14)])))
+        XCTAssertFalse(changed(screen([.init(x: 300, y: 80, width: 2, height: 14)])))
+    }
+
+    func testAnythingWiderCountsAnywhere() {
+        XCTAssertTrue(changed(screen([.init(x: 300, y: 80, width: 40, height: 10)])))
+    }
+
+    func testTheMenuBarCountsOnlyForAClickInIt() {
+        let clock = screen([.init(x: 340, y: 6, width: 40, height: 10)])
+        XCTAssertFalse(changed(clock))
+        XCTAssertTrue(changed(clock, x: 20, y: 10))
+    }
+
+    func testANewScreenSizeIsAChange() {
+        XCTAssertTrue(changed(Framebuffer(width: 200, height: 300)))
+    }
+
+    /// Runs watch() over a list of pictures: those before the click, then those after it, the last for good.
+    private func watch(before: [Framebuffer], after: [Framebuffer], elsewhere: Bool = false) async throws -> (Bool?, Int) {
+        var queue = before
+        var clicks = 0
+        let result = try await ClickEffect.watch(
+            x: 100, y: 200,
+            look: { queue.count > 1 ? queue.removeFirst() : queue[0] },
+            click: { clicks += 1; queue = after },
+            elsewhere: { elsewhere })
+        return (result, clicks)
+    }
+
+    func testWhatHappensAfterTheClickDecides() async throws {
+        let dialog = screen([.init(x: 200, y: 100, width: 80, height: 60)])
+        let late = try await watch(before: [screen()], after: [screen(), screen(), dialog])
+        XCTAssertEqual(late.0, true)
+        let nothing = try await watch(before: [screen()], after: [screen()])
+        XCTAssertEqual(nothing.0, false)
+        XCTAssertEqual(nothing.1, 1)
+        let panel = try await watch(before: [screen()], after: [screen()], elsewhere: true)
+        XCTAssertEqual(panel.0, true)
+    }
+
+    func testWhatLightsUpUnderThePointerIsNotTheClicksDoing() async throws {
+        let lit = screen([.init(x: 80, y: 190, width: 60, height: 20)])
+        let result = try await watch(before: [screen(), lit, lit], after: [lit])
+        XCTAssertEqual(result.0, false)
+    }
+
+    func testAScreenThatMovesByItselfSaysNothing() async throws {
+        let film = (0..<8).map { screen([.init(x: 200 + $0 * 10, y: 60, width: 30, height: 30)]) }
+        let result = try await watch(before: film, after: [film[7]])
+        XCTAssertNil(result.0)
+        XCTAssertEqual(result.1, 1)
+    }
+}

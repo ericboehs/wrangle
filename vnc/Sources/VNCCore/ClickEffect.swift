@@ -1,0 +1,82 @@
+import Foundation
+
+/// Whether a click did anything that can be seen. `wrangle do` says so when it did not: a click that was
+/// sent to the wrong place, or to something that does nothing, looks the same as a good one otherwise.
+public enum ClickEffect {
+    /// How long a click may take to show something, and how often to look.
+    static let patience = 1.0
+    static let interval = 0.05
+
+    /// Clicks and watches. True when something changed, false when nothing did, and nil when the screen was
+    /// already moving by itself (a film, an animation), so that nothing can be said.
+    ///
+    /// The pointer must be there already: what lights up under it is not the click's doing.
+    public static func watch(
+        x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0,
+        look: () async throws -> Framebuffer,
+        click: () async throws -> Void,
+        elsewhere: () -> Bool = { false },
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Bool? {
+        func differ(_ before: Framebuffer, _ after: Framebuffer) -> Bool {
+            changed(before: before, after: after, x: x, y: y, scale: scale, ignoringTop: ignoringTop)
+        }
+        var before = try await look()
+        var steady = false
+        for _ in 0..<4 where !steady {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let next = try await look()
+            steady = !differ(before, next)
+            before = next
+        }
+        try await click()
+        guard steady else { return nil }
+        let deadline = Date().addingTimeInterval(patience)
+        repeat {
+            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            if elsewhere() { return true }
+            if differ(before, try await look()) { return true }
+        } while Date() < deadline
+        return false
+    }
+
+    /// Near the click any change counts: a tick in a box, a cursor in a field. Further away something as
+    /// narrow as a blinking cursor does not, nor does the menu bar with its clock, unless the click was there.
+    static func changed(
+        before: Framebuffer, after: Framebuffer, x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0
+    ) -> Bool {
+        guard before.width == after.width, before.height == after.height else { return true }
+        let near = 60 * scale
+        let top = y < ignoringTop ? 0 : ignoringTop
+        var close = 0
+        var left = Int.max
+        var right = Int.min
+        return before.pixels.withUnsafeBufferPointer { old in
+            after.pixels.withUnsafeBufferPointer { new in
+                for row in stride(from: top, to: before.height, by: scale) {
+                    let start = row * before.width
+                    for column in stride(from: 0, to: before.width, by: scale)
+                    where old[start + column] != new[start + column]
+                        && differs(old[start + column], new[start + column])
+                    {
+                        if abs(column - x) <= near, abs(row - y) <= near {
+                            close += 1
+                            if close >= 3 { return true }
+                        } else {
+                            left = min(left, column)
+                            right = max(right, column)
+                            if right - left > 4 * scale { return true }
+                        }
+                    }
+                }
+                return false
+            }
+        }
+    }
+
+    private static func differs(_ a: UInt32, _ b: UInt32) -> Bool {
+        [16, 8, 0].contains { shift in
+            abs(Int((a >> UInt32(shift)) & 0xFF) - Int((b >> UInt32(shift)) & 0xFF)) > 8
+        }
+    }
+}

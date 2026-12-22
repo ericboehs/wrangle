@@ -560,7 +560,8 @@ A click reads the front app's own windows and the menu bar, never another app's.
 takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
-Scrolling turns the wheel over the front window, and says so if nothing moved. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
+Scrolling turns the wheel over the front window, and says so if nothing moved. A click says so if nothing on the
+screen changed within a second, on a VM too; it says nothing when the screen was already moving by itself. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 

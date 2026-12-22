@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- `wrangle do` says when a click changed nothing on the screen, on this Mac and on a VM. "ok" alone only meant that
+  the click was sent. When the screen was already moving by itself it cannot tell, and says nothing.
+
 ### Fixed
 - `wrangle vnc` and `wrangle do` work from the installed gem. No earlier gem with `wrangle vnc` could build its
   client: the gem leaves out the Swift tests, but the package still asked for them. Only a source checkout worked.

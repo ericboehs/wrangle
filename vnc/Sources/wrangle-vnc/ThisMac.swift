@@ -196,21 +196,27 @@ enum ThisMac {
             + (moved.covers ? "is in the way" : "came to the front instead of \(name(of: expected))"))
     }
 
+    /// What to add to the line about the step just sent.
+    private static var remark: String?
+
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
         var number = first - 1
+        remark = nil
         do {
             let outcome = try await VNCBatchRunner.run(
                 steps: steps, baseline: before, state: nil, lastPointer: nil, firstNumber: first,
                 send: { step, targets in
                     number += 1
+                    remark = nil
                     try await send(step, to: targets.first)
                 },
                 refresh: { try await capture() },
                 pace: { step in try await pause(step.wait ?? 0.2) },
                 report: { print($0) },
-                recognize: { frame in try await read(frame) })
+                recognize: { frame in try await read(frame) },
+                remark: { remark })
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)
@@ -254,7 +260,19 @@ enum ThisMac {
         case .click(_, let button, let count):
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
-            try await click(at: point, right: button == 4, count: count)
+            // With `expect` the step already says what must follow.
+            guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count) }
+            move(to: point)
+            try await pause(0.05)
+            let shown = windowNumbers()
+            let effect = try await ClickEffect.watch(
+                x: target.x, y: target.y, scale: max(1, Int(scale)),
+                ignoringTop: Int(NSStatusBar.system.thickness * 2 * scale),
+                look: { try await capture() },
+                click: { try await click(at: point, right: button == 4, count: count) },
+                // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
+                elsewhere: { frontmost() != expected || windowNumbers() != shown })
+            if effect == false { remark = VNCBatchReport.nothingChanged }
         default:
             throw VNCUsageError(usage)
         }
@@ -488,6 +506,10 @@ enum ThisMac {
     private static func windows() -> [[String: Any]] {
         CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
+    }
+
+    private static func windowNumbers() -> Set<Int> {
+        Set(windows().compactMap { $0[kCGWindowNumber as String] as? Int })
     }
 
     private static func bounds(of window: [String: Any]) -> CGRect {

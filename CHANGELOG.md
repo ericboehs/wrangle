@@ -9,6 +9,8 @@
 - `says` clicks what the screen says: `wrangle vnc click --says "Sort Ascending"`, or in a step, so one batch
   can open a menu and pick from it. Of several places it takes the one that just appeared; if that does not
   settle it, it stops and lists them.
+- A step can say what it should lead to: with `"expect": "D1"` the batch stops after that step unless the
+  screen then shows that text, so a click that landed on the wrong cell does not get a column typed into it.
 - `wrangle atspi steps --batch JSON` and the pi `atspi` tool's `steps` action run up to 16 presses and
   text sets in one ssh call, can pick what an earlier step opens by name, and stop at the first step
   that is not confirmed.
@@ -26,6 +28,9 @@
 
 ### Changed
 - Commands start in 0.04 s instead of 0.12 s: each loads only the code it needs.
+- The pi tools send only their newest screenshot to the model, and `vnc` sends JPEG. pi resends the whole
+  conversation with every request, so each old PNG made every later turn about 0.8 s slower. The session keeps
+  them all; `WRANGLE_KEEP_SHOTS` sends more. `--shot` writes a JPEG when the path ends in `.jpg`.
 
 ## [0.8.1] - 2026-12-21
 

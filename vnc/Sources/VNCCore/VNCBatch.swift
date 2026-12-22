@@ -22,10 +22,13 @@ public struct VNCBatchStep: Equatable, Sendable {
     public var action: VNCBatchAction
     /// Seconds to wait after this step instead of the default pacing; nil means default.
     public var wait: Double?
+    /// Text the screen must show once this step has worked, or the batch stops there.
+    public var expect: String?
 
-    public init(action: VNCBatchAction, wait: Double? = nil) {
+    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil) {
         self.action = action
         self.wait = wait
+        self.expect = expect
     }
 
     /// Every ref this step would act on, in the order it would use them.
@@ -88,7 +91,7 @@ public enum VNCBatch {
         guard let actionName = fields["action"] as? String else {
             throw VNCUsageError("step \(number): missing field \"action\"")
         }
-        let allowed: Set<String>
+        var allowed: Set<String>
         switch actionName {
         case "click":
             allowed = ["action", "ref", "x", "y", "says", "button", "count", "wait"]
@@ -105,10 +108,15 @@ public enum VNCBatch {
         default:
             throw VNCUsageError("step \(number): unknown action \(actionName.inspectable)")
         }
+        allowed.insert("expect")
         for key in fields.keys where !allowed.contains(key) {
             throw VNCUsageError("step \(number): unknown field \(key.inspectable)")
         }
         let wait = try optionalDouble(fields["wait"], "wait", step: number, range: 0...maxWait)
+        let expect = try optionalString(fields["expect"], "expect", step: number)
+        guard expect.map({ !VNCSays.normalize($0).isEmpty }) ?? true else {
+            throw VNCUsageError("step \(number): expect must not be empty")
+        }
 
         let action: VNCBatchAction
         switch actionName {
@@ -168,7 +176,7 @@ public enum VNCBatch {
                     "step \(number): drag needs from_ref and to_ref, or from_x/from_y/to_x/to_y")
             }
         }
-        return VNCBatchStep(action: action, wait: wait)
+        return VNCBatchStep(action: action, wait: wait, expect: expect)
     }
 
     /// Parses a ref, an x/y pair or a says text; `required` is true for actions that always need
@@ -502,12 +510,26 @@ public enum VNCBatchRunner {
             try await send(step, targets)
             if let last = targets.last { pointer = last }
             let pointForLine = query != nil ? targets.first : nil
+            if let expect = step.expect {
+                guard let recognize else { throw VNCUsageError("expect needs text recognition") }
+                try await pace(step)
+                let seen = try await waitFor(expect, recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
+                guard seen.found else {
+                    let reason = "STOPPED: sent, but the screen does not say \(VNCBatchReport.quotedText(expect))"
+                    report(
+                        VNCBatchReport.stepLine(
+                            number: index + 1, step: step, state: state, stopped: true, reason: reason,
+                            point: pointForLine))
+                    return VNCBatchOutcome(
+                        completed: completed, stoppedAt: index, finalFrame: seen.frame, lastPointer: pointer)
+                }
+            }
             report(
                 VNCBatchReport.stepLine(
                     number: index + 1, step: step, state: state, stopped: false, point: pointForLine))
             completed += 1
             if let current { previousStepFrame = current }
-            if index < steps.count - 1 { try await pace(step) }
+            if index < steps.count - 1, step.expect == nil { try await pace(step) }
         }
         return VNCBatchOutcome(completed: completed, stoppedAt: nil, finalFrame: nil, lastPointer: pointer)
     }
@@ -519,6 +541,30 @@ public enum VNCBatchRunner {
         public init(decision: VNCSaysDecision, frame: Framebuffer) {
             self.decision = decision
             self.frame = frame
+        }
+    }
+
+    /// Reads the screen until it says `text`, for about as long as a says step looks for its target.
+    static func waitFor(
+        _ text: String, recognize: (Framebuffer) async throws -> [OCRLine],
+        refresh: () async throws -> Framebuffer, refreshQuick: (() async throws -> Framebuffer)?
+    ) async throws -> (found: Bool, frame: Framebuffer) {
+        let deadline = Date().addingTimeInterval(VNCSays.retrySeconds)
+        var frame = try await refresh()
+        var read: String?
+        while true {
+            let hash = FrameHash.shortHash(frame)
+            if hash != read {
+                read = hash
+                if !VNCSays.matches(query: text, in: try await recognize(frame)).isEmpty { return (true, frame) }
+            }
+            if Date() >= deadline { return (false, frame) }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            if let refreshQuick {
+                frame = try await refreshQuick()
+            } else {
+                frame = try await refresh()
+            }
         }
     }
 

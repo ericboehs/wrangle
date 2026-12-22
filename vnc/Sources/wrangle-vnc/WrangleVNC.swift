@@ -134,7 +134,9 @@ struct WrangleVNC {
                                                 fields (click ref|x,y|says,button,count; type text;
                                                 key key; scroll ref|x,y|says,dy,dx; drag
                                                 from_ref/to_ref | from_x/from_y/to_x/to_y), each
-                                                with optional wait 0-5 s. Refs come from the last
+                                                with optional wait 0-5 s and expect (text the
+                                                screen must then show, or the batch stops). Refs
+                                                come from the last
                                                 observe; before a later ref step the screen is
                                                 checked there and the batch stops without sending
                                                 that step if it changed. A says step reads the

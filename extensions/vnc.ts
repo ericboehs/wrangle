@@ -48,6 +48,7 @@ const Step = Type.Object({
   to_x: Type.Optional(Type.Integer({ minimum: 0 })),
   to_y: Type.Optional(Type.Integer({ minimum: 0 })),
   wait: Type.Optional(Type.Number({ minimum: 0, maximum: 5, description: "seconds to wait after this step" })),
+  expect: Type.Optional(Type.String({ minLength: 1, description: "text the screen must show after this step, else the batch stops there" })),
 });
 
 const Parameters = Type.Object({
@@ -56,7 +57,7 @@ const Parameters = Type.Object({
       "observe: OCR the remote screen into numbered text and [icon] refs (with an annotated image). screenshot: plain image, or with ref/region an enlarged close-up for small text. " +
       "click: ref, x/y, or says (visible text to find on the current screen), with button and count. type: text into the focused field. key: a key combo such as " +
       "super+return or ctrl+shift+t. scroll: at ref or x/y, by dy/dx notches. drag: between two refs or coordinates. " +
-      "steps: run 1 to 16 click/type/key/scroll/drag steps in one call, with refs from the last observe and says on click steps; stops before a later ref if the screen changed there. " +
+      "steps: run 1 to 16 click/type/key/scroll/drag steps in one call, with refs from the last observe and says on click steps; stops before a later ref if the screen changed there, or after a step whose expect text does not show. " +
       "ground: ask the local vision grounder where a described icon or control is, returning a framebuffer point, the " +
       "ref it landed on (if any) and a close-up image with a dot. Auto-escalates to a stronger model unless the first " +
       "point lands on a text ref matching the description (escalates on [icon] refs, no ref, or non-matching text) unless escalate is never. " +

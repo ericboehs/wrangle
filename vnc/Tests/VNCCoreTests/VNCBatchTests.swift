@@ -393,6 +393,53 @@ final class VNCBatchTests: XCTestCase {
         XCTAssertGreaterThan(clicked.looks, 3)
     }
 
+    /// Clicks, then types, with an `expect` on the click that comes true after `opensAfter` looks.
+    private func expectDialog(opensAfter: Int) async throws -> (sent: Int, outcome: VNCBatchOutcome, reports: [String]) {
+        let steps = try VNCBatch.parse(
+            try json([["action": "click", "x": 5, "y": 5, "expect": "Sort"], ["action": "type", "text": "hi"]]),
+            asciiOnly: false)
+        let closed = screen()
+        var opened = closed
+        drawText(&opened, x: 120, y: 30)
+        let dialogPixel = opened.pixel(x: 120, y: 30)
+        var looks = 0
+        var sent = 0
+        var reports: [String] = []
+        let outcome = try await VNCBatchRunner.run(
+            steps: steps, baseline: closed, state: nil, lastPointer: nil,
+            send: { _, _ in sent += 1 },
+            refresh: {
+                looks += 1
+                return looks > opensAfter ? opened : closed
+            },
+            pace: { _ in }, report: { reports.append($0) },
+            recognize: { frame in
+                frame.pixel(x: 120, y: 30) == dialogPixel
+                    ? [OCRLine(text: "Sort", confidence: 1, x: 120, y: 30, w: 46, h: 12)] : []
+            })
+        return (sent, outcome, reports)
+    }
+
+    func testABatchGoesOnOnceTheExpectedTextShows() async throws {
+        let ran = try await expectDialog(opensAfter: 3)
+        XCTAssertEqual(ran.sent, 2)
+        XCTAssertEqual(ran.outcome.completed, 2)
+    }
+
+    func testABatchStopsAfterAStepWhoseExpectedTextNeverShows() async throws {
+        let ran = try await expectDialog(opensAfter: 1000)
+        XCTAssertEqual(ran.sent, 1, "nothing after the step that missed is sent")
+        XCTAssertEqual(ran.outcome.completed, 0)
+        XCTAssertEqual(ran.outcome.stoppedAt, 0)
+        XCTAssertEqual(ran.reports, ["step 1 click 5,5 STOPPED: sent, but the screen does not say \"Sort\""])
+    }
+
+    func testExpectMustSaySomething() throws {
+        for bad: Any in ["", "  ", "…", 3] {
+            XCTAssertThrowsError(try VNCBatch.parse(try json([["action": "key", "key": "a", "expect": bad]]), asciiOnly: false))
+        }
+    }
+
     func testRunnerDoesNotRefreshBeforeTheFirstStep() async throws {
         let saved = state()
         let steps = try VNCBatch.parse(

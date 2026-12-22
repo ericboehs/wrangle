@@ -19,6 +19,7 @@ module Wrangle
     HELPER = File.expand_path("linux/atspi_helper.py", __dir__)
     MARKER = "WRANGLE-ATSPI "
     TIMEOUT = 40
+    KEPT_REFS = 6000
 
     # The guest named what went wrong: stale (observe again), usage, or unavailable.
     class Refusal < Error
@@ -57,7 +58,7 @@ module Wrangle
       raise Refusal.new("stale", "no ref #{ref}; observe again") unless target
 
       path, entry = target
-      request = { "op" => operation, "target" => { "path" => path, **entry.slice("role", "name_sha") } }
+      request = { "op" => operation, "target" => { "path" => path, **entry.except("ref") } }
       request["looks"] = state["looks"] if operation == "press"
       remember(call(request.merge(state["app"].slice("pid", "bus"), extra)), state)
     end
@@ -66,7 +67,11 @@ module Wrangle
     def remember(reply, state = load_state(missing: {}))
       app = reply.fetch("app")
       state = {} unless state["app"].to_h.slice("pid", "bus") == app.slice("pid", "bus")
-      refs, following = number(reply.fetch("nodes"), state.fetch("refs", {}), state.fetch("next", 1))
+      known = state.fetch("refs", {})
+      refs, following = number(reply.fetch("nodes"), known, state.fetch("next", 1))
+      # An action's reply leaves out closed menus, whose items an earlier look may have numbered. The
+      # guest checks each element again before acting, so keeping a dead one costs only a refusal.
+      refs = known.merge(refs).to_a.last(KEPT_REFS).to_h
       # Whatever differs from these at the next press, before it is made, changes by itself. A field
       # does not: its text is what someone typed.
       looks = reply["nodes"].reject { _1["editable"] }.to_h { [_1["path"], _1["look"]] }
@@ -79,7 +84,7 @@ module Wrangle
       refs = nodes.reject { _1["ops"].empty? }.to_h do |node|
         node["ref"] = known.dig(node["path"], "ref") || following
         following += 1 if node["ref"] == following
-        [node["path"], node.slice("ref", "role", "name_sha")]
+        [node["path"], node.slice("ref", "role", "name_sha", "place")]
       end
       [refs, following]
     end

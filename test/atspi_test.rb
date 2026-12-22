@@ -76,8 +76,22 @@ class AtspiTest < Minitest::Test
     refs = guest.observe("calc")["nodes"].to_h { [_1["name"], _1["ref"]] }
 
     assert_equal({ "Three" => 3, "Two" => 2 }, refs, "a number is never handed to another element")
-    error = assert_raises(Wrangle::Atspi::Refusal) { guest.press(1) }
+    error = assert_raises(Wrangle::Atspi::Refusal) { guest.press(9) }
     assert_equal "stale", error.kind
+  end
+
+  # A press's reply leaves out closed menus, but the item numbered by an earlier look still works. Whether
+  # an element is still there is for the guest to say, by its path.
+  def test_an_element_missing_from_a_reply_keeps_its_number
+    answer(seen(node("/a", "One"), node("/item", "Sort", role: "menu item", place: [0, 3])))
+    guest = atspi
+    guest.observe("calc", all: true)
+    answer(seen(node("/a", "One")))
+    guest.press(1)
+    guest.press(2)
+
+    assert_equal({ "path" => "/item", "role" => "menu item", "name_sha" => "sha-Sort", "place" => [0, 3] },
+                 sent["target"])
   end
 
   def test_another_app_starts_its_own_numbers
@@ -149,6 +163,30 @@ class AtspiTest < Minitest::Test
                   '      check box  "Option"  (no AT-SPI action; use VNC)', '      button  "Undo"  [disabled]',
                   "      password text  (protected: not read)",
                   "limit: table 'S': read 400 visible cells; scroll for the rest"], out.lines(chomp: true).drop(2)
+  end
+
+  def test_menu_items_show_their_menus_once
+    menus = [node("/d", "Data", role: "menu"), node("/s", "Sort", role: "menu", parent: "/d", depth: 2),
+             node("/i", "Descending", role: "menu item", parent: "/s", depth: 3),
+             node("/c", "Data", role: "menu", ops: []), node("/t", "Sort", role: "menu", parent: "/c", depth: 2),
+             node("/j", "Descending", role: "menu item", parent: "/t", depth: 3)]
+    answer(seen(*menus))
+    _, out, = run_command("observe", "calc", "--all", "--match", "descending")
+
+    assert_equal ['   3  menu item  "Data > Sort > Descending"  (press)'], out.lines(chomp: true).drop(2)
+  end
+
+  def test_spreadsheet_cells_are_one_line_per_row
+    cell = lambda do |name, text, top, screen = nil|
+      node("/#{name}", name, ops: [], role: "table cell", text: text, box: [0, top, 9, 9], screen: screen).compact
+    end
+    answer(seen(cell["A1", "Week", 10, [5, 6]], cell["B1", "Sales", 10], cell["C1", nil, 10], cell["A2", nil, 20]))
+    _, rows, = run_command("observe", "calc")
+    _, one, = run_command("observe", "calc", "--match", '"C1"')
+
+    assert_equal ['      row  A1 "Week" at 5,6 | B1 "Sales"',
+                  "      (2 empty cells not listed; --match '\"D2\"' finds one)"], rows.lines(chomp: true).drop(2)
+    assert_equal ['      table cell  "C1"'], one.lines(chomp: true).drop(2)
   end
 
   def test_match_and_the_line_cap_say_what_they_hide

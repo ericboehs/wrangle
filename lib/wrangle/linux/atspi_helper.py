@@ -21,7 +21,7 @@ import subprocess
 import time
 
 MARKER = "WRANGLE-ATSPI "
-MAX_NODES = 2500
+MAX_NODES = 4000
 MAX_CHILDREN = 250
 MAX_CELLS = 400
 MAX_DEPTH = 60
@@ -38,6 +38,7 @@ PRESSES = ("click", "press", "toggle", "jump", "open", "check", "uncheck", "sele
            "expand or contract", "expand", "collapse", "activate")
 FLIPS = ("check box", "check menu item", "switch", "radio button", "radio menu item", "toggle button")
 ON = ("checked", "pressed") # LibreOffice's toggle buttons are "checked", GTK's own are "pressed"
+MENUS = ("menu", "menu item", "check menu item", "radio menu item")
 TABLES = ("table", "tree table")
 PROTECTED = ("password text",)
 MASK = set("●•∙*") # GTK4 calls a password field plain "text"; only its bullets give it away
@@ -100,15 +101,17 @@ def bus_status(value=None):
     return bus_status()
 
 
-def windows():
-    """Hyprland's windows, or [] on another compositor: titles and workspaces are extras."""
+def hyprctl(what):
+    """[] on another compositor: window titles, workspaces and screen points are extras."""
     try:
-        out = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, timeout=3).stdout
-        return [{"pid": w["pid"], "class": w["class"], "title": w["title"], "address": w["address"],
-                 "workspace": w["workspace"]["name"], "at": w["at"], "size": w["size"]}
-                for w in json.loads(out)]
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return json.loads(subprocess.run(["hyprctl", what, "-j"], capture_output=True, timeout=3).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
         return []
+
+
+def windows():
+    return [{"pid": w["pid"], "class": w["class"], "title": w["title"], "address": w["address"],
+             "workspace": w["workspace"]["name"], "at": w["at"], "size": w["size"]} for w in hyprctl("clients")]
 
 
 def applications():
@@ -212,16 +215,21 @@ def box_of(node):
     return [rect.x, rect.y, rect.width, rect.height] if rect and rect.width > 0 and rect.height > 0 else None
 
 
-def describe(node, depth, parent):
-    role = quiet(node.get_role_name, default="") or ""
+def describe(node, depth, parent, everything):
     states = quiet(node.get_state_set)
     if states is None:
         return None
+    # A window on a hidden workspace still counts as showing; a closed menu or tab does not. Most of an
+    # app is closed menus, so nothing more is asked about them unless the caller wants them.
+    showing = states.contains(Atspi.StateType.SHOWING)
+    if not showing and depth > 0 and not everything:
+        return None
+    role = quiet(node.get_role_name, default="") or ""
     named = state_names(states)
     name = quiet(node.get_name, default="") or ""
     record = {"path": node.path, "role": role, "name": clip(name, NAME_CHARS), "name_sha": name_digest(name),
               "states": named, "depth": depth, "parent": parent, "ops": [], "box": box_of(node),
-              "showing": states.contains(Atspi.StateType.SHOWING)}
+              "showing": showing}
     if role in PROTECTED:
         record["protected"] = True
         return record
@@ -233,7 +241,12 @@ def describe(node, depth, parent):
         record["text"] = text
     editable = states.contains(Atspi.StateType.EDITABLE)
     record["editable"] = editable
-    if "disabled" in named:
+    # A closed menu's items run without opening it. Anything else that is hidden is out of reach for a
+    # person too; scrolled out of view is not hidden (visible, though not showing).
+    hidden = not (showing or states.contains(Atspi.StateType.VISIBLE) or role in MENUS)
+    if hidden:
+        record["states"].append("hidden")
+    if hidden or "disabled" in named:
         return record
     if editable and quiet(node.get_editable_text_iface) is not None:
         record["ops"].append("set-text")
@@ -241,6 +254,8 @@ def describe(node, depth, parent):
     if action:
         record["ops"].append("press")
         record["action"] = action
+        if not name: # an icon button often has only a tooltip
+            record["hint"] = clip(quiet(node.get_description, default="") or "", NAME_CHARS)
     return record
 
 
@@ -256,8 +271,8 @@ class Reader:
         self.deadline = time.monotonic() + READ_SECONDS
 
     def read(self, app):
-        for node in self.children(app, "the app"):
-            self.visit(node, 0, None)
+        for index, node in self.children(app, "the app"):
+            self.visit(node, 0, None, [index])
         for record in self.records:
             record["look"] = name_digest(repr(fingerprint(record)))
         return self
@@ -277,16 +292,14 @@ class Reader:
                 return
             child = quiet(node.get_child_at_index, index)
             if child is not None:
-                yield child
+                yield index, child
 
-    def visit(self, node, depth, parent):
+    def visit(self, node, depth, parent, place):
         self.count += 1
-        record = describe(node, depth, parent)
+        record = describe(node, depth, parent, self.everything)
         if record is None or record["path"] in self.objects:
             return
-        # A window on a hidden workspace still counts as showing; a closed menu or tab does not.
-        if not record["showing"] and depth > 0 and not self.everything:
-            return
+        record["place"] = place
         self.records.append(record)
         self.objects[record["path"]] = node
         label = "%s %r" % (record["role"], record["name"])
@@ -295,8 +308,8 @@ class Reader:
         elif record["role"] in TABLES and quiet(node.get_child_count, default=0) > MAX_CELLS:
             self.visit_cells(node, depth, label, record["path"])
         else:
-            for child in self.children(node, label):
-                self.visit(child, depth + 1, record["path"])
+            for index, child in self.children(node, label):
+                self.visit(child, depth + 1, record["path"], place + [index])
 
     def visit_cells(self, table, depth, label, path):
         """Only the cells on screen, from the top left one. Off-screen rows can number a million."""
@@ -309,7 +322,7 @@ class Reader:
                 states = cell and quiet(cell.get_state_set)
                 if not states or not states.contains(Atspi.StateType.SHOWING):
                     break
-                self.visit(cell, depth + 1, path)
+                self.visit(cell, depth + 1, path, None)
                 read += 1
                 column += 1
             if column == first:
@@ -332,9 +345,8 @@ DOCUMENTS = {}
 
 
 def fresh_read(row, everything=False):
-    """Reads past libatspi's cache: it is only kept current by a main loop, which this has not got."""
+    """Clears libatspi's cache first: it is only kept current by a main loop, which this has not got."""
     app = row["object"]
-    app.set_cache_mask(Atspi.Cache.NONE)
     app.clear_cache()
     if not row["toolkit"].startswith("Chromium"):
         return Reader(everything).read(app)
@@ -405,14 +417,24 @@ def window_changes(before, after):
 
 def locate(row, target):
     """The very element that was observed. A different or renamed one is stale, never a near match."""
-    reader = fresh_read(row, everything=True)
-    node = reader.objects.get(target["path"])
+    node = at_place(row, target)
     if node is None:
+        node = fresh_read(row, everything=True).objects.get(target["path"])
+    record = node and describe(node, 1, None, True)
+    if not record:
         raise Refused("stale", "that element is gone; observe again")
-    record = next(r for r in reader.records if r["path"] == target["path"])
     if (record["role"], record["name_sha"]) != (target["role"], target["name_sha"]):
         raise Refused("stale", "that element is now %s %r; observe again" % (record["role"], record["name"]))
     return node, record
+
+
+def at_place(row, target):
+    """The shortcut to an element that has not moved. Its identity decides, never its position."""
+    node = row["object"]
+    node.clear_cache()
+    for index in target.get("place") or []:
+        node = node and quiet(node.get_child_at_index, index)
+    return node if target.get("place") and node and node.path == target["path"] else None
 
 
 def acting_app(request):
@@ -426,17 +448,25 @@ def press(request):
     row = acting_app(request)
     node, record = locate(row, request["target"])
     if "press" not in record["ops"]:
-        reason = "is disabled" if "disabled" in record["states"] else "has no press action"
+        reason = next(("is " + s for s in ("hidden", "disabled") if s in record["states"]), "has no press action")
         raise Refused("stale", "%s %r %s" % (record["role"], record["name"], reason))
     windows_before = windows()
-    first = fresh_read(row).records
-    time.sleep(0.15)
-    before = fresh_read(row).records
-    watch = Watch(row, record, before, windows_before, restless(first, before, request.get("looks", {})))
+    before, moving = baseline(row, request.get("looks", {}))
+    watch = Watch(row, record, before, windows_before, moving)
     if not quiet(Atspi.Action.do_action, node, record["action"][0], default=False):
         raise Refused("unavailable", "the app refused %r on %s %r" % (record["action"][1], record["role"], record["name"]))
     verdict, detail = watch.judge()
     return dict(snapshot(row, watch.reader), verdict=verdict, detail=detail, changes=watch.changes)
+
+
+def baseline(row, looks):
+    """The app before a press, and what moves in it by itself. The caller's last look settles that at no
+    cost; a second read is needed only for what appeared since."""
+    first = before = fresh_read(row).records
+    if any(r["path"] not in looks and not r.get("editable") for r in first):
+        time.sleep(0.15)
+        before = fresh_read(row).records
+    return before, restless(first, before, looks)
 
 
 class Watch:
@@ -492,11 +522,11 @@ class Watch:
         deadline = time.monotonic() + CONFIRM_SECONDS
         proof = False
         while not proof and time.monotonic() < deadline:
-            time.sleep(0.12)
+            time.sleep(0.08)
             self.read()
             proof = self.proof()
         if proof: # let a dialog or a page finish appearing
-            time.sleep(0.25)
+            time.sleep(0.2)
             self.read()
             wrong = self.other_menu()
             if wrong:
@@ -538,8 +568,25 @@ def set_text(request):
 
 # --- replies ---------------------------------------------------------------------------------------
 
+def place_on_screen(records, mine):
+    """Where to click each element over VNC: its window's position from Hyprland plus its own place in
+    the window. AT-SPI's screen coordinates are wrong on Wayland. Left out when it is not on screen, or
+    when two of the app's windows have the same title."""
+    active = {m["activeWorkspace"]["name"] for m in hyprctl("monitors") if "activeWorkspace" in m}
+    origin = None
+    for record in records:
+        if record["depth"] == 0:
+            matches = [w for w in mine if w["title"] == record["name"]] or (mine if len(mine) == 1 else [])
+            window = matches[0] if len(matches) == 1 and matches[0]["workspace"] in active else None
+            origin = window and window["at"]
+        box = record["box"]
+        if origin and box and record["showing"]:
+            record["screen"] = [origin[0] + box[0] + box[2] // 2, origin[1] + box[1] + box[3] // 2]
+
+
 def snapshot(row, reader):
     mine = [w for w in windows() if w["pid"] == row["pid"]]
+    place_on_screen(reader.records, mine)
     roles = {r["role"] for r in reader.records}
     hint = None
     if row["toolkit"].startswith("Chromium") and not any(role.startswith("document") for role in roles):

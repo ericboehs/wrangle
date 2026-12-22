@@ -581,6 +581,11 @@ wrangle atspi set-text 12 "hello"           # "-" reads the text from stdin
   must have flipped, and a clock ticking by itself doesn't count. `set-text` needs the field to read
   back exactly. Otherwise it prints `NOT CONFIRMED` and exits 1; the action may still have worked, so
   look before repeating it.
+- **Closed menus** are readable with `--all`, and an item such as `"Data > Sort Ascending"` can be pressed
+  without opening anything: `wrangle atspi observe calc --all --match sort`.
+- **`at X,Y`** is where an element is on the screen, for a `wrangle vnc click` on what has no press (a
+  cell, a paragraph). It is shown only while the app's workspace is.
+- **In pi**, the `atspi` tool offers the same when `WRANGLE_ATSPI_SSH` is set.
 - **Password fields** are never read or offered, and keys and tokens in any text are masked.
 - **Chromium and Electron** apps must be started with `--force-renderer-accessibility`, and take no
   `set-text`. GTK4 check boxes offer no press. `observe` still lists these; use `wrangle vnc` for them.

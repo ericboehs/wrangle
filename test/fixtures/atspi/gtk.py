@@ -46,6 +46,8 @@ def build(window):
     button("Add one", bump)
     button("Do nothing", lambda *_: None)
     button("Remove me", lambda widget: box.remove(widget))
+    button("Twin", lambda *_: None)
+    button("Twin", lambda *_: None)
     add(Gtk.CheckButton(label="Option"))
     field("Field")
     picked = Gtk.Label(label="Picked: Alpha")

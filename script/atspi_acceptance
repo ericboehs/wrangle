@@ -114,12 +114,77 @@ class Check
     e.kind
   end
 
+  def current_count
+    label = @seen["nodes"].find { _1["name"].to_s.match?(/\Acount \d+\z/) }
+    label && label["name"][/\d+/].to_i
+  end
+
+  def batch_list
+    field = node("Field")
+    second = if field && field["ops"].include?("set-text")
+               { "action" => "set_text", "name" => "Field", "text" => "batch text" }
+             else
+               { "action" => "press", "name" => "Add one" }
+             end
+    [{ "action" => "press", "ref" => node("Add one")["ref"] }, second]
+  end
+
+  def steps
+    look
+    count = current_count
+    list = batch_list
+    can_set = list.any? { _1["action"] == "set_text" }
+    reply = @atspi.steps(list)
+    presses = list.count { _1["action"] == "press" }
+    expect("a batch of steps confirms each step",
+           reply["verdict"] == "confirmed" && reply["completed"] == list.length &&
+             reply["steps"].all? { _1["status"] == "confirmed" }, reply["detail"])
+    expect("the batch pressed and set text",
+           says?("count #{count + presses}", reply) && (!can_set || says?("batch text", reply)),
+           reply["nodes"].map { _1["name"] }.grep(/count|batch text/))
+    stopped_batch
+    missing_name
+    ambiguous_name
+  end
+
+  def stopped_batch
+    look
+    count = current_count
+    reply = @atspi.steps([{ "action" => "press", "ref" => node("Do nothing")["ref"] },
+                          { "action" => "press", "ref" => node("Add one")["ref"] }])
+    expect("a batch stops at a press that does nothing, with later steps not done",
+           reply["verdict"] == "unconfirmed" && reply["completed"].zero? && reply["steps"].length == 1 &&
+             reply["steps"][0]["status"] == "stopped" &&
+             reply["steps"][0]["detail"].include?("accepted the press") &&
+             says?("count #{count}", reply), reply["detail"])
+  end
+
+  def missing_name
+    look
+    count = current_count
+    reply = @atspi.steps([{ "action" => "press", "name" => "No such control" },
+                          { "action" => "press", "ref" => node("Add one")["ref"] }])
+    expect("a name that does not exist stops the batch and leaves later steps undone",
+           reply["verdict"] == "refused" && reply["kind"] == "stale" && reply["completed"].zero? &&
+             reply["steps"].length == 1 && reply["detail"].include?("no element named") &&
+             says?("count #{count}", reply), reply["detail"])
+  end
+
+  def ambiguous_name
+    look
+    reply = @atspi.steps([{ "action" => "press", "name" => "Twin" }])
+    expect("a name that matches several stops and lists the matches",
+           reply["verdict"] == "refused" && reply["kind"] == "stale" &&
+             reply["detail"].include?("matches 2 elements") && reply["detail"].include?("Twin"), reply["detail"])
+  end
+
   def run
     look
     expect("lists its window on workspace 9", @seen["windows"].map { _1["workspace"] } == ["9"])
     presses
     combo
     fields
+    steps
     expect("the window stayed hidden", showing != "9", showing)
     # Qt withholds a password field's name too, so any protected element will do.
     expect("never reads a password field",
@@ -249,17 +314,77 @@ def calc_pick_amount(check, atspi)
   check.expect("the combo box reads back Amount", amount && amount["states"].include?("selected"), amount)
 end
 
+def calc_batch_steps(check)
+  [{ "action" => "press", "ref" => check.sort_combo["ref"] },
+   { "action" => "press", "name" => "Amount" },
+   { "action" => "press", "ref" => check.node("Descending")["ref"] },
+   { "action" => "press", "ref" => check.node("OK")["ref"] }]
+end
+
+def calc_batch_steps_check(check, reply)
+  check.expect("the Sort dialog batch confirms all four steps",
+               reply["verdict"] == "confirmed" && reply["completed"] == 4 &&
+                 reply["steps"].all? { _1["status"] == "confirmed" }, reply["detail"])
+  check.expect("picking Amount by name is confirmed by the combo box",
+               reply["steps"][1]["detail"].include?("combo box") &&
+                 reply["steps"][1]["detail"].include?("Amount"), reply["steps"][1]["detail"])
+end
+
+def calc_batch_sheet_check(check)
+  40.times do
+    break if windows("Sort").empty?
+
+    sleep 0.25
+  end
+  check.expect("OK closed the Sort dialog", windows("Sort").empty?)
+  values = JSON.parse(guest("/usr/bin/python3 #{DIR}/calc/sort_check.py #{CALC_PORT}"))
+  check.expect("the sheet is sorted by Amount descending", values == [200, 100, 75, 50, 25], values.inspect)
+end
+
+def calc_batch_sort(check, atspi)
+  check.look
+  started = Time.now
+  reply = atspi.steps(calc_batch_steps(check))
+  elapsed = Time.now - started
+  calc_batch_steps_check(check, reply)
+  calc_batch_sheet_check(check)
+  elapsed
+end
+
+def open_sort(pid, message = "the Sort dialog did not open")
+  guest("/usr/bin/python3 #{DIR}/calc/sort.py #{CALC_PORT}")
+  abort(message) unless wait_for_window?("Sort", pid)
+end
+
+def calc_time_singles(check, atspi, pid)
+  open_sort(pid, "the Sort dialog did not open for single timing")
+  check.look
+  combo = check.sort_combo
+  started = Time.now
+  atspi.press(combo["ref"])
+  check.look(all: true)
+  atspi.press(check.node("Amount")["ref"])
+  atspi.press(check.node("Descending")["ref"])
+  atspi.press(check.node("OK")["ref"])
+  Time.now - started
+end
+
 def calc_checks(check, atspi, pid)
   check.look
   reply = atspi.press(check.node("OK")["ref"])
   check.expect("the CSV import dialog closes", reply["verdict"] == "confirmed", reply["detail"])
   abort("Calc's sheet did not open") unless wait_for_window?("data.csv", pid)
-  guest("/usr/bin/python3 #{DIR}/calc/sort.py #{CALC_PORT}")
-  abort("the Sort dialog did not open") unless wait_for_window?("Sort", pid)
+  open_sort(pid)
   check.look
   reply = atspi.press(check.node("Range contains column labels")["ref"])
   check.expect("column labels are on for the combo items", reply["verdict"] == "confirmed", reply["detail"])
   calc_no_op(check, atspi)
+  batch_seconds = calc_batch_sort(check, atspi)
+  single_seconds = calc_time_singles(check, atspi, pid)
+  puts format("  time  calc: steps batch %<batch>.2f s; same four single commands %<single>.2f s",
+              batch: batch_seconds, single: single_seconds)
+  open_sort(pid, "the Sort dialog did not open again")
+  check.look
   calc_pick_amount(check, atspi)
   check.failures
 end

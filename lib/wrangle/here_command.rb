@@ -81,8 +81,13 @@ module Wrangle
 
     private
 
-    # A scroll upwards is a negative number, not an option.
-    def protect_negative(argv) = argv.first == "scroll" ? argv.map { _1.sub(/\A-(?=\d)/, "\u2212") } : argv
+    # A scroll upwards, or a text such as -5, is not an option. Marked here, unmarked by `plain`.
+    def protect_negative(argv)
+      at = argv.index { %w[scroll type].include?(_1) } or return argv
+      argv.each_with_index.map { |word, index| index > at ? word.sub(/\A-(?=\d)/, "\0-") : word }
+    end
+
+    def plain(word) = word.delete_prefix("\0")
 
     def parser(options)
       OptionParser.new do |parser|
@@ -120,16 +125,16 @@ module Wrangle
       when "windows" then windows
       when "screenshot" then picture(File.expand_path(arguments.first))
       when "key" then @desktop.key(arguments.first)
-      when "type" then @desktop.type(arguments.first == "-" ? @input.read : arguments.first)
+      when "type" then @desktop.type(arguments.first == "-" ? @input.read : plain(arguments.first))
       when "click" then @desktop.click(*whole(arguments), button: options[:button], count: options[:count])
       when "scroll" then scroll(*whole(arguments), sideways: options[:sideways] || false)
       end
     end
 
-    def whole(words) = words.map { Integer(_1.tr("\u2212", "-"), 10) }
+    def whole(words) = words.map { Integer(plain(_1), 10) }
 
     def scroll(notches, *point, sideways:)
-      @desktop.scroll(notches, over: (point if point.any?), horizontal: sideways)
+      @desktop.scroll(notches, over: (point if point.any?), horizontal: sideways, back: point.empty?)
     end
 
     def windows
@@ -208,12 +213,17 @@ module Wrangle
       @desktop.focus(opened_window(before, step))
     end
 
-    # A new window. An address may also open in a browser that is there already, whose title then changes.
+    # A new window. An address opens in the default browser, perhaps one that is there already, whose title
+    # then changes; no other app's window counts.
     def opened_window(before, step)
+      browser = (@desktop.default_browser if step["url"])
+      entry = browser && @entries.find(browser)
       @desktop.wait_until("#{step["app"] || "the browser"} did not open a window", seconds: 15) do
         windows = @desktop.windows
-        windows.find { !before.key?(_1["address"]) } ||
-          (windows.find { before[_1["address"]] != _1["title"] } if step["url"])
+        next windows.find { !before.key?(_1["address"]) } unless step["url"]
+
+        windows = windows.select { belongs?(_1, browser.to_s, entry) }
+        windows.find { !before.key?(_1["address"]) } || windows.find { before[_1["address"]] != _1["title"] }
       end
     end
 

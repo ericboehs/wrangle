@@ -15,7 +15,8 @@ final class SettleWatchTests: XCTestCase {
     }
 
     func testItEndsSoonAfterTheLastChange() {
-        XCTAssertEqual(ends([0.05]), 0.35, accuracy: 0.03)
+        XCTAssertEqual(ends([0.05]), 0.5, accuracy: 0.03, "a highlight is not the end")
+        XCTAssertEqual(ends([0.3]), 0.6, accuracy: 0.03)
         XCTAssertEqual(ends([0.05, 0.25, 0.5]), 0.8, accuracy: 0.03)
     }
 

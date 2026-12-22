@@ -433,5 +433,45 @@ class FindNamedTest(unittest.TestCase):
             self.find([[self.old]], name="Nope")
 
 
+class PressActionTest(unittest.TestCase):
+    def test_a_busy_answer_is_asked_again_and_the_name_is_fresh(self):
+        names = ["check"]
+        answers = [TypeError("busy"), 1]
+
+        class FakeAction:
+            @staticmethod
+            def get_action_name(_node, index):
+                return names[index]
+
+        class FakeAtspi:
+            Action = FakeAction
+
+        class Node:
+            path = "/box"
+            app = type("App", (), {"bus_name": ":1.9"})()
+
+            def get_action_iface(self):
+                return True
+
+            def get_n_actions(self):
+                answer = answers.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        saved = (getattr(helper, "Atspi", None), getattr(helper, "GLib", None))
+        helper.ACTIONS.clear()
+        try:
+            helper.Atspi = FakeAtspi
+            helper.GLib = type("GLib", (), {"Error": OSError})
+            self.assertIsNone(helper.press_action(Node()))
+            self.assertEqual([0, "check"], helper.press_action(Node()))
+            names[0] = "uncheck"
+            self.assertEqual([0, "uncheck"], helper.press_action(Node()))
+        finally:
+            helper.Atspi, helper.GLib = saved
+            helper.ACTIONS.clear()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=0)

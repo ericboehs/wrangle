@@ -187,11 +187,16 @@ ACTIONS = {} # an element keeps its actions, and asking for them again is most o
 
 
 def press_action(node):
-    """[index, name] of the action a click would perform, or None."""
+    """[index, name] of the action a click would perform, or None. A busy app answers nothing, so that is
+    asked again next time; the name is read again too, as "check" turns into "uncheck"."""
     key = (node.app.bus_name, node.path)
     if key not in ACTIONS:
-        ACTIONS[key] = find_press_action(node)
-    return ACTIONS[key]
+        found = find_press_action(node)
+        if not found:
+            return None
+        ACTIONS[key] = found[0]
+    index = ACTIONS[key]
+    return [index, quiet(Atspi.Action.get_action_name, node, index) or ""]
 
 
 def find_press_action(node):

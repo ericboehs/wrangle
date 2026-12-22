@@ -22,7 +22,8 @@ module Wrangle
       raise DriverUnavailable, "#{command.first} is not installed"
     end
 
-    attr_accessor :expected
+    # The address of the window keys go to.
+    attr_reader :expected
 
     def initialize(run: RUN, pointer: WaylandPointer, keyboard: WaylandKeyboard, sleeper: Kernel.method(:sleep))
       @run = run
@@ -43,18 +44,28 @@ module Wrangle
       address = window["address"]
       dispatch("hl.dsp.focus({ window = \"address:#{address}\" })", "focuswindow", "address:#{address}")
       wait_until("#{window["class"]} did not come to the front") { front&.fetch("address") == address }
-      @expected = window["pid"]
+      expect(window)
     end
 
-    # Before every key and click: the screen is not locked and the same app is still in front.
+    # Before every key and click: the screen is not locked and the same window is still in front, or a
+    # dialog its app has just opened, as ctrl+s does. Another window of that app, one that was there, is not.
     def check!
       raise DriverUnavailable, "the screen is locked" if locked?
 
       now = front
-      @expected ||= now && now["pid"]
-      return if now && now["pid"] == @expected
+      expect(now) unless @expected
+      raise Moved, "#{now ? now["class"] : "nothing"} is in front now" unless
+        now && (now["address"] == @expected || (now["pid"] == @pid && !@known.include?(now["address"])))
 
-      raise Moved, "#{now ? now["class"] : "nothing"} is in front now"
+      expect(now)
+    end
+
+    # The browser that opens an address, as its desktop entry's id, or nil.
+    def default_browser
+      output, ok = @run.call("xdg-settings", "get", "default-web-browser")
+      output.strip.delete_suffix(".desktop") if ok && !output.strip.empty?
+    rescue DriverUnavailable
+      nil
     end
 
     def key(combo)
@@ -64,7 +75,7 @@ module Wrangle
       return unless held.include?("super") || (held.include?("alt") && code == WaylandKeyboard::CODES["Tab"])
 
       @sleeper.call(0.4) # a desktop shortcut is meant to change what is in front
-      @expected = front&.fetch("pid")
+      expect(front)
     end
 
     def type(text)
@@ -92,8 +103,9 @@ module Wrangle
       end
     end
 
-    # Turns the wheel over a point, or over the middle of the front window, and puts the pointer back.
-    def scroll(notches, over: nil, horizontal: false)
+    # Turns the wheel over a point, or over the middle of the front window. With back: the pointer goes
+    # back, and if the window under it took the keyboard, the scrolled one gets it again.
+    def scroll(notches, over: nil, horizontal: false, back: false)
       check!
       window = front
       spot = over ? on_desktop(*over) : window["at"].zip(window["size"]).map { |start, size| start + (size / 2) }
@@ -104,8 +116,9 @@ module Wrangle
           @sleeper.call(0.012)
         end
         pointer.finish
-        pointer.move(*home, *extent) unless over
+        pointer.move(*home, *extent) if back
       end
+      focus(window) if back && front&.fetch("address") != window["address"]
     end
 
     # A picture of the focused monitor: PNG, or JPEG for a path that ends in .jpg.
@@ -143,14 +156,14 @@ module Wrangle
 
     private
 
-    # The layout of the desktop's main keyboard, so a shortcut means what it means when typed.
-    def layout
-      board = ask("devices").fetch("keyboards", []).find { _1["main"] } || {}
-      index = board["active_layout_index"].to_i
-      { layout: board["layout"].to_s.split(",")[index], variant: board["variant"].to_s.split(",")[index] }
+    # Keys go to this window, and the windows there now are not new.
+    def expect(window)
+      @expected = window&.fetch("address")
+      @pid = window&.fetch("pid")
+      @known = windows.map { _1["address"] }
     end
 
-    def tap(held, code) = @keyboard.open(**layout) { _1.tap(held, code) }
+    def tap(held, code) = @keyboard.open { _1.tap(held, code) }
 
     def ask(what)
       output, ok = @run.call("hyprctl", what, "-j")
@@ -176,16 +189,20 @@ module Wrangle
       output
     end
 
+    # A monitor turned a quarter shows its width as height, as its screenshot does.
+    def span(screen) = screen.values_at("width", "height").then { screen["transform"].to_i.odd? ? _1.reverse : _1 }
+
     def on_desktop(x, y)
       screen = monitor
-      raise ArgumentError, "#{x},#{y} is outside the #{screen["width"]}x#{screen["height"]} screen" unless
-        x.between?(0, screen["width"] - 1) && y.between?(0, screen["height"] - 1)
+      width, height = span(screen)
+      raise ArgumentError, "#{x},#{y} is outside the #{width}x#{height} screen" unless
+        x.between?(0, width - 1) && y.between?(0, height - 1)
 
       [screen["x"] + (x / screen["scale"]).round, screen["y"] + (y / screen["scale"]).round]
     end
 
     def extent
-      monitors.map { |m| [m["x"] + (m["width"] / m["scale"]), m["y"] + (m["height"] / m["scale"])] }
+      monitors.map { |m| span(m).then { |w, h| [m["x"] + (w / m["scale"]), m["y"] + (h / m["scale"])] } }
               .transpose.map { |ends| ends.max.round }
     end
 

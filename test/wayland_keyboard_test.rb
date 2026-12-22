@@ -49,9 +49,9 @@ class WaylandKeyboardTest < Minitest::Test
     end
   end
 
-  def test_a_shortcut_is_the_real_keys_under_the_real_layout
+  def test_a_shortcut_is_the_real_keys_under_the_us_layout_they_are_the_places_of
     heard, keymap = with_compositor do |path|
-      Wrangle::WaylandKeyboard.open(path, layout: "de", variant: "nodeadkeys") do |keyboard|
+      Wrangle::WaylandKeyboard.open(path) do |keyboard|
         keyboard.tap(*Wrangle::WaylandKeyboard.parse("ctrl+shift+Home"))
       end
     end
@@ -60,7 +60,7 @@ class WaylandKeyboardTest < Minitest::Test
       opcode == 1 ? body.unpack("L3").drop(1) : [:mods, body.unpack1("L")]
     end
 
-    assert_includes keymap, %(include "pc+de(nodeadkeys)+inet(evdev)")
+    assert_includes keymap, %(include "pc+us+inet(evdev)")
     assert keymap.end_with?("\0")
     assert_equal [[29, 1], [:mods, 4], [42, 1], [:mods, 5], [102, 1], [102, 0], [42, 0], [:mods, 4], [29, 0],
                   [:mods, 0]], events
@@ -71,9 +71,5 @@ class WaylandKeyboardTest < Minitest::Test
       "ctrl+plus" => [%w[ctrl shift], 13], "ctrl++" => [%w[ctrl shift], 13], "alt+F4" => [["alt"], 62],
       "T" => [[], 20] }.each { |combo, keys| assert_equal keys, Wrangle::WaylandKeyboard.parse(combo), combo }
     %w[hyper+x ctrl+nope é].each { |combo| assert_raises(ArgumentError) { Wrangle::WaylandKeyboard.parse(combo) } }
-  end
-
-  def test_a_strange_layout_is_not_passed_on
-    assert_includes Wrangle::WaylandKeyboard.keymap(%(us"; bad), "x\""), %(include "pc+us+inet(evdev)")
   end
 end

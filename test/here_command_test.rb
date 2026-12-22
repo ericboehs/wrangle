@@ -7,7 +7,7 @@ class HereCommandTest < Minitest::Test
   # Answers like a Hyprland desktop, and writes down what it was told to do.
   class FakeDesktop
     attr_reader :sent, :layout
-    attr_accessor :windows, :front, :locked, :pointer, :steal_after
+    attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform
 
     def initialize
       @sent = []
@@ -15,6 +15,8 @@ class HereCommandTest < Minitest::Test
       @front = "0xb"
       @locked = false
       @pointer = [5, 5]
+      @thief = "0xa"
+      @follow = {}
     end
 
     def window(address, name, pid, order)
@@ -26,11 +28,20 @@ class HereCommandTest < Minitest::Test
       case command.first
       when "hyprctl" then [hyprctl(*command.drop(1)), true]
       when "grim" then [command.last == "-" ? "P6 picture" : "", @sent << command]
+      when "xdg-settings" then ["chromium.desktop\n", true]
       else
         @sent << (input.empty? ? command : [*command, input])
-        @front = "0xa" if steal_after == @sent.length
+        steal
         ["", true]
       end
+    end
+
+    # Another window takes the keyboard; one that is not there yet is a new window of chromium.
+    def steal
+      return unless steal_after == @sent.length
+
+      @windows += [window(thief, "chromium", 10, 0)] unless @windows.any? { _1["address"] == thief }
+      @front = thief
     end
 
     def hyprctl(what, argument)
@@ -42,9 +53,8 @@ class HereCommandTest < Minitest::Test
         when "activewindow" then @windows.find { _1["address"] == @front } || {}
         when "locked" then { "locked" => @locked }
         when "cursorpos" then { "x" => @pointer[0], "y" => @pointer[1] }
-        when "devices" then { "keyboards" => [{ "main" => true, "layout" => "us,de", "active_layout_index" => 1 }] }
         else [{ "name" => "V-1", "width" => 3840, "height" => 2160, "scale" => 2.0, "x" => 0, "y" => 0,
-                "focused" => true }]
+                "transform" => @transform, "focused" => true }]
         end
       )
     end
@@ -62,11 +72,18 @@ class HereCommandTest < Minitest::Test
 
     def tap(held, code)
       @sent << ["tap", held, code]
-      @front = "0xa" if steal_after == @sent.length
+      steal
     end
 
     def finish = nil
-    def move(x, y, *extent) = (@pointer = [x, y]) && (@sent << ["move", x, y, *extent])
+
+    # With Hyprland's follow_mouse, the window under the pointer takes the keyboard.
+    def move(x, y, *extent)
+      @pointer = [x, y]
+      @front = follow.fetch([x, y], @front)
+      @sent << ["move", x, y, *extent]
+    end
+
     def press(button) = @sent << ["press", button]
     def release(button) = @sent << ["release", button]
     def scroll(notches, horizontal:) = @sent << ["scroll", notches, horizontal]
@@ -94,7 +111,8 @@ class HereCommandTest < Minitest::Test
     desktop = Wrangle::Hyprland.new(run: @fake.method(:call), pointer: @fake, keyboard: @fake, sleeper: ->(_) {})
     launch = lambda do |*words|
       @launched << words
-      @fake.windows += [@fake.window("0xc", "new", 30, 0)]
+      @fake.windows += [@fake.window("0xc", "new", 30, 0)] if words.first == "gtk-launch"
+      @fake.windows.each { _1["title"] = "Example" } if words.first == "xdg-open"
     end
     Wrangle::HereCommand.new(desktop:, entries: Wrangle::DesktopEntries.new([@apps]), launch:, sleeper: ->(_) {},
                              out: @out, err: @err, input: StringIO.new("from stdin"))
@@ -106,7 +124,7 @@ class HereCommandTest < Minitest::Test
     assert_equal 0, ask("new tab then type hi", "--app", "Chromium")
     assert_equal "0xa", @fake.front
     assert_equal [["tap", ["ctrl"], 20], ["wtype", "-", "hi"]], @fake.sent
-    assert_equal({ layout: "de", variant: nil }, @fake.layout)
+    assert_nil @fake.layout, "the keycodes are US places, so the keymap is always the US one"
     assert_equal "step 1 key \"ctrl+t\" ok\nstep 2 type 2 characters ok\n", @out.string
   end
 
@@ -138,6 +156,56 @@ class HereCommandTest < Minitest::Test
     assert_match(/step 1 STOPPED: chromium is in front now/, @out.string)
   end
 
+  def test_another_window_of_the_same_app_that_was_there_is_refused
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.thief = "0xd"
+    @fake.steal_after = 1
+
+    assert_equal 1, ask("new tab then close tab", "--app", "chromium")
+    assert_equal 1, @fake.sent.length
+  end
+
+  def test_a_dialog_the_app_opens_itself_gets_the_typing
+    @fake.thief = "0xe"
+    @fake.steal_after = 1
+
+    assert_equal 0, ask("press ctrl+s then type name", "--app", "chromium"), @out.string
+    assert_equal "0xe", @fake.front
+    assert_equal %w[wtype - name], @fake.sent.last
+  end
+
+  def test_scrolling_in_a_request_leaves_the_pointer_so_keys_stay_with_the_window
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+    @fake.follow = { [5, 5] => "0xd" }
+
+    assert_equal 0, ask("scroll down then close tab", "--app", "chromium"), @out.string
+    assert_equal "0xa", @fake.front
+    assert_equal ["tap", ["ctrl"], 17], @fake.sent.last
+    assert_equal(1, @fake.sent.count { _1.first == "move" })
+  end
+
+  def test_an_address_is_taken_only_by_the_default_browser
+    @fake.windows.reverse!
+
+    assert_equal 0, ask("open example.com then type hi", "--here"), @err.string
+    assert_equal [%w[xdg-open https://example.com]], @launched
+    assert_equal "0xa", @fake.front
+  end
+
+  def test_a_rotated_monitor_is_as_tall_as_its_picture
+    @fake.transform = 1
+
+    assert_equal 0, command.run(%w[click 2000 3000]), @err.string
+    assert_equal ["move", 1000, 1500, 1080, 1920], @fake.sent.first
+  end
+
+  def test_negative_numbers_anywhere_after_scroll_or_type
+    assert_equal 0, command.run(%w[--sideways scroll -3]), @err.string
+    assert_equal 0, command.run(%w[type -5]), @err.string
+    assert_equal [["scroll", -1, true]] * 3, @fake.sent[1, 3]
+    assert_equal %w[wtype - -5], @fake.sent.last
+  end
+
   def test_a_click_waits_for_the_pointer_to_be_there_and_counts_in_picture_pixels
     assert_equal 0, command.run(%w[click 300 200 --count 2])
     assert_equal ["move", 150, 100, 1920, 1080], @fake.sent.first
@@ -153,6 +221,13 @@ class HereCommandTest < Minitest::Test
     assert_equal ["move", 500, 400, 1920, 1080], @fake.sent.first
     assert_equal [["scroll", -1, false]] * 2, @fake.sent[1, 2]
     assert_equal ["move", 5, 5, 1920, 1080], @fake.sent.last
+  end
+
+  def test_the_window_under_the_pointer_put_back_does_not_keep_the_keyboard
+    @fake.follow = { [5, 5] => "0xa" }
+
+    assert_equal 0, command.run(%w[scroll 2]), @err.string
+    assert_equal "0xb", @fake.front
   end
 
   def test_a_scroll_that_moves_nothing_says_so

@@ -112,9 +112,11 @@ module Wrangle
                                           ("next tab", "undo"), "press ctrl+s", "click Save", "type hi",
                                           "open example.com", joined by "then"; refused if any part
                                           is not understood; other options go to vnc steps
-        wrangle do "REQUEST" --app NAME   the same on this Mac, in that app; --front is the app in front,
+        wrangle do "REQUEST" --app NAME   the same on this computer, in that app; --front is the app in front,
                                           and --here is enough when the request opens an app itself
-        wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,
+        wrangle here ARGS...              on a Linux desktop: its windows, a screenshot, keys, text, clicks
+                                          and scrolling; see wrangle here --help
+        wrangle atspi ARGS...             read and act on one app of a Linux desktop, here or over ssh (apps,
                                           enable, observe, press, set-text); see wrangle atspi --help
 
       Common options: --session NAME (default "default"), --json, --all, --settle SECONDS
@@ -130,6 +132,7 @@ module Wrangle
       command = argv.shift
       return vnc(argv) if command == "vnc"
       return AtspiCommand.run(argv) if command == "atspi"
+      return here_command(argv) if command == "here"
       return instant(argv) if command == "do"
 
       dispatch(command, argv, parse(argv))
@@ -175,6 +178,12 @@ module Wrangle
       exec(Wrangle::VncTool.binary, *argv)
     end
 
+    def here_command(argv)
+      return Wrangle::HereCommand.new.run(argv) if Wrangle::Platform.linux?
+
+      warn("wrangle here is for a Linux desktop; on this Mac use wrangle do ... --app NAME") || USAGE
+    end
+
     # A plain request ("next tab") carried out without asking a model: on this Mac with --here, --app or
     # --front, else on a VNC guest. A username means Apple's login, so a Mac. Everything after the request
     # goes to `wrangle vnc` as it is.
@@ -187,9 +196,12 @@ module Wrangle
 
       here = argv.delete("--here") || argv.any?(/\A--(?:app|front)(?:=|\z)/)
       mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
-      rules = Wrangle::Instant.new(mac:, here:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
-      batch = JSON.generate(rules.steps(request))
+      linux = here && Wrangle::Platform.linux?
+      rules = Wrangle::Instant.new(mac:, here:, linux:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
+      steps = rules.steps(request)
+      batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
+      return Wrangle::HereCommand.new.steps(steps, argv) if linux
 
       exec(Wrangle::VncTool.binary, *(here ? ["this-mac"] : ["steps", "--watch-clicks"]), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e

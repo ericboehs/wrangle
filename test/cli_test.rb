@@ -56,6 +56,20 @@ class CliTest < Minitest::Test
     assert_match(/Exit codes: 0 ok, 2 usage, 3 stale/, out)
   end
 
+  def test_a_long_label_is_cut_but_keeps_its_state
+    long = "Anyone with the link can watch this video, and nobody else will come across it by searching"
+    actions = [["#{long} [not selected]", 1], ["#{long} [selected]", 2]].map do |label, ref|
+      { "ref" => ref, "kind" => "click", "role" => "radio", "label" => label }
+    end
+    value = { "title" => "t", "url" => "u", "fingerprint" => "f", "scroll" => { "y" => 0, "height" => 1 },
+              "text_chars" => 0, "actions" => actions }
+
+    _, (out,) = with_fake_session(value) { |env| run_cli("observe", env:) }
+
+    assert_match(/Anyone with the link.* \[not selected\]$/, out)
+    assert_match(/Anyone with the link.* \[selected\]$/, out)
+  end
+
   def test_act_parses_scroll_amount_as_a_float
     out, = run_cli("act", "--amount", "0.25")
     assert_match(/act needs an action number/, out)
@@ -668,6 +682,24 @@ class CliTest < Minitest::Test
         close_sessions(env)
         fake.stop
       end
+    end
+  end
+
+  # A session that answers one request with `value`; yields the environment that reaches it.
+  def with_fake_session(value = {})
+    Dir.mktmpdir("wr", "/tmp") do |home|
+      server = UNIXServer.new(File.join(home, "default.sock"))
+      asked = Thread.new do
+        client = server.accept
+        request = JSON.parse(client.gets)
+        client.puts(JSON.generate("ok" => true, "value" => value))
+        client.close
+        request
+      end
+      result = yield({ "WRANGLE_HOME" => home })
+      [asked.join(5)&.value, result]
+    ensure
+      server&.close
     end
   end
 

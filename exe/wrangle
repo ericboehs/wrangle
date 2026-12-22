@@ -1292,7 +1292,13 @@ module Wrangle
     def show_labels(prefix, labels)
       return if labels.nil? || labels.empty?
 
-      puts "#{prefix}    #{labels.map { |l| l[0, 58].inspect }.join(", ")}"
+      puts "#{prefix}    #{labels.map { |l| clip_label(l, 58).inspect }.join(", ")}"
+    end
+
+    # A long label is cut, but never the state at its end: that is what tells two radios apart.
+    def clip_label(label, width)
+      state = label[/ \[(?:not )?(?:selected|checked)\]\z| \[mixed\]\z/].to_s
+      label.length <= width ? label : label[0, width - state.length] + state
     end
 
     def actions(list, options)
@@ -1302,7 +1308,7 @@ module Wrangle
       shown.first(limit).each do |action|
         value = action["value"] ? "  = #{action["value"][0, 30].inspect}" : ""
         puts format("  %3d  %-7s %-9s %s%s", action["ref"], action["kind"], action["role"],
-                    action["label"][0, 74], value)
+                    clip_label(action["label"], 74), value)
       end
       return unless shown.size > limit
 

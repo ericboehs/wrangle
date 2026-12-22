@@ -53,7 +53,8 @@ final class Microphone {
         source.finish()
     }
 
-    func listen(_ partial: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
+    func listen(_ partial: @escaping @MainActor @Sendable (String) -> Void,
+                level: @escaping @MainActor @Sendable (Float) -> Void) async throws -> String {
         defer { finish() }
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Problem("Allow Microphone access for Wrangle Voice.") }
         guard !finished else { return "" }
@@ -65,7 +66,7 @@ final class Microphone {
         let native = input.outputFormat(forBus: 0)
         guard native.sampleRate > 0, native.channelCount > 0,
               let converter = AVAudioConverter(from: native, to: format) else { throw Problem("No usable microphone.") }
-        input.installTap(onBus: 0, bufferSize: 1024, format: native, block: Self.tap(converter, source))
+        input.installTap(onBus: 0, bufferSize: 1024, format: native, block: Self.tap(converter, source, level))
         try engine.start()
         async let text = recognition.results(partial)
         if let end = try await recognition.analyzer.analyzeSequence(stream) {
@@ -78,8 +79,11 @@ final class Microphone {
     }
 
     // Convert on the serial audio callback before AVAudioEngine reuses its buffer.
-    nonisolated private static func tap(_ converter: AVAudioConverter, _ source: AsyncStream<AnalyzerInput>.Continuation) -> AVAudioNodeTapBlock {
+    nonisolated private static func tap(_ converter: AVAudioConverter, _ source: AsyncStream<AnalyzerInput>.Continuation,
+                                        _ level: @escaping @MainActor @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
         { buffer, _ in
+            let heard = loudness(buffer)
+            Task { @MainActor in level(heard) }
             let format = converter.outputFormat
             let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
             guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return }
@@ -92,5 +96,14 @@ final class Microphone {
             }
             if status != .error, output.frameLength > 0 { source.yield(AnalyzerInput(buffer: output)) }
         }
+    }
+
+    /// The buffer's loudness from 0 (a quiet room) to 1 (speaking up).
+    nonisolated private static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for index in 0 ..< Int(buffer.frameLength) { sum += samples[index] * samples[index] }
+        let decibels = 10 * log10(max(sum / Float(buffer.frameLength), 1e-10))
+        return min(max((decibels + 50) / 38, 0), 1)
     }
 }

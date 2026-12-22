@@ -129,7 +129,7 @@ module Wrangle
         FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
         FileUtils.cp(File.join(ROOT, "Info.plist"), File.join(staged, "Contents"))
         resources = FileUtils.mkdir_p(File.join(staged, "Contents/Resources")).first
-        FileUtils.cp(%w[AppIcon.icns MenuBarIcon.png].map { File.join(ROOT, _1) }, resources)
+        FileUtils.cp(Dir.glob(File.join(ROOT, "*.{icns,png}")), resources)
         sign(staged)
         FileUtils.rm_rf(app)
         File.rename(staged, app)

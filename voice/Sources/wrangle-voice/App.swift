@@ -161,6 +161,9 @@ final class App: NSObject {
                 return try await microphone.listen { [weak self] text in
                     guard let self, self.mic === microphone, self.session == .listening else { return }
                     self.panel.show(.listening, text.isEmpty ? "Listening…" : text, hint: hint)
+                } level: { [weak self] value in
+                    guard let self, self.mic === microphone, self.session == .listening else { return }
+                    self.panel.level(value)
                 }
             } catch {
                 if mic === microphone, session == .listening { finish(error.localizedDescription, as: .failure) }

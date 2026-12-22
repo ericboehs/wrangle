@@ -719,7 +719,8 @@ wrangle atspi steps --batch '[{"action":"press","ref":56},{"action":"press","nam
   (exit 3) when the element is gone, renamed or disabled; it never picks a similar one.
 - **Every action is checked by reading the app again.** `press` needs a change in the app: a check box
   must have flipped, and a clock ticking by itself doesn't count. Cells recreated with a new path but the
-  same content and place are not a change. `set-text` needs the field to read back exactly. Otherwise it
+  same content and place are not a change. `set-text` needs the field to read back exactly; in number boxes and
+  dialog fields it also moves the focus away and back, because some apps apply a value only then. Otherwise it
   prints `NOT CONFIRMED` and exits 1; the action may still have worked, so look before repeating it.
 - **Drop-downs:** press the combo box to open it (a Qt combo box may need a `wrangle vnc click` at its
   point first), then press the item. The press is confirmed only when the combo box reads back the chosen

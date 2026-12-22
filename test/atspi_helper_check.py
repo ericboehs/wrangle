@@ -87,6 +87,31 @@ class WatchTest(unittest.TestCase):
         self.assertEqual("unconfirmed", judge(self.button, [self.button], [focused])[0])
 
 
+class FieldTest(unittest.TestCase):
+    def test_a_box_that_shows_the_same_amount_in_its_own_unit_took_it(self):
+        for wanted, shown in (('1.00"', "1.00\u2033"), ("20 mm", "0.79\u2033"), ("20 cm", "7.87\u2033"), ("2", "2"),
+                              ("5", "5 pt"), ("1,5 cm", "1.50 cm"), ("50%", "50%")):
+            self.assertTrue(helper.same_amount(wanted, shown), (wanted, shown))
+
+    def test_a_limit_or_another_value_is_not_the_same_amount(self):
+        for wanted, shown in (("500", "100"), ("20 mm", "0.20\u2033"), ("5 pt", "5 cm"), ("5 px", "5 cm"), ("abc", "0"),
+                              ("20 mm", None), ("2", "")):
+            self.assertFalse(helper.same_amount(wanted, shown), (wanted, shown))
+
+    def test_a_colour_may_come_back_in_capitals_but_other_text_may_not(self):
+        self.assertTrue(helper.same_colour("#ff0000", "#FF0000"))
+        self.assertTrue(helper.same_colour("ff0000", "#FF0000"))
+        for wanted, shown in (("#ff0000", "#FF0001"), ("quiet", "QUIET"), ("#ff0000", None)):
+            self.assertFalse(helper.same_colour(wanted, shown), (wanted, shown))
+
+    def test_only_number_boxes_and_dialog_fields_are_left(self):
+        rows = [record("/f", role="frame"), record("/n", role="text", parent="/f"), record("/s", role="spin button", parent="/f"),
+                record("/d", role="dialog"), record("/p", role="panel", parent="/d"), record("/h", role="text", parent="/p"),
+                record("/para", role="paragraph", parent="/d")]
+        by_path = {row["path"]: row for row in rows}
+        self.assertEqual(["/s", "/h"], [r["path"] for r in rows if helper.applies_on_leaving(r, by_path)])
+
+
 class ReadingTest(unittest.TestCase):
     def test_restless_uses_both_reads_and_the_last_look(self):
         first = [record("/a", "x"), record("/t", "tick 1"), record("/slow", "10:01")]

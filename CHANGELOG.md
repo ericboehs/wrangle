@@ -7,6 +7,10 @@
   client: the gem leaves out the Swift tests, but the package still asked for them. Only a source checkout worked.
 - `wrangle do` on this Mac clicks where the text is when the menu bar is not in the picture (hidden, or on another
   display). It clicked too high by the distance from the top of the display to the window, and said "ok".
+- `wrangle atspi set-text` in a number box or a dialog's text field is really applied. LibreOffice showed the new
+  value but kept the old one until the focus left the field, so wrangle now moves the focus away and back. A number
+  box that rewrites the value in its own unit (`20 mm` as `0.79"`) is confirmed when it is the same amount, and a
+  colour when it comes back in capitals.
 - A failed Swift build reports a short error instead of the path of every source file.
 
 ## [0.9.0] - 2026-12-22

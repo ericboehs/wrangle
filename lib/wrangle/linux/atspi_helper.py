@@ -11,12 +11,15 @@ What the toolkits taught (docs/plans/linux-driver.md, "AT-SPI probe on Omarchy")
   whatever a budget cuts is reported in `limits` rather than silently missing.
 - Chromium on a hidden workspace freezes its tree, and each request shows the state before it: a press
   looks like it did what the previous one did. A hit test first brings the tree up to date.
+- A LibreOffice number box or colour field shows text it was given, but uses it only once the focus leaves
+  the field. Moving the focus over AT-SPI works, also on a hidden workspace.
 - Clocks and progress bars change by themselves. A change there is no proof that a press worked.
 """
 import glob
 import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -769,20 +772,106 @@ def check_settable(record):
         raise Refused("stale", "%s %r does not take text through AT-SPI" % (record["role"], record["name"]))
 
 
+MILLIMETRES = {"mm": 1.0, "cm": 10.0, "in": 25.4, "pt": 25.4 / 72, "pc": 25.4 / 6}
+RESTS = ("text", "entry", "spin button", "check box", "button", "push button", "combo box") # focus alone does nothing
+
+
+def measure(text):
+    """[number, unit, half of its last digit] of what a number box shows, or None."""
+    found = re.fullmatch(r"\s*([-+]?\d+(?:[.,](\d+))?)\s*([^\d\s]*)\s*", text or "")
+    if not found:
+        return None
+    unit = found.group(3).lower()
+    unit = "in" if unit in ('"', "\u2033", "\u201d", "inch", "inches") else unit
+    return float(found.group(1).replace(",", ".")), unit, 0.5 * 10 ** -len(found.group(2) or "")
+
+
+def same_amount(wanted, shown):
+    """A number box rewrites what it takes: 20 mm becomes 0.79 inches. A limit it applied is not the same."""
+    asked, got = measure(wanted), measure(shown)
+    if not asked or not got:
+        return False
+    unit = asked[1] or got[1]
+    if unit == got[1]:
+        return abs(asked[0] - got[0]) <= got[2] * 1.01
+    if unit not in MILLIMETRES or got[1] not in MILLIMETRES:
+        return False
+    return abs(asked[0] * MILLIMETRES[unit] / MILLIMETRES[got[1]] - got[0]) <= got[2] * 1.01
+
+
+def same_colour(wanted, shown):
+    """#ff0000 and #FF0000. Letter case may matter in any other text."""
+    return bool(re.fullmatch(r"#?[0-9a-fA-F]{6}", wanted)) and wanted.lstrip("#").lower() == (shown or "").lstrip("#").lower()
+
+
+def applies_on_leaving(record, by_path):
+    """Number boxes, and one-line fields in a dialog. Elsewhere leaving a field may undo or send it."""
+    if record["role"] == "spin button":
+        return True
+    above = by_path.get(record["path"], record)
+    while above and above["role"] != "dialog":
+        above = by_path.get(above.get("parent"))
+    return bool(above) and record["role"] in ("text", "entry")
+
+
+def resting_place(record, reader):
+    """The nearest other control in the same window that can hold the focus."""
+    by_path = {r["path"]: r for r in reader.records}
+
+    def window(one):
+        while one and by_path.get(one.get("parent")) and one["role"] not in ("dialog", "frame", "window"):
+            one = by_path[one["parent"]]
+        return one and one["path"]
+
+    paths = [r["path"] for r in reader.records]
+    if record["path"] not in paths:
+        return None
+    here, mine = paths.index(record["path"]), window(by_path[record["path"]])
+    for _, other in sorted(enumerate(reader.records), key=lambda pair: abs(pair[0] - here)):
+        if other["path"] == record["path"] or other["role"] not in RESTS or not other.get("showing") or \
+                "disabled" in other["states"] or window(other) != mine:
+            continue
+        node = reader.objects.get(other["path"])
+        states = node and quiet(node.get_state_set)
+        if states and states.contains(Atspi.StateType.FOCUSABLE):
+            return node
+    return None
+
+
+def leave_and_return(node, rest):
+    """True when the focus went away and came back, which makes the app take what the field shows."""
+    left = quiet(Atspi.Component.grab_focus, rest, default=False)
+    time.sleep(0.2)
+    back = quiet(Atspi.Component.grab_focus, node, default=False)
+    return bool(left and back)
+
+
 def run_set_text(row, node, record, wanted, before):
+    reader = fresh_read(row)
+    rest = None
+    if applies_on_leaving(record, {r["path"]: r for r in reader.records}):
+        rest = resting_place(record, reader)
+        if rest is not None:
+            quiet(Atspi.Component.grab_focus, node)
+            time.sleep(0.1)
     if not quiet(Atspi.EditableText.set_text_contents, node, wanted, default=False):
         raise Refused("unavailable", "the app refused text for %s %r" % (record["role"], record["name"]))
     reads, deadline = None, time.monotonic() + CONFIRM_SECONDS
     while reads != wanted and time.monotonic() < deadline:
         time.sleep(0.1)
         reads = text_of(node)
+    left = rest is not None and leave_and_return(node, rest)
     time.sleep(0.15) # a field may validate, format or clear itself just after
     reads = text_of(node)
     reader = fresh_read(row)
     changes = [c for c in tree_changes(before, reader.records) if c["path"] != record["path"]]
     if reads == wanted:
         verdict = "confirmed"
-        detail = "the field reads back exactly (a dialog may take it only after Return or Tab in the field)"
+        detail = "the field reads back exactly" + (
+            ", also after the focus left it" if left else
+            " (a dialog may take it only after Return or Tab in the field)")
+    elif left and (same_colour(wanted, reads) or record["role"] == "spin button" and same_amount(wanted, reads)):
+        verdict, detail = "confirmed", "the field took it and shows %r" % clip(reads, TEXT_CHARS)
     else:
         shown = "nothing" if reads is None else repr(clip(reads, TEXT_CHARS))
         verdict, detail = "unconfirmed", "the field reads %s instead" % shown

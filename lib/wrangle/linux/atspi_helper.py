@@ -161,6 +161,9 @@ def missing_message(wanted, shown):
     if not bus_status():
         return ("%s is open but exposes nothing: accessibility is off in the guest; run "
                 "`wrangle atspi enable`" % shown[0]["class"])
+    if "libreoffice" in shown[0]["class"].lower() or "soffice" in shown[0]["class"].lower():
+        return ("%s is open but does not answer now, as LibreOffice does while a chart is being made or "
+                "edited; use the screen (`wrangle vnc`) until that is closed" % shown[0]["class"])
     return ("%s is open but exposes nothing; a Chromium or Electron app must be started with "
             "--force-renderer-accessibility" % shown[0]["class"])
 
@@ -778,7 +781,8 @@ def run_set_text(row, node, record, wanted, before):
     reader = fresh_read(row)
     changes = [c for c in tree_changes(before, reader.records) if c["path"] != record["path"]]
     if reads == wanted:
-        verdict, detail = "confirmed", "the field reads back exactly"
+        verdict = "confirmed"
+        detail = "the field reads back exactly (a dialog may take it only after Return or Tab in the field)"
     else:
         shown = "nothing" if reads is None else repr(clip(reads, TEXT_CHARS))
         verdict, detail = "unconfirmed", "the field reads %s instead" % shown

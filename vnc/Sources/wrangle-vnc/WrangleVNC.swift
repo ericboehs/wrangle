@@ -973,6 +973,17 @@ struct WrangleVNC {
         _ client: RFBClient, x: Int, y: Int, dy: Int, dx: Int
     ) async throws {
         try client.pointer(x: x, y: y, buttons: 0)
+        if client.apple {
+            // Apple's server takes each wheel press as one pixel, and the sideways buttons as clicks.
+            guard dx == 0 else { throw VNCUsageError("a Mac guest cannot be scrolled sideways over VNC") }
+            try await pause(eventGap() * 4)
+            for _ in 0..<(abs(dy) * 100) {
+                try client.pointer(x: x, y: y, buttons: dy > 0 ? 16 : 8)
+                try client.pointer(x: x, y: y, buttons: 0)
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            return
+        }
         for button in VNCInput.scrollButtons(dy: dy, dx: dx) {
             try await pressButton(client, x: x, y: y, button: button)
             try await Task.sleep(nanoseconds: 10_000_000)

@@ -35,6 +35,15 @@
   conversation with every request, so each old PNG made every later turn about 0.8 s slower. The session keeps
   them all; `WRANGLE_KEEP_SHOTS` sends more. `--shot` writes a JPEG when the path ends in `.jpg`.
 
+### Fixed
+- `wrangle vnc scroll` scrolls. It sent the wheel's button numbers where the protocol wants one bit per button,
+  so scrolling down clicked left and right together, and scrolling up clicked right. A Mac guest gets about 100
+  pixels per notch; it cannot be scrolled sideways, which is now refused.
+- The pi `vnc` tool shows the model its close-ups (`screenshot` with `ref` or `region`); only the file's path
+  reached it before.
+- `wrangle atspi` no longer suggests Chromium's flag when LibreOffice stops answering, as it does while a chart
+  is being edited, and says that a dialog may take a `set-text` only after Return or Tab.
+
 ## [0.8.1] - 2026-12-21
 
 Fixes for actions that reported the wrong thing.

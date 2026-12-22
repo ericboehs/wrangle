@@ -309,9 +309,10 @@ export function groundPointFromOutput(output: string): { x: number; y: number } 
   return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
 }
 
-// `wrangle vnc` prints `shot PATH` for observe and `shot PATH WxH` for screenshot. Return the path.
+// `wrangle vnc` prints `shot PATH` for observe, `shot PATH WxH` for screenshot, and adds `  (close-up of ...)`
+// for one with ref or region. Return the path.
 export function shotPathFromOutput(output: string): string | null {
-  const match = output.match(/^shot[ \t]+(.+?)(?:[ \t]+\d+x\d+)?$/m);
+  const match = output.match(/^shot[ \t]+(.+?)(?:[ \t]+\d+x\d+(?:[ \t]+\(close-up of .*\))?)?$/m);
   return match ? match[1] : null;
 }
 

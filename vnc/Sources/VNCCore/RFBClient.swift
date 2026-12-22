@@ -173,7 +173,7 @@ public final class RFBClient: @unchecked Sendable {
     /// The server's Extended Clipboard caps once it has sent them: action bits and format bits.
     public var clipboardServerActions: UInt32 { lock.withLock { clipboardActions } }
     public var clipboardServerFormats: UInt32 { lock.withLock { clipboardFormats } }
-    private var apple = false
+    public private(set) var apple = false
     private var fetches: UInt32 = 0
     public let limits: Limits
 

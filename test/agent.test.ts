@@ -3,40 +3,94 @@ import { registerHooks } from "node:module";
 import test from "node:test";
 
 // No pi installation, files, sips or subprocesses. Stub the imports before loading the private extension.
+const stubs = new Map([
+  ["typebox", "export const Type = { Object: x => x, String: x => x }"],
+  ["node:fs/promises", `export const files = new Map();
+    export async function rm(path) { files.delete(path) }
+    export async function readFile(path, encoding) {
+      if (!files.has(path)) throw new Error("ENOENT");
+      return encoding ? files.get(path) : Buffer.from(files.get(path));
+    }`],
+  ["node:child_process", `export const calls = [];
+    export function execFile(cmd, args, opts, cb) {
+      calls.push([cmd, ...args]);
+      const answer = globalThis.respond?.(cmd, args) ?? {stdout: 'done\\nshot test.jpg 1920x1080'};
+      if (answer.code) cb(Object.assign(new Error('exit'), answer)); else cb(null, answer);
+    }`],
+]);
+registerHooks({
+  resolve(specifier, context, next) {
+    const source = stubs.get(specifier);
+    return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
+  },
+});
+Object.assign(process.env, { WRANGLE_AGENT_DIR: "/run", WRANGLE_AGENT_SHOT: "/run/screen.jpg" });
+const { calls } = await import("node:child_process") as any;
+const { files } = await import("node:fs/promises") as any;
+
+async function load() {
+  const tools = new Map();
+  const extension = await import("../agent/extension.ts");
+  extension.default({ registerTool(tool) { tools.set(tool.name, tool); } } as any);
+  calls.length = 0;
+  files.clear();
+  (globalThis as any).respond = (cmd: string) => { if (cmd !== "/usr/bin/sips") files.set("/run/screen.jpg", "fake"); };
+  return tools;
+}
+
 test("only screen and act, one at a time, with a hard limit on act", async () => {
-  const stubs = new Map([
-    ["typebox", "export const Type = { Object: x => x, String: x => x }"],
-    ["node:fs/promises", 'export async function rm() {} export async function readFile() { return Buffer.from("fake") }'],
-    ["node:child_process", `export const calls = [];
-      export function execFile(cmd, args, opts, cb) {
-        calls.push([cmd, ...args]);
-        cb(null, {stdout: 'done\\nshot test.jpg 1920x1080'});
-      }`],
-  ]);
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      const source = stubs.get(specifier);
-      return source ? { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true } : next(specifier, context);
-    },
-  });
-  try {
-    const { calls } = await import("node:child_process");
-    const tools = new Map();
-    const extension = await import("../agent/extension.ts");
-    extension.default({ registerTool(tool) { tools.set(tool.name, tool); } });
-    assert.deepEqual([...tools.keys()], ["screen", "act"]);
-    for (const tool of tools.values()) assert.equal(tool.executionMode, "sequential");
-    const result = await tools.get("screen").execute();
-    assert.equal(result.content[0].text, "done");
-    assert.equal(result.content[1].data, Buffer.from("fake").toString("base64"));
-    assert.deepEqual(calls[0].slice(2), ["agent-tool", "look"]);
-    assert.deepEqual(calls[1].slice(0, 3), ["/usr/bin/sips", "--resampleWidth", "1400"]);
-    const act = () => tools.get("act").execute("id", { request: "test" });
-    for (let i = 0; i < 20; i++) await act();
-    assert.deepEqual(calls.at(-2).slice(2), ["agent-tool", "act", "test"]);
-    await assert.rejects(act, /20 actions/);
-    assert.equal(calls.length, 42);
-  } finally {
-    hooks.deregister();
+  const tools = await load();
+  assert.deepEqual([...tools.keys()], ["screen", "act"]);
+  for (const tool of tools.values()) assert.equal(tool.executionMode, "sequential");
+  const result = await tools.get("screen").execute();
+  assert.equal(result.content[0].text, "done");
+  assert.equal(result.content[1].data, Buffer.from("fake").toString("base64"));
+  assert.deepEqual(calls[0].slice(2), ["agent-tool", "look"]);
+  assert.deepEqual(calls[1].slice(0, 3), ["/usr/bin/sips", "--resampleWidth", "1400"]);
+  const act = () => tools.get("act").execute("id", { request: "test" });
+  for (let i = 0; i < 20; i++) await act();
+  assert.deepEqual(calls.at(-2).slice(2), ["agent-tool", "act", "test"]);
+  await assert.rejects(act, /20 actions/);
+  assert.equal(calls.length, 42);
+});
+
+// The question is the one the guard wrote; a yes goes on from that very step, a no stops there and says so.
+test("asks with the guard's words and resumes from the step asked about", async () => {
+  const tools = await load();
+  const pending = { from: 1, question: "Let the agent do this in Mail?", detail: "Click “Send”\nWhy ask: label" };
+  (globalThis as any).respond = (cmd: string, args: string[]) => {
+    if (cmd === "/usr/bin/sips") return;
+    files.set("/run/screen.jpg", "fake");
+    if (args.includes("--from")) return { stdout: "step 1 click \"Send\" ok\n" };
+    files.set("/run/pending.json", JSON.stringify(pending));
+    return { code: 4, stdout: "step 1 click \"To\" ok\n" };
+  };
+  const asked: string[][] = [];
+  for (const yes of [true, false]) {
+    calls.length = 0;
+    const ctx = { ui: { confirm: async (title: string, message: string) => { asked.push([title, message]); return yes; } } };
+    const result = await tools.get("act").execute("id", { request: 'click To then click "Send"' }, undefined, undefined, ctx);
+    const runs = calls.filter((call: string[]) => call[0] !== "/usr/bin/sips").map((call: string[]) => call.slice(3));
+    if (yes) {
+      assert.deepEqual(runs, [["act", 'click To then click "Send"'], ["act", 'click To then click "Send"', "--from", "1"]]);
+      assert.match(result.content[0].text, /To.*ok\n.*Send.*ok/s);
+    } else {
+      assert.equal(runs.length, 1);
+      assert.match(result.content[0].text, /said no to: Click “Send”.*Do not try another way/s);
+    }
   }
+  assert.deepEqual(asked, [[pending.question, pending.detail], [pending.question, pending.detail]]);
+});
+
+test("waits while the user speaks and drops the step for their correction", async () => {
+  const tools = await load();
+  files.set("/run/hold", "");
+  setTimeout(() => { files.set("/run/corrections", "1"); files.delete("/run/hold"); }, 150);
+  const result = await tools.get("act").execute("id", { request: "type hello" });
+  assert.match(result.content[0].text, /Not done: the user gave a correction/);
+  assert.equal(calls.filter((call: string[]) => call[0] !== "/usr/bin/sips").length, 0);
+  setTimeout(() => files.delete("/run/hold"), 150);
+  files.set("/run/hold", "");
+  await tools.get("act").execute("id", { request: "type hello" });
+  assert.deepEqual(calls.at(-2).slice(3), ["act", "type hello"]);
 });

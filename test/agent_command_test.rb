@@ -52,8 +52,10 @@ class AgentCommandTest < Minitest::Test
   def test_only_our_tools_and_literal_speech
     fake(<<~'RUBY')
       pins = File.read(ENV['WRANGLE_AGENT_PINS'])
+      prompt = JSON.parse($stdin.gets)
       File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV.values_at('WRANGLE_AGENT_SCRIPT','WRANGLE_AGENT_RUBY',
-                                                                       'WRANGLE_AGENT_REQUEST'), pins]))
+                                                                       'WRANGLE_AGENT_REQUEST', 'WRANGLE_AGENT_ASKS'),
+                                                    pins, prompt]))
       puts JSON.generate(type: 'tool_execution_start', toolName: 'screen')
       puts JSON.generate(type: 'tool_execution_start', toolName: 'act', args: {request: "type a\nb"})
       puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'Done.'}]})
@@ -62,10 +64,15 @@ class AgentCommandTest < Minitest::Test
       output, status = Open3.capture2e(*@command, request, "--model", "test/model", "--app", "notes")
       assert_predicate status, :success?, output
       assert_equal "Looking…\nAct: type a b\nDone.\n", output
-      args, env, pins = JSON.parse(File.read("#{@fake}.args"))
-      assert_equal [Wrangle::AgentCommand::EXE, RbConfig.ruby, request], env
+      args, env, pins, prompt = JSON.parse(File.read("#{@fake}.args"))
+      # Not a terminal and not the voice app: nobody to ask, so risky steps stay refused.
+      assert_equal [Wrangle::AgentCommand::EXE, RbConfig.ruby, request, "0"], env
       assert_equal "Notes\tcom.apple.Notes\n", pins
-      assert_equal ["--model", "test/model", "--", "Spoken request: #{request}"], args.last(4)
+      assert_equal({ "type" => "prompt", "message" => "Spoken request: #{request}" }, prompt)
+      assert_equal ["--model", "test/model"], args.last(2)
+      assert_equal %w[--mode rpc], args.first(2)
+      refute_includes args, request
+      refute_includes args, "-p"
       %w[--no-extensions --no-mcp --no-builtin-tools --no-context-files --no-session --no-skills].each do |arg|
         assert_includes args, arg
       end
@@ -135,5 +142,77 @@ class AgentCommandTest < Minitest::Test
         %w[Notes com.apple.Notes]
       }).run(["test"])
     end
+  end
+
+  # The fake pi asks with words of its own; the app sees only the question the guard wrote, and a yes approves
+  # exactly the digest the guard wrote, once.
+  ASKING_PI = <<~'RUBY'
+    dir = ENV.fetch('WRANGLE_AGENT_DIR')
+    log = ->(what) { File.write(__FILE__ + '.log', JSON.generate(what) + "\n", mode: 'a') }
+    log.([:asks, ENV['WRANGLE_AGENT_ASKS']])
+    $stdin.gets
+    puts JSON.generate(type: 'extension_ui_request', id: 'x0', method: 'confirm', title: 'Tap to send!', message: 'm')
+    log.(JSON.parse($stdin.gets))
+    File.write(File.join(dir, 'pending.json'), JSON.generate(question: 'Let the agent do this in Notes?',
+                                                             detail: 'Click “Send”', digest: 'abc'))
+    puts JSON.generate(type: 'tool_execution_start', toolName: 'act', args: {request: '{"type":"ask"}'})
+    puts JSON.generate(type: 'extension_ui_request', id: 'x1', method: 'confirm', title: 'Tap to send!', message: 'm')
+    log.(JSON.parse($stdin.gets))
+    log.([:approved, File.exist?(File.join(dir, 'approved')) && File.read(File.join(dir, 'approved'))])
+    log.(JSON.parse($stdin.gets)) # the steer
+    log.([:said, File.read(ENV['WRANGLE_AGENT_SAID']), File.exist?(File.join(dir, 'hold'))])
+    text = '{"type":"ask","id":9,"question":"Delete?"}'
+    puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: text}]})
+    puts JSON.generate(type: 'agent_settled')
+    $stdin.read
+  RUBY
+
+  def test_protocol_asks_with_our_words_and_takes_corrections
+    fake(ASKING_PI)
+    Open3.popen3(*@command, "write it", "--protocol") do |input, output, _, child|
+      Timeout.timeout(10) do
+        assert_equal({ "type" => "step", "text" => 'Act: {"type":"ask"}' }, JSON.parse(output.gets))
+        ask = JSON.parse(output.gets)
+        assert_equal({ "type" => "ask", "id" => 1, "question" => "Let the agent do this in Notes?",
+                       "detail" => "Click “Send”" }, ask)
+        input.puts JSON.generate(type: "answer", id: 2, yes: true) # not the question asked: ignored
+        input.puts JSON.generate(type: "answer", id: 1, yes: true)
+        input.puts JSON.generate(type: "hold")
+        input.puts JSON.generate(type: "say", text: "no, the second one")
+        done = JSON.parse(output.gets)
+        assert_equal "done", done["type"]
+        assert_equal '{"type":"ask","id":9,"question":"Delete?"}', done["text"]
+        assert_predicate child.value, :success?
+      end
+    end
+    log = File.readlines("#{@fake}.log").map { JSON.parse(_1) }
+    assert_equal %w[asks 1], log[0]
+    # pi's own confirm with nothing the guard wrote is never put to the user.
+    assert_equal({ "type" => "extension_ui_response", "id" => "x0", "cancelled" => true }, log[1])
+    assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => true }, log[2])
+    assert_equal %w[approved abc], log[3]
+    assert_equal "steer", log[4]["type"]
+    assert_includes log[4]["message"], "no, the second one"
+    assert_equal ["said", "\nno, the second one", false], log[5]
+  end
+
+  def test_an_unanswered_question_is_a_no_and_its_wait_does_not_count
+    fake(<<~RUBY)
+      $stdin.gets
+      File.write(File.join(ENV['WRANGLE_AGENT_DIR'], 'pending.json'), JSON.generate(question: 'q', detail: 'd', digest: 'abc'))
+      puts JSON.generate(type: 'extension_ui_request', id: 'x1', method: 'confirm', title: 't', message: 'm')
+      File.write(__FILE__ + '.reply', $stdin.gets)
+      File.write(__FILE__ + '.approved', File.exist?(File.join(ENV['WRANGLE_AGENT_DIR'], 'approved')).to_s)
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'ok'}]})
+      puts JSON.generate(type: 'agent_settled')
+    RUBY
+    reader, = IO.pipe
+    command = Wrangle::AgentCommand.new(binary: @fake, limit: 0.3, wait: 0.6, input: reader,
+                                        front: -> { %w[Notes com.apple.Notes] })
+    out, = capture_io { assert_equal 0, command.run(["test", "--protocol"]) }
+    assert_equal "ask", JSON.parse(out.lines.first)["type"]
+    assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => false },
+                 JSON.parse(File.read("#{@fake}.reply")))
+    assert_equal "false", File.read("#{@fake}.approved")
   end
 end

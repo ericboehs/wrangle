@@ -12,6 +12,10 @@ final class App: NSObject {
     private var recording: Task<String, Error>?
     private var work, timer, holding: Task<Void, Never>?
     private var process: Process?
+    /// What the app tells a running `wrangle agent --protocol`.
+    private var agentInput: FileHandle?
+    private var question: Task<Void, Never>?
+    private var steps = [String]()
     private let ruby, wrangle, chord: String
     private let heard: String?
     private let dry: Bool
@@ -35,6 +39,8 @@ final class App: NSObject {
     }
 
     func run() {
+        // A reply to an agent that has just ended must not end this app.
+        signal(SIGPIPE, SIG_IGN)
         status.button?.image = menuBarIcon()
         let menu = NSMenu()
         menu.addItem(withTitle: "Tap \(chord) to talk" + (dry ? " (dry run)" : ""), action: nil, keyEquivalent: "")
@@ -42,7 +48,7 @@ final class App: NSObject {
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q").target = self
         status.menu = menu
         hotKeys.change = { [weak self] down in self?.key(down) }
-        hotKeys.cancel = { [weak self] in self?.stop() }
+        hotKeys.cancel = { [weak self] in self?.escape() }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         if !dry { askToControl() }
         NSApp.run()
@@ -72,6 +78,9 @@ final class App: NSObject {
     @objc private func quit() { stop(); NSApp.terminate(nil) }
 
     @objc private func stop() {
+        tell(.stop)
+        agentInput = nil
+        question?.cancel()
         work?.cancel()
         recording?.cancel()
         mic?.finish()
@@ -90,7 +99,9 @@ final class App: NSObject {
     // The first line is the heading, anything after it the detail.
     private func finish(_ message: String, as style: Panel.Style = .done) {
         timer?.cancel()
+        question?.cancel()
         try? hotKeys.enableEscape(false)
+        if case .correcting = session { recording?.cancel(); mic?.finish() }
         let seconds: Int
         if case .agent = session { seconds = 8 } else { seconds = style == .done ? 4 : 7 }
         session.cancel()
@@ -107,11 +118,50 @@ final class App: NSObject {
         }
     }
 
+    private func tell(_ reply: AgentReply) {
+        try? agentInput?.write(contentsOf: Data(reply.line.utf8))
+    }
+
+    private func escape() {
+        switch session.escape() {
+        case .stop: stop()
+        case .resume:
+            dropMicrophone()
+            tell(.resume)
+            showAgent()
+        case let .answer(id, yes):
+            question?.cancel()
+            tell(.answer(id, yes: yes))
+            showAgent()
+        }
+    }
+
+    private func dropMicrophone() {
+        timer?.cancel()
+        recording?.cancel()
+        mic?.finish()
+        mic = nil; recording = nil
+    }
+
+    private func showAgent() {
+        guard case .agent = session else { return }
+        panel.show(.agent, "Agent at work", detail: fromAgent(steps.joined(separator: "\n")), hint: agentHint(chord))
+    }
+
     private func key(_ down: Bool) {
         let now = ContinuousClock.now
         if down {
+            let before = session
             switch session.press(now: now) {
             case .listen: timer?.cancel(); listen()
+            case .correct:
+                // Nothing more runs while the user speaks.
+                tell(.hold)
+                listen()
+            case .say:
+                timer?.cancel()
+                mic?.finish()
+                work = Task { await correct() }
             case .submit:
                 timer?.cancel()
                 try? hotKeys.enableEscape(false)
@@ -125,6 +175,12 @@ final class App: NSObject {
                     try? await Task.sleep(for: Session.tap)
                     guard !Task.isCancelled, session.hold() else { return }
                     timer?.cancel()
+                    // Speaking over the agent's question says no to that step.
+                    if case let .question(id, _, _, _, _) = before {
+                        question?.cancel()
+                        tell(.answer(id, yes: false))
+                        tell(.hold)
+                    }
                     listen()
                 }
             }
@@ -140,6 +196,10 @@ final class App: NSObject {
             timer?.cancel()
             try? hotKeys.enableEscape(false)
             work = Task { await ask(request, app: app) }
+        case let .answer(id, yes):
+            question?.cancel()
+            tell(.answer(id, yes: yes))
+            showAgent()
         case .dropped: stop()
         case .none: break
         }
@@ -147,11 +207,14 @@ final class App: NSObject {
 
      private func listen() {
         do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, as: .failure); return }
-        let hint = "Tap \(keys(chord)) to send  ·  esc to cancel"
-        panel.show(.listening, "Listening…", hint: hint)
+        let correcting = session != .listening
+        let hint = correcting ? correctionHint(chord) : "Tap \(keys(chord)) to send  ·  esc to cancel"
+        let title = correcting ? "Your correction…" : "Listening…"
+        panel.show(.listening, title, hint: hint)
         timer = Task {
             try? await Task.sleep(for: Session.longest)
-            if !Task.isCancelled, session == .listening { stop() }
+            guard !Task.isCancelled, session.hearing else { return }
+            if correcting { escape() } else { stop() }
         }
         guard heard == nil else { return }
         let microphone = Microphone()
@@ -159,14 +222,15 @@ final class App: NSObject {
         recording = Task { [self] in
             do {
                 return try await microphone.listen { [weak self] text in
-                    guard let self, self.mic === microphone, self.session == .listening else { return }
-                    self.panel.show(.listening, text.isEmpty ? "Listening…" : text, hint: hint)
+                    guard let self, self.mic === microphone, self.session.hearing else { return }
+                    self.panel.show(.listening, text.isEmpty ? title : text, hint: hint)
                 } level: { [weak self] value in
-                    guard let self, self.mic === microphone, self.session == .listening else { return }
+                    guard let self, self.mic === microphone, self.session.hearing else { return }
                     self.panel.level(value)
                 }
             } catch {
                 if mic === microphone, session == .listening { finish(error.localizedDescription, as: .failure) }
+                if mic === microphone, case .correcting = session { escape() }
                 throw error
             }
         }
@@ -223,11 +287,24 @@ final class App: NSObject {
         }
     }
 
+    /// The words of a correction count as said: the agent may type them and open sites they name.
+    private func correct() async {
+        let text = clean((try? await recording?.value) ?? heard ?? "")
+        mic = nil; recording = nil
+        guard !Task.isCancelled, case .agent = session else { return }
+        try? hotKeys.enableEscape(true)
+        if isStop(text) { stop(); return }
+        tell(text.isEmpty ? .resume : .say(text))
+        showAgent()
+    }
+
     private func ask(_ request: String, app: String) async {
         guard let agent, !Task.isCancelled else { return }
-        panel.show(.agent, "Asking the agent…", hint: "Tap \(keys(chord)) to stop")
+        try? hotKeys.enableEscape(true)
+        steps = []
+        panel.show(.agent, "Asking the agent…", hint: agentHint(chord))
         do {
-            let args = [request, "--app", app] + (agent.model.isEmpty ? [] : ["--model", agent.model])
+            let args = [request, "--app", app, "--protocol"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
             let (output, status) = try await invoke(args, streaming: true)
             finish("Agent\n" + fromAgent(output), as: status == 0 ? .agent : .failure)
         } catch {
@@ -235,35 +312,59 @@ final class App: NSObject {
         }
     }
 
+    /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
+    private func hear(_ message: AgentMessage) -> (String, Int32)? {
+        switch message {
+        case .step(let text), .other(let text):
+            steps.append(brief(text, characters: 440))
+            while steps.count > 3 || steps.joined(separator: "\n").count > 450 { steps.removeFirst() }
+            showAgent()
+        case let .ask(id, question, detail):
+            guard session.ask(id) else { tell(.answer(id, yes: false)); return nil }
+            timer?.cancel()
+            panel.show(.ask, question, detail: detail, hint: questionHint(chord))
+            self.question = Task {
+                try? await Task.sleep(for: Session.answerWait)
+                guard !Task.isCancelled, session.expire(id) else { return }
+                tell(.answer(id, yes: false))
+                showAgent()
+            }
+        case .done(let text): return (text, 0)
+        case .failed(let text): return (text, 1)
+        }
+        return nil
+    }
+
     private func invoke(_ args: [String], expected: String? = nil, streaming: Bool = false) async throws -> (String, Int32) {
-        let child = Process(), pipe = Pipe()
+        let child = Process(), pipe = Pipe(), input = Pipe()
         child.executableURL = URL(fileURLWithPath: ruby)
         child.arguments = [wrangle, streaming ? "agent" : "do"] + args
         var env = ProcessInfo.processInfo.environment
         if streaming, let agent {
             env["WRANGLE_PI"] = agent.pi
             env["PATH"] = agent.path
+            child.standardInput = input
         }
         env["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
         child.environment = env
         child.standardOutput = pipe; child.standardError = pipe
         try child.run()
         process = child
+        if streaming { agentInput = input.fileHandleForWriting }
         defer {
             if child.isRunning { child.terminate() }
             process = nil
+            if streaming { agentInput = nil }
         }
-        let output: String
+        var output: String
         if streaming {
-            var recent = [String]()
+            output = ""
+            var ended: Int32?
             for try await line in pipe.fileHandleForReading.bytes.lines {
                 try Task.checkCancellation()
-                recent.append(brief(line, characters: 440))
-                while recent.count > 3 || recent.joined(separator: "\n").count > 450 { recent.removeFirst() }
-                panel.show(.agent, "Agent at work", detail: fromAgent(recent.joined(separator: "\n")),
-                           hint: "Tap \(keys(chord)) to stop")
+                if let (text, status) = hear(AgentMessage(line)) { output = text; ended = status }
             }
-            output = answer(recent)
+            if ended == nil { output = steps.joined(separator: "\n") }
         } else {
             let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
             output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

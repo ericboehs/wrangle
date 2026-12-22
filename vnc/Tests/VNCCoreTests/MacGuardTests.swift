@@ -12,6 +12,15 @@ final class MacGuardTests: XCTestCase {
         XCTAssertNil(FocusGuard.refusal(.press, role: "AXTextArea", texts: ["Body"], refused: refused))
     }
 
+    /// The agent may ask about a risky label, never about what cannot be read or a field that is not for text.
+    func testRiskyLabelLeftToTheCaller() {
+        XCTAssertNil(FocusGuard.refusal(.press, role: "AXButton", texts: ["Send"], refused: refused, risky: false))
+        XCTAssertNotNil(FocusGuard.refusal(.press, role: nil, texts: ["Send"], refused: refused, risky: false))
+        XCTAssertNotNil(FocusGuard.refusal(.type, role: "AXButton", texts: [], refused: refused, risky: false))
+        XCTAssertNotNil(FocusGuard.refusal(.type, role: "AXTextField", texts: ["Address and search bar"],
+                                           refused: refused, risky: false))
+    }
+
     func testDeleteAndTextNeedATextField() {
         for input in [FocusGuard.Input.erase, .type] {
             XCTAssertNotNil(FocusGuard.refusal(input, role: "AXTable", texts: [], refused: refused))

@@ -3,6 +3,8 @@
 require "open3"
 require "fileutils"
 require "uri"
+require "json"
+require "digest"
 
 module Wrangle
   # Check the entire parsed batch before handing anything to the Mac. Only explicit opens change targets.
@@ -76,31 +78,91 @@ module Wrangle
       nil
     end
 
-    # front: [name, bundle id], or a name alone. spoken: what the user said, for addresses. pins: the file of
-    # apps this run may act in, one "name<TAB>bundle" a line; nil when not pinned.
-    def initialize(front: self.class.front, spoken: ENV.fetch("WRANGLE_AGENT_REQUEST", nil),
-                   pins: ENV.fetch("WRANGLE_AGENT_PINS", nil), browser: -> { self.class.browser })
+    # front: [name, bundle id], or a name alone. spoken: what the user said, for addresses and typing, with any
+    # correction said since (a file `wrangle agent` writes). pins: the file of apps this run may act in, one
+    # "name<TAB>bundle" a line; nil when not pinned. asks: someone is there to say yes, so a risky step is put to
+    # them instead of refused; what is never allowed stays refused.
+    def initialize(front: self.class.front, spoken: self.class.spoken, pins: ENV.fetch("WRANGLE_AGENT_PINS", nil),
+                   browser: -> { self.class.browser }, asks: ENV["WRANGLE_AGENT_ASKS"] == "1")
       @front, @bundle = Array(front).map { _1.to_s.strip }
       @front = @front.to_s
       @spoken = spoken.to_s
       @pins = pins
       @browser = browser
+      @asks = asks
     end
 
-    def arguments(request = nil)
+    def self.spoken
+      said = ENV.fetch("WRANGLE_AGENT_SAID", nil)
+      [ENV.fetch("WRANGLE_AGENT_REQUEST", nil), said && File.exist?(said) ? File.read(said) : nil].compact.join("\n")
+    end
+
+    # Only looking: the app in front, which must be one this run may act in.
+    def look
       refuse("cannot identify the front app") if @front.empty?
       refuse("cannot photograph #{@front}") if store?(@front, @bundle)
       check_pinned
-      args = ["this-mac", "--app", @front, "--require-front"]
-      return args unless request
+      ["this-mac", "--app", @front, "--require-front"]
+    end
 
+    STRICT = ["--refuse-text", "(?i)#{RISK}"].freeze
+
+    # The whole batch in one call, as checked: with nobody to ask, anything risky is refused.
+    def arguments(request = nil)
+      return look unless request
+
+      look + STRICT + ["--batch", JSON.generate(checked(request).map(&:step))]
+    end
+
+    Checked = Struct.new(:step, :asks, :app, :selected, keyword_init: true)
+
+    # Each step from `from` on, with what about it needs the user's yes (empty when nothing), the app it acts in,
+    # and whether Select All was in effect before it. Anything never allowed refuses the whole rest at once.
+    def checked(request, from: 0, selected: nil)
+      look
       steps = Instant.new(here: true).steps(request)
-      check_all(steps)
-      pin(steps)
+      refuse("no step #{from + 1}") unless from.between?(0, steps.size - 1)
+      rest = steps.drop(from)
+      result = check_all(rest, selected)
+      pin(rest)
       remember_selection
-      args + ["--refuse-text", "(?i)#{RISK}", "--batch", JSON.generate(steps)]
+      result
     rescue Instant::NotUnderstood => e
       refuse(e.message)
+    end
+
+    # What the user is asked, composed here from the checked step and never from the model's words. Nil when it is
+    # too long to show whole, which refuses instead.
+    def self.question(checked, reasons = checked.asks)
+      detail = "#{words(checked.step)}\nWhy ask: #{reasons.uniq.join("; ")}"
+      return if detail.lines.size > 6 || detail.size > 400
+
+      ["Let the agent do this in #{checked.app}?", detail]
+    end
+
+    def self.words(step)
+      case step["action"]
+      when "click"
+        verb = { "right" => "Right-click" }.fetch(step["button"]) { step["count"].to_i > 1 ? "Double-click" : "Click" }
+        "#{verb} “#{step["says"]}”"
+      when "key" then "Press #{step["key"].split("+").map do |key|
+        KEY_NAMES.fetch(key) do
+          key.size == 1 ? key.upcase : key
+        end
+      end.join("-")}"
+      when "type" then "Type exactly “#{step["text"].to_s.gsub(/\R/, "⏎").gsub("\\n", "⏎")}”"
+      when "open" then "Open #{step["app"] || step["url"]}"
+      when "wheel" then "Scroll #{step["to"]}"
+      else step["action"].to_s
+      end
+    end
+
+    KEY_NAMES = { "super" => "Command", "ctrl" => "Control", "alt" => "Option", "shift" => "Shift", "space" => "Space",
+                  "BackSpace" => "Delete", "Delete" => "Forward Delete" }.freeze
+
+    # Binds a yes to this one step, here, now: a fresh nonce each question, the app in front and the step itself.
+    def digest(checked, index, nonce)
+      Digest::SHA256.hexdigest(JSON.generate([nonce, @front, @bundle.to_s, checked.app, index, checked.step]))
     end
 
     # Written when the run starts: the app in front when the user confirmed.
@@ -150,13 +212,16 @@ module Wrangle
       end
     end
 
-    def check_all(steps)
+    def check_all(steps, selected)
       app = [@front, @bundle]
-      @selected = @pins && File.exist?(selection_file)
-      steps.each do |step|
+      @selected = selected.nil? ? @pins && File.exist?(selection_file) : selected
+      steps.map do |step|
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
+        before = @selected
+        @reasons = []
         check(step, *app)
         check_selection(step)
+        Checked.new(step:, asks: @reasons, app: app.first, selected: before ? true : false)
       end
     end
 
@@ -165,7 +230,7 @@ module Wrangle
       key = step["key"].to_s
       all = key.split("+").sort == %w[a super]
       if @selected && (step["action"] == "type" || key.match?(/(?:\A|\+)(?:Delete|BackSpace)\z/))
-        refuse("Delete or typing after select all would replace everything")
+        ask("Delete or typing after select all replaces everything")
       end
       # This-mac may refuse a later key, so only a click or an open, never a key that may not have run, clears it.
       @selected = all || (@selected && !%w[click open].include?(step["action"]))
@@ -192,8 +257,8 @@ module Wrangle
       when "click" then check_click(step, finder?(app, bundle))
       when "key" then check_key(step["key"], app, bundle)
       when "type"
-        refuse("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
-        refuse("type only text the user said") unless said?(step["text"])
+        ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
+        ask("you did not say this text") unless said?(step["text"])
       when "open" then check_open(step)
       when "wheel" then nil
       else refuse("unknown action")
@@ -204,10 +269,11 @@ module Wrangle
 
     def check_key(combo, app, bundle)
       *held, key = combo.split("+")
-      refuse("unsafe shortcut: #{combo}") if unsafe_key?(combo)
-      refuse("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
+      refuse("unsafe shortcut: #{combo}") if never_key?(combo)
+      ask("#{combo} may paste, close, discard or leave the page") if unsafe_key?(combo)
+      ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
       if !held.intersect?(%w[super ctrl]) && !NAMED_KEYS.include?(key) && !key.match?(/\AF\d+\z/)
-        refuse("a letter, digit or sign key is a shortcut in many web apps; use type for text")
+        ask("a single key is a shortcut in many web apps")
       end
       return unless finder?(app, bundle) && held.include?("super") && %w[o Down].include?(key)
 
@@ -227,9 +293,9 @@ module Wrangle
     def squash(text) = text.to_s.unicode_normalize(:nfkc).downcase.gsub(/[[:space:]]+|\\n/, " ").strip
 
     def check_click(step, finder)
-      refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
-      refuse("unsafe click: #{step["says"]}") if step["says"].match?(/#{RISK}/i)
+      ask("a right click menu runs commands nothing checks") if step["button"] == "right"
+      ask("the label may send, delete, buy or confirm") if step["says"].match?(/#{RISK}/i)
       refuse("no Open in Finder: it opens the selected file") if finder && step["says"].to_s.match?(/\bopen\b/i)
     end
 
@@ -238,9 +304,10 @@ module Wrangle
       return if step["app"]
 
       uri = URI.parse(step["url"])
-      refuse("an address with ? or # can carry what is on screen away") if uri.query || uri.fragment ||
-                                                                           step["url"].match?(/[?#]/)
+      refuse("only http and https addresses") unless %w[http https].include?(uri.scheme&.downcase)
       refuse("an address with a user name") if uri.userinfo || step["url"].include?("@")
+      ask("an address with ? or # can carry what is on screen away") if uri.query || uri.fragment ||
+                                                                        step["url"].match?(/[?#]/)
       check_site(step["url"])
     rescue URI::Error
       refuse("not an address")
@@ -249,8 +316,8 @@ module Wrangle
     def check_site(url)
       host, path = url.match(%r{\A\w+://([^/]+)(/.*)?\z}m)&.captures
       host = host.to_s.downcase
-      refuse("the user did not name #{host}") unless spoken_host?(host)
-      refuse("the user did not say the path #{path}") unless spoken_path?(host, path.to_s)
+      ask("you did not name #{host}") unless spoken_host?(host)
+      ask("you did not say the path #{path}") unless spoken_path?(host, path.to_s)
     end
 
     # Addresses as said: "example dot org" is example.org.
@@ -278,18 +345,27 @@ module Wrangle
       [host, host.delete_prefix("www.")].any? { spoken_addresses.include?("#{_1}#{path.downcase}") }
     end
 
+    # Option-Space opens launchers such as Alfred and Raycast; Control-Fn reaches the menu bar and the Dock.
+    def never_key?(combo)
+      *held, key = combo.split("+")
+      (key == "space" && (held.include?("alt") || held.include?("super"))) ||
+        (key.match?(/\AF\d+\z/) && held.include?("ctrl")) ||
+        (key == "Escape" && held.include?("super") && held.include?("alt"))
+    end
+
     def unsafe_key?(combo)
       *held, key = combo.split("+")
-      # Option-Space opens launchers such as Alfred and Raycast; Control-Fn reaches the menu bar and the Dock.
-      return true if key == "space" && (held.include?("alt") || held.include?("super"))
-      return true if key.match?(/\AF\d+\z/) && held.include?("ctrl")
-      return true if key == "Escape" && held.include?("super") && held.include?("alt")
       return false unless held.include?("super")
 
       # l and t (and n, a new window) put the keyboard in the address bar; v pastes what nobody said; d is
       # Don't Save; in Mail Control-Command-A archives and Command-Shift-J or Command-Option-J deal with junk.
       %w[q Delete BackSpace Return l t n v d].include?(key) || (key == "a" && held.include?("ctrl")) ||
         (key == "j" && held.intersect?(%w[shift alt]))
+    end
+
+    # With someone to ask, the step waits for their yes; with nobody, it is refused as before.
+    def ask(reason)
+      @asks ? @reasons << reason : refuse(reason)
     end
 
     def refuse(reason)

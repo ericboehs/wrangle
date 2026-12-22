@@ -3,6 +3,13 @@ import Carbon.HIToolbox
 import ScreenCaptureKit
 import VNCCore
 
+/// A risky label the agent's run met before sending anything of the step: `wrangle agent` may put it to the user.
+/// Exits with 4, which nothing else uses.
+struct AskFirst: Error {
+    let message: String
+    init(_ reason: String) { message = "Ask: \(reason)" }
+}
+
 /// `wrangle do --here`: plain requests carried out on this Mac instead of over VNC. Keys go to the app in
 /// front, so it stops as soon as that is not the app it was working in.
 @MainActor
@@ -325,8 +332,7 @@ enum ThisMac {
         {
             let range = NSRange(line.text.startIndex..., in: line.text)
             if refused.firstMatch(in: line.text, range: range) != nil {
-                throw VNCTransportError(
-                    "Blocked: the text there reads \"\(line.text)\". Do not try to get around this; tell the user.")
+                throw AskFirst("the text there reads \"\(line.text)\"")
             }
         }
     }
@@ -393,16 +399,24 @@ enum ThisMac {
 
     /// With --refuse-text, before every key without Command or Control and every typed character. `enter`: the
     /// key is Return, which also presses the dialog's default button.
-    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false) throws {
+    /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
+    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, askable: Bool = true) throws {
         guard let refused else { return }
         let app = AXUIElementCreateApplication(expected)
         wake(app)
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
-        let reason = FocusGuard.refusal(
-            input, role: focused.flatMap(role), texts: focused.map(texts) ?? [], refused: refused,
-            identifier: focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String })
+        let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
+        if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map(texts) ?? [],
+                                           refused: refused, identifier: identifier, risky: false) {
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+        let reason = FocusGuard.risky(focused.map(texts) ?? [], refused: refused)
+            .map { "what has the keyboard reads \"\($0)\"" }
             ?? (enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil)
-        if let reason { throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.") }
+        if let reason {
+            if askable { throw AskFirst(reason) }
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
     }
 
     /// Right before the button goes down: the page may have put another control under the pointer.
@@ -417,10 +431,7 @@ enum ThisMac {
         if let parent = element(attribute(hit, kAXParentAttribute)), controls.contains(role(parent) ?? "") {
             said += texts(of: parent)
         }
-        if let text = FocusGuard.risky(said, refused: refused) {
-            throw VNCTransportError(
-                "Blocked: the control there reads \"\(text)\". Do not try to get around this; tell the user.")
-        }
+        if let text = FocusGuard.risky(said, refused: refused) { throw AskFirst("the control there reads \"\(text)\"") }
     }
 
     private static var held = HeldInput()
@@ -475,10 +486,10 @@ enum ThisMac {
                 expected = frontmost()
             }
         case .type(_, let runs):
-            for run in runs {
+            for (number, run) in runs.enumerated() {
                 switch run {
-                case .keys(let keysyms): try await type(keysyms.map(text(of:)))
-                case .paste(let text): try await type(text.map(String.init))
+                case .keys(let keysyms): try await type(keysyms.map(text(of:)), first: number == 0)
+                case .paste(let text): try await type(text.map(String.init), first: number == 0)
                 }
             }
         case .click(_, let button, let count):
@@ -605,12 +616,12 @@ enum ThisMac {
         }
     }
 
-    private static func type(_ characters: [String]) async throws {
-        for character in characters {
+    private static func type(_ characters: [String], first: Bool) async throws {
+        for (index, character) in characters.enumerated() {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
-            try checkFocus(.type, enter: character == "\n")
+            try checkFocus(.type, enter: character == "\n", askable: first && index == 0)
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {

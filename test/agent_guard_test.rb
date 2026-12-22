@@ -232,4 +232,73 @@ class AgentGuardTest < Minitest::Test
     assert_equal "--batch", args[-2]
     assert_equal Wrangle::Instant.new(here: true).steps(request), JSON.parse(args.last)
   end
+
+  def asks(request, front = "Safari", spoken: request.to_s)
+    Wrangle::AgentGuard.new(front:, spoken:, pins: nil, browser: -> { flunk "no browser" }, asks: true)
+                       .checked(request).map(&:asks)
+  end
+
+  # With someone to answer, what was refused for being risky becomes a question; what is never allowed stays refused.
+  def test_ask_or_never
+    {
+      'click "Send"' => /label/, "right click Edit" => /right click/, "press return" => /Return may send/,
+      'type "hi\nyou"' => /newline/, "type hello" => /did not say/, "open example.com" => /did not name/,
+      "open github.com/x" => /path/, "open https://github.com/?q=a" => /\?/, "press cmd+v" => /paste/,
+      "press cmd+q" => /close/, "press cmd+l" => /leave/, "press e" => /single key/
+    }.each do |request, reason|
+      result = asks(request, spoken: request.include?("type") ? "" : "github")
+      assert_match reason, result.flatten.join(" "), request
+    end
+    assert_equal [[], []], asks("press cmd+a then click Edit")
+    assert_match(/select all/, asks("press cmd+a then press Delete").last.join)
+    ["open Terminal", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
+     "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help"].each do |request|
+      front = request == "click Help" ? "System Settings" : "Safari"
+      assert_raises(Wrangle::AgentGuard::Refused, request) { asks(request, front, spoken: "github") }
+    end
+    assert_raises(Wrangle::AgentGuard::Refused) { asks("double click File", "Finder") }
+  end
+
+  def test_question_is_ours_and_whole_or_nothing
+    step = Wrangle::AgentGuard::Checked.new(step: { "action" => "type", "text" => "hi\nTap to send" }, asks: ["x"],
+                                            app: "Mail", selected: false)
+    question, detail = Wrangle::AgentGuard.question(step)
+    assert_equal "Let the agent do this in Mail?", question
+    assert_equal "Type exactly “hi⏎Tap to send”\nWhy ask: x", detail
+    step.step["text"] = "y" * 400
+    assert_nil Wrangle::AgentGuard.question(step)
+    key = Wrangle::AgentGuard::Checked.new(step: { "action" => "key", "key" => "super+shift+v" }, app: "Mail")
+    assert_equal "Press Command-Shift-V", Wrangle::AgentGuard.words(key.step)
+  end
+
+  def test_digest_binds_the_step_the_apps_the_place_and_the_nonce
+    guard = ->(front) { Wrangle::AgentGuard.new(front:, spoken: "", pins: nil, browser: nil, asks: true) }
+    step = guard.call(%w[Mail com.apple.mail]).checked('click "Send"').first
+    base = guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n")
+    assert_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n")
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 1, "n")
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "m")
+    refute_equal base, guard.call(%w[Mail other]).digest(step, 0, "n")
+    other = guard.call(%w[Mail com.apple.mail]).checked('click "Delete"').first
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(other, 0, "n")
+  end
+
+  # Corrections the user spoke count as said.
+  def test_spoken_includes_corrections
+    Dir.mktmpdir do |dir|
+      said = File.join(dir, "said")
+      File.write(said, "\nno, type hello there")
+      with_env("WRANGLE_AGENT_REQUEST" => "write it", "WRANGLE_AGENT_SAID" => said) do
+        assert_equal "write it\n\nno, type hello there", Wrangle::AgentGuard.spoken
+      end
+    end
+  end
+
+  def with_env(values)
+    old = values.keys.to_h { [_1, ENV.fetch(_1, nil)] }
+    values.each { |key, value| ENV[key] = value }
+    yield
+  ensure
+    old.each { |key, value| ENV[key] = value }
+  end
 end

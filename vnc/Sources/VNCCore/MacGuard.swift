@@ -46,8 +46,9 @@ public enum FocusGuard {
     }
 
     /// Nil when allowed, else the reason. `role` is nil when nothing could be read, which refuses: fail closed.
+    /// `risky: false` leaves out the risky label, which the caller may put to the user instead.
     public static func refusal(_ input: Input, role: String?, texts: [String], refused: NSRegularExpression,
-                               identifier: String? = nil) -> String?
+                               identifier: String? = nil, risky checksLabel: Bool = true) -> String?
     {
         guard let role else { return "cannot tell what has the keyboard" }
         if isAddressField(identifier: identifier, texts: texts) {
@@ -57,6 +58,7 @@ public enum FocusGuard {
             return input == .erase ? "Delete only goes to a text field, not \(role)"
                 : "text only goes to a text field, not \(role)"
         }
+        guard checksLabel else { return nil }
         return risky(texts, refused: refused).map { "what has the keyboard reads \"\($0)\"" }
     }
 

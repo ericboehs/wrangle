@@ -580,38 +580,69 @@ a request; it can't undo steps already sent. Stopping lets go of any key or butt
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
 request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
-Esc to cancel; holding the key drops it. During the run, tap the talk key or choose **Stop** to interrupt it. What
-the agent says shows marked `Agent ›`, so it cannot pass for one of these questions. `--dry-run` never starts pi.
-Use `--agent-model M` to override pi's model. From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]`
-starts immediately, without confirmation, in the app in front (which must be NAME, if given). Install and configure pi on your PATH or set `WRANGLE_PI` to its executable.
+Esc to cancel; holding the key drops it. What the agent says shows marked `Agent ›`, so it cannot pass for one of
+these questions. `--dry-run` never starts pi. Use `--agent-model M` to override pi's model. Install and configure pi
+on your PATH or set `WRANGLE_PI` to its executable.
+
+While the agent works:
+
+- **Correct it.** Tap the talk key, speak, tap again to send. While you speak no further step runs; your words reach
+  the agent before its next move and count as said (it may type them and open sites they name). A correction of
+  just "stop" or "cancel" stops it. Esc while speaking drops only the correction; Esc otherwise stops the agent, and
+  so does **Stop** in the menu.
+- **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the
+  whole text it will type or the whole address it will open. A tap allows **exactly that one step, once**; Esc is no
+  and the agent carries on (told not to do the same thing another way); holding the key says no and lets you speak a
+  correction. A tap that begins within 0.7 s of the question appearing is ignored, in case you were reaching to talk,
+  and an unanswered question is a no after 30 s. Time spent on questions and corrections does not count against the
+  agent's five minutes.
+
+From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immediately, without confirmation, in the
+app in front (which must be NAME, if given). At a terminal it asks the same questions as `Allow? [y/N]`; when its
+input is not a terminal it refuses those steps instead. `--protocol` is the voice app's line-JSON interface: out
+`step`, `ask {id, question, detail}`, `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
+`resume` and `stop`. The model's words travel only in `step` and `done` texts; a question's words are composed by
+Wrangle from the checked step.
 
 **The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
 That can include private text, other windows of the same app and any apps the agent opens. The agent can look
-and make up to 20 action requests in 150 seconds. Each action uses the `wrangle do` grammar. Before running
-any part of it, Wrangle checks
-for risky words (Send, Delete, OK, Continue, Archive and more) in click labels, and again reads the line of text a
-click lands on and the control under the pointer just before the button goes down. What the agent does:
+and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
+Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
+before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
+words (Send, Delete, OK, Continue, Archive and more) in click labels, and again reads the line of text a click lands
+on and the control under the pointer just before the button goes down.
+
+**Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
+the pointer or with the keyboard, Return where a dialog's default button is risky, a right click, Return or a
+newline outside TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say,
+single letter, digit or sign keys, Command–Q, –L, –T, –N, –V (paste), –D, –Delete, –Backspace, –Return, Mail's
+archive and junk shortcuts, and Delete or typing right after Select All. A question too long to show in full (the
+panel shows about eight lines) is refused instead. An approved step runs as a confirmed voice command would: still
+only in the app in front, still never into a password field, without the screen checks above for that one step.
+The approval is bound to a digest of the step, its place in the action, the app in front and a one-time nonce,
+written by `wrangle agent` itself; nothing the model sends can make or reuse one.
+
+**Never, with no question:** password stores and password fields, terminals, editors, launchers, System Settings
+and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
+Command–Space, Control–F-keys, Force Quit, a locked screen, the browser's address field, keys whose target can't be
+read, and another app coming to the front. In Finder no double click, Command–O, Command–Down or Open (they open
+the selected file). In more detail:
 
 - It stays in the app that was in front when you confirmed, plus the apps and pages it opens itself. Any other app
   in front stops it.
-- Return and typed newlines work only in TextEdit and Notes. In every other app, browsers included, they are
-  refused: pages are reached with `open ADDRESS`, never by typing into the address bar.
-- It opens only `http(s)` addresses for the site you said: the name with its ending ("example.org", "example dot
-  org"), or one of a few names alone ("github" for github.com, also GitLab, Google, YouTube, Wikipedia, Apple, Amazon,
-  Reddit, BBC). No subdomain other than `www.`, and no path, unless you said it; no `?`, `#` or user name.
-- It never puts the keyboard in the address bar: Command–L, –T and –N are refused, and so is typing into a browser's
-  address field (Safari, and Chromium and Firefox by its label).
-- It types only whole words you said (case and spaces aside), never a single character, so text can't be spelled
-  out a letter at a time; and it never pastes, by shortcut or by the Paste menu item, or clicks Autofill.
-- Before every key without Command or Control it reads what has the keyboard, and a highlighted menu item, and
-  refuses a risky one; Return also reads the window's default button. Letter, digit and sign keys without Command or
-  Control are refused outright (in Gmail `e` archives and `#` deletes), and like Delete, Backspace and typed text
-  go only to a text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their
-  accessibility tree first.
-- No right click, no Control–F-key (menu bar and Dock), no Option–Space or Command–Space (launchers), no Force Quit,
-  no Command–D (Don't Save), no Mail archive or junk shortcuts, no Delete or typing right after Select All, and in
-  Finder no double click, Command–O, Command–Down or Open menu item (they open the selected file). Select All stays
-  marked until a click or an open, even across a key this-mac refused.
+- Return and typed newlines go without a question only in TextEdit and Notes. Pages are reached with
+  `open ADDRESS`, never by typing into the address bar.
+- It opens only `http(s)` addresses. Without a question, only for the site you said: the name with its ending
+  ("example.org", "example dot org"), or one of a few names alone ("github" for github.com, also GitLab, Google,
+  YouTube, Wikipedia, Apple, Amazon, Reddit, BBC); no subdomain other than `www.`, and no path, unless you said it.
+- Typing into a browser's address field is refused (Safari, and Chromium and Firefox by its label).
+- Without a question it types only whole words you said (case and spaces aside), never a single character, so text
+  can't be spelled out a letter at a time.
+- Before every key without Command or Control it reads what has the keyboard, and a highlighted menu item, and asks
+  about a risky one; Return also reads the window's default button. Delete, Backspace and typed text go only to a
+  text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their accessibility
+  tree first.
+- Select All stays marked until a click or an open, even across a key this-mac refused.
 - Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
 - It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
   Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs, Docker,

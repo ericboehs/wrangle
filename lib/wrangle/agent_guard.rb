@@ -138,7 +138,9 @@ module Wrangle
       detail = "#{visible(words(checked.step))}\nWhy ask: #{visible(shown(reasons).join("; "))}"
       return if detail.lines.size > 6 || detail.size > 400
 
-      ["Let the agent do this in #{visible(checked.app)}?", detail]
+      # An address has no app of its own: it goes to whichever browser is the default.
+      app = checked.app == "browser" ? "your browser" : visible(checked.app)
+      ["Let the agent do this in #{app}?", detail]
     end
 
     # The reasons as the question says them: the text and the control under one click that read the same words

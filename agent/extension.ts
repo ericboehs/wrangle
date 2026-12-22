@@ -64,7 +64,7 @@ export default function (pi: ExtensionAPI) {
   });
   pi.registerTool({
     name: "act", label: "Act", executionMode: "sequential",
-    description: 'Act and see the result. Use click "label", double click, type "text", press cmd+f, scroll down/up, open APP or URL. Join with then.',
+    description: 'Act and see the result. Use click "label", double click, type "text", press cmd+f, scroll down/up, open APP or URL (with a path or query, in full: https://site.com/path?q=1). Join with then.',
     parameters: Type.Object({ request: Type.String({ minLength: 1 }) }),
     async execute(_, { request }, signal, __, ctx) {
       if (++actions > 20) throw new Error("20 actions reached. Stop and tell the user what remains to do by hand.");

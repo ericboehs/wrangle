@@ -56,6 +56,7 @@ class AgentToolTest < Minitest::Test
     status, = run_tool(request, spoken: "open example dot org")
     assert_equal Wrangle::AgentTool::ASK, status
     assert_empty @calls
+    assert_equal "Let the agent do this in your browser?", pending["question"]
     assert_match(/Why ask:/, pending["detail"])
 
     File.write(file("approved"), pending["digest"])

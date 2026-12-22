@@ -19,10 +19,42 @@ public func clean(_ transcript: String) -> String {
     return (result + clause(text[start...])).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+// A panel holds a few lines: a long error must not cover the screen.
+public func brief(_ message: String, lines: Int = 8, characters: Int = 500) -> String {
+    let kept = message.split(separator: "\n", omittingEmptySubsequences: false).prefix(lines).joined(separator: "\n")
+    let short = String(kept.prefix(characters))
+    return short.count < message.count ? short + " …" : short
+}
+
 public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String
-        let says, key: String?
+        let says, key, text, app, url, to, button: String?
+        let count: Int?
+
+        // The step in words: what the panel shows before it happens.
+        var words: String {
+            switch action {
+            case "click":
+                let verb = button == "right" ? "Right-click" : count == 2 ? "Double-click" : "Click"
+                return "\(verb) “\(says ?? "")”"
+            case "key": return "Press \(spelled(key ?? ""))"
+            case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
+            case "wheel": return to == "top" || to == "bottom" ? "Scroll to the \(to ?? "")" : "Scroll \(to ?? "")"
+            case "open": return "Open \(app ?? url ?? "")"
+            default: return action
+            }
+        }
+
+        private func spelled(_ combo: String) -> String {
+            let names = ["super": "Command", "ctrl": "Control", "alt": "Option", "shift": "Shift",
+                         "space": "Space", "BackSpace": "Delete", "Delete": "Forward Delete",
+                         "Page_Down": "Page Down", "Page_Up": "Page Up", "bracketleft": "[",
+                         "bracketright": "]", "plus": "+", "minus": "-"]
+            return combo.split(separator: "+").map { part in
+                names[String(part)] ?? (part.count == 1 ? part.uppercased() : String(part))
+            }.joined(separator: "-")
+        }
 
         var risky: Bool {
             switch action {
@@ -37,8 +69,14 @@ public struct Plan: Equatable, Sendable {
         }
     }
 
-    public let request, batch, flag: String
+    public let request, batch, flag, summary: String
     public let risky: Bool
+
+    // What the panel says afterwards: the steps in words, unless the tool had something to add.
+    public func report(_ output: String) -> String {
+        let lines = output.split(separator: "\n")
+        return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
+    }
 
     public init(request: String, batch: String) throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
@@ -46,6 +84,7 @@ public struct Plan: Equatable, Sendable {
         self.request = request
         self.batch = batch
         flag = first.action == "open" ? "--here" : "--front"
+        summary = steps.map(\.words).joined(separator: "\n")
         risky = steps.contains(where: \.risky)
     }
 }

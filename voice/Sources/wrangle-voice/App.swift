@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import VoiceCore
 
 private final class Panel: NSPanel {
@@ -20,12 +21,15 @@ private final class Panel: NSPanel {
     }
 
     func show(_ message: String, failure: Bool = false) {
-        label.stringValue = message
+        label.stringValue = brief(message)
         label.textColor = failure ? .systemRed : .labelColor
         label.preferredMaxLayoutWidth = 480
         label.frame = NSRect(origin: NSPoint(x: 16, y: 16), size: label.fittingSize)
         setContentSize(NSSize(width: label.frame.width + 32, height: label.frame.height + 32))
-        center()
+        // Low on the screen, like dictation: the middle is where macOS asks its questions.
+        if let area = NSScreen.main?.visibleFrame {
+            setFrameOrigin(NSPoint(x: area.midX - frame.width / 2, y: area.minY + 40))
+        }
         orderFrontRegardless()
     }
 }
@@ -67,7 +71,19 @@ final class App: NSObject {
         hotKeys.change = { [weak self] down in self?.key(down) }
         hotKeys.cancel = { [weak self] in self?.stop() }
         do { try hotKeys.install(chord) } catch { panel.show(error.localizedDescription, failure: true) }
+        if !dry { askToControl() }
         NSApp.run()
+    }
+
+    // Asked at launch, so macOS lists the app in System Settings before the first request needs it.
+    private func askToControl() {
+        let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        let trusted = AXIsProcessTrustedWithOptions(prompt)
+        let sees = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
+        let missing = [trusted ? nil : "Accessibility", sees ? nil : "Screen Recording"].compactMap { $0 }
+        guard !missing.isEmpty else { return }
+        finish("Allow Wrangle Voice in System Settings > Privacy & Security: \(missing.joined(separator: ", "))",
+               failure: false)
     }
 
     @objc private func quit() { stop(); NSApp.terminate(nil) }
@@ -142,11 +158,11 @@ final class App: NSObject {
                 panel.show(request)
                 let batch = try await invoke([request, "--front", "--dry-run"])
                 plan = try Plan(request: request, batch: batch)
-                if dry { finish("Dry run (\(plan.flag))\n\(batch)"); return }
+                if dry { finish("Dry run, would:\n\(plan.summary)"); return }
                 session.preview(plan)
                 if case let .confirming(_, deadline) = session {
                     try hotKeys.enableEscape(true)
-                    panel.show("Tap \(chord) to confirm within 8 s, or Esc to cancel:\n\(batch)")
+                    panel.show("\(plan.summary)\n\nTap \(chord) again within 8 s to do it, or Esc to cancel.")
                     timer = Task {
                         try? await Task.sleep(until: deadline, clock: .continuous)
                         if !Task.isCancelled { stop() }
@@ -156,7 +172,7 @@ final class App: NSObject {
             }
             panel.show("Running: \(plan.request)")
             let output = try await invoke([plan.request, plan.flag], expected: plan.batch)
-            finish(output.isEmpty ? "Done" : output)
+            finish(plan.report(output))
         } catch {
             if !Task.isCancelled { finish(error.localizedDescription, failure: true) }
         }
@@ -179,7 +195,9 @@ final class App: NSObject {
             return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }.value
         try Task.checkCancellation()
-        guard child.terminationStatus == 0 else { throw Problem(output.isEmpty ? "Exit \(child.terminationStatus)" : output) }
+        // The tool that acts calls its caller a terminal; here the permission belongs to this app.
+        let said = output.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        guard child.terminationStatus == 0 else { throw Problem(said.isEmpty ? "Exit \(child.terminationStatus)" : said) }
         return output
     }
 }

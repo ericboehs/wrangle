@@ -33,6 +33,32 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(safe.flag == "--front")
 }
 
+@Test func stepsInWords() throws {
+    let p = try plan(#"[{"action":"open","app":"Notes"},{"action":"key","key":"super+shift+t"},{"action":"key","key":"super+BackSpace"},{"action":"type","text":"hi\n"},{"action":"click","says":"Send"},{"action":"click","says":"a","count":2},{"action":"click","says":"b","button":"right"},{"action":"wheel","to":"down"},{"action":"wheel","to":"top"}]"#)
+    #expect(p.summary == """
+        Open Notes
+        Press Command-Shift-T
+        Press Command-Delete
+        Type “hi⏎”
+        Click “Send”
+        Double-click “a”
+        Right-click “b”
+        Scroll down
+        Scroll to the top
+        """)
+}
+
+@Test func reports() throws {
+    let p = try plan(#"[{"action":"key","key":"super+t"}]"#)
+    #expect(p.report("step 1 key \"super+t\" ok") == "✓ Press Command-T")
+    #expect(p.report("") == "✓ Press Command-T")
+    let note = "step 1 click \"Send\" at 4,5 ok, but nothing on the screen changed"
+    #expect(p.report(note) == note)
+    #expect(brief("short") == "short")
+    #expect(brief(String(repeating: "line\n", count: 40)).split(separator: "\n").count == 8)
+    #expect(brief(String(repeating: "x", count: 4000)).count == 502)
+}
+
 @Test func transitions() throws {
     var session = Session.idle
     let p = try plan(#"[{"action":"click","says":"Send"}]"#)

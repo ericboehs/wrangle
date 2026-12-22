@@ -6,8 +6,35 @@ require "optparse"
 require "tmpdir"
 
 module Wrangle
+  # Signs the built app. macOS keeps the permissions it gave across rebuilds when a certificate signs it; an
+  # ad-hoc signature ("-") is new on every build, so they would all have to be given again.
+  module VoiceSigning
+    def sign(app)
+      identity = signing_identity
+      run!("/usr/bin/codesign", "--force", "--sign", identity, app)
+    rescue DriverError => e
+      raise if identity == "-"
+
+      warn "signing with #{identity} failed, so macOS will ask for permissions again: #{e.message}"
+      run!("/usr/bin/codesign", "--force", "--sign", "-", app)
+    end
+
+    # WRANGLE_SIGN_IDENTITY, else the first Apple Development certificate, else ad-hoc.
+    def signing_identity
+      chosen = ENV["WRANGLE_SIGN_IDENTITY"].to_s
+      return chosen unless chosen.empty?
+
+      found, status = Open3.capture2e("/usr/bin/security", "find-identity", "-v", "-p", "codesigning")
+      (status.success? && found[/"(Apple Development: [^"]+)"/, 1]) || "-"
+    rescue SystemCallError
+      "-"
+    end
+  end
+
   # Keep the app at a stable path with the same signature between launches for macOS privacy grants.
   module VoiceCommand
+    include VoiceSigning
+
     ROOT = File.expand_path("../../voice", __dir__)
     EXE = File.expand_path("../../exe/wrangle", __dir__)
     BINARY = "Contents/MacOS/wrangle-voice"
@@ -86,7 +113,7 @@ module Wrangle
 
     def source_key
       digest = Digest::SHA256.new
-      Dir.glob("{Info.plist,Package.swift,Sources/**/*.swift}", base: ROOT).sort.each do |file|
+      Dir.glob("{AppIcon.icns,Info.plist,Package.swift,Sources/**/*.swift}", base: ROOT).sort.each do |file|
         digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
       end
       digest.hexdigest
@@ -100,7 +127,9 @@ module Wrangle
         FileUtils.mkdir_p(File.dirname(File.join(staged, BINARY)))
         FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
         FileUtils.cp(File.join(ROOT, "Info.plist"), File.join(staged, "Contents"))
-        run!("/usr/bin/codesign", "--force", "--sign", "-", staged)
+        resources = FileUtils.mkdir_p(File.join(staged, "Contents/Resources")).first
+        FileUtils.cp(File.join(ROOT, "AppIcon.icns"), resources)
+        sign(staged)
         FileUtils.rm_rf(app)
         File.rename(staged, app)
       end

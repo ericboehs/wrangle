@@ -53,6 +53,7 @@ class VoiceCommandTest < Minitest::Test
     Dir.mktmpdir do |dir|
       command = Object.new.extend(Wrangle::VoiceCommand)
       command.singleton_class.send(:public, :bundle)
+      command.define_singleton_method(:signing_identity) { "-" }
       calls = []
       command.define_singleton_method(:run!) do |*args|
         calls << args.first
@@ -65,6 +66,30 @@ class VoiceCommandTest < Minitest::Test
       end
       2.times { command.bundle(dir) }
       assert_equal [Wrangle::SwiftTool::SWIFT, "/usr/bin/codesign"], calls
+    end
+  end
+
+  def test_the_app_has_its_icon_and_a_refused_certificate_still_signs_it
+    Dir.mktmpdir do |dir|
+      command = Object.new.extend(Wrangle::VoiceCommand)
+      command.singleton_class.send(:public, :bundle)
+      command.define_singleton_method(:signing_identity) { "Apple Development: A (1)" }
+      signed = []
+      command.define_singleton_method(:run!) do |*args|
+        if args.first == Wrangle::SwiftTool::SWIFT
+          binary = File.join(args.last, "release/wrangle-voice")
+          FileUtils.mkdir_p(File.dirname(binary))
+          FileUtils.touch(binary)
+        else
+          signed << args[3]
+          raise Wrangle::DriverError, "no" unless args[3] == "-"
+        end
+      end
+      app = nil
+      assert_output(nil, /permissions again/) { app = command.bundle(dir) }
+
+      assert_equal ["Apple Development: A (1)", "-"], signed
+      assert_path_exists File.join(app, "Contents/Resources/AppIcon.icns")
     end
   end
 end

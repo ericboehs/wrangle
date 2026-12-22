@@ -626,7 +626,7 @@ the agent's own steps. Watch it work. These extra checks do not apply to ordinar
 requests, even with `--agent` enabled, and those open an app by a localized name or an alias as before.
 
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen & System Audio Recording** for clicks by name
-in System Settings → Privacy & Security. Rebuilding the app can make macOS ask again. See `wrangle voice --help`
+in System Settings → Privacy & Security. The app is signed with your Apple Development certificate when you have one (or `WRANGLE_SIGN_IDENTITY`), so macOS keeps these across rebuilds; without one, each rebuild asks again. See `wrangle voice --help`
 for a different shortcut or to transcribe an audio file without acting.
 
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon

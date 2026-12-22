@@ -25,6 +25,9 @@
 - `wrangle do "REQUEST"` sends a plain request to a VNC guest without asking a model: "next tab", "press
   ctrl+s", "click Save", "type hi", "open example.com", or several joined by "then" (about a second for a
   shortcut). A request with any part it does not know is refused before anything is sent.
+- `wrangle do` also works on this Mac: `--here` when the request opens an app itself, `--app NAME` for a
+  named app, `--front` for the one in front. It stops when another app comes to the front, and does nothing
+  while the screen is locked or, for typing, while a password field has the keyboard.
 
 ### Changed
 - Commands start in 0.04 s instead of 0.12 s: each loads only the code it needs.

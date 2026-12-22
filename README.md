@@ -546,6 +546,22 @@ wrangle do "undo" --dry-run           # prints the steps instead
 It refuses the whole request, before sending anything, if any part is not one it knows. It does not check which app
 is in front: "reload" sends `ctrl+r` to whatever has the focus.
 
+The same requests work on this Mac, with no VM:
+
+```sh
+wrangle do 'open TextEdit, then type "Howdy"' --here     # the request opens the app itself
+wrangle do "select all, then click Format" --app TextEdit
+wrangle do "scroll down" --front                         # whichever app is in front
+wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the app at the end
+```
+
+A click reads the front app's own windows and the menu bar, never another app's, and goes only to text that is
+there once; otherwise it stops and lists what it found. The rest of a request stops when another app comes to the
+front. Nothing is sent while the screen is locked, and nothing is typed while a password field has the keyboard.
+Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
+installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
+takes about 0.1 s.
+
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
 `$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of

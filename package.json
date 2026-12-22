@@ -1,6 +1,6 @@
 {
   "name": "wrangle",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Computer use for AI agents: Safari, macOS apps, Linux apps and VMs.",
   "license": "MIT",
   "author": "Eric Boehs",

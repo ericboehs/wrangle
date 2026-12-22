@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-22
+
+**Upgrade from any gem since 0.7.0:** in those, `wrangle vnc` could not start from the installed gem.
+
 ### Added
 - `wrangle do` says when a click changed nothing on the screen, on this Mac and on a VM. "ok" alone only meant that
   the click was sent. When the screen was already moving by itself it cannot tell, and says nothing.

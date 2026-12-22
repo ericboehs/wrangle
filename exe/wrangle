@@ -112,6 +112,8 @@ module Wrangle
                                           ("next tab", "undo"), "press ctrl+s", "click Save", "type hi",
                                           "open example.com", joined by "then"; refused if any part
                                           is not understood; other options go to vnc steps
+        wrangle do "REQUEST" --app NAME   the same on this Mac, in that app; --front is the app in front,
+                                          and --here is enough when the request opens an app itself
         wrangle atspi ARGS...             read and act on one app of a Linux desktop over ssh (apps,
                                           enable, observe, press, set-text); see wrangle atspi --help
 
@@ -173,20 +175,23 @@ module Wrangle
       exec(Wrangle::VncTool.binary, *argv)
     end
 
-    # A plain request ("next tab") sent to a VNC guest without asking a model. A username means Apple's
-    # login, so a Mac. Everything after the request goes to `wrangle vnc steps` as it is.
+    # A plain request ("next tab") carried out without asking a model: on this Mac with --here, --app or
+    # --front, else on a VNC guest. A username means Apple's login, so a Mac. Everything after the request
+    # goes to `wrangle vnc` as it is.
     def instant(argv)
       dry_run = argv.delete("--dry-run")
       request = argv.shift
       if request.to_s.empty? || request.start_with?("-")
-        return warn('usage: wrangle do "REQUEST" [--dry-run] [VNC OPTIONS]') || USAGE
+        return warn('usage: wrangle do "REQUEST" [--here | --app NAME | --front] [--dry-run] [VNC OPTIONS]') || USAGE
       end
 
+      here = argv.delete("--here") || argv.any?(/\A--(?:app|front)(?:=|\z)/)
       mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
-      batch = JSON.generate(Wrangle::Instant.new(mac:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil)).steps(request))
+      rules = Wrangle::Instant.new(mac:, here:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
+      batch = JSON.generate(rules.steps(request))
       return puts(batch) || OK if dry_run
 
-      exec(Wrangle::VncTool.binary, "steps", "--batch", batch, *argv)
+      exec(Wrangle::VncTool.binary, here ? "this-mac" : "steps", "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE
     end

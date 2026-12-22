@@ -202,6 +202,10 @@ test("the shot path is read from both shot line formats", () => {
   assert.equal(shotPathFromOutput("screen 1920x1080  refs 1  state abc\nshot /tmp/obs.png"), "/tmp/obs.png");
   assert.equal(shotPathFromOutput("shot /tmp/shot.png 1920x1080"), "/tmp/shot.png");
   assert.equal(shotPathFromOutput("shot /tmp/a b.png 1920x1080"), "/tmp/a b.png");
+  assert.equal(
+    shotPathFromOutput("shot /tmp/a b.jpg 660x600  (close-up of region at 1320,280 330x300, 2.0x)"),
+    "/tmp/a b.jpg"
+  );
   assert.equal(shotPathFromOutput("no shot here"), null);
 });
 

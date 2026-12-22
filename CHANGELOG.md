@@ -9,6 +9,8 @@
 - `says` clicks what the screen says: `wrangle vnc click --says "Sort Ascending"`, or in a step, so one batch
   can open a menu and pick from it. Of several places it takes the one that just appeared; if that does not
   settle it, it stops and lists them.
+- A step can say what it should lead to: with `"expect": "D1"` the batch stops after that step unless the
+  screen then shows that text, so a click that landed on the wrong cell does not get a column typed into it.
 - `wrangle atspi steps --batch JSON` and the pi `atspi` tool's `steps` action run up to 16 presses and
   text sets in one ssh call, can pick what an earlier step opens by name, and stop at the first step
   that is not confirmed.
@@ -23,9 +25,27 @@
 - `wrangle do "REQUEST"` sends a plain request to a VNC guest without asking a model: "next tab", "press
   ctrl+s", "click Save", "type hi", "open example.com", or several joined by "then" (about a second for a
   shortcut). A request with any part it does not know is refused before anything is sent.
+- `wrangle do` also works on this Mac: `--here` when the request opens an app itself, `--app NAME` for a
+  named app, `--front` for the one in front. It stops when another app comes to the front, and does nothing
+  while the screen is locked or, for typing, while a password field has the keyboard.
 
 ### Changed
+- `wrangle vnc ground` finds more: the small model now hits 53 of 59 test targets through its server instead of 43.
+  It gets the picture before the words (48 of 59), and looks a second time at the part around its first point, for
+  about 0.6 s more. `WRANGLE_VNC_GROUNDER_CLOSEUP=0` turns the second look off.
 - Commands start in 0.04 s instead of 0.12 s: each loads only the code it needs.
+- The pi tools send only their newest screenshot to the model, and `vnc` sends JPEG. pi resends the whole
+  conversation with every request, so each old PNG made every later turn about 0.8 s slower. The session keeps
+  them all; `WRANGLE_KEEP_SHOTS` sends more. `--shot` writes a JPEG when the path ends in `.jpg`.
+
+### Fixed
+- `wrangle vnc scroll` scrolls. It sent the wheel's button numbers where the protocol wants one bit per button,
+  so scrolling down clicked left and right together, and scrolling up clicked right. A Mac guest gets about 100
+  pixels per notch; it cannot be scrolled sideways, which is now refused.
+- The pi `vnc` tool shows the model its close-ups (`screenshot` with `ref` or `region`); only the file's path
+  reached it before.
+- `wrangle atspi` no longer suggests Chromium's flag when LibreOffice stops answering, as it does while a chart
+  is being edited, and says that a dialog may take a `set-text` only after Return or Tab.
 
 ## [0.8.1] - 2026-12-21
 

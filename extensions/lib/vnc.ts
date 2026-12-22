@@ -32,6 +32,7 @@ export type VncStep = {
   to_x?: number;
   to_y?: number;
   wait?: number;
+  expect?: string;
 };
 
 export type VncParams = {
@@ -308,9 +309,10 @@ export function groundPointFromOutput(output: string): { x: number; y: number } 
   return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
 }
 
-// `wrangle vnc` prints `shot PATH` for observe and `shot PATH WxH` for screenshot. Return the path.
+// `wrangle vnc` prints `shot PATH` for observe, `shot PATH WxH` for screenshot, and adds `  (close-up of ...)`
+// for one with ref or region. Return the path.
 export function shotPathFromOutput(output: string): string | null {
-  const match = output.match(/^shot[ \t]+(.+?)(?:[ \t]+\d+x\d+)?$/m);
+  const match = output.match(/^shot[ \t]+(.+?)(?:[ \t]+\d+x\d+(?:[ \t]+\(close-up of .*\))?)?$/m);
   return match ? match[1] : null;
 }
 
@@ -321,7 +323,7 @@ export const vncGuidance: string[] = [
   "Use key combos for shortcuts (for example super+return to open a terminal on Hyprland, super+w to close a window, ctrl+shift+t for a new tab); do not hunt for menu items when a shortcut exists.",
   "On a macOS guest, super/cmd is Command (for example key cmd+space opens Spotlight); macOS ignores input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.",
   "After every action, check the fresh refs and screenshot that come back to confirm the result before acting again.",
-  "When you can already see the whole sequence (click a field, select, type, press Return), send it as one steps call. Use says for a menu item or button that an earlier step in the same batch will bring up; prefer a ref for what you can already see. Refs all come from the last look. When you do not know the exact words an unseen menu, dialog or page will show, end the batch there and look; never batch past something consequential or something you need to read first.",
+  "When you can already see the whole sequence (click a field, select, type, press Return), send it as one steps call. Use says for a menu item or button that an earlier step in the same batch will bring up; prefer a ref for what you can already see. Refs all come from the last look. When the rest of the batch depends on a step landing right (a click on a cell or field by x/y, a page or dialog opening), give that step expect with text that proves it, such as the cell address or the dialog's title; the batch stops there if the screen does not say so. When you do not know the exact words an unseen menu, dialog or page will show, end the batch there and look; never batch past something consequential or something you need to read first.",
   "Replies after an input action are brief by default: they list only refs whose text is new or changed since the previous observe and refs near the input point (the header gives the counts). Call observe for the full list, or pass match (a case-insensitive regex) to list only refs whose text matches (refs keep their numbers, so click ref N still works for a ref that was hidden).",
   "To change part of a text field, put the cursor where the change goes (click there, or arrow keys, home/end) and edit in place, selecting just the span to replace with shift+arrows; do not select all and retype the whole field, because replacing it empties it for a moment and a page that reacts to its content sees that.",
   "Use type for text into an already focused field, including emoji and symbols outside Latin-1: type handles them itself by setting the guest clipboard and pasting, so never open the macOS emoji picker or type them by hand. Finish commands with a literal \\n in the text or press Return with key. Pasting replaces the guest clipboard (it is not restored).",

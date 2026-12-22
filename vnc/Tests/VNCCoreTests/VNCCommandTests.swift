@@ -59,11 +59,11 @@ final class VNCCommandTests: XCTestCase {
     }
 
     func testScrollButtonsMapDirectionAndCount() {
-        XCTAssertEqual(VNCInput.scrollButtons(dy: 1, dx: 0), [5], "positive dy is down")
-        XCTAssertEqual(VNCInput.scrollButtons(dy: -2, dx: 0), [4, 4])
-        XCTAssertEqual(VNCInput.scrollButtons(dy: 0, dx: 1), [7], "positive dx is right")
-        XCTAssertEqual(VNCInput.scrollButtons(dy: 0, dx: -1), [6])
-        XCTAssertEqual(VNCInput.scrollButtons(dy: 1, dx: -1), [5, 6])
+        XCTAssertEqual(VNCInput.scrollButtons(dy: 1, dx: 0), [16], "positive dy is down")
+        XCTAssertEqual(VNCInput.scrollButtons(dy: -2, dx: 0), [8, 8])
+        XCTAssertEqual(VNCInput.scrollButtons(dy: 0, dx: 1), [64], "positive dx is right")
+        XCTAssertEqual(VNCInput.scrollButtons(dy: 0, dx: -1), [32])
+        XCTAssertEqual(VNCInput.scrollButtons(dy: 1, dx: -1), [16, 32])
         XCTAssertEqual(VNCInput.scrollButtons(dy: 0, dx: 0), [])
     }
 

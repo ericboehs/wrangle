@@ -546,6 +546,23 @@ wrangle do "undo" --dry-run           # prints the steps instead
 It refuses the whole request, before sending anything, if any part is not one it knows. It does not check which app
 is in front: "reload" sends `ctrl+r` to whatever has the focus.
 
+The same requests work on this Mac, with no VM:
+
+```sh
+wrangle do 'open TextEdit, then type "Howdy"' --here     # the request opens the app itself
+wrangle do "select all, then click Format" --app TextEdit
+wrangle do "scroll down" --front                         # whichever app is in front
+wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the app at the end
+```
+
+A click reads the front app's own windows and the menu bar, never another app's. If several places say the text it
+takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
+another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
+nothing is typed while a password field has the keyboard.
+Scrolling turns the wheel over the front window, and says so if nothing moved. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
+installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
+takes about 0.1 s.
+
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
 `$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of
@@ -606,7 +623,10 @@ off, 30 s timeout). The point is parsed robustly (`(512, 230)`, `[512,230]`, `x=
 to framebuffer pixels, and printed as `point X,Y  (model 512,230 of 1000; width 1280;
 holo-3.1-4b; 0.71 s)`.
 
-After the first point, ground runs the same OCR + optional icon detector ref building as `observe`
+It then asks again about the quarter of the screen each way around that point, and takes the closer answer
+(`WRANGLE_VNC_GROUNDER_CLOSEUP=0` turns this off).
+
+After that, ground runs the same OCR + optional icon detector ref building as `observe`
 on the same framebuffer and checks whether the point falls inside any ref box (text or `[icon]`)
 within 1% of the screen width (`RefResolver.hit` in VNCCore). `--escalate auto` (default) accepts
 the first point without escalating only when it lands on a TEXT ref whose text matches the

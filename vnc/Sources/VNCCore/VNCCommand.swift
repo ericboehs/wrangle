@@ -75,14 +75,15 @@ public enum VNCInput {
         region.rect(width: width, height: height) != nil
     }
 
-    /// RFB scroll wheel buttons: 4 up, 5 down, 6 left, 7 right. Positive dy is down, positive dx is
+    /// The wheel as pointer-event masks, one bit per button: button 4 is up (8), 5 down (16), 6 left (32) and
+    /// 7 right (64). The bare numbers would press left and right instead. Positive dy is down, positive dx is
     /// right. One entry per notch, in the order the caller asked.
     public static func scrollButtons(dy: Int, dx: Int) -> [UInt8] {
         var buttons: [UInt8] = []
-        if dy > 0 { buttons.append(contentsOf: Array(repeating: 5, count: dy)) }
-        if dy < 0 { buttons.append(contentsOf: Array(repeating: 4, count: -dy)) }
-        if dx > 0 { buttons.append(contentsOf: Array(repeating: 7, count: dx)) }
-        if dx < 0 { buttons.append(contentsOf: Array(repeating: 6, count: -dx)) }
+        if dy > 0 { buttons.append(contentsOf: Array(repeating: 16, count: dy)) }
+        if dy < 0 { buttons.append(contentsOf: Array(repeating: 8, count: -dy)) }
+        if dx > 0 { buttons.append(contentsOf: Array(repeating: 64, count: dx)) }
+        if dx < 0 { buttons.append(contentsOf: Array(repeating: 32, count: -dx)) }
         return buttons
     }
 

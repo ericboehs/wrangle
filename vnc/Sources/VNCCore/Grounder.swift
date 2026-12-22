@@ -45,8 +45,9 @@ public enum Grounder {
                 [
                     "role": "user",
                     "content": [
-                        ["type": "text", "text": prompt],
+                        // The picture first: with the words first the small model finds 43 of 59 targets, not 48.
                         ["type": "image_url", "image_url": ["url": imageDataURL]],
+                        ["type": "text", "text": prompt],
                     ],
                 ]
             ],
@@ -141,6 +142,17 @@ public enum Grounder {
         let x0 = min(max(pointX - side / 2, 0), width - side)
         let y0 = min(max(pointY - side / 2, 0), height - side)
         return Framebuffer.Rect(x: x0, y: y0, width: side, height: side)
+    }
+
+    /// The second look: a quarter of the screen each way around the first point, sent `closeUpWidth` wide. It
+    /// keeps enough around the target to recognise it by; a tight 400 px square lost more points than it won.
+    public static let closeUpWidth = 960
+
+    public static func closeUpRect(pointX: Int, pointY: Int, width: Int, height: Int) -> Framebuffer.Rect? {
+        guard width >= 4, height >= 4 else { return nil }
+        let w = width / 4, h = height / 4
+        return Framebuffer.Rect(
+            x: min(max(pointX - w / 2, 0), width - w), y: min(max(pointY - h / 2, 0), height - h), width: w, height: h)
     }
 
     /// Whether a width override is an allowed integer (320...4096).

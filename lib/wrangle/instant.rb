@@ -30,6 +30,11 @@ module Wrangle
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
       "scroll to end" => "scroll to bottom"
     }.freeze
+    # On this Mac a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
+    # keyboard, which a browser that has just opened often has not given it.
+    WHEEL = {
+      "scroll down" => "down", "scroll up" => "up", "scroll to top" => "top", "scroll to bottom" => "bottom"
+    }.freeze
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
       "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "up" => "Up", "down" => "Down",
@@ -44,15 +49,23 @@ module Wrangle
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?::\d+)?(?:/\S*)?\z}i
+    LOCAL = /\A(?:localhost|\d)/i
+    APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
     MAX_STEPS = 16
 
-    def initialize(mac: false, launcher: nil)
-      @mac = mac
+    # here: on this Mac itself, which opens apps and addresses without a launcher or an address bar.
+    def initialize(mac: false, launcher: nil, here: false)
+      @here = here
+      @mac = mac || here
       @launcher = launcher || ("super+space" if mac)
     end
 
     def steps(request)
-      parts = split(request.to_s.strip)
+      # Ruby reads the command line as plain bytes when the shell names no language.
+      request = request.to_s.dup.force_encoding(Encoding::UTF_8)
+      raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
+
+      parts = split(request.strip)
       raise NotUnderstood, "nothing to do" if parts.empty?
 
       steps = parts.flat_map { |part| part_steps(part) }
@@ -79,7 +92,10 @@ module Wrangle
 
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
-        keys = KEYS[ALSO.fetch(words, words)]
+        words = ALSO.fetch(words, words)
+        return [{ "action" => "wheel", "to" => WHEEL[words] }] if @here && WHEEL.key?(words)
+
+        keys = KEYS[words]
         return [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }] if keys
       end
       nil
@@ -117,16 +133,28 @@ module Wrangle
     def opened(part)
       target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] or return
       target = unquote(target)
+      return opened_here(target) if @here
+
       if target.match?(HOST)
         return [{ "action" => "key", "key" => @mac ? "super+l" : "ctrl+l", "wait" => 0.2 },
                 { "action" => "type", "text" => "#{target}\n", "wait" => 1 }]
       end
-      return unless target.match?(/\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/)
+      return unless target.match?(APP)
+
       raise NotUnderstood, "to open apps by name, set WRANGLE_VNC_LAUNCHER to the guest's launcher key" unless @launcher
 
       [{ "action" => "key", "key" => @launcher, "wait" => 0.7 },
        { "action" => "type", "text" => target, "wait" => 0.7 },
        { "action" => "key", "key" => "Return", "wait" => 1 }]
+    end
+
+    # The app's name is looked up before anything is opened, so a wrong one refuses the whole request.
+    def opened_here(target)
+      if target.match?(HOST)
+        url = target.match?(%r{\Ahttps?://}i) ? target : "http#{"s" unless target.match?(LOCAL)}://#{target}"
+        return [{ "action" => "open", "url" => url }]
+      end
+      [{ "action" => "open", "app" => target }] if target.match?(APP)
     end
 
     def unquote(text) = text[/\A["“](.*)["”]\z/m, 1] || text

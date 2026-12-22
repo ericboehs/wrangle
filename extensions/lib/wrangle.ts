@@ -46,8 +46,38 @@ export function fileArguments(files: string | string[] | undefined): string[] {
   return list.flatMap((file) => ["--file", file]);
 }
 
-export function shotPath(): string {
-  return join(mkdtempSync(join(tmpdir(), "wrangle-shot-")), "window.png");
+export function shotPath(name = "window.png"): string {
+  return join(mkdtempSync(join(tmpdir(), "wrangle-shot-")), name);
+}
+
+export const OLD_SHOT = "(An older screenshot was here. Take a new one to see the screen as it is now.)";
+
+type Message = { role: string; toolName?: string; content?: unknown };
+
+// Every request carries the whole conversation, pictures included: with ten screenshots in it a turn took
+// 8 s instead of 1. An old one shows a screen that is gone, so only the newest `keep` of a tool are sent.
+// Returns null when there is nothing to drop.
+export function newestShots<T extends Message>(messages: T[], tool: string, keep: number): T[] | null {
+  let seen = 0;
+  let dropped = false;
+  const kept = [...messages].reverse().map((message) => {
+    if (message.role !== "toolResult" || message.toolName !== tool || !Array.isArray(message.content)) return message;
+    if (!message.content.some((part) => part.type === "image")) return message;
+    seen += 1;
+    if (seen <= keep) return message;
+    dropped = true;
+    const content = message.content.map((part) => (part.type === "image" ? { type: "text", text: OLD_SHOT } : part));
+    return { ...message, content };
+  });
+  return dropped ? kept.reverse() : null;
+}
+
+export function sendNewestShots(pi: ExtensionAPI, tool: string): void {
+  const keep = Number(process.env.WRANGLE_KEEP_SHOTS || 1);
+  pi.on("context", (event) => {
+    const messages = newestShots(event.messages, tool, keep);
+    return messages ? { messages } : undefined;
+  });
 }
 
 // A screenshot reply names the numbered picture on its `shot` line and lists the same refs below.

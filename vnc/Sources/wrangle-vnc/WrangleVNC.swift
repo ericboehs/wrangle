@@ -1961,7 +1961,7 @@ struct WrangleVNC {
         try writeImage(image: try makeCGImage(framebuffer), to: path)
     }
 
-    /// Writes a JPEG when the path ends in .jpg: a screen is a fifth of the size, which counts when it
+    /// Writes a JPEG when the path ends in .jpg: a screen is about a third of the size, which counts when it
     /// is sent to a model with every request.
     static func writeImage(image: CGImage, to path: String) throws {
         let url = URL(fileURLWithPath: path)
@@ -1972,7 +1972,7 @@ struct WrangleVNC {
         else {
             throw VNCTransportError("cannot write \(path)")
         }
-        let options = jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary : nil
+        let options = jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.5] as CFDictionary : nil
         CGImageDestinationAddImage(destination, image, options)
         guard CGImageDestinationFinalize(destination) else {
             throw VNCTransportError("cannot write \(path)")

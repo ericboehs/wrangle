@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "fileutils"
+require "json"
+require "open3"
 require "securerandom"
 
 module Wrangle

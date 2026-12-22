@@ -1,0 +1,62 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "wrangle/instant"
+
+class InstantTest < Minitest::Test
+  def linux(request) = Wrangle::Instant.new(launcher: "super+space").steps(request).map { short(_1) }
+  def mac(request) = Wrangle::Instant.new(mac: true).steps(request).map { short(_1) }
+  def short(step) = step.except("wait").values
+
+  def refused(request)
+    assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
+  end
+
+  def test_a_shortcut_uses_the_guests_own_keys
+    ["next tab", "Next tab.", "go to next tab", "switch to the next tab"].each do |request|
+      assert_equal [%w[key ctrl+Tab]], linux(request), request
+    end
+    assert_equal [%w[key ctrl+t]], linux("open a new tab")
+    assert_equal [%w[key super+t]], mac("open a new tab")
+    assert_equal [%w[key alt+Left]], linux("go back")
+    assert_equal [%w[key ctrl+r]], linux("refresh")
+  end
+
+  def test_keys_are_pressed_by_name
+    assert_equal [%w[key ctrl+shift+t]], linux("press ctrl+shift+t")
+    assert_equal [%w[key super+Return]], linux("press the super enter key")
+    assert_equal [%w[key Page_Down]], linux("press page down")
+    assert_equal [%w[key F5]], linux("hit f5")
+    refused("press the red button")
+    refused("press ctrl+banana")
+  end
+
+  def test_several_parts_become_one_batch
+    assert_equal [%w[key ctrl+t], %w[key ctrl+l], ["type", "example.com\n"]], linux("new tab, then open example.com")
+    assert_equal [%w[click File], ["click", "Save As"], %w[type report], %w[key Return]],
+                 linux("click File then click Save As, type report and press enter")
+  end
+
+  def test_quoted_text_is_kept_whole
+    assert_equal [["type", "Salt and pepper, then Tea"]], linux('type "Salt and pepper, then Tea"')
+    assert_equal [["click", "Find and Replace"]], linux('click "Find and Replace"')
+  end
+
+  def test_one_part_that_is_not_understood_refuses_everything
+    assert_match(/"make it bold"/, refused("select all then make it bold"))
+    refused("type salt and pepper")
+    refused("")
+    refused("then")
+    refused("delete this page")
+    refused("find the cheapest flight")
+    assert_match(/16 is the most/, refused((["undo"] * 17).join(" then ")))
+  end
+
+  def test_clicks_and_apps
+    assert_equal [["click", "Photo", 2]], linux("double click Photo")
+    assert_equal [%w[click Photo right]], linux("right click on Photo")
+    assert_equal [%w[key super+space], %w[type calculator], %w[key Return]], linux("open calculator")
+    assert_match(/WRANGLE_VNC_LAUNCHER/, refused("open calculator"))
+    assert_equal [%w[key ctrl+l], ["type", "127.0.0.1:8123\n"]], linux("open 127.0.0.1:8123")
+  end
+end

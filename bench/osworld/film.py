@@ -82,7 +82,9 @@ def labels_in(reply):
 def sentence(tool, args, labels):
     """One action as a person would say it."""
     action, ref = args.get("action"), args.get("ref")
-    target = labels.get(ref)
+    if action == "steps":
+        return "  ›  ".join(sentence(tool, step, labels) for step in args.get("steps") or [])
+    target = labels.get(ref) or args.get("name") or args.get("says")
     target = '"%s"' % target if target else ("#%s" % ref if ref else None)
     if tool == "atspi":
         return {"observe": "Read the app's controls" + (" matching /%s/" % args["match"] if args.get("match") else ""),
@@ -230,7 +232,7 @@ class Painter:
             top += 28
         top += 14
         half = (w - 60) // 2
-        for left, name, value in ((x + 24, "TIME", "%d:%02d" % divmod(int(clock), 60)), (x + 36 + half, "ACTIONS", str(count))):
+        for left, name, value in ((x + 24, "TIME", "%d:%02d" % divmod(int(clock), 60)), (x + 36 + half, "TOOL CALLS", str(count))):
             draw.rounded_rectangle((left, top, left + half, top + 104), 12, fill=NAVY)
             draw.text((left + 16, top + 12), name, font=self.font("bold", 15), fill=DIM)
             draw.text((left + 16, top + 34), value, font=self.font("bold", 50), fill=GOLD if name == "TIME" else WHITE)
@@ -305,7 +307,7 @@ class Painter:
                     box = (cx - radius, cy - radius, cx + radius, cy + radius)
                     draw.ellipse(box, outline=GOLD + (int(255 * strength),), width=4,
                                  fill=GOLD + (int(170 * strength),) if radius == 7 else None)
-            if action["action"] in ("type", "key", "press", "set_text") and since <= max(action.get("took", 1), 1.1):
+            if action["action"] in ("type", "key", "press", "set_text", "steps") and since <= max(action.get("took", 1), 1.1):
                 self.pill(draw, action, min(1, since / 0.12))
 
     def pill(self, draw, action, strength):
@@ -341,7 +343,7 @@ class Painter:
             strength = min(1, (moment - TITLE_SECONDS - played) / 0.3)
             actions = len(scene["actions"])
             self.card(image, "PASS" if scene["passed"] else "FAIL",
-                      "%d s, %d actions · scored by OSWorld's checker" % (round(scene["seconds"]), actions),
+                      "%d s, %d tool calls · scored by OSWorld's checker" % (round(scene["seconds"]), actions),
                       GREEN if scene["passed"] else RED, strength)
         else:
             self.marks(image, scene, clock)

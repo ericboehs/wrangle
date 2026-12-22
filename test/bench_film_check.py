@@ -24,6 +24,9 @@ class FilmTest(unittest.TestCase):
     def test_actions_read_as_a_person_would_say_them(self):
         say = film.sentence
         self.assertEqual('Click "Data"', say("vnc", {"action": "click", "ref": 31}, {31: "Data"}))
+        batch = {"action": "steps", "steps": [{"action": "click", "says": "File"}, {"action": "key", "key": "ctrl+s"}]}
+        self.assertEqual('Click "File"  ›  Press Ctrl + S', say("vnc", batch, {}))
+        self.assertEqual('Press "OK"', say("atspi", {"action": "steps", "steps": [{"action": "press", "name": "OK"}]}, {}))
         self.assertEqual("Double-click at 5, 6", say("vnc", {"action": "click", "x": 5, "y": 6, "count": 2}, {}))
         self.assertEqual("Ctrl + Shift + End", film.pretty_key("ctrl+shift+End"))
         self.assertEqual("Press Ctrl + A", say("vnc", dict(action="key", key="ctrl+a"), {}))

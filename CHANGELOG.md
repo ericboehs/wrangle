@@ -20,6 +20,12 @@
   backend refuses. Uploads are capped at 128 MiB and refuse hidden paths, `~/Library`
   (except Mobile Documents), and key or credential file types. Only the file name and size are
   reported.
+- `wrangle do "REQUEST"` sends a plain request to a VNC guest without asking a model: "next tab", "press
+  ctrl+s", "click Save", "type hi", "open example.com", or several joined by "then" (about a second for a
+  shortcut). A request with any part it does not know is refused before anything is sent.
+
+### Changed
+- Commands start in 0.04 s instead of 0.12 s: each loads only the code it needs.
 
 ## [0.8.1] - 2026-12-21
 

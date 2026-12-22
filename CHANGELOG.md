@@ -2,16 +2,42 @@
 
 ## [Unreleased]
 
-- `wrangle atspi`: read and act on one app of a Linux desktop through AT-SPI over ssh, even on a hidden
-  workspace. `apps`, `enable`, `observe APP`, `press REF` and `set-text REF TEXT`. Each action is judged
-  by reading the app again, never by what the app reported: exit 0 is confirmed, 1 is not confirmed, 3
-  is a stale ref. `script/atspi_acceptance` checks it on GTK3, GTK4, Qt, Chromium and Electron.
-  Closed menus are readable (`--all`) and their items can be pressed directly. In pi, the `atspi` tool
-  offers it when `WRANGLE_ATSPI_SSH` is set.
-- Bench: `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by
+## [0.8.0] - 2026-12-21
+
+`wrangle atspi` reads and presses the controls of a Linux app by name, over ssh, even when the app is on
+a hidden workspace.
+
+### Linux apps (`wrangle atspi`, pi `atspi` tool)
+- `apps`, `enable`, `observe APP`, `press REF` and `set-text REF TEXT`, through the desktop's
+  accessibility bus (AT-SPI). The guest needs `python-gobject` and `at-spi2-core`; nothing is installed or
+  left running there. `WRANGLE_ATSPI_SSH` is the ssh command that reaches it, two hops included.
+- Every action is judged by reading the app again, never by what the app reported: exit 0 is confirmed,
+  1 is delivered but not confirmed, 3 is a stale ref. A clock ticking by itself is no proof.
+- A ref is the element itself: it keeps its number while the element lives, and an action refuses one that
+  is gone, renamed, hidden or disabled.
+- Closed menus are readable (`observe --all`), and an item such as `"Data > Sort Ascending"` can be pressed
+  without opening anything.
+- `at X,Y` marks where an element is on the screen, for a `wrangle vnc click` on what has no press.
+- Password fields are never read, and keys and tokens in any text are masked.
+- In pi, the `atspi` tool offers all of this when `WRANGLE_ATSPI_SSH` is set. On six office tasks, an agent
+  with `vnc` and `atspi` was about 10% faster than with `vnc` alone (three runs each, all tasks passed).
+
+### Known limits
+- The `atspi` tool has no approval step. It tells the agent to ask before anything consequential, but
+  nothing enforces that; the `vnc` tool is the same.
+- Tested only on Omarchy (Hyprland), with GTK3, GTK4, Qt, Chromium and Electron windows. Window titles,
+  workspaces and screen points come from Hyprland; reading, pressing and setting text should work on other
+  desktops, but that is untried.
+- Chromium and Electron must be started with `--force-renderer-accessibility`, and their text fields take
+  no `set-text`. GTK4 check boxes offer no press. Use `wrangle vnc` for these.
+- LibreOffice: picking an item from a drop-down may not work (use the keyboard), and pressing a top menu
+  can open another one, which is reported as not confirmed. Pressing a menu's item directly works.
+
+### Bench
+- `--suite quick` runs six OSWorld office tasks on the Omarchy VM in about five minutes, scored by
   OSWorld's own checkers and compared task by task with the last run (`--against`, `--compare`,
   `--repeat`, `--tools vnc,atspi`). `bench/osworld/setup` fetches what it needs.
-- Bench transcripts keep each message once, a fifth of the size or less (pi repeats every screenshot).
+- Transcripts keep each message once, a fifth of the size or less (pi repeats every screenshot).
 
 ## [0.7.1] - 2026-12-21
 

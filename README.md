@@ -26,6 +26,15 @@ and [refuses to guess](#what-it-refuses-to-do), and app actions that look conseq
 `wrangle vnc` can do anything a person at that screen could, and `wrangle atspi` anything in the app it is
 pointed at. Neither asks first, so give them a machine and an account you are happy for an agent to use.
 
+## Demo
+
+[![An agent sorting a spreadsheet on a Linux VM, beside a list of what it did](docs/images/demo.webp)](https://youtu.be/mw2lwcOT91c)
+
+[Watch on YouTube](https://youtu.be/mw2lwcOT91c) (9:39): an agent does six LibreOffice tasks from the
+[OSWorld](https://github.com/xlang-ai/OSWorld) benchmark on a Linux VM with `wrangle vnc` and `wrangle atspi`,
+twice. It passed 11 of 12, scored by OSWorld's own checkers. The film plays at 1.8× speed; its clock shows real
+time.
+
 > **Release status:** 0.8.0 includes the stable Safari engine described below and the macOS desktop
 > alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
 > `execute`), the hybrid planner, bound approval, lookup tabs (`open --tab-of`), secrets on screen

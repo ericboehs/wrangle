@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- README: a demo film of an agent doing six OSWorld office tasks on a Linux VM.
 - README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
 - Bench: `--suite quick --record` films a run on the Omarchy guest, with an overlay of what the agent does.
 - Wrangle is now described as full computer use, with what each tool does and does not hold back.

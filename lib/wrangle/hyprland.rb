@@ -108,17 +108,33 @@ module Wrangle
       window
     end
 
-    # Clicks a point of the desktop only while the window of the picture is still in front, where it was, and
-    # looks as it did then.
-    def click_in(window, spot, look:, button: "left", count: 1)
+    # The front window's pixels at full resolution, as in its picture: [width, height, bytes].
+    def detail(window)
+      x, y = window["at"]
+      width, height = window["size"]
+      Hyprland.ppm(tool("grim", "-t", "ppm", "-g", "#{x},#{y} #{width}x#{height}", "-"))
+    end
+
+    # Clicks a point of the desktop only while the window of the picture is still in front, where it was, looks
+    # as it did then, has the very same pixels in box (of its detail), and nothing else lies over it. With
+    # back: the pointer leaves the button, and the window in front after the press stays there.
+    def click_in(window, spot, look:, detail:, box:, button: "left", count: 1, back: false)
       check!
       now = front
       same = now && now.values_at(*SAME) == window.values_at(*SAME)
       raise Moved, "the window moved or changed after its picture was taken; nothing was clicked" unless
-        same && self.class.same?(look, self.look)
+        same && self.class.same?(look, self.look) && self.class.same_within?(detail, self.detail(window), box)
 
-      home = pointer_at
-      press_at(*spot, button:, count:) { |pointer| pointer.move(*park(window, home), *extent) }
+      over = covering(window)
+      raise Moved, "#{over["class"]} lies over #{window["class"]}; nothing was clicked" if over
+
+      press_and_park(window, spot, button:, count:, back:)
+    end
+
+    # x and y of the desktop as pixels of the focused monitor's picture, as `click` takes them.
+    def on_picture(x, y)
+      screen = monitor
+      [((x - screen["x"]) * screen["scale"]).round, ((y - screen["y"]) * screen["scale"]).round]
     end
 
     # Turns the wheel over a point, or over the middle of the front window. With back: the pointer goes
@@ -153,6 +169,28 @@ module Wrangle
       width, height = window["size"]
       picture = tool("grim", "-t", "ppm", "-s", "0.5", "-g", "#{x},#{y} #{width}x#{height}", "-")
       picture.b.bytes.each_slice(31).map(&:first)
+    end
+
+    # A PPM from grim: [width, height, bytes].
+    def self.ppm(data)
+      data = data.b
+      head = data.match(/\AP6\s+(\d+)\s+(\d+)\s+\d+\s/n) or raise DriverUnavailable, "grim gave no PPM picture"
+      [Integer(head[1]), Integer(head[2]), data.byteslice(head.end(0)..)]
+    end
+
+    # The very same bytes in box [x, y, w, h] of two details of the same size.
+    def self.same_within?(before, after, box)
+      return false unless before && after && before[0, 2] == after[0, 2]
+
+      width, height = before
+      left = box[0].clamp(0, width)
+      top = box[1].clamp(0, height)
+      right = (box[0] + box[2]).clamp(left, width)
+      bottom = (box[1] + box[3]).clamp(top, height)
+      (top...bottom).all? do |row|
+        at = ((row * width) + left) * 3
+        before[2].byteslice(at, (right - left) * 3) == after[2].byteslice(at, (right - left) * 3)
+      end
     end
 
     # More than a blinking cursor.
@@ -216,8 +254,47 @@ module Wrangle
       output
     end
 
-    def press_at(*spot, button:, count:)
+    # A window other than this one that may be drawn over it: floating or pinned on a workspace that shows, or
+    # on a special workspace that shows.
+    def covering(window)
+      shown = monitors.map { _1.dig("activeWorkspace", "id") }
+      special = monitors.filter_map { _1.dig("specialWorkspace", "id") } - [0]
+      windows.find do |other|
+        place = other.dig("workspace", "id")
+        next false if other["address"] == window["address"] || other["hidden"]
+        next false unless other["pinned"] || special.include?(place) || (other["floating"] && shown.include?(place))
+
+        overlap?(window, other)
+      end
+    end
+
+    def overlap?(one, other)
+      one["at"].zip(one["size"], other["at"], other["size"]).all? do |start, size, from, length|
+        from < start + size && start < from + length
+      end
+    end
+
+    def press_and_park(window, spot, button:, count:, back:)
+      home = pointer_at
+      after = nil
+      press_at(*spot, button:, count:, window:) do |pointer|
+        next unless back
+
+        after = front
+        pointer.move(*park(window, home), *extent)
+        pointer.finish
+        @sleeper.call(0.05)
+      end
+      focus(after) if after && front&.fetch("address") != after["address"]
+    end
+
+    # With window: nothing is pressed unless it is in front once the pointer is there.
+    def press_at(*spot, button:, count:, window: nil)
       with_pointer(*spot) do |pointer|
+        if window && front&.fetch("address") != window["address"]
+          raise Moved, "#{front&.fetch("class") || "nothing"} came in front under the pointer; nothing was clicked"
+        end
+
         count.times do
           pointer.press(button)
           @sleeper.call(0.03)

@@ -20,6 +20,16 @@ class TextMatchTest < Minitest::Test
     assert_equal [50, 20, false], found.values_at("x", "w", "exact")
   end
 
+  def test_the_readers_own_word_boxes_beat_a_share_of_the_letters
+    words = [{ "text" => "File", "x" => 0, "y" => 2, "w" => 30, "h" => 18 },
+             { "text" => "Preferences", "x" => 200, "y" => 1, "w" => 90, "h" => 19 }]
+    both = line("File Preferences", 0, 0, 300).merge("words" => words)
+    verdict, found = Wrangle::TextMatch.choose("preferences", [both])
+
+    assert_equal :found, verdict
+    assert_equal [200, 1, 90, 19], found.values_at("x", "y", "w", "h")
+  end
+
   def test_a_trailing_ellipsis_does_not_count_and_whole_words_only
     assert_equal :found, Wrangle::TextMatch.choose("Save as", [line("Save  As…")]).first
     assert_equal :found, Wrangle::TextMatch.choose("Open...", [line("Open")]).first

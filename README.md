@@ -728,20 +728,25 @@ the desktop portal (`xdg-desktop-portal`, as Chromium's save dialog on Omarchy) 
 request there.
 
 Clicking by name reads the text off a picture of the front window alone with [RapidOCR](https://github.com/RapidAI/RapidOCR),
-an optional reader that wrangle never installs. It looks in the python named by `WRANGLE_OCR`, else in
+an optional reader that wrangle never installs. It looks in the python named by `WRANGLE_OCR` (a path, or a name on `PATH`), else in
 `~/.wrangle/ocr/venv/bin/python`; `wrangle doctor` says whether it is there. To set it up:
 
 ```sh
 python3 -m venv ~/.wrangle/ocr/venv
 ~/.wrangle/ocr/venv/bin/pip install rapidocr onnxruntime
+wrangle doctor   # starts the reader once, which fetches its models if it needs them
 ```
 
 The name matches as on the Mac: a line that is the name first, else the name as whole words in a line, with a
 trailing `…` ignored. A name that is there twice is refused with both places, never guessed; one that is not there
-stops a `do` request at that step. The text is looked for in a picture shrunk to 960 pixels first, and in the full
-one only when the name is not found. Nothing is clicked when another app came in front, or when the window moved or
-changed between the picture and the click. Without the reader, a request that clicks by name is refused before
-anything is sent. A click by name took about 3 seconds on a 4-core VM, nearly all of it reading the text.
+stops a `do` request at that step. The text is read in a picture shrunk to 960 pixels and in the full one, so a
+small second copy is not missed; a word inside a line is placed by the reader's own word box. Nothing is clicked
+when the window was still moving while its picture was taken, when another app came in front, when another window
+(floating or pinned) lies over it, when the window moved or changed between the picture and the click, or when the
+pixels around the name differ at all. Without a reader that starts, a request that clicks by name is refused before
+anything is sent. Places are given as pixels of `wrangle here screenshot`, as `wrangle here click X Y` takes them.
+Within a `do` request the pointer stays where it clicked, so a dialog the click opened keeps the keys; `here
+click-text` moves it off the button and keeps whatever window the click brought to the front.
 
 Not there yet: `wrangle vnc`, page screenshots and the agent pointer. They need Swift and Apple's frameworks, and
 say so.

@@ -8,7 +8,7 @@ class HereCommandTest < Minitest::Test
   class FakeDesktop
     attr_reader :sent, :layout
     attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform, :close_after,
-                  :back_to, :browser, :looks
+                  :back_to, :browser, :looks, :early_look, :details, :on_press
 
     def initialize
       @sent = []
@@ -24,7 +24,8 @@ class HereCommandTest < Minitest::Test
 
     def window(address, name, pid, order)
       { "address" => address, "class" => name, "initialClass" => name, "pid" => pid, "mapped" => true, "title" => "T",
-        "focusHistoryID" => order, "at" => [100, 100], "size" => [800, 600], "workspace" => { "name" => "1" } }
+        "focusHistoryID" => order, "at" => [100, 100], "size" => [800, 600],
+        "workspace" => { "id" => 1, "name" => "1" } }
     end
 
     def call(*command, input: "")
@@ -39,16 +40,31 @@ class HereCommandTest < Minitest::Test
       end
     end
 
-    # A coarse look, or a PNG of the window as wide as its monitor's pixels.
+    # A coarse look (the early one until the window's picture is taken), its full pixels, or a PNG of the window
+    # as wide as its monitor's pixels.
     def grim(command)
-      return looks&.shift || "P6 picture" if command.last == "-"
+      if command.last == "-"
+        return details&.shift || ppm if command.include?("-g") && !command.include?("-s")
+
+        return (@pictured ? nil : early_look) || looks&.shift || "P6 picture"
+      end
 
       @sent << command
       if command.include?("-g")
-        width, height = command[command.index("-g") + 1][/\d+x\d+/].split("x").map { Integer(_1) * 2 }
+        @pictured = true
+        width, height = size(command)
         File.binwrite(command.last, "\x89PNG\r\n\x1A\n\0\0\0\rIHDR".b + [width, height].pack("NN"))
       end
       ""
+    end
+
+    def size(command) = command[command.index("-g") + 1][/\d+x\d+/].split("x").map { Integer(_1) * 2 }
+
+    # The window's pixels, all black but one at x, y.
+    def ppm(width = 1600, height = 1200, spot: nil)
+      bytes = "\0".b * (width * height * 3)
+      bytes.setbyte(((spot[1] * width) + spot[0]) * 3, 255) if spot
+      "P6\n#{width} #{height}\n255\n".b + bytes
     end
 
     # Another window takes the keyboard; one that is not there yet is a new window of chromium.
@@ -76,7 +92,8 @@ class HereCommandTest < Minitest::Test
         when "locked" then { "locked" => @locked }
         when "cursorpos" then { "x" => @pointer[0], "y" => @pointer[1] }
         else [{ "name" => "V-1", "width" => 3840, "height" => 2160, "scale" => 2.0, "x" => 0, "y" => 0,
-                "transform" => @transform, "focused" => true }]
+                "transform" => @transform, "focused" => true, "activeWorkspace" => { "id" => 1 },
+                "specialWorkspace" => { "id" => 0 } }]
         end
       )
     end
@@ -106,7 +123,11 @@ class HereCommandTest < Minitest::Test
       @sent << ["move", x, y, *extent]
     end
 
-    def press(button) = @sent << ["press", button]
+    def press(button)
+      @sent << ["press", button]
+      on_press&.call
+    end
+
     def release(button) = @sent << ["release", button]
     def scroll(notches, horizontal:) = @sent << ["scroll", notches, horizontal]
   end
@@ -114,7 +135,7 @@ class HereCommandTest < Minitest::Test
   # Stands in for ScreenText: answers each read with the next list of lines.
   class FakeReader
     attr_reader :sides
-    attr_accessor :answers, :missing, :while_reading
+    attr_accessor :answers, :missing, :while_reading, :dead
 
     def initialize(*answers)
       @answers = answers
@@ -122,6 +143,8 @@ class HereCommandTest < Minitest::Test
     end
 
     def ensure! = missing && raise(Wrangle::DriverUnavailable, "clicking by name needs a text reader: pip install")
+    # A python without rapidocr is there, but the reader does not start.
+    def start! = ensure! || (dead && raise(Wrangle::DriverUnavailable, "the text reader failed: no rapidocr"))
     def close = nil
 
     def read(_path, side:)
@@ -353,14 +376,14 @@ class HereCommandTest < Minitest::Test
   def presses = @fake.sent.select { _1.first == "press" }
 
   def test_a_name_is_clicked_in_its_middle_on_a_picture_of_the_front_window_alone
-    @reader.answers = [[["Cancel", 0, 0], ["Save", 200, 100]]]
+    @reader.answers = [[["Cancel", 0, 0], ["Save", 200, 100]], [["Cancel", 0, 0], ["Save", 200, 100]]]
 
     assert_equal 0, ask("click Save", "--front"), @err.string
     assert_equal ["grim", "-t", "png", "-l", "1", "-g", "100,100 800x600"], @fake.sent.first[0..-2]
     assert_equal(["move", 220, 155, 1920, 1080], @fake.sent.find { _1.first == "move" })
     assert_equal [%w[press left]], presses
-    assert_equal [960], @reader.sides
-    assert_equal "step 1 click \"Save\" ok at 220,155\n", @out.string
+    assert_equal [960, 1600], @reader.sides
+    assert_equal "step 1 click \"Save\" ok at 440,310\n", @out.string, "pixels of the screenshot, as click X Y takes"
   end
 
   def test_the_full_picture_is_read_only_when_the_small_one_has_no_such_name
@@ -369,11 +392,11 @@ class HereCommandTest < Minitest::Test
     assert_equal 0, command.run(["click-text", "Save", "--button", "right"]), @err.string
     assert_equal [960, 1600], @reader.sides
     assert_equal [%w[press right]], presses
-    assert_match(/clicked "Save" at 120,105/, @out.string)
+    assert_match(/clicked "Save" at 240,210/, @out.string)
   end
 
   def test_double_and_right_clicks_by_name
-    @reader.answers = [[["Save", 0, 0]], [["Save", 0, 0]]]
+    @reader.answers = [[["Save", 0, 0]]] * 4
 
     assert_equal 0, ask("double click Save then right click Save", "--front"), @err.string
     assert_equal [%w[press left], %w[press left], %w[press right]], presses
@@ -384,7 +407,8 @@ class HereCommandTest < Minitest::Test
     @reader.answers = [[["Twin", 0, 0], ["Twin", 0, 300]]]
 
     assert_equal 1, ask("click Twin then type hi", "--front")
-    assert_match(/step 1 STOPPED: "Twin" is there 2 times \("Twin" at 0,0, "Twin" at 0,300/, @out.string)
+    assert_match(/step 1 STOPPED: "Twin" is there 2 times \("Twin" at 240,210, "Twin" at 240,510, in pixels of the s/,
+                 @out.string)
 
     @reader.answers = [[], [["Cancel", 0, 0]]]
     assert_equal 1, ask("click Save then type hi", "--front")
@@ -402,16 +426,108 @@ class HereCommandTest < Minitest::Test
   end
 
   def test_nothing_is_clicked_when_the_window_moved_or_changed_after_its_picture
-    @reader.answers = [[["Save", 0, 0]], [["Save", 0, 0]]]
+    @reader.answers = [[["Save", 0, 0]]] * 4
     @reader.while_reading = -> { @fake.windows.last["at"] = [110, 100] }
 
     assert_equal 1, command.run(%w[click-text Save])
     assert_match(/moved or changed after its picture was taken; nothing was clicked/, @err.string)
 
     @reader.while_reading = nil
-    @fake.looks = ["P6 picture", "P6 #{"\xFF" * 400}".b]
+    @fake.looks = ["P6 picture", "P6 picture", "P6 #{"\xFF" * 400}".b]
+    @err.truncate(0)
     assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/moved or changed after its picture was taken/, @err.string)
     assert_empty presses
+  end
+
+  def test_nothing_is_clicked_when_the_window_was_still_changing_while_its_picture_was_taken
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    @fake.early_look = "P6 #{"\xFF" * 400}".b
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/still changing while its picture was taken; nothing was clicked/, @err.string)
+    assert_empty presses
+  end
+
+  def test_nothing_is_clicked_when_the_pixels_around_the_name_changed
+    @reader.answers = [[["Save", 200, 100]]] * 4
+    @fake.details = [@fake.ppm, @fake.ppm(spot: [240, 110])]
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/moved or changed after its picture was taken/, @err.string)
+    assert_empty presses
+
+    @fake.details = [@fake.ppm, @fake.ppm(spot: [900, 900])]
+    assert_equal 0, command.run(%w[click-text Save]), "a change elsewhere is a blinking cursor, not this name"
+  end
+
+  def test_nothing_is_clicked_under_a_floating_or_pinned_window
+    @reader.answers = [[["Save", 0, 0]]] * 6
+    @fake.windows += [@fake.window("0xd", "pavucontrol", 40, 2).merge("floating" => true, "at" => [600, 500])]
+
+    assert_equal 1, ask("click Save then type hi", "--front")
+    assert_match(/STOPPED: pavucontrol lies over foot; nothing was clicked/, @out.string)
+    assert_empty presses
+
+    @fake.windows.last.merge!("workspace" => { "id" => 2 })
+    assert_equal 0, command.run(%w[click-text Save]), "on a workspace that does not show, it covers nothing"
+    @fake.windows.last.merge!("pinned" => true)
+    assert_equal 1, command.run(%w[click-text Save]), "a pinned one shows everywhere"
+  end
+
+  def test_nothing_is_pressed_when_another_window_is_in_front_under_the_pointer
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    @fake.follow = { [120, 105] => "0xa" }
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/chromium came in front under the pointer; nothing was clicked/, @err.string)
+    assert_empty presses
+  end
+
+  # The click opens a dialog of foot; with follow_mouse, a pointer moved back onto foot would hand it the keys.
+  def opens_dialog
+    @fake.on_press = lambda do
+      @fake.windows += [@fake.window("0xd", "foot", 20, 0)]
+      @fake.front = "0xd"
+    end
+    @fake.follow = { [5, 5] => "0xb", [102, 102] => "0xb" }
+  end
+
+  def test_within_a_request_the_pointer_stays_where_it_clicked
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    opens_dialog
+
+    assert_equal 0, ask("click Save then type hi", "--front"), @out.string
+    assert_equal ["move", 120, 105, 1920, 1080], @fake.sent.select { _1.first == "move" }.last
+    assert_equal "0xd", @fake.front, "the dialog the click opened has the keys"
+  end
+
+  def test_a_click_on_its_own_leaves_the_button_and_the_window_it_opened_in_front
+    @reader.answers = [[["Save", 0, 0]]] * 2
+    opens_dialog
+
+    assert_equal 0, command.run(%w[click-text Save]), @err.string
+    assert_equal ["move", 102, 102, 1920, 1080], @fake.sent.select { _1.first == "move" }.last
+    assert_equal "0xd", @fake.front
+  end
+
+  def test_a_small_second_copy_found_only_in_the_full_picture_is_not_guessed
+    @reader.answers = [[["Save", 0, 0]], [["Save", 0, 0], ["Save", 900, 900]]]
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/"Save" is there 2 times/, @err.string)
+
+    @reader.answers = [[["Save", 0, 0]], [["Save", 900, 900]]]
+    assert_equal 1, command.run(%w[click-text Save]), "two reads that each see a different one"
+    assert_empty presses
+  end
+
+  def test_a_text_reader_that_does_not_start_is_found_before_anything_is_sent
+    @reader.dead = true
+
+    assert_equal 5, ask("new tab then click Save", "--front")
+    assert_match(/no rapidocr; nothing was sent/, @err.string)
+    assert_empty @fake.sent
   end
 
   def test_nothing_is_clicked_when_another_app_came_in_front

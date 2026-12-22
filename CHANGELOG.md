@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+- Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
+  and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
+  reader set up as `wrangle doctor` says (`WRANGLE_OCR`, a path or a name on `PATH`, or `~/.wrangle/ocr/venv`). A
+  name that is there twice, in the quick read or the full one, is refused. Nothing is clicked when the window was
+  still moving while its picture was taken, when another window lies over it, when another window is in front
+  under the pointer, or when the window or the pixels around the name changed after the picture. A reader that
+  cannot start stops the request before anything is sent, and says what it printed last. Places are pixels of the
+  screenshot, and a `do` request leaves the pointer where it clicked so a dialog the click opened keeps the keys.
+
 ## [0.10.0] - 2026-12-22
 
 Wrangle now runs on a Linux desktop too, in part. On Omarchy (Hyprland) it reads and presses apps, drives Chromium,
@@ -12,10 +22,6 @@ takes screenshots, types, clicks and runs plain requests.
   open in Chromium by default, and `wrangle doctor` says what is missing. What needs Swift says so.
 - `wrangle here` on a Hyprland desktop lists windows, takes screenshots, presses keys, types, clicks and scrolls, and
   `wrangle do` there does shortcuts, typing, scrolling and opening apps. Nothing is sent while the screen is locked.
-- Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
-  and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
-  reader set up as `wrangle doctor` says (`WRANGLE_OCR` or `~/.wrangle/ocr/venv`). A name that is there twice is
-  refused, and nothing is clicked when the window moved or changed after its picture.
 - `THIRD_PARTY_NOTICES.md`: the MIT notices of zDesk, OpenScreens and rootshell-vnc, whose work on Apple's
   messages the VNC client builds on.
 

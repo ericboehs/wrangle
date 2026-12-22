@@ -8,8 +8,10 @@ Optional: it needs RapidOCR and onnxruntime, in the python named by $WRANGLE_OCR
 
 It stays up while one command runs, so a second picture costs no model load. Each line of stdin is
 a JSON request {"path": PNG, "side": N}, where the text finder shrinks the picture to N pixels on its
-longer side (960 is fast; the full size finds smaller text). Each reply is one line of JSON:
-{"lines": [[text, x, y, w, h], ...]} in the picture's pixels, or {"error": message}.
+longer side (960 is fast; the full size finds smaller text). Before the first request it prints
+{"ready": true} once rapidocr and its models are loaded (the first run may download them). Each reply is
+one line of JSON: {"lines": [[text, x, y, w, h, words], ...]} in the picture's pixels, where words is
+[[word, x, y, w, h], ...] from the reader's own word boxes, or null; or {"error": message}.
 """
 import json
 import sys
@@ -31,15 +33,37 @@ def engine(side):
     return engines[side]
 
 
-def read(path, side):
-    result = engine(side)(path)
+def rect(box):
+    xs = [float(point[0]) for point in box]
+    ys = [float(point[1]) for point in box]
+    left, top = int(min(xs)), int(min(ys))
+    return [left, top, int(max(xs)) - left, int(max(ys)) - top]
+
+
+def words_of(result, count):
+    """The words' own boxes of each line, or None for a line without them."""
+    found = getattr(result, "word_results", None) or ()
+    if len(found) != count:
+        return [None] * count
     lines = []
+    for line in found:
+        try:
+            lines.append([[word, *rect(box)] for word, _score, box in line])
+        except (TypeError, ValueError, IndexError):
+            lines.append(None)
+    return lines
+
+
+def read(path, side):
+    run = engine(side)
+    try:
+        result = run(path, return_word_box=True)
+    except TypeError:  # a rapidocr without word boxes
+        result = run(path)
     boxes = result.boxes if result.boxes is not None else []
-    for box, text in zip(boxes, result.txts or ()):
-        xs = [float(point[0]) for point in box]
-        ys = [float(point[1]) for point in box]
-        left, top = int(min(xs)), int(min(ys))
-        lines.append([text, left, top, int(max(xs)) - left, int(max(ys)) - top])
+    texts = list(result.txts or ())
+    words = words_of(result, len(texts))
+    lines = [[text, *rect(box), words[index]] for index, (box, text) in enumerate(zip(boxes, texts))]
     lines.sort(key=lambda line: (line[2], line[1]))
     return lines
 
@@ -50,6 +74,12 @@ def main():
     except ImportError as error:
         print(json.dumps({"error": "rapidocr is not installed in %s: %s" % (sys.executable, error)}), flush=True)
         return
+    try:
+        engine(960)
+    except Exception as error:  # noqa: BLE001 - say why, rather than a traceback nobody reads
+        print(json.dumps({"error": "the reader did not load: %s: %s" % (type(error).__name__, error)}), flush=True)
+        return
+    print(json.dumps({"ready": True}), flush=True)
     for request in sys.stdin:
         try:
             asked = json.loads(request)

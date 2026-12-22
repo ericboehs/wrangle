@@ -146,13 +146,17 @@ module Wrangle
       @desktop.scroll(notches, over: (point if point.any?), horizontal: sideways, back: point.empty?)
     end
 
-    def clicked(name, options) = @out.puts("clicked #{name.inspect} at #{click_text(name, options).join(",")}")
+    # A click on its own moves the pointer off the button, so its lit look does not hide its text from the next picture.
+    def clicked(name, options) = @out.puts("clicked #{name.inspect} at #{click_text(name, options, back: true)}")
 
-    # options: button and count, as symbols from the command line or strings from a step.
-    def click_text(name, options)
+    # options: button and count, as symbols from the command line or strings from a step. Where it clicked, as
+    # pixels of the screenshot. Within a request the pointer stays where it clicked, so a dialog the click
+    # opened keeps the keyboard.
+    def click_text(name, options, back: false)
       button = options[:button] || options["button"] || "left"
       count = options[:count] || options["count"] || 1
-      TextClick.new(desktop: @desktop, reader: @reader).click(name, button:, count:)
+      spot = TextClick.new(desktop: @desktop, reader: @reader).click(name, button:, count:, back:)
+      @desktop.on_picture(*spot).join(",")
     end
 
     def windows
@@ -174,7 +178,7 @@ module Wrangle
     def prepare(steps, options)
       raise ArgumentError, "give --app or --front, not both" if options[:app] && options[:front]
 
-      @reader.ensure! if steps.any? { _1["action"] == "click" }
+      @reader.start! if steps.any? { _1["action"] == "click" }
 
       opens = steps.first["action"] == "open"
       raise ArgumentError, "say which app: --app NAME, or --front for the one in front" unless
@@ -208,7 +212,7 @@ module Wrangle
       when "key" then @desktop.key(step["key"])
       when "type" then @desktop.type(step["text"])
       when "wheel" then note = wheel(step["to"])
-      when "click" then note = " at #{click_text(step["says"], step).join(",")}"
+      when "click" then note = " at #{click_text(step["says"], step)}"
       end
       @out.puts("step #{number} #{describe(step)} ok#{note}") unless step["quiet"]
       @sleeper.call(step["wait"] || 0.2)

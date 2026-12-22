@@ -15,22 +15,59 @@ class ScreenTextTest < Minitest::Test
     assert_includes error.message, "~/.wrangle/ocr/venv/bin/pip install rapidocr onnxruntime"
   end
 
-  def test_it_asks_the_helper_one_line_at_a_time_and_keeps_it_up
-    replies = ['{"lines":[["Save",1,2,3,4]]}', '{"error":"bad picture"}']
+  def test_a_name_in_wrangle_ocr_is_looked_for_on_the_path
+    Dir.mktmpdir do |dir|
+      python = File.join(dir, "python3")
+      File.write(python, "")
+      File.chmod(0o755, python)
+
+      assert_equal python, Wrangle::ScreenText.python("WRANGLE_OCR" => "python3", "PATH" => "/nowhere:#{dir}")
+    end
+  end
+
+  # Stands in for Open3.popen3: the helper's stdout and stderr, written ahead.
+  def helper(replies, said = "")
     started = []
-    start = lambda do |*command, **|
+    start = lambda do |*command|
       started << command
       input, = IO.pipe
       output, writer = IO.pipe
+      errors, error_writer = IO.pipe
       replies.each { writer.puts(_1) }
-      [input.tap { |io| def io.puts(*) = nil }, output, Thread.new { nil }]
+      writer.close
+      error_writer.write(said)
+      error_writer.close
+      [input.tap { |io| def io.puts(*) = nil }, output, errors, Thread.new { nil }]
     end
+    [start, started]
+  end
+
+  def test_it_waits_for_the_helper_to_be_ready_then_asks_one_line_at_a_time
+    start, started = helper(['{"ready":true}',
+                             '{"lines":[["Save",1,2,3,4],["Save As",0,9,70,20,[["Save",0,9,40,20]]]]}',
+                             '{"error":"bad picture"}'])
     reader = Wrangle::ScreenText.new(python: RbConfig.ruby, start:)
 
-    assert_equal [{ "text" => "Save", "x" => 1, "y" => 2, "w" => 3, "h" => 4 }], reader.read("/p.png", side: 960)
+    lines = reader.read("/p.png", side: 960)
+    assert_equal({ "text" => "Save", "x" => 1, "y" => 2, "w" => 3, "h" => 4 }, lines.first)
+    assert_equal [{ "text" => "Save", "x" => 0, "y" => 9, "w" => 40, "h" => 20 }], lines.last["words"]
     assert_raises(Wrangle::DriverUnavailable) { reader.read("/p.png", side: 1600) }
     assert_equal 1, started.length
     assert_equal Wrangle::ScreenText::HELPER, started.first.last
     reader.close
+  end
+
+  def test_a_reader_that_cannot_load_is_found_when_it_starts
+    start, = helper(['{"error":"rapidocr is not installed"}'])
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: RbConfig.ruby, start:).start! }
+
+    assert_match(/rapidocr is not installed/, error.message)
+  end
+
+  def test_a_reader_that_stops_says_what_it_said_last
+    start, = helper([], "Downloading model...\nMemoryError\n")
+    error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::ScreenText.new(python: RbConfig.ruby, start:).start! }
+
+    assert_match(/stopped \(it said: Downloading model...\nMemoryError\)/, error.message)
   end
 end

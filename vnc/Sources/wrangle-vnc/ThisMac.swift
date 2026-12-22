@@ -343,8 +343,13 @@ enum ThisMac {
         for line in onScreen
         where (line.x - 4...line.x + line.w + 4).contains(target.x) && (line.y - 4...line.y + line.h + 4).contains(target.y)
         {
-            if let word = FocusGuard.risky([line.text], refused: refused) {
-                try askFirst("the text there reads \"\(word)\"")
+            // OCR reads a line a little differently from one picture to the next; what the control says of
+            // itself does not, so the tag that binds a yes is made from that when there is any.
+            let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            let said = controlTexts(at: point)
+            if let reason = FocusGuard.reason("the text there reads", texts: [line.text], refused: refused,
+                                              tagged: said.isEmpty ? nil : said) {
+                try askFirst(reason)
             }
         }
     }
@@ -422,35 +427,55 @@ enum ThisMac {
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
-        let reason = FocusGuard.risky(focused.map(texts) ?? [], refused: refused)
-            .map { "what has the keyboard reads \"\($0)\"" }
-            ?? (enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil)
-        if let reason {
-            if FocusGuard.waived(reason, allowed: allowedAsks) { return }
-            if askable { throw AskFirst(reason) }
+        // Both are read: a yes to the focused field's word never skips the dialog's default button.
+        let reasons = [
+            FocusGuard.reason("what has the keyboard reads", texts: focused.map(texts) ?? [], refused: refused),
+            enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil,
+        ]
+        if askable { checkedFocus = focused }
+        let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
+        switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
     }
 
-    /// Right before the button goes down: the page may have put another control under the pointer.
-    private static func checkControl(at point: CGPoint) throws {
-        guard let refused else { return }
+    /// What had the keyboard at the step's first check: a yes holds mid-type only while it still does.
+    private static var checkedFocus: AXUIElement?
+
+    /// What the element under a point says of itself, and its control's when it sits inside one.
+    private static func controlTexts(at point: CGPoint) -> [String] {
         var hit: AXUIElement?
         AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
-        guard let hit else { return }
+        guard let hit else { return [] }
         var said = texts(of: hit)
         let controls: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
                                      "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
         if let parent = element(attribute(hit, kAXParentAttribute)), controls.contains(role(parent) ?? "") {
             said += texts(of: parent)
         }
-        if let text = FocusGuard.risky(said, refused: refused) { try askFirst("the control there reads \"\(text)\"") }
+        return said
+    }
+
+    /// Right before the button goes down: the page may have put another control under the pointer.
+    /// `askable`: no click of this step was sent yet. A risk found on a later click of a double click blocks:
+    /// a yes would rerun the step and click again.
+    private static func checkControl(at point: CGPoint, askable: Bool) throws {
+        guard let refused else { return }
+        try askFirst(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused),
+                     askable: askable)
     }
 
     /// Put to the user unless they already said yes to exactly this reason for this step.
-    private static func askFirst(_ reason: String) throws {
-        if FocusGuard.waived(reason, allowed: allowedAsks) { return }
-        throw AskFirst(reason)
+    private static func askFirst(_ reason: String?, askable: Bool = true) throws {
+        switch FocusGuard.verdict([reason], allowed: allowedAsks, askable: askable) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
     }
 
     private static var held = HeldInput()
@@ -669,7 +694,7 @@ enum ThisMac {
             try checkFront()
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
             if pinned { try checkFront() }
-            try checkControl(at: point)
+            try checkControl(at: point, askable: number == 1)
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))

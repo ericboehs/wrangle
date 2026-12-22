@@ -263,7 +263,31 @@ class AgentCommandTest < Minitest::Test
     writer.puts "y"
     assert_equal [:line, "y\n"], Timeout.timeout(2) { queue.pop }
   ensure
-    command&.instance_variable_get(:@reader)&.kill
+    command&.instance_variable_get(:@terminal_reader)&.kill
+    [reader, writer].each { _1&.close }
+  end
+
+  # A line typed at the terminal before the first question never answers it.
+  def test_a_line_typed_before_the_first_question_is_not_an_answer
+    fake(<<~RUBY)
+      $stdin.gets
+      sleep 0.3
+      File.write(File.join(ENV['WRANGLE_AGENT_DIR'], 'pending.json'), JSON.generate(question: 'q', detail: 'd', digest: 'abc'))
+      puts JSON.generate(type: 'extension_ui_request', id: 'x1', method: 'confirm', title: 't', message: 'm')
+      File.write(__FILE__ + '.reply', $stdin.gets)
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'ok'}]})
+      puts JSON.generate(type: 'agent_settled')
+    RUBY
+    reader, writer = IO.pipe
+    reader.define_singleton_method(:tty?) { true }
+    writer.puts "y"
+    command = Wrangle::AgentCommand.new(binary: @fake, limit: 3, wait: 0.6, input: reader,
+                                        front: -> { %w[Notes com.apple.Notes] })
+    capture_io { command.run(["test"]) }
+    assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => false },
+                 JSON.parse(File.read("#{@fake}.reply")))
+  ensure
+    command&.instance_variable_get(:@terminal_reader)&.kill
     [reader, writer].each { _1&.close }
   end
 end

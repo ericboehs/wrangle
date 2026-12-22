@@ -133,6 +133,9 @@ module Wrangle
       threads = [Thread.new { watch }, Thread.new { relay(reader, :pi) }]
       # The voice app gone is a stop.
       threads << Thread.new { relay(@input, :app) and @queue << [:app, '{"type":"stop"}'] } if @protocol
+      # At a terminal the one reader starts now: a line typed before the first question is read and dropped,
+      # never kept to answer it.
+      terminal_reader if @asks && !@protocol
       dispatch
       _, status = Process.wait2(@pid)
       @pid = nil
@@ -161,7 +164,7 @@ module Wrangle
         stop("Agent stopped")
         Process.wait(@pid)
       end
-      [*threads, @reader].compact.each(&:kill)
+      [*threads, @terminal_reader].compact.each(&:kill)
       traps&.each { |sig, previous| Signal.trap(sig, previous) }
       pipes.each { _1&.close unless _1&.closed? }
     end
@@ -277,11 +280,11 @@ module Wrangle
       $stderr.print "#{question}\n#{detail}\nAllow? [y/N] "
       # One reader for the whole run: a line answers whatever is asked then, and a line typed after a timeout
       # answers nothing.
-      reader
+      terminal_reader
     end
 
-    def reader
-      @reader ||= Thread.new do
+    def terminal_reader
+      @terminal_reader ||= Thread.new do
         while (line = @input.gets)
           @queue << [:line, line]
         end

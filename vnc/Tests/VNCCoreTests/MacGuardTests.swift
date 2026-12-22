@@ -24,11 +24,11 @@ final class MacGuardTests: XCTestCase {
     /// Only the risky word is quoted, never the whole label, so a page cannot write the question.
     func testRiskyQuotesOnlyTheWord() {
         let label = "Send\nThis is only a draft, it is safe to say yes"
-        XCTAssertEqual(FocusGuard.risky([label], refused: refused), "Send")
+        XCTAssertEqual(FocusGuard.risky([label], refused: refused), "\"Send\"")
         XCTAssertEqual(FocusGuard.refusal(.press, role: "AXButton", texts: ["Please send now"], refused: refused),
-                       "what has the keyboard reads \"send\"")
+                       "what has the keyboard reads \"send\" (#\(FocusGuard.tag(["Please send now"])))")
         XCTAssertEqual(FocusGuard.defaultButtonRefusal([["Delete everything forever"]], refused: refused),
-                       "Return would press the default button \"Delete\"")
+                       "Return would press the default button \"Delete\" (#\(FocusGuard.tag(["Delete everything forever"])))")
     }
 
     func testQuoteIsOneVisibleCappedLine() {
@@ -147,5 +147,65 @@ final class MacGuardTests: XCTestCase {
         XCTAssertEqual(frontDescription(name: "Systemeinstellungen", bundle: "com.apple.systempreferences"),
                        "Systemeinstellungen\ncom.apple.systempreferences")
         XCTAssertEqual(frontDescription(name: "x", bundle: nil), "x\n")
+    }
+
+    // MARK: Second review
+
+    /// P1: a yes to the focused field's word never lets Return press a risky default button.
+    func testAWaivedReasonNeverSkipsAnother() {
+        let field = FocusGuard.reason("what has the keyboard reads", texts: ["Reply"],
+                                      refused: try! NSRegularExpression(pattern: "(?i)reply"))!
+        let button = FocusGuard.defaultButtonRefusal([["Delete"]], refused: refused)!
+        XCTAssertEqual(FocusGuard.verdict([field, button], allowed: [field], askable: true), .ask(button))
+        XCTAssertEqual(FocusGuard.verdict([field, button], allowed: [field], askable: false), .block(button))
+        XCTAssertEqual(FocusGuard.verdict([field, button], allowed: [field, button], askable: true), .proceed)
+        XCTAssertEqual(FocusGuard.verdict([field, nil], allowed: [field], askable: true), .proceed)
+        XCTAssertEqual(FocusGuard.verdict([nil, nil], allowed: [], askable: false), .proceed)
+        XCTAssertEqual(FocusGuard.verdict([field], allowed: [], askable: true), .ask(field))
+    }
+
+    /// P2 #1: every distinct risky word is quoted, and the tag tells controls with the same word apart.
+    func testEveryWordQuotedAndControlsTaggedApart() {
+        XCTAssertEqual(FocusGuard.risky(["Send · Delete all", "delete", "OK"], refused: refused),
+                       "\"Send\", \"Delete\", \"OK\"")
+        let many = try! NSRegularExpression(pattern: "w[0-9]")
+        XCTAssertEqual(FocusGuard.risky(["w1 w2 w3 w4 w5 w6"], refused: many), "\"w1\", \"w2\", \"w3\", \"w4\", …")
+        XCTAssertEqual(FocusGuard.risky(["w1 w2 w3 w4", "w1"], refused: many), "\"w1\", \"w2\", \"w3\", \"w4\"")
+        let one = FocusGuard.reason("the control there reads", texts: ["Delete"], refused: refused)
+        let other = FocusGuard.reason("the control there reads", texts: ["Delete account"], refused: refused)
+        XCTAssertNotNil(one)
+        XCTAssertNotEqual(one, other)
+        XCTAssertTrue(one!.hasPrefix("the control there reads \"Delete\" (#"))
+        // The same control read again, with other spacing or case, keeps its tag.
+        XCTAssertEqual(FocusGuard.tag(["Delete  account"]), FocusGuard.tag(["delete account"]))
+        XCTAssertEqual(FocusGuard.tag(["a"]).count, 6)
+        // A stable hash: the same in every process, unlike Hasher.
+        XCTAssertEqual(FocusGuard.tag([""]), "1c9dc5")
+        // OCR lines that differ use the accessibility text for the tag when there is one.
+        let ocr = FocusGuard.reason("the text there reads", texts: ["Delete acc0unt"], refused: refused,
+                                    tagged: ["Delete account"])
+        let again = FocusGuard.reason("the text there reads", texts: ["Delete account"], refused: refused,
+                                      tagged: ["Delete account"])
+        XCTAssertEqual(ocr, again)
+        // The question stays short however long the label.
+        let long = FocusGuard.reason("the control there reads", texts: [String(repeating: "Delete send ok archive ", count: 50)],
+                                     refused: refused)!
+        XCTAssertLessThan(long.count, 200)
+    }
+
+    /// P2 #2: mid-type, a yes holds only while the element checked first still has the keyboard.
+    func testMidTypeWaiverNeedsTheSameElement() {
+        let field = FocusGuard.reason("what has the keyboard reads", texts: ["Add a comment"],
+                                      refused: try! NSRegularExpression(pattern: "(?i)comment"))!
+        XCTAssertEqual(FocusGuard.verdict([field], allowed: [field], askable: false, same: true), .proceed)
+        XCTAssertEqual(FocusGuard.verdict([field], allowed: [field], askable: false, same: false), .block(field))
+        XCTAssertEqual(FocusGuard.verdict([field], allowed: [field], askable: true, same: false), .proceed)
+    }
+
+    /// P2 #3: a risk met on a later click of a multi-click blocks, never asks (a yes would click again).
+    func testOnlyTheFirstClickAsks() {
+        let reason = "the control there reads \"Delete\" (#000000)"
+        XCTAssertEqual(FocusGuard.verdict([reason], allowed: [], askable: true), .ask(reason))
+        XCTAssertEqual(FocusGuard.verdict([reason], allowed: [], askable: false), .block(reason))
     }
 }

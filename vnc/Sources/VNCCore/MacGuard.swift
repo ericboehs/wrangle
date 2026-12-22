@@ -59,7 +59,7 @@ public enum FocusGuard {
                 : "text only goes to a text field, not \(role)"
         }
         guard checksLabel else { return nil }
-        return risky(texts, refused: refused).map { "what has the keyboard reads \"\($0)\"" }
+        return reason("what has the keyboard reads", texts: texts, refused: refused)
     }
 
     /// The most a quoted risky word may be, so screen text can never write the question.
@@ -93,19 +93,70 @@ public enum FocusGuard {
 
     /// Return in a dialog presses its default button, whatever has the keyboard: its label is read too.
     public static func defaultButtonRefusal(_ buttons: [[String]], refused: NSRegularExpression) -> String? {
-        buttons.lazy.compactMap { risky($0, refused: refused) }.first.map {
-            "Return would press the default button \"\($0)\""
-        }
+        guard let texts = buttons.first(where: { risky($0, refused: refused) != nil }) else { return nil }
+        return reason("Return would press the default button", texts: texts, refused: refused)
     }
 
-    /// The risky word in the first text that matches, quoted, if any. Never the whole text.
+    /// The most risky words one reason quotes.
+    public static let wordLimit = 4
+
+    /// Every distinct risky word across the texts, in order, deduplicated without regard to case, each quoted
+    /// and capped. Never the whole text. Nil when none matches.
     public static func risky(_ texts: [String], refused: NSRegularExpression) -> String? {
+        var seen: Set<String> = []
+        var words: [String] = []
+        var more = false
         for text in texts {
-            guard let match = refused.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-                  let range = Range(match.range, in: text) else { continue }
-            return quote(String(text[range]))
+            for match in refused.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let range = Range(match.range, in: text), !range.isEmpty else { continue }
+                let word = String(text[range])
+                guard seen.insert(word.lowercased()).inserted else { continue }
+                if words.count == wordLimit { more = true; break }
+                words.append("\"\(quote(word))\"")
+            }
         }
-        return nil
+        guard !words.isEmpty else { return nil }
+        return words.joined(separator: ", ") + (more ? ", …" : "")
+    }
+
+    /// A short, stable tag of the whole texts, so a yes is tied to that one control: "Delete" and
+    /// "Delete account" read alike but tag apart. Case and runs of space are ignored, so the same label read
+    /// again gives the same tag. FNV-1a, not Swift's Hasher, which differs from run to run.
+    public static func tag(_ texts: [String]) -> String {
+        let joined = texts.map { quoteLine($0).lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .joined(separator: "\n")
+        var hash: UInt32 = 0x811C_9DC5
+        for byte in joined.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 0x0100_0193
+        }
+        return String(format: "%06x", hash & 0xFF_FFFF)
+    }
+
+    /// `prefix "Word", "Other" (#tag)`, or nil when nothing is risky. `tagged` are the texts the tag is made
+    /// from, when another reading of the same control is steadier than `texts` (accessibility over OCR).
+    public static func reason(_ prefix: String, texts: [String], refused: NSRegularExpression,
+                              tagged: [String]? = nil) -> String?
+    {
+        risky(texts, refused: refused).map { "\(prefix) \($0) (#\(tag(tagged ?? texts)))" }
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        case proceed
+        case ask(String)
+        case block(String)
+    }
+
+    /// Every reason found must be one the user said yes to; one waived reason never lets another through.
+    /// `askable`: nothing of the step was sent yet. Once something was, a reason is not asked but blocks, and a
+    /// waiver holds only while the same element is the one that was checked first (`same`).
+    public static func verdict(_ reasons: [String?], allowed: [String], askable: Bool, same: Bool = true) -> Verdict {
+        let found = reasons.compactMap { $0 }
+        guard !found.isEmpty else { return .proceed }
+        let open = found.first { !waived($0, allowed: allowed) }
+        if open == nil, askable || same { return .proceed }
+        let reason = open ?? found[0]
+        return askable ? .ask(reason) : .block(reason)
     }
 }
 

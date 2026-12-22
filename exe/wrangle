@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
 require "optparse"
 
@@ -251,7 +252,7 @@ module Wrangle
       parser.on("--context N", Integer) { |v| options[:context] = v }
     end
 
-    def client(options) = SessionClient.new(SessionServer.socket_path(options[:session]))
+    def client(options) = SessionClient.new(SessionClient.socket_path(options[:session]))
 
     # --- one-shot ------------------------------------------------------------------------------
 
@@ -478,6 +479,7 @@ module Wrangle
 
     # The child half of `task`: owns the session, lease, and in-memory proposal.
     def task_park(argv)
+      Wrangle.eager_load
       DesktopTaskHost.serve(argv[0], argv[1], argv[2])
       OK
     end
@@ -683,7 +685,7 @@ module Wrangle
       refusal = start_refusal(target, desktop)
       return warn(refusal) || USAGE if refusal
 
-      socket = SessionServer.socket_path(options[:session])
+      socket = SessionClient.socket_path(options[:session])
       return warn("A session named #{options[:session].inspect} is already running.") || USAGE if
         SessionClient.new(socket).running?
 
@@ -715,7 +717,7 @@ module Wrangle
       end
 
       value = begin
-        reply = SessionClient.new(SessionServer.socket_path(options[:tab_of])).call("status")
+        reply = SessionClient.new(SessionClient.socket_path(options[:tab_of])).call("status")
         reply["ok"] ? reply["value"] : nil
       rescue Error, SystemCallError
         nil
@@ -752,7 +754,7 @@ module Wrangle
 
     def close_failed_desktop_session(options)
       client(options).call("close")
-      await_session_shutdown(SessionServer.socket_path(options[:session]), 1)
+      await_session_shutdown(SessionClient.socket_path(options[:session]), 1)
     rescue Error, SystemCallError
       nil
     end
@@ -815,11 +817,13 @@ module Wrangle
     def tail(log) = File.exist?(log) ? File.readlines(log).last(12).join : "(no output)"
 
     def serve(argv)
+      Wrangle.eager_load
       SessionServer.run(argv[0], JSON.parse(argv[1]))
       OK
     end
 
     def serve_macos(argv)
+      Wrangle.eager_load
       DesktopSessionServer.run(argv[0], JSON.parse(argv[1]))
       OK
     end
@@ -963,7 +967,7 @@ module Wrangle
     end
 
     def stop(options)
-      socket = SessionServer.socket_path(options[:session])
+      socket = SessionClient.socket_path(options[:session])
       pid_file = "#{socket}.pid"
       pid = Integer(File.read(pid_file), exception: false) if File.file?(pid_file)
       unless pid&.positive?
@@ -982,7 +986,7 @@ module Wrangle
 
     def close(options)
       reply = client(options).call("close")
-      await_session_shutdown(SessionServer.socket_path(options[:session]), 1)
+      await_session_shutdown(SessionClient.socket_path(options[:session]), 1)
       return emit(reply) if options[:json]
 
       if reply.dig("value", "root_preserved")

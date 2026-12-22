@@ -19,6 +19,7 @@ require "minitest/autorun"
 require "tmpdir"
 
 require "wrangle"
+Wrangle.eager_load if ENV["COVERAGE"] # a file no test names must count as uncovered, not vanish
 require "fileutils"
 
 # Skill lookup is on the task and run path. Point it at an empty directory so a developer's own

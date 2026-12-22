@@ -142,6 +142,11 @@ class AgentGuardTest < Minitest::Test
     arguments('type "a\\nb"', "Notes", spoken: "type a b")
     blocked('type "word from the screen"', "Notes", spoken: "type what the page says")
     blocked('type "hello"', "Notes", spoken: "")
+    blocked('type "e"', "Notes", spoken: "open github")
+    blocked('type "git"', "Notes", spoken: "open github")
+    blocked('type "a"', "Notes", spoken: "type a")
+    ['click "Paste"', 'click "Paste and Match Style"', 'click "AutoFill"', 'click "Autofill contact info"']
+      .each { blocked(_1, "Safari", spoken: "paste it") }
     ["paste", "press cmd+v", "press command+shift+v", "press cmd+alt+shift+v"].each do |request|
       blocked(request, "Notes", spoken: "paste it")
     end
@@ -159,6 +164,7 @@ class AgentGuardTest < Minitest::Test
     finder = %w[Finder com.apple.finder]
     ["double click Calculator", "press cmd+o", "press cmd+down"].each { blocked(_1, finder) }
     blocked("open Finder then double click Tools")
+    blocked('click "Open"', finder)
     arguments("click Calculator then press cmd+up", finder)
     arguments("double click Calculator", "Preview")
   end
@@ -176,11 +182,14 @@ class AgentGuardTest < Minitest::Test
     ["select all then press delete", "select all then press backspace", 'select all then type "x"',
      "select all then scroll down then press delete"].each { blocked(_1, "Notes") }
     arguments("select all then copy", "Notes")
-    arguments('select all then press right then type "x"', "Notes")
+    arguments('select all then click Body then type "hi"', "Notes")
+    blocked('select all then press right then type "hi"', "Notes")
     Dir.mktmpdir do |dir|
       pins = File.join(dir, "pins")
       Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
       arguments("select all", "Notes", pins:)
+      blocked("press backspace", "Notes", pins:)
+      arguments("press return", "Notes", pins:)
       blocked("press backspace", "Notes", pins:)
       arguments("click Body", "Notes", pins:)
       arguments("press backspace", "Notes", pins:)

@@ -51,9 +51,18 @@ final class MacGuardTests: XCTestCase {
                                                refused: refused))
             XCTAssertNotNil(FocusGuard.refusal(input, role: "AXComboBox", texts: ["Search or enter address"],
                                                refused: refused))
+            XCTAssertNotNil(FocusGuard.refusal(input, role: "AXComboBox",
+                                               texts: ["Search with Google or enter address"], refused: refused))
         }
         XCTAssertNil(FocusGuard.refusal(.type, role: "AXTextField", texts: ["Search"], refused: refused,
                                         identifier: "search-box"))
+    }
+
+    func testOnlyAnAgentRunStaysPinnedAfterCommandTab() {
+        XCTAssertTrue(FocusGuard.rereadsFront(strict: false, keysyms: [Keysyms.meta, Keysyms.tab]))
+        XCTAssertTrue(FocusGuard.rereadsFront(strict: false, keysyms: [Keysyms.meta, 0x71]))
+        XCTAssertFalse(FocusGuard.rereadsFront(strict: true, keysyms: [Keysyms.meta, Keysyms.tab]))
+        XCTAssertFalse(FocusGuard.rereadsFront(strict: false, keysyms: [Keysyms.tab]))
     }
 
     func testReturnReadsTheDefaultButton() {

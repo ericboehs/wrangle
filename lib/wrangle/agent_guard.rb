@@ -58,7 +58,7 @@ module Wrangle
              "transfer", "install", "uninstall", "allow", "trust", "agree", "authorize", "discard", "trash", "reset",
              "don['’]t\\s+save", "publish", "merge", "approve", "accept", "share", "deploy", 'force\\s+quit', "ok",
              "yes", "continue", "clear", "archive", "leave", "replace", "repost", "retweet", "comment", "reply",
-             "commit", "push", "run", "execute", "follow", "like"].freeze
+             "commit", "push", "run", "execute", "follow", "like", "paste", "auto-?fill"].freeze
     # Also handed to the Mac tool, which checks the line of text a click really lands on.
     RISK = "\\b(?:#{WORDS.join("|")})\\b".freeze
 
@@ -167,7 +167,8 @@ module Wrangle
       if @selected && (step["action"] == "type" || key.match?(/(?:\A|\+)(?:Delete|BackSpace)\z/))
         refuse("Delete or typing after select all would replace everything")
       end
-      @selected = all || (@selected && step["action"] == "wheel")
+      # This-mac may refuse a later key, so only a click or an open, never a key that may not have run, clears it.
+      @selected = all || (@selected && !%w[click open].include?(step["action"]))
     end
 
     def selection_file = "#{@pins}.selected"
@@ -213,10 +214,14 @@ module Wrangle
       refuse("in Finder #{combo} opens the selected file")
     end
 
-    # Text the agent types must come from the request itself, never from the screen or the clipboard.
+    # Text the agent types must come from the request itself, never from the screen or the clipboard: whole words
+    # only, and never one character, so text cannot be spelled out a letter at a time across steps or calls.
     def said?(text)
       typed = squash(text)
-      typed.empty? || squash(@spoken).include?(typed)
+      return true if typed.empty?
+      return false if typed.length < 2
+
+      squash(@spoken).match?(/(?<![[:alnum:]])#{Regexp.escape(typed)}(?![[:alnum:]])/)
     end
 
     def squash(text) = text.to_s.unicode_normalize(:nfkc).downcase.gsub(/[[:space:]]+|\\n/, " ").strip
@@ -225,6 +230,7 @@ module Wrangle
       refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
       refuse("unsafe click: #{step["says"]}") if step["says"].match?(/#{RISK}/i)
+      refuse("no Open in Finder: it opens the selected file") if finder && step["says"].to_s.match?(/\bopen\b/i)
     end
 
     def check_open(step)

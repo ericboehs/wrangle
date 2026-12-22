@@ -26,6 +26,10 @@
   the dialog's default button, more risky words and apps are listed, and Chromium and Electron apps are asked for
   their accessibility tree. Not covered: native pop-up menus, other Command or Control shortcuts, and address fields
   of browsers not listed.
+- A third review: typed text must be whole words of the request and longer than one character (no spelling text out
+  across steps); Paste and Autofill are risky words, so the Paste menu item is refused; Finder's Open menu item is
+  refused; Firefox's address field is recognised; Select All stays marked until a click or an open. Voice commands
+  re-read the front app after Command–Tab, –Q or –H again (agent runs stay pinned).
 
 ### Fixed
 - Plain voice commands open an app by a localized name or an alias again; only agent runs need its file name.

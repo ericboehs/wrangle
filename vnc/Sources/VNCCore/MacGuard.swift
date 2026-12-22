@@ -31,11 +31,18 @@ public enum FocusGuard {
     /// A browser's address field navigates whatever is put in it, even with no Return: a suggestion is a click.
     public static let addressIdentifiers: Set<String> = ["WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD"]
     public static let addressLabels = ["address and search bar", "search or enter address", "search or enter url",
-                                       "smart search field", "address bar"]
+                                       "smart search field", "address bar", "or enter address"]
 
     public static func isAddressField(identifier: String?, texts: [String]) -> Bool {
         if let identifier, addressIdentifiers.contains(identifier) { return true }
         return texts.contains { text in addressLabels.contains { text.lowercased().contains($0) } }
+    }
+
+    /// After Command+Tab, Q or H another app is rightly in front. An agent run (strict) stays pinned instead; a
+    /// plain voice command, which also passes --require-front, must still re-read it.
+    public static func rereadsFront(strict: Bool, keysyms: [UInt32]) -> Bool {
+        guard !strict, keysyms.contains(Keysyms.meta), let last = keysyms.last else { return false }
+        return [Keysyms.tab, 0x71, 0x68].contains(last)
     }
 
     /// Nil when allowed, else the reason. `role` is nil when nothing could be read, which refuses: fail closed.

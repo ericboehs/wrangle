@@ -600,8 +600,8 @@ click lands on and the control under the pointer just before the button goes dow
   Reddit, BBC). No subdomain other than `www.`, and no path, unless you said it; no `?`, `#` or user name.
 - It never puts the keyboard in the address bar: Command–L, –T and –N are refused, and so is typing into a browser's
   address field (Safari, and Chromium and Firefox by its label).
-- It types only text you said (case and spaces aside), and never pastes, so nothing read off the screen or the
-  clipboard goes into a form.
+- It types only whole words you said (case and spaces aside), never a single character, so text can't be spelled
+  out a letter at a time; and it never pastes, by shortcut or by the Paste menu item, or clicks Autofill.
 - Before every key without Command or Control it reads what has the keyboard, and a highlighted menu item, and
   refuses a risky one; Return also reads the window's default button. Letter, digit and sign keys without Command or
   Control are refused outright (in Gmail `e` archives and `#` deletes), and like Delete, Backspace and typed text
@@ -609,8 +609,9 @@ click lands on and the control under the pointer just before the button goes dow
   accessibility tree first.
 - No right click, no Control–F-key (menu bar and Dock), no Option–Space or Command–Space (launchers), no Force Quit,
   no Command–D (Don't Save), no Mail archive or junk shortcuts, no Delete or typing right after Select All, and in
-  Finder no double click, Command–O or Command–Down (they open the selected file).
-- Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow and Like.
+  Finder no double click, Command–O, Command–Down or Open menu item (they open the selected file). Select All stays
+  marked until a click or an open, even across a key this-mac refused.
+- Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
 - It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
   Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs, Docker,
   or the Claude and ChatGPT apps, matched by name and by bundle identifier, and takes no picture of a password store.

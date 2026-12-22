@@ -432,7 +432,6 @@ enum ThisMac {
     }
 
     /// These are meant to leave the app. After anything else, a new app in front is one that barged in.
-    private static let leaving: Set<UInt32> = [Keysyms.tab, 0x71, 0x68]
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         if let target, case .click = step.action { try checkLine(at: target) }
@@ -444,7 +443,7 @@ enum ThisMac {
                 try checkFocus(input, enter: keysyms.last == Keysyms.return)
             }
             try press(keysyms, combo: combo)
-            if !pinned, keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
+            if FocusGuard.rereadsFront(strict: strict, keysyms: keysyms) {
                 try await pause(0.4)
                 expected = frontmost()
             }

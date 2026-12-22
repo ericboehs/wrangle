@@ -1,7 +1,7 @@
 {
   "name": "wrangle",
   "version": "0.8.0",
-  "description": "Drive one real Safari window from the shell: open a page, see what it offers, click, type, and read results back.",
+  "description": "Computer use for AI agents: Safari, macOS apps, Linux apps and VMs.",
   "license": "MIT",
   "author": "Eric Boehs",
   "keywords": [

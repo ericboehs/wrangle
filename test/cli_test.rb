@@ -43,7 +43,7 @@ class CliTest < Minitest::Test
     [[], ["help"], ["-h"], ["--help"]].each do |argv|
       out, status = run_cli(*argv)
 
-      assert_match(/hand one Safari window to a program/, out)
+      assert_match(/computer use for AI agents/, out)
       assert_equal 0, status, "`wrangle #{argv.join(" ")}` should not be an error"
     end
   end

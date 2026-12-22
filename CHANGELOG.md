@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - README: what drives a Linux desktop or a VM and what each needs, and install steps that no longer pin 0.2.0.
+- Wrangle is now described as full computer use, with what each tool does and does not hold back.
 
 ## [0.8.0] - 2026-12-21
 

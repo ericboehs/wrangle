@@ -44,7 +44,7 @@ require_relative "wrangle/vnc_tool"
 require_relative "wrangle/atspi"
 require_relative "wrangle/atspi_command"
 
-# Scoped computer use for macOS: one Safari window or one app window, and no more than that.
+# Computer use for AI agents: Safari, macOS apps, Linux apps and VMs.
 #
 # Wrangle drives an ordinary Safari window through Apple Events. There is no automation session and
 # no extension, so the window stays a real one the user can see, keep, and take back at any moment.

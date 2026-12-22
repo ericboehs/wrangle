@@ -3,15 +3,10 @@
 [![CI](https://github.com/ericboehs/wrangle/actions/workflows/ci.yml/badge.svg)](https://github.com/ericboehs/wrangle/actions/workflows/ci.yml)
 [![Gem Version](https://img.shields.io/gem/v/wrangle.svg)](https://rubygems.org/gems/wrangle)
 
-**Scoped computer use from your Mac: hand a program one Safari window, one app window, or a Linux or macOS VM, and no more than that.**
+**Full computer use for AI agents, run from your Mac: Safari, macOS apps, Chromium, Linux apps and whole VMs.**
 
-Wrangle drives an ordinary Safari window through Apple Events, or one exact macOS application window
-through a shipped native helper over the accessibility stack. Either way there is no session beyond
-the window you hand over — so the window stays a real one you can see, keep, and take back at
-any moment. It is pure Ruby with **no runtime dependencies**: everything it needs ships with Ruby and
-macOS.
-
-It also reaches past the Mac it runs on:
+Wrangle shows an agent what is on the screen as a numbered list, lets it act on one item at a time, and
+reports what changed. Use as much of the computer as the job needs:
 
 | To drive | Use | What it needs |
 |---|---|---|
@@ -21,12 +16,15 @@ It also reaches past the Mac it runs on:
 | The whole screen of a VM, Linux or macOS | [`wrangle vnc`](#vnc-surface) | a VNC server |
 | One app on a Linux desktop, by its controls | [`wrangle atspi`](#linux-apps-over-at-spi) | ssh, and accessibility turned on there |
 
-Wrangle itself runs on macOS; Linux is something it drives, not somewhere it has been run.
+It works with the real thing. Safari is the browser you are already signed in to, not a test copy like the
+one `safaridriver` opens, and a window you hand over stays yours to watch, keep or take back. The core
+is Ruby with **no gem dependencies**. Wrangle itself runs on macOS; Linux is something it drives, not
+somewhere it has been run.
 
-The usual way to automate Safari is `safaridriver --enable`, which gives you a quarantined browser
-with a banner across the top, none of your cookies, and none of your sessions. That is the right tool
-for testing a site. It is the wrong tool for doing something *in* a browser you are already logged
-into. Wrangle is for the second case.
+**How much it holds back depends on the tool.** On this Mac, a session stays in the one window you gave it
+and [refuses to guess](#what-it-refuses-to-do), and app actions that look consequential wait for approval.
+`wrangle vnc` can do anything a person at that screen could, and `wrangle atspi` anything in the app it is
+pointed at. Neither asks first, so give them a machine and an account you are happy for an agent to use.
 
 > **Release status:** 0.8.0 includes the stable Safari engine described below and the macOS desktop
 > alpha: scoped AX computer use (`wrangle task`, `attach`, `act`, batch `steps`, `preview`,
@@ -154,6 +152,9 @@ session.fresh?(page, action)                 # check without mutating
 action must be an exact candidate from a page that is still the page you saw.
 
 ## What it refuses to do
+
+This section is about Safari and macOS app windows; `wrangle vnc` and `wrangle atspi` refuse stale refs but
+do not judge what an action would do.
 
 This is the interesting part. Wrangle fails closed, and every refusal below is a distinct exception
 rather than a return value you can forget to check.

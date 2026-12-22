@@ -8,12 +8,12 @@ Gem::Specification.new do |spec|
   spec.authors = ["Eric Boehs"]
   spec.email = ["ericboehs@gmail.com"]
 
-  spec.summary = "Scoped, policy-gated computer use for real macOS and Safari windows."
+  spec.summary = "Computer use for AI agents: Safari, macOS apps, Linux apps and VMs."
   spec.description = <<~TEXT
-    Wrangle gives an agent one exact application window or Safari tab and no more than that. Its
-    native macOS driver runs a bounded typed-decision loop with policy, fresh-target validation,
-    at-most-once dispatch, and independent effect verification. Safari uses Apple Events for fast
-    DOM-grounded actions. Losing scope ends the task rather than searching for a substitute.
+    Wrangle shows an agent what is on a screen as numbered items, lets it act on one at a time, and
+    reports what changed. It drives the Safari you are signed in to, macOS app windows, Chromium over
+    DevTools, Linux apps through their accessibility interface over ssh, and whole Linux or macOS VMs
+    over VNC. It runs on macOS and has no gem dependencies.
   TEXT
   spec.homepage = "https://github.com/ericboehs/wrangle"
   spec.license = "MIT"

@@ -19,7 +19,7 @@ module Wrangle
     UNAVAILABLE = 5  # no session, or the bridge failed
 
     USAGE_TEXT = <<~TEXT
-      wrangle - hand one Safari window to a program, and no more than that
+      wrangle - computer use for AI agents: Safari, macOS apps, Linux apps and VMs
 
       One-shot:
         wrangle windows [--titles]        list Safari windows

@@ -17,6 +17,8 @@ export default function (pi: ExtensionAPI) {
   const shot = process.env.WRANGLE_AGENT_SHOT!;
   const dir = process.env.WRANGLE_AGENT_DIR!;
   let actions = 0;
+  // In a voice session each request has its own 20 actions: `wrangle agent --session` counts them in "turn".
+  let turn = "";
   // The size of the last picture the model saw, for marks it places by x and y in it.
   let image: [number, number] | undefined;
   // The display that picture showed, in points: a mark placed in it is refused once the app is on another.
@@ -78,6 +80,8 @@ export default function (pi: ExtensionAPI) {
     description: 'Act and see the result. Use click "label", double click, type "text", press cmd+f, scroll down/up, open APP or URL (with a path or query, in full: https://site.com/path?q=1). Join with then.',
     parameters: Type.Object({ request: Type.String({ minLength: 1 }) }),
     async execute(_, { request }, signal, __, ctx) {
+      const now = await read("turn");
+      if (now !== turn) { turn = now; actions = 0; }
       if (++actions > 20) throw new Error("20 actions reached. Stop and tell the user what remains to do by hand.");
       if (await corrected(signal)) return result("Not done: the user gave a correction. Follow it instead.", signal);
       await rm(shot, { force: true });

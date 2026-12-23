@@ -17,8 +17,10 @@ final class App: NSObject {
     private let jobs = Jobs()
     /// A running `wrangle do`, and the agent.
     private var local, agentProcess: Process?
-    /// What the app tells the agent.
+    /// What the app tells the agent: `wrangle agent --session`, one for the whole session.
     private var agentInput: FileHandle?
+    /// The request the agent works on, while it does.
+    private var agentRequest: Int?
     /// The request now being worked on. Whatever reports for an older one is ignored.
     private var current = 0
     private var steps = [String]()
@@ -280,9 +282,11 @@ final class App: NSObject {
     private func stopAction() {
         overlay.clear()
         jobs.cancel()
-        tell(.stop)
+        // The agent stops this request only; its own "Stopped" that follows is not shown again.
+        if agentRequest != nil { tell(.stop) }
+        agentRequest = nil
         // TERM first: the Mac tool lets go of any key or button it holds. Whatever is left is killed.
-        for case let child? in [local, agentProcess] where child.isRunning {
+        for case let child? in [local] where child.isRunning {
             child.terminate()
             let pid = child.processIdentifier
             Task {
@@ -292,9 +296,20 @@ final class App: NSObject {
         }
     }
 
-    /// The agent process goes with the session.
+    /// The agent goes with the session: told to stop, its input closed, ended if it lingers.
     private func endAgent() {
+        tell(.stop)
+        try? agentInput?.close()
         agentInput = nil
+        agentRequest = nil
+        guard let child = agentProcess else { return }
+        agentProcess = nil
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if child.isRunning { child.terminate() }
+            try? await Task.sleep(for: .seconds(2))
+            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        }
     }
 
     // MARK: The panel
@@ -439,26 +454,64 @@ final class App: NSObject {
     // MARK: The agent
 
     private func startAgent(_ request: String, app: String, number: Int) {
-        jobs.agent = Task { await ask(request, app: app, number: number) }
+        guard let agent, !dry else { return }
+        steps = []
+        // What was heard stays in view: with --agent-direct this is the first sight of it.
+        panel.show(.agent, "Asking the agent…", detail: "“\(brief(request, lines: 3, characters: 300))”",
+                   hint: Hint.working(chord))
+        do {
+            // A crashed or timed-out agent is started again for the next sentence.
+            if agentProcess?.isRunning != true { try launchAgent(agent) }
+            agentRequest = number
+            tell(.request(request, app: app))
+        } catch {
+            done(error.localizedDescription, as: .failure, number: number)
+        }
     }
 
     private func tell(_ reply: AgentReply) {
         try? agentInput?.write(contentsOf: Data(reply.line.utf8))
     }
 
-    private func ask(_ request: String, app: String, number: Int) async {
-        guard let agent, !Task.isCancelled else { return }
-        steps = []
-        // What was heard stays in view: with --agent-direct this is the first sight of it.
-        panel.show(.agent, "Asking the agent…", detail: "“\(brief(request, lines: 3, characters: 300))”",
-                   hint: Hint.working(chord))
-        do {
-            let args = [request, "--app", app, "--protocol"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
-            let (output, status) = try await invoke(args, streaming: true)
-            done("Agent\n" + fromAgent(output), as: status == 0 ? .agent : .failure, number: number, reply: output)
-        } catch {
-            if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
+    private func launchAgent(_ agent: (pi: String, path: String, model: String)) throws {
+        let child = Process(), output = Pipe(), input = Pipe()
+        child.executableURL = URL(fileURLWithPath: ruby)
+        child.arguments = [wrangle, "agent", "--session"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
+        var env = ProcessInfo.processInfo.environment
+        env["WRANGLE_PI"] = agent.pi
+        env["PATH"] = agent.path
+        child.environment = env
+        child.standardInput = input
+        // The protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
+        child.standardOutput = output
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        agentProcess = child
+        agentInput = input.fileHandleForWriting
+        Task { [weak self] in
+            do {
+                for try await line in output.fileHandleForReading.bytes.lines {
+                    guard let self, self.agentProcess === child else { return }
+                    if let (text, status) = self.hear(AgentMessage(line)) { self.agentFinished(text, status: status) }
+                }
+            } catch {}
+            await Task.detached { child.waitUntilExit() }.value
+            guard let self, self.agentProcess === child else { return }
+            self.agentProcess = nil
+            self.agentInput = nil
+            if self.agentRequest != nil { self.agentFinished("The agent stopped", status: 1) }
         }
+    }
+
+    /// The agent's request has ended. An empty answer: the sentence was not for it, and nothing is shown.
+    private func agentFinished(_ text: String, status: Int32) {
+        guard let number = agentRequest else { return }
+        agentRequest = nil
+        overlay.clear()
+        if status == 0, text.isEmpty { done("", as: .done, number: number, reply: ""); return }
+        let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        done("Agent\n" + fromAgent(said), as: status == 0 ? .agent : .failure, number: number,
+             reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
@@ -484,42 +537,23 @@ final class App: NSObject {
         return nil
     }
 
-    private func invoke(_ args: [String], expected: String? = nil, streaming: Bool = false) async throws -> (String, Int32) {
-        let child = Process(), pipe = Pipe(), input = Pipe(), errors = Pipe()
+    private func invoke(_ args: [String], expected: String? = nil) async throws -> (String, Int32) {
+        let child = Process(), pipe = Pipe()
         child.executableURL = URL(fileURLWithPath: ruby)
-        child.arguments = [wrangle, streaming ? "agent" : "do"] + args
+        child.arguments = [wrangle, "do"] + args
         var env = ProcessInfo.processInfo.environment
-        if streaming, let agent {
-            env["WRANGLE_PI"] = agent.pi
-            env["PATH"] = agent.path
-            child.standardInput = input
-        }
         env["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
         child.environment = env
-        // The agent's protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
-        child.standardOutput = pipe; child.standardError = streaming ? errors : pipe
+        child.standardOutput = pipe; child.standardError = pipe
+        child.standardInput = FileHandle.nullDevice
         try child.run()
-        if streaming { agentProcess = child; agentInput = input.fileHandleForWriting } else { local = child }
+        local = child
         defer {
             if child.isRunning { child.terminate() }
-            if streaming {
-                if agentProcess === child { agentProcess = nil; agentInput = nil }
-            } else if local === child { local = nil }
+            if local === child { local = nil }
         }
-        var output: String
-        if streaming {
-            let said = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
-            var ended: (text: String, status: Int32)?
-            for try await line in pipe.fileHandleForReading.bytes.lines {
-                try Task.checkCancellation()
-                if let (text, status) = hear(AgentMessage(line)) { ended = (text, status) }
-            }
-            let stderr = String(decoding: await said.value, as: UTF8.self)
-            output = agentOutcome(ended: ended, stderr: ended == nil ? stderr : "", steps: steps).0
-        } else {
-            let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
-            output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
+        let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         await Task.detached { child.waitUntilExit() }.value
         try Task.checkCancellation()
         // The tool that acts calls its caller a terminal; here the permission belongs to this app.

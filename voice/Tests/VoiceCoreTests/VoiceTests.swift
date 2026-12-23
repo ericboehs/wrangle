@@ -82,6 +82,8 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(AgentReply.answer(2, yes: true).line == #"{"id":2,"type":"answer","yes":true}"# + "\n")
     #expect(AgentReply.say("a \"b\"\nc").line == #"{"text":"a \"b\"\nc","type":"say"}"# + "\n")
     #expect(AgentReply.hold.line == #"{"type":"hold"}"# + "\n")
+    #expect(AgentReply.request("no, the \"other\" one", app: "Mail").line
+        == #"{"app":"Mail","text":"no, the \"other\" one","type":"request"}"# + "\n")
 }
 
 // A correction's job never replaces the agent's run: stop cancels both.

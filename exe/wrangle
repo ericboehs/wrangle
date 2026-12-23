@@ -137,7 +137,7 @@ module Wrangle
       command = argv.shift
       return vnc(argv) if command == "vnc"
       return VoiceCommand.run(argv) if command == "voice"
-      return AgentCommand.new.run(argv) if command == "agent"
+      return (argv.first == "--session" ? AgentSession : AgentCommand).new.run(argv) if command == "agent"
       return AgentCommand.tool(argv) if command == "agent-tool"
       return AgentsCommand.new.run(argv) if command == "agents"
       return AtspiCommand.run(argv) if command == "atspi"

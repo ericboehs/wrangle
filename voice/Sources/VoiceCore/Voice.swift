@@ -159,6 +159,8 @@ public enum AgentMessage: Equatable, Sendable {
 /// What the app writes to `wrangle agent --protocol`, one JSON object a line.
 public enum AgentReply: Equatable, Sendable {
     case answer(Int, yes: Bool), say(String), hold, resume, stop
+    /// A new request in the session's agent, in the app that is in front now.
+    case request(String, app: String)
 
     public var line: String {
         let object: [String: Any] = switch self {
@@ -167,6 +169,7 @@ public enum AgentReply: Equatable, Sendable {
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]
+        case let .request(text, app): ["type": "request", "text": text, "app": app]
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self) + "\n"

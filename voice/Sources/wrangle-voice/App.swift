@@ -11,6 +11,10 @@ final class App: NSObject {
     private let overlay = Overlay()
     private let hotKeys = HotKeys()
     private let ear = Ear()
+    private let micWatch = MicWatch()
+    private let inputWatch = InputWatch()
+    /// Which other process has the microphone.
+    private var otherMic: String?
     private var session = Session()
     private var ticker, timer: Task<Void, Never>?
     /// The agent's run and any other job, apart, so a stop reaches both.
@@ -94,6 +98,7 @@ final class App: NSObject {
             note(message, as: style)
         }
         connectEar()
+        connectWatchers()
         if heard == nil {
             Hearing.shared.warm()
             Ear.warm()
@@ -154,6 +159,20 @@ final class App: NSObject {
         desk.warm()
     }
 
+    private func connectWatchers() {
+        micWatch.changed = { [weak self] other in
+            guard let self, session.active else { return }
+            otherMic = other
+            let effect = session.microphone(busy: other != nil)
+            if let effect { apply([effect]) }
+            if session.phase == .listening || session.question != nil || effect == nil { showListening() }
+        }
+        inputWatch.used = { [weak self] in
+            guard let self, let effect = session.userInput() else { return }
+            apply([effect])
+        }
+    }
+
     private func connectEar() {
         ear.started = { [weak self] in
             guard let self else { return }
@@ -191,7 +210,10 @@ final class App: NSObject {
         desk.hush()
         timer?.cancel()
         lastResult = ""
+        otherMic = nil
         panel.show(.listening, "Listening…", hint: Hint.listening(chord))
+        micWatch.start()
+        inputWatch.start()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -232,12 +254,15 @@ final class App: NSObject {
         session.end()
         ticker?.cancel(); ticker = nil
         ear.stop()
+        micWatch.stop()
+        inputWatch.stop()
         stopAction()
         endAgent()
         deskQuestions = [:]
         overlay.clear()
         refreshEscape()
-        if was { note("Session ended", as: .done) }
+        // Fed words: what came of them stays in view.
+        if was { heard != nil && !lastResult.isEmpty ? note(lastResult, as: lastStyle) : note("Session ended", as: .done) }
     }
 
     private func hear(_ heard: Heard) {
@@ -258,7 +283,15 @@ final class App: NSObject {
             case .stopAction:
                 stopAction()
                 done("Stopped", as: .done, number: current)
-            case .hold: tell(.hold); showAgent("Holding: speak, or keep still")
+            case .hold:
+                tell(.hold)
+                if session.micBusy {
+                    showAgent("Paused: \(otherMic ?? "another app") is using the microphone")
+                } else if session.phase == .held(byUser: true) {
+                    showAgent("Paused while you use the Mac: speak to go on")
+                } else {
+                    showAgent("Holding while you speak…")
+                }
             case .resume: tell(.resume); showAgent()
             case let .say(text): tell(.say(text)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
             case let .answer(ask, yes): resolve(ask, yes: yes)
@@ -317,7 +350,7 @@ final class App: NSObject {
     private func showListening() {
         guard session.active else { return }
         let style: Panel.Style = session.micBusy ? .failure : .listening
-        let heading = session.micBusy ? "Paused: another app is using the microphone" : "Listening…"
+        let heading = session.micBusy ? "Paused: \(otherMic ?? "another app") is using the microphone" : "Listening…"
         panel.show(style, heading, detail: lastResult, hint: Hint.listening(chord))
     }
 

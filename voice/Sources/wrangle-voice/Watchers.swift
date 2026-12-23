@@ -1,0 +1,125 @@
+import AppKit
+import CoreAudio
+
+/// Another process recording from a microphone (a call, a dictation app): found through CoreAudio's process
+/// objects, polled once a second while a session is on.
+@MainActor
+final class MicWatch {
+    var changed: (_ other: String?) -> Void = { _ in }
+    private var task: Task<Void, Never>?
+    private var last: String?
+
+    func start() {
+        stop()
+        task = Task { [weak self] in
+            while !Task.isCancelled {
+                let other = await Task.detached { MicWatch.otherRecording() }.value
+                guard let self, !Task.isCancelled else { return }
+                if other != self.last {
+                    self.last = other
+                    self.changed(other)
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        last = nil
+    }
+
+    /// The bundle id (or pid) of a process other than this one taking audio input, or nil.
+    nonisolated static func otherRecording() -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return nil }
+        let mine = getpid()
+        for object in objects {
+            var running: UInt32 = 0
+            guard read(object, kAudioProcessPropertyIsRunningInput, &running), running != 0 else { continue }
+            var pid: pid_t = -1
+            guard read(object, kAudioProcessPropertyPID, &pid), pid != mine, pid > 0 else { continue }
+            if let name = bundleID(object), !name.isEmpty { return name }
+            return "process \(pid)"
+        }
+        return nil
+    }
+
+    nonisolated private static func bundleID(_ object: AudioObjectID) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var value: Unmanaged<CFString>?
+        let status = withUnsafeMutablePointer(to: &value) {
+            AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0)
+        }
+        guard status == noErr else { return nil }
+        return value?.takeRetainedValue() as String?
+    }
+
+    nonisolated private static func read<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                                            _ value: inout T) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(MemoryLayout<T>.size)
+        return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
+    }
+}
+
+/// The user's own mouse or keyboard. Only that something happened is used: never which key, what was typed or
+/// where the pointer went, and nothing is kept or logged. Input this app's own tools sent (their process is this
+/// one or one of its descendants, or has already exited) is not the user's.
+@MainActor
+final class InputWatch {
+    var used: () -> Void = {}
+    private var monitor: Any?
+
+    func start() {
+        guard monitor == nil else { return }
+        let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                            .leftMouseDragged, .scrollWheel, .keyDown]
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: kinds) { [weak self] event in
+            let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            MainActor.assumeIsolated {
+                guard let self, !InputWatch.ours(pid_t(truncatingIfNeeded: source)) else { return }
+                self.used()
+            }
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    /// Sent by this app or a process it started. Hardware input carries no process (0).
+    nonisolated static func ours(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        let mine = getpid()
+        var current = pid
+        for _ in 0..<12 {
+            if current == mine { return true }
+            guard let parent = parent(of: current) else { return current == pid }
+            if parent <= 1 { return false }
+            current = parent
+        }
+        return false
+    }
+
+    /// nil when the process is gone: a tool that posted its input and exited before the event was read.
+    nonisolated private static func parent(of pid: pid_t) -> pid_t? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
+    }
+}

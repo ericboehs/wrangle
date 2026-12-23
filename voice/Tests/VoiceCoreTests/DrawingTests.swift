@@ -68,8 +68,12 @@ private let panel = CGRect(x: 520, y: 34, width: 400, height: 90)
     #expect(Drawing.clears(step: "Act: click Save"))
     #expect(!Drawing.clears(step: "Looking…"))
     #expect(!Drawing.clears(step: "Drawing…"))
-    #expect(!Drawing.holdsEscape(.idle))
-    #expect(Drawing.holdsEscape(.listening))
+    var session = Session()
+    #expect(!Drawing.holdsEscape(session))
+    _ = session.toggle()
+    #expect(!Drawing.holdsEscape(session))
+    _ = session.heard(Heard("open safari", started: .now, ended: .now))
+    #expect(Drawing.holdsEscape(session))
 }
 
 @Test func drawStaysClearOfThePanel() {

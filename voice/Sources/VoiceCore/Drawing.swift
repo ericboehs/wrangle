@@ -61,7 +61,7 @@ public enum Drawing {
 
     /// Esc stays the user's while nothing runs, even with a drawing up: the drawing goes by itself, or with the
     /// next request.
-    public static func holdsEscape(_ session: Session) -> Bool { session != .idle }
+    public static func holdsEscape(_ session: Session) -> Bool { session.holdsEscape }
 
     /// A mark as drawn: the outline around its target, where an arrow starts, and where its label goes.
     public struct Placed: Equatable, Sendable {

@@ -158,84 +158,15 @@ public enum Agents {
         }
     }
 
-    /// The tap that sends a question, as `Session` takes one: only a release within `Session.tap` of the key going
-    /// down sends. Holding on means the user is speaking again: the question is dropped and the app listens. A tap
-    /// begun within `arming` of it appearing never sends: the user may still have been tapping to finish speaking.
-    /// Unanswered for `wait`, it lapses.
-    public struct Confirm: Equatable, Sendable {
-        public static let arming = Duration.milliseconds(600)
-        public static let wait = Duration.seconds(15)
-        public enum Press: Equatable, Sendable { case none, early, down }
-        public enum Release: Equatable, Sendable { case none, send(Question), dropped }
-
-        public private(set) var pending: Question?
-        private var shown = ContinuousClock.now
-        private var down: ContinuousClock.Instant?
-        /// A press before arming: never a tap, but holding it on still drops the question and listens.
-        private var early: ContinuousClock.Instant?
-
-        public init() {}
-
-        public mutating func offer(_ question: Question, now: ContinuousClock.Instant = .now) {
-            pending = question
-            shown = now
-            down = nil
-            early = nil
-        }
-
-        /// The question's time is up and no key is on it: it is dropped. True when it was.
-        @discardableResult
-        public mutating func expire(now: ContinuousClock.Instant = .now) -> Bool {
-            guard pending != nil, down == nil, early == nil, now - shown >= Confirm.wait else { return false }
-            return cancel()
-        }
-
-        /// The key went down. Nothing is sent until it comes up.
-        public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
-            guard pending != nil else { return .none }
-            guard now - shown < Confirm.wait else { cancel(); return .none }
-            guard now - shown >= Confirm.arming else { early = now; return .early }
-            down = now
-            return .down
-        }
-
-        /// The key came up: a short tap sends, anything longer drops the question.
-        public mutating func release(now: ContinuousClock.Instant = .now) -> Release {
-            early = nil
-            guard let since = down else { return .none }
-            down = nil
-            guard let question = pending, now - since < Session.tap, since - shown < Confirm.wait else {
-                cancel()
-                return .dropped
-            }
-            pending = nil
-            return .send(question)
-        }
-
-        /// Still held after a tap's time: the question is dropped, and the user is speaking again.
-        public mutating func hold(now: ContinuousClock.Instant = .now) -> Bool {
-            guard let since = down ?? early, pending != nil, now - since >= Session.tap else { return false }
-            cancel()
-            return true
-        }
-
-        /// True when there was one to drop.
-        @discardableResult
-        public mutating func cancel() -> Bool {
-            defer { pending = nil; down = nil; early = nil }
-            return pending != nil
-        }
-    }
-
     /// Nothing else is going on: no question, offer, recording, running command or agent run, and no voice. Only
     /// then is an agent's answer shown or spoken, so it can never cover something a tap would answer.
     public static func quiet(_ session: Session, running: Bool, asking: Bool, speaking: Bool) -> Bool {
-        session == .idle && !running && !asking && !speaking
+        session.quiet && !running && !asking && !speaking
     }
 
     /// The speech model's news may take the panel only when nothing on it waits for a tap.
     public static func mayAnnounce(_ session: Session, asking: Bool) -> Bool {
-        session == .idle && !asking
+        session.quiet && !asking
     }
 
     /// Answers waiting for the app to be quiet, in the order they came. None is dropped: each waits its turn.

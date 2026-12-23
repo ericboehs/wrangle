@@ -80,8 +80,10 @@ module Wrangle
       options = {}
       parser = OptionParser.new do |p|
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
-        p.on("--key CHORD", "Tap to talk, tap again to send (default ctrl+option+space)") { |v| options[:key] = v }
-        p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
+        p.on("--key CHORD", "Start or end a voice session (default ctrl+option+space)") { |v| options[:key] = v }
+        p.on("--heard TEXT", "Act on TEXT as one sentence instead of the microphone") { |v| options[:heard] = v }
+        p.on("--audio ITEM", "Feed audio files instead of the microphone (repeat; also question, idle, working, " \
+                             "pause:SECONDS to wait between them)") { |v| (options[:audio] ||= []) << audio_item(v) }
         agent_options(p, options)
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
@@ -96,8 +98,19 @@ module Wrangle
       2
     end
 
+    AUDIO_WAITS = /\A(question|idle|working|pause:\d+(\.\d+)?)\z/
+
+    # A wait as it is, a file as its full path. Commas separate the items for the app.
+    def audio_item(item)
+      return item if item.match?(AUDIO_WAITS)
+      raise OptionParser::InvalidArgument, "--audio #{item}" if item.include?(",")
+
+      File.expand_path(item)
+    end
+
     def start(argv, options, parser)
       return warn(parser) || 2 unless argv.empty? && (!options[:model] || options[:agent])
+      return warn("use --heard or --audio, not both") || 2 if options[:heard] && options[:audio]
       return warn("wrangle voice requires macOS 26 or later") || 5 unless mac?
 
       version = macos_version
@@ -131,6 +144,7 @@ module Wrangle
         args << "--agent-direct" if options[:direct]
       end
       args.push("--heard", options[:heard]) if options[:heard]
+      args.push("--audio", options[:audio].join(",")) if options[:audio]
       exec("/usr/bin/open", "-n", app, "--args", *args)
     end
 

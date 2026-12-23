@@ -23,6 +23,13 @@ class VoiceCommandTest < Minitest::Test
     assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
   end
 
+  def test_audio_files_go_in_full_with_their_waits
+    assert_equal ["--audio", "#{File.expand_path("a.wav")},question,/tmp/yes.wav,pause:2"],
+                 @command.run(%w[--audio a.wav --audio question --audio /tmp/yes.wav --audio pause:2]).last(2)
+    assert_output(nil, /not both/) { assert_equal 2, @command.run(%w[--audio a.wav --heard hi]) }
+    assert_output(nil, /invalid argument/) { assert_equal 2, @command.run(["--audio", "a,b.wav"]) }
+  end
+
   # Stubbed: the test must not depend on whether this machine has the relay.
   def agents = ["--agents", "/fake/relay", ENV.fetch("PATH", "")]
 

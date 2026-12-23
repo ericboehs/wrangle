@@ -56,102 +56,6 @@ import Testing
         #expect(Agents.Plan(#"{"kind":"ask","pid":1,"name":"\u202e","words":"x"}"#) == .none)
     }
 
-    @Test func theTapSendsOnlyAfterArmingAndBeforeItLapses() {
-        let start = ContinuousClock.now
-        let question = Agents.Question(pid: 1, name: "Wrangler", words: "run the tests")
-        var confirm = Agents.Confirm()
-        var pressed = confirm.press(now: start)
-        #expect(pressed == .none)
-        confirm.offer(question, now: start)
-        pressed = confirm.press(now: start + .milliseconds(200))
-        #expect(pressed == .early)
-        pressed = confirm.press(now: start + .seconds(1))
-        #expect(pressed == .down)
-        #expect(confirm.pending == question)
-        let released = confirm.release(now: start + .seconds(1) + .milliseconds(100))
-        #expect(released == .send(question))
-        pressed = confirm.press(now: start + .seconds(2))
-        #expect(pressed == .none)
-
-        confirm.offer(question, now: start)
-        let dropped = confirm.cancel(), again = confirm.cancel()
-        #expect(dropped && !again)
-        pressed = confirm.press(now: start + .seconds(1))
-        #expect(pressed == .none)
-
-        confirm.offer(question, now: start)
-        pressed = confirm.press(now: start + .seconds(16))
-        #expect(pressed == .none)
-        #expect(confirm.pending == nil)
-    }
-
-    @Test func holdingTheKeyOnAQuestionDropsItAndNeverSends() {
-        let start = ContinuousClock.now
-        let question = Agents.Question(pid: 1, name: "Wrangler", words: "misheard words")
-        var confirm = Agents.Confirm()
-        confirm.offer(question, now: start)
-        let down = start + .seconds(1)
-        let got1 = confirm.press(now: down)
-        #expect(got1 == .down)
-        let got2 = confirm.hold(now: down + .milliseconds(100))
-        #expect(!got2)
-        let got3 = confirm.hold(now: down + Session.tap)
-        #expect(got3)
-        #expect(confirm.pending == nil)
-        let got4 = confirm.release(now: down + .seconds(2))
-        #expect(got4 == .none)
-
-        // Released late without the hold noticed: dropped, not sent.
-        confirm.offer(question, now: start)
-        let got5 = confirm.press(now: down)
-        #expect(got5 == .down)
-        let got6 = confirm.release(now: down + .milliseconds(500))
-        #expect(got6 == .dropped)
-        #expect(confirm.pending == nil)
-
-        // An early press is no tap at all.
-        confirm.offer(question, now: start)
-        let got7 = confirm.press(now: start + .milliseconds(100))
-        #expect(got7 == .early)
-        let got8 = confirm.release(now: start + .milliseconds(200))
-        #expect(got8 == .none)
-        #expect(confirm.pending == question)
-    }
-
-    @Test func anUnansweredQuestionExpiresUnlessAKeyIsOnIt() {
-        let start = ContinuousClock.now
-        let question = Agents.Question(pid: 1, name: "Wrangler", words: "run the tests")
-        var confirm = Agents.Confirm()
-        confirm.offer(question, now: start)
-        let soon = confirm.expire(now: start + .seconds(5))
-        #expect(!soon)
-        #expect(confirm.pending == question)
-        let lapsed = confirm.expire(now: start + Agents.Confirm.wait)
-        #expect(lapsed)
-        #expect(confirm.pending == nil)
-
-        confirm.offer(question, now: start)
-        _ = confirm.press(now: start + .seconds(14))
-        let held = confirm.expire(now: start + Agents.Confirm.wait)
-        #expect(!held)
-    }
-
-    @Test func holdingAnEarlyPressDropsTheQuestionToo() {
-        let start = ContinuousClock.now
-        let question = Agents.Question(pid: 1, name: "Wrangler", words: "misheard")
-        var confirm = Agents.Confirm()
-        confirm.offer(question, now: start)
-        let pressed = confirm.press(now: start + .milliseconds(100))
-        #expect(pressed == .early)
-        let tooSoon = confirm.hold(now: start + .milliseconds(200))
-        #expect(!tooSoon)
-        let dropped = confirm.hold(now: start + .milliseconds(100) + Session.tap)
-        #expect(dropped)
-        #expect(confirm.pending == nil)
-        let released = confirm.release(now: start + .seconds(1))
-        #expect(released == .none)
-    }
-
     @Test func whatIsShownIsWhatIsSentAndAllOfItShows() {
         #expect(Agents.Question(pid: 1, name: "Wrangler", words: "run the tests").problem == nil)
         let hidden = Agents.Question(pid: 1, name: "Wrangler", words: "run\u{202E} rm -rf")
@@ -168,15 +72,21 @@ import Testing
     @Test func answersWaitForQuietAndAreNeverLost() throws {
         let start = ContinuousClock.now
         let plan = try Plan(request: "x", batch: #"[{"action":"key","key":"a"}]"#, app: "Safari")
-        let busy: [Session] = [.listening, .running, .confirming(plan, until: start),
-                               .asking("x", app: "Safari", until: start), .agent("x", app: "Safari"),
-                               .question(1, request: "x", app: "Safari", shown: start, until: start),
-                               .tapping(.question(1, request: "x", app: "Safari", shown: start, until: start), since: start)]
+        var listening = Session()
+        _ = listening.toggle()
+        var local = listening
+        _ = local.heard(Heard("open safari", started: start, ended: start))
+        var agent = local
+        _ = agent.delegate()
+        var asking = agent
+        _ = asking.ask(.agent(1), now: start)
+        let busy = [local, agent, asking]
+        #expect(Agents.quiet(listening, running: false, asking: false, speaking: false))
         for session in busy { #expect(!Agents.quiet(session, running: false, asking: false, speaking: false)) }
-        #expect(!Agents.quiet(.idle, running: true, asking: false, speaking: false))
-        #expect(!Agents.quiet(.idle, running: false, asking: true, speaking: false))
-        #expect(!Agents.quiet(.idle, running: false, asking: false, speaking: true))
-        #expect(Agents.quiet(.idle, running: false, asking: false, speaking: false))
+        #expect(!Agents.quiet(Session(), running: true, asking: false, speaking: false))
+        #expect(!Agents.quiet(Session(), running: false, asking: true, speaking: false))
+        #expect(!Agents.quiet(Session(), running: false, asking: false, speaking: true))
+        #expect(Agents.quiet(Session(), running: false, asking: false, speaking: false))
 
         var inbox = Agents.Inbox<String>()
         inbox.add("one"); inbox.add("two")
@@ -190,9 +100,8 @@ import Testing
     }
 
     @Test func theSpeechModelNeverCoversAPendingQuestion() {
-        #expect(!Agents.mayAnnounce(.idle, asking: true))
-        #expect(!Agents.mayAnnounce(.listening, asking: false))
-        #expect(Agents.mayAnnounce(.idle, asking: false))
+        #expect(!Agents.mayAnnounce(Session(), asking: true))
+        #expect(Agents.mayAnnounce(Session(), asking: false))
     }
 
     @Test func hostileAnswersAreOnlyShown() {

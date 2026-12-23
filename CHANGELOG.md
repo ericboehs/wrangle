@@ -9,6 +9,7 @@
   runs it directly on macOS. It is opt-in and guarded: it stays in the apps confirmed or opened, types only whole
   words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
   and password stores. The README says what the guard does not cover.
+- `wrangle voice --agent-direct` sends a request it does not understand straight to the agent, without the offer.
 - The voice agent asks instead of refusing, and takes corrections. Before a risky step (a Send or Delete label,
   Return in a chat, text or a site you did not say, Command–Q or –Return) the panel shows the app and exactly
   what will happen; a tap allows that one step once, Esc says no, holding speaks a correction instead. A tap begun
@@ -35,6 +36,11 @@
   ordinary words. `--speech parakeet|apple` chooses, `--no-vocabulary` drops the names, `--transcribe FILE` uses the
   chosen one, and `--keep DIR` saves each recording and what both heard. Parakeet's punctuation ("Command-Shift-T.",
   "Double-click", "github dot com", two sentences) is rewritten so `wrangle do` reads it.
+- Ask your named pi sessions by voice through pi-agent-link's relay: “ask Builder what broke the build”, “tell
+  Wrangler to run the tests”, “ask my agents who is busy”. Names are matched forgivingly but never guessed; a tap
+  confirms the exact words and the full session name; the answer shows in the panel and its first sentences are
+  spoken (`--no-speak`), cleaned of control, bidi and zero-width characters and never acted on. `wrangle agents
+  list|parse|ask` does the same from a terminal; without the relay, agents are simply not set up.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 
 ## [0.10.0] - 2026-12-22

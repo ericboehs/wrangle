@@ -23,9 +23,14 @@ final class App: NSObject {
     private let ruby, wrangle, chord: String
     private let heard: String?
     private let dry: Bool
+    private let direct: Bool
     private let agent: (pi: String, path: String, model: String)?
+    /// Questions to the user's named agent sessions (AgentDesk.swift).
+    private let desk: AgentDesk
 
     init(_ args: [String]) throws {
+        var options = Agents.Options()
+        let args = try options.take(args)
         guard args.count >= 6, args[0] == "--ruby", args[2] == "--wrangle", args[4] == "--key" else {
             throw Problem("Start with wrangle voice")
         }
@@ -37,8 +42,11 @@ final class App: NSObject {
             rest.removeFirst()
             agent = (rest.removeFirst(), rest.removeFirst(), rest.removeFirst())
         } else { agent = nil }
+        direct = agent != nil && rest.first == "--agent-direct"
+        if direct { rest.removeFirst() }
         guard rest.isEmpty || (rest.count == 2 && rest.first == "--heard") else { throw Problem("Invalid voice arguments") }
         heard = rest.last
+        desk = AgentDesk(ruby: ruby, wrangle: wrangle, chord: chord, dry: dry, options: options)
         super.init()
     }
 
@@ -56,9 +64,11 @@ final class App: NSObject {
         panel.placed = { [weak self] frame in self?.overlay.avoid(panel: frame) }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         Hearing.shared.announce = { [weak self] message, style in
-            if self?.session == .idle { self?.finish(message, as: style) }
+            guard let self, Agents.mayAnnounce(session, asking: desk.asking) else { return }
+            finish(message, as: style)
         }
         if heard == nil { Hearing.shared.warm() }
+        connectDesk()
         if !dry { askToControl() }
         NSApp.run()
     }
@@ -84,7 +94,24 @@ final class App: NSObject {
         finish("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
     }
 
-    @objc private func quit() { stop(); NSApp.terminate(nil) }
+    @objc private func quit() { desk.stop(); stop(); NSApp.terminate(nil) }
+
+    private func connectDesk() {
+        desk.present = { [weak self] style, heading, detail, hint, seconds in
+            guard let self else { return }
+            timer?.cancel()
+            panel.show(style, heading, detail: detail, hint: hint)
+            guard let seconds else { return }
+            timer = Task { [panel] in
+                try? await Task.sleep(for: seconds)
+                if !Task.isCancelled { panel.hide() }
+            }
+        }
+        desk.dismiss = { [weak self] in self?.finish("") }
+        desk.state = { [weak self] in (self?.session ?? .idle, self?.process != nil) }
+        desk.escapeKey = { [weak self] on in try? self?.hotKeys.enableEscape(on) }
+        desk.warm()
+    }
 
     @objc private func stop() {
         overlay.clear()
@@ -139,6 +166,7 @@ final class App: NSObject {
     }
 
     private func escape() {
+        if session == .idle, desk.escape() { return }
         switch session.escape() {
         case .stop: stop()
         case .resume:
@@ -167,6 +195,17 @@ final class App: NSObject {
     private func key(_ down: Bool) {
         let now = ContinuousClock.now
         if down {
+            desk.hush()
+            if session == .idle, desk.press() {
+                // A tap sends on release; holding on drops the question and listens instead.
+                holding = Task {
+                    try? await Task.sleep(for: Session.tap)
+                    guard !Task.isCancelled, desk.hold() else { return }
+                    timer?.cancel()
+                    if session.press(now: .now) == .listen { listen() }
+                }
+                return
+            }
             let before = session
             switch session.press(now: now) {
             case .listen: timer?.cancel(); listen()
@@ -203,6 +242,7 @@ final class App: NSObject {
             return
         }
         holding?.cancel()
+        if desk.release() { return }
         switch session.release(now: now) {
         case .confirmed(let plan):
             timer?.cancel()
@@ -223,6 +263,7 @@ final class App: NSObject {
 
      private func listen() {
         overlay.clear()
+        desk.hush()
         do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, as: .failure); return }
         let correcting = session != .listening
         let hint = correcting ? correctionHint(chord) : "Tap \(keys(chord)) to send  ·  esc to cancel"
@@ -263,6 +304,7 @@ final class App: NSObject {
                 try Task.checkCancellation()
                 let request = clean(text)
                 guard !request.isEmpty else { finish(""); return }
+                if try await desk.take(request) { session.cancel(); return }
                 // Settled now and named in any question: the run happens there, or not at all.
                 guard let app = NSWorkspace.shared.frontmostApplication?.localizedName, !app.isEmpty else {
                     throw Problem("Cannot tell which app is in front.")
@@ -270,6 +312,10 @@ final class App: NSObject {
                 panel.show(.working, request)
                 let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
                 if let deadline = session.fallback(request, app: app, status: status, enabled: agent != nil, dry: dry) {
+                    if direct, session.delegate() {
+                        jobs.agent = Task { await ask(request, app: app) }
+                        return
+                    }
                     guard request == brief(request, lines: 3, characters: 300) else {
                         throw Problem("Too long to confirm. Try a shorter request.")
                     }
@@ -322,7 +368,9 @@ final class App: NSObject {
         guard let agent, !Task.isCancelled else { return }
         try? hotKeys.enableEscape(true)
         steps = []
-        panel.show(.agent, "Asking the agent…", hint: agentHint(chord))
+        // What was heard stays in view: with --agent-direct this is the first sight of it.
+        panel.show(.agent, "Asking the agent…", detail: "“\(brief(request, lines: 3, characters: 300))”",
+                   hint: agentHint(chord))
         do {
             let args = [request, "--app", app, "--protocol"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
             let (output, status) = try await invoke(args, streaming: true)

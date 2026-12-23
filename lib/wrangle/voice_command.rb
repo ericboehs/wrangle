@@ -42,7 +42,16 @@ module Wrangle
       parser.on("--no-vocabulary", "Do not bias Parakeet towards app names and command words") do
         options[:plain] = true
       end
+      parser.on("--no-speak", "Show agents' answers without reading them aloud") { options[:quiet] = true }
       parser.on("--keep DIR", "Save each recording (WAV) and what each recognizer heard") { |v| options[:keep] = v }
+    end
+
+    def agent_options(parser, options)
+      parser.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
+      parser.on("--agent-direct", "Like --agent, but without asking first") do
+        options[:agent] = options[:direct] = true
+      end
+      parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
     end
 
     # Ahead of the app's own arguments.
@@ -73,8 +82,7 @@ module Wrangle
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
         p.on("--key CHORD", "Tap to talk, tap again to send (default ctrl+option+space)") { |v| options[:key] = v }
         p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
-        p.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
-        p.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
+        agent_options(p, options)
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
@@ -100,6 +108,7 @@ module Wrangle
       launch(bundle, options)
     end
 
+    def relay = AgentLink.locate.to_s
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
 
     # The app uses macOS 26's speech recognizer; an older Mac would only show compiler errors.
@@ -114,14 +123,20 @@ module Wrangle
       return puts(app) || 0 if options[:build]
       return exec(File.join(app, BINARY), *hearing(options), "--transcribe", options[:file]) if options[:file]
 
-      args = [*hearing(options, keep: true), "--ruby", RbConfig.ruby, "--wrangle", EXE,
+      args = [*hearing(options, keep: true), *agents(options), "--ruby", RbConfig.ruby, "--wrangle", EXE,
               "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--dry-run" if options[:dry]
       if options[:agent] && !options[:dry]
         args.push("--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s)
+        args << "--agent-direct" if options[:direct]
       end
       args.push("--heard", options[:heard]) if options[:heard]
       exec("/usr/bin/open", "-n", app, "--args", *args)
+    end
+
+    # The relay to the user's agent sessions (found now, with the shell's PATH) and that PATH, for node.
+    def agents(options)
+      ["--agents", relay, ENV.fetch("PATH", ""), *("--no-speak" if options[:quiet])]
     end
 
     def bundle(dir = File.expand_path("../voice", SwiftTool.cache_dir))

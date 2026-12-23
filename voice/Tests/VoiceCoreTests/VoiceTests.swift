@@ -92,6 +92,20 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     }
 }
 
+// --agent-direct takes the offer at once, but not for a single word.
+@Test func delegationSkipsTheOfferForMoreThanOneWord() {
+    var session = Session.running
+    _ = session.fallback("tidy this up", app: "Notes", status: 2, enabled: true, dry: false)
+    do { let taken = session.delegate(); #expect(taken) }
+    #expect(session == .agent("tidy this up", app: "Notes"))
+    do { let again = session.delegate(); #expect(!again) }
+
+    session = .running
+    _ = session.fallback("um", app: "Notes", status: 2, enabled: true, dry: false)
+    do { let taken = session.delegate(); #expect(!taken) }
+    guard case .asking = session else { Issue.record("still offered"); return }
+}
+
 // Holding the key again to retry must never approve what is pending: it drops it and listens.
 @Test func onlyAShortTapConfirms() throws {
     let now = ContinuousClock.now

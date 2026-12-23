@@ -16,6 +16,9 @@ module Wrangle
     LABEL = 24
     STEP = /\A\d{1,2}\z/
     WORDS = /\A[\p{L}\p{N}](?:[\p{L}\p{N} .,:'’-]*[\p{L}\p{N}.])?\z/
+    # Words a click no longer asks for by itself (OK, Sign out, Paste…) still may not be a label: it could relabel one.
+    RELABEL = /\b(?:ok|okay|yes|continue|confirm|accept|agree|approve|proceed|sign\s+out|log\s*out|share|clear|
+                archive|leave|replace|comment|commit|push|run|execute|follow|like|paste|auto-?fill)\b/ix
     # Text lines on the screen that a label keeps off, in screen points.
     LINES = 400
     TEXT = 80
@@ -86,7 +89,9 @@ module Wrangle
     def self.label(text)
       words = text.to_s.gsub(/[[:space:]]+/, " ").strip
       return words if words.match?(STEP)
-      return "" if words.length > LABEL || !words.match?(WORDS) || words.match?(/#{AgentGuard::RISK}/io)
+      if words.length > LABEL || !words.match?(WORDS) || words.match?(/#{AgentGuard::RISK}/io) || words.match?(RELABEL)
+        return ""
+      end
 
       words
     end

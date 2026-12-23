@@ -21,6 +21,7 @@ final class App: NSObject {
     private let ruby, wrangle, chord: String
     private let heard: String?
     private let dry: Bool
+    private let direct: Bool
     private let agent: (pi: String, path: String, model: String)?
 
     init(_ args: [String]) throws {
@@ -35,6 +36,8 @@ final class App: NSObject {
             rest.removeFirst()
             agent = (rest.removeFirst(), rest.removeFirst(), rest.removeFirst())
         } else { agent = nil }
+        direct = agent != nil && rest.first == "--agent-direct"
+        if direct { rest.removeFirst() }
         guard rest.isEmpty || (rest.count == 2 && rest.first == "--heard") else { throw Problem("Invalid voice arguments") }
         heard = rest.last
         super.init()
@@ -263,6 +266,10 @@ final class App: NSObject {
                 panel.show(.working, request)
                 let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
                 if let deadline = session.fallback(request, app: app, status: status, enabled: agent != nil, dry: dry) {
+                    if direct, session.delegate() {
+                        jobs.agent = Task { await ask(request, app: app) }
+                        return
+                    }
                     guard request == brief(request, lines: 3, characters: 300) else {
                         throw Problem("Too long to confirm. Try a shorter request.")
                     }
@@ -314,7 +321,9 @@ final class App: NSObject {
         guard let agent, !Task.isCancelled else { return }
         try? hotKeys.enableEscape(true)
         steps = []
-        panel.show(.agent, "Asking the agent…", hint: agentHint(chord))
+        // What was heard stays in view: with --agent-direct this is the first sight of it.
+        panel.show(.agent, "Asking the agent…", detail: "“\(brief(request, lines: 3, characters: 300))”",
+                   hint: agentHint(chord))
         do {
             let args = [request, "--app", app, "--protocol"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
             let (output, status) = try await invoke(args, streaming: true)

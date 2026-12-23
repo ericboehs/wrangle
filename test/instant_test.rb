@@ -115,4 +115,15 @@ class InstantTest < Minitest::Test
     assert_equal [%w[open Safari], ["type", "hello world"]], here.call("Open Safari, then type hello world")
     assert_equal [%w[open Safari], %w[key Return]], here.call("Open Safari, Then press Enter")
   end
+
+  def test_on_this_computer_focus_and_switch_to_bring_an_app_forward
+    here = Wrangle::Instant.new(here: true)
+    ["focus Safari", "Focus Safari.", "switch to Safari", "bring up Safari", "focus on Safari"].each do |request|
+      assert_equal [{ "action" => "open", "app" => "Safari" }], here.steps(request), request
+    end
+    ["focus on the search bar", "show Safari", "focus my attention on this please now"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { here.steps(request) }
+    end
+    assert_equal "key", here.steps("switch to next tab").first["action"]
+  end
 end

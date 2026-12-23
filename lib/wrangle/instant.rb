@@ -54,6 +54,8 @@ module Wrangle
     APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
     HIDE_FRONT = /\Ahide(?:\s+(?:it|this|(?:this|the) (?:app|window)))?\.?\z/i
     HIDE_APP = /\Ahide\s+(?!(?:the|this|that|my|all|others?)\b)(.+?)\.?\z/i
+    # On this computer an app is brought forward by opening it. "focus on the search bar" is not an app.
+    FOCUS = /\A(?:switch to|focus(?: on)?|bring up)\s+(?!(?:the|this|that|my|a|an|on)\b)(\S+(?:\s+\S+){0,2})\z/i
     MAX_STEPS = 16
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
@@ -144,7 +146,7 @@ module Wrangle
     end
 
     def opened(part)
-      target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] or return
+      target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] || (part[FOCUS, 1] if @here) or return
       target = unquote(target)
       return opened_here(target) if @here
 

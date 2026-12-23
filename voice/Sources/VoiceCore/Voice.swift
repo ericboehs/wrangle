@@ -132,6 +132,8 @@ public func isStop(_ said: String) -> Bool {
 /// the model's words arrive only inside `step` and `done`, which the panel marks as the agent's.
 public enum AgentMessage: Equatable, Sendable {
     case step(String), ask(id: Int, question: String, detail: String), done(String), failed(String), other(String)
+    /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
+    case draw([Mark])
 
     public init(_ line: String) {
         struct Wire: Decodable { let type: String; let text, question, detail: String?; let id: Int? }
@@ -143,6 +145,9 @@ public enum AgentMessage: Equatable, Sendable {
             self = .ask(id: id, question: question, detail: wire.detail ?? "")
         case "done": self = .done(wire.text ?? "")
         case "failed": self = .failed(wire.text ?? "")
+        case "draw":
+            let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+            self = .draw(Drawing.marks(object?["marks"] as? [[String: Any]] ?? []))
         default: self = .other(line)
         }
     }

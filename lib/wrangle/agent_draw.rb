@@ -1,0 +1,175 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+
+module Wrangle
+  # `wrangle agent-tool draw JSON`: the agent shows the user where something is, with a circle, box, arrow or short
+  # label the voice app draws over the screen. It sends no input, so nothing is asked. Each mark sits on text the
+  # Mac tool finds on the screen, or on a point of the last picture the agent saw (its own pixels, mapped to screen
+  # points). The marks go to `wrangle agent` in a file of the run's folder; it passes them to the app, which draws
+  # them below its panel and never over it.
+  class AgentDraw
+    SHAPES = %w[circle box arrow label].freeze
+    MARKS = 5
+    LABEL = 32
+    TEXT = 80
+    # Points: an outline as big as a window could pass for a frame of the app's own.
+    LARGEST = [480, 320].freeze
+    # A point of the picture marks a box this size around it.
+    SPOT = 36
+
+    def initialize(dir: ENV.fetch("WRANGLE_AGENT_DIR"), guard: -> { AgentGuard.new },
+                   mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
+      @dir = dir
+      @guard = guard
+      @mac = mac
+    end
+
+    # Only in a run for the voice app, which alone can show a drawing.
+    def self.tool(argv)
+      return 2 unless argv.size == 2 && ENV["WRANGLE_AGENT_DRAWS"] == "1"
+
+      new.run(argv[1])
+    end
+
+    def run(json)
+      request = parse(json)
+      marks = request.fetch("marks")
+      display, found = locate(marks.filter_map { _1["text"] })
+      placed = marks.map { |mark| place(mark, display, request["image"], found) }
+      drawn = placed.grep(Hash)
+      puts(placed.zip(marks).map { |result, mark| result.is_a?(Hash) ? said(result, mark) : result })
+      return puts("Nothing was drawn.") || 1 if drawn.empty?
+
+      File.write(File.join(@dir, "drawing.json"), JSON.generate(drawn), perm: 0o600, encoding: Encoding::UTF_8)
+      puts("The user sees this now. Do not click for them; say in a few words what to do.")
+      0
+    rescue AgentGuard::Refused => e
+      warn e.message
+      2
+    end
+
+    # What `wrangle agent` sends the app: only well-formed marks, at most MARKS, labels short and visible.
+    def self.clean(marks)
+      return [] unless marks.is_a?(Array)
+
+      marks.first(MARKS).filter_map do |mark|
+        next unless mark.is_a?(Hash) && SHAPES.include?(mark["shape"])
+
+        box = mark.values_at("x", "y", "w", "h")
+        next unless box.all? { _1.is_a?(Numeric) && _1.to_f.finite? } && box[2].between?(1, LARGEST[0]) &&
+                    box[3].between?(1, LARGEST[1])
+
+        { "shape" => mark["shape"], "x" => box[0].round(1), "y" => box[1].round(1), "w" => box[2].round(1),
+          "h" => box[3].round(1), "label" => label(mark["label"]) }
+      end
+    end
+
+    # One line, control and direction characters shown as codes, at most LABEL characters.
+    def self.label(text)
+      words = AgentGuard.visible(text.to_s.gsub(/[[:space:]]+/, " ").strip)
+      words.length > LABEL ? "#{words[0, LABEL - 1]}…" : words
+    end
+
+    private
+
+    def parse(json)
+      # With no language set, as in an app that `open` started, these arrive marked as plain ASCII.
+      request = JSON.parse(json.dup.force_encoding(Encoding::UTF_8).scrub)
+      marks = request.is_a?(Hash) && request["marks"]
+      refuse("give 1 to #{MARKS} marks") unless marks.is_a?(Array) && marks.size.between?(1, MARKS)
+      marks.each { |mark| refuse("each mark is an object with a shape") unless mark.is_a?(Hash) }
+      request
+    rescue JSON::ParserError
+      refuse("the marks are not JSON")
+    end
+
+    # Where each text is, in screen points, and the display in points; nothing is located when no mark has text.
+    def locate(texts)
+      texts = texts.grep(String).map(&:strip).select { _1.length.between?(1, TEXT) }.uniq.first(8)
+      report = JSON.parse(utf8(mac(["--locate", JSON.generate(texts)])).lines.last.to_s)
+      [report.fetch("display"), texts.zip(report.fetch("found")).to_h]
+    rescue JSON::ParserError, KeyError
+      refuse("cannot see the screen")
+    end
+
+    def mac(args)
+      out, err, status = @mac.call(@guard.call.look + args)
+      refuse("cannot see the screen: #{err.to_s.strip.lines.last&.strip}") unless status.success?
+      out
+    end
+
+    def utf8(text) = text.dup.force_encoding(Encoding::UTF_8).scrub
+
+    # A mark in screen points, or the words saying why it was not drawn.
+    def place(mark, display, image, found)
+      shape = mark["shape"]
+      return "Not drawn: shape must be one of #{SHAPES.join(", ")}." unless SHAPES.include?(shape)
+
+      box = mark["text"] ? by_text(mark["text"], found) : by_point(mark, display, image)
+      return box if box.is_a?(String)
+
+      too_big = box[2] > LARGEST[0] || box[3] > LARGEST[1]
+      return "Not drawn: a #{shape} that big; mark one control, not an area." if too_big
+
+      { "shape" => shape, "x" => box[0], "y" => box[1], "w" => box[2], "h" => box[3],
+        "label" => self.class.label(mark["label"]), "count" => box[4] }
+    end
+
+    def by_text(text, found)
+      return "Not drawn: text must be 1 to #{TEXT} characters." unless text.is_a?(String) &&
+                                                                       text.strip.length.between?(1, TEXT)
+
+      box = found[text.strip]
+      return "Not drawn: “#{AgentGuard.visible(text.strip)}” is not on the screen." unless box
+
+      [box["x"], box["y"], box["w"], box["h"], box["count"]]
+    end
+
+    # x and y (and w, h) in the pixels of the last picture, which shows the whole display.
+    def by_point(mark, display, image)
+      return "Not drawn: give text, or x and y in the picture." unless %w[x y].all? { mark[_1].is_a?(Numeric) }
+      return "Not drawn: there is no picture to place it in; look first." unless picture?(image)
+
+      # Picture pixels per screen point, across and down.
+      scale = [image[0] / display[2].to_f, image[1] / display[3].to_f]
+      x, w = span(mark["x"], mark["w"], scale[0])
+      y, h = span(mark["y"], mark["h"], scale[1])
+      return "Not drawn: that point is outside the picture." unless inside?([x, y, w, h], image)
+
+      on_screen([x, y, w, h], display, scale)
+    end
+
+    def inside?(box, image)
+      x, y, w, h = box
+      w.positive? && h.positive? && x.between?(-w, image[0]) && y.between?(-h, image[1])
+    end
+
+    def picture?(image) = image.is_a?(Array) && image.size == 2 && image.all? { _1.is_a?(Numeric) && _1.positive? }
+
+    # Picture pixels to screen points, from the display's top-left corner; one place reads so.
+    def on_screen(box, display, scale)
+      x, y, w, h = box
+      [display[0] + (x / scale[0]), display[1] + (y / scale[1]), w / scale[0], h / scale[1]].map { _1.round(1) } + [1]
+    end
+
+    # Where a box starts and how long it is, in picture pixels: a point alone is the middle of a SPOT.
+    def span(start, length, scale)
+      return [start, length] if length.is_a?(Numeric)
+
+      [start - (SPOT * scale / 2), SPOT * scale]
+    end
+
+    def said(mark, asked)
+      where = asked["text"] ? "“#{AgentGuard.visible(asked["text"].strip)}”" : "the point"
+      many = mark["count"].to_i > 1 ? " (#{mark["count"]} places read so; the first is marked)" : ""
+      label = mark["label"].empty? ? "" : " labelled “#{mark["label"]}”"
+      "Drew a #{mark["shape"]} on #{where}#{many}#{label}."
+    end
+
+    def refuse(reason)
+      raise AgentGuard::Refused, "Not drawn: #{reason}."
+    end
+  end
+end

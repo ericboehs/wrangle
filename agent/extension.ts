@@ -17,6 +17,8 @@ export default function (pi: ExtensionAPI) {
   const shot = process.env.WRANGLE_AGENT_SHOT!;
   const dir = process.env.WRANGLE_AGENT_DIR!;
   let actions = 0;
+  // The size of the last picture the model saw, for marks it places by x and y in it.
+  let image: [number, number] | undefined;
 
   const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "");
   const sleep = (ms: number, signal?: AbortSignal) =>
@@ -37,6 +39,9 @@ export default function (pi: ExtensionAPI) {
     const content: any[] = [{ type: "text" as const, text: text.replace(/^shot .*$/gm, "").trim() || "Front app" }];
     try {
       await run("/usr/bin/sips", ["--resampleWidth", "1400", shot], { signal });
+      const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", shot], { signal });
+      const size = (name: string) => Number(stdout.match(new RegExp(`${name}: (\\d+)`))?.[1]);
+      image = size("pixelWidth") && size("pixelHeight") ? [size("pixelWidth"), size("pixelHeight")] : undefined;
       content.push({ type: "image" as const, data: (await readFile(shot)).toString("base64"), mimeType: "image/jpeg" });
     } catch {
       // No step ran, so there is no new picture.
@@ -84,6 +89,26 @@ export default function (pi: ExtensionAPI) {
         }
         args = ["act", request, "--from", String(pending.from)];
       }
+    },
+  });
+  // Drawing sends no input: nothing to ask, and it is never in the next picture.
+  if (process.env.WRANGLE_AGENT_DRAWS === "1") pi.registerTool({
+    name: "draw", label: "Draw", executionMode: "sequential",
+    description: "Show the user where something is: circle, box, arrow or a short label drawn over the screen for a few seconds. " +
+      "Place each mark on text you see on screen (text, preferred: exact), or for something without text on x, y (and w, h) in pixels of the last picture. " +
+      "Use labels like 1, 2, 3 for steps. Sends no clicks or keys.",
+    parameters: Type.Object({
+      marks: Type.Array(Type.Object({
+        shape: Type.Union([Type.Literal("circle"), Type.Literal("box"), Type.Literal("arrow"), Type.Literal("label")]),
+        text: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: "Text on screen to mark" })),
+        x: Type.Optional(Type.Number()), y: Type.Optional(Type.Number()),
+        w: Type.Optional(Type.Number()), h: Type.Optional(Type.Number()),
+        label: Type.Optional(Type.String({ maxLength: 32, description: "A few words or a step number" })),
+      }), { minItems: 1, maxItems: 5 }),
+    }),
+    async execute(_, { marks }, signal) {
+      const { stdout } = await call(["draw", JSON.stringify({ marks, image })], signal);
+      return { content: [{ type: "text" as const, text: stdout.trim() || "Nothing was drawn." }], details: {} };
     },
   });
 }

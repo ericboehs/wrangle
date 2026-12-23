@@ -77,8 +77,44 @@ class AgentCommandTest < Minitest::Test
         assert_includes args, arg
       end
       assert_equal "screen,act", args[args.index("--tools") + 1]
+      refute_includes args[args.index("--system-prompt") + 1], "draw"
       assert_equal Wrangle::AgentCommand::EXTENSION, args[args.index("-e") + 1]
     end
+  end
+
+  # Only the voice app can show a drawing: the tool and its words are offered there alone. What the tool placed
+  # reaches the app once, checked again, with labels made short and visible.
+  def test_protocol_draws_what_the_tool_placed
+    fake(<<~'RUBY')
+      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV['WRANGLE_AGENT_DRAWS']]))
+      dir = ENV.fetch('WRANGLE_AGENT_DIR')
+      $stdin.gets
+      puts JSON.generate(type: 'tool_execution_start', toolName: 'draw', args: {marks: []})
+      marks = [{shape: 'circle', x: 10, y: 20, w: 60, h: 24, label: "1 \u202Eévil\nline", count: 2},
+               {shape: 'blob', x: 1, y: 1, w: 1, h: 1}, {shape: 'box', x: 0, y: 0, w: 2000, h: 900}]
+      File.write(File.join(dir, 'drawing.json'), JSON.generate(marks))
+      puts JSON.generate(type: 'tool_execution_end', toolName: 'draw')
+      puts JSON.generate(type: 'tool_execution_end', toolName: 'draw')
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'There.'}]})
+    RUBY
+    # An app started by `open` has no language: the labels are read as UTF-8 all the same.
+    env = @command.first.merge("LANG" => nil, "LC_ALL" => "C", "LC_CTYPE" => nil)
+    lines = Open3.popen3(env, *@command.drop(1), "where is save", "--protocol") do |_input, output, _, child|
+      Timeout.timeout(10) do
+        read = Array.new(3) { JSON.parse(output.gets.force_encoding(Encoding::UTF_8)) }
+        assert_predicate child.value, :success?
+        read + output.readlines.map { JSON.parse(_1) }
+      end
+    end
+    assert_equal({ "type" => "step", "text" => "Drawing…" }, lines[0])
+    assert_equal({ "type" => "draw", "marks" => [{ "shape" => "circle", "x" => 10, "y" => 20, "w" => 60, "h" => 24,
+                                                   "label" => "1 \\u{202E}évil line" }] }, lines[1])
+    assert_equal "done", lines[2]["type"]
+    assert_equal 3, lines.size
+    args, draws = JSON.parse(File.read("#{@fake}.args"))
+    assert_equal "1", draws
+    assert_equal "screen,act,draw", args[args.index("--tools") + 1]
+    assert_includes args[args.index("--system-prompt") + 1], "show them instead of doing it"
   end
 
   # The run is pinned to the app the user confirmed in; if another one came to the front, nothing starts.

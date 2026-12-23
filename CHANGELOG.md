@@ -19,6 +19,13 @@
   The agent now has five minutes, not counting time waiting for you (a correction pauses it for two minutes at
   most). An approved step still gets every screen check and waives only the exact question asked
   (`this-mac --allow-ask`); questions quote only the risky word and show hidden characters as codes.
+- The voice agent shows instead of doing when asked where something is or how to do something: a `draw` tool
+  puts a hand-drawn circle, box, arrow or short label (a few numbered for steps) on text it finds on the screen or
+  on a point of its last picture, Retina mapped. The app draws them in a click-through overlay below its panel,
+  never in the panel's area or the agent's pictures, gone on Esc, the next request, any question and after 15 s;
+  at most five outlines, no fills, labels of 32 characters with control and bidi characters removed. No input is
+  sent, so nothing is asked. `wrangle agent --protocol` sends them as `draw` lines; `this-mac --locate JSON` finds
+  text in screen points.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.
 - `wrangle voice` acts on what Parakeet Ultra (FluidAudio 0.18.8) hears in the whole recording, with Apple's live
   transcript in the panel while you speak. The first start downloads the model (~630 MB, once); until then, or if it

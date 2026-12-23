@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- `wrangle voice` works in sessions: Control–Option–Space starts one and ends it, the microphone stays open, and
+  each sentence is acted on when you stop talking (FluidAudio's voice detector, ~0.8 s of quiet), with replies
+  under a Listening panel. Nothing needs sending any more. Say "stop" (or Esc) to stop only the current action,
+  "stop listening" to end; two quiet minutes end it too, and another app using the microphone pauses it. Every
+  question (risky steps, "Ask the agent?", questions to your agent sessions) is answered by a short spoken "yes"
+  begun at least 1.2 s after it appeared, with voice processing taking the Mac's own sound out of the microphone;
+  without voice processing spoken yes is off. One pi runs for the whole session (`wrangle agent --session`), so
+  follow-ups like "no, the other one" work and the agent can ask; each sentence keeps its own guard, pinned app,
+  typed-words limit and time limits. Speaking while the agent acts holds it and corrects it; your own mouse or
+  keyboard pauses it until you speak. `--audio` feeds audio files in place of the microphone for tests.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with
   on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
 - `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`

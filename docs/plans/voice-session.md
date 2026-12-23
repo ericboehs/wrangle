@@ -1,6 +1,18 @@
 # Voice sessions, and "Hey Wrangle"
 
-Status: plan, not built. Mac first; the Omarchy app follows.
+Status: steps 1–3 built on the Mac (branch feat/voice-session); step 4 ("Hey Wrangle") not built. The Omarchy
+app follows.
+
+As built, differing from this plan:
+
+- Esc on a question is a no, as planned; "stop" on a question is a no and stops the action.
+- A sentence begun before a question appeared is neither a yes nor a no for it (it is dropped, unless it is "stop").
+- On the agent's question, a sentence that is not yes or no is a no and a correction.
+- "Ask the agent?" is still asked for every sentence with `--agent`, unless the agent's last reply asked a question:
+  then the next sentence goes straight to it.
+- Answers from agent sessions are shown but not read aloud during a session (they would reach the microphone).
+- Audio files (`--audio`) count as free of the Mac's own sound, so a "yes" in one is accepted.
+- Mouse or keyboard pauses only the agent; a local command runs in one go.
 
 ## What it feels like
 
@@ -66,9 +78,9 @@ agent's model, including talk that wasn't meant for it. That is the cost of not 
 
 | Step | Work | Done when |
 |---|---|---|
-| 1. Session | Hotkey toggles; continuous mic; end of sentence from FluidAudio's `VadManager` (already a dependency); local commands run without sending | Several commands in a row by voice in the test VM; hotkey stops a running one |
-| 2. Conversation | Keep one `pi --mode rpc` process for the session and send each sentence to it; re-pin the front app per sentence; new prompt (it can now ask and be answered); replies under the HUD | "No, the other one" works |
-| 3. Safety | Spoken yes, speaking to hold and correct, call pause, idle end, mouse/keyboard pause | Recorded "yes" from a video is ignored; risky step waits |
+| 1. Session ✓ | Hotkey toggles; continuous mic; end of sentence from FluidAudio's `VadManager` (already a dependency); local commands run without sending | Several commands in a row by voice in the test VM; hotkey stops a running one |
+| 2. Conversation ✓ | Keep one `pi --mode rpc` process for the session and send each sentence to it; re-pin the front app per sentence; new prompt (it can now ask and be answered); replies under the HUD | "No, the other one" works |
+| 3. Safety ✓ | Spoken yes, speaking to hold and correct, call pause, idle end, mouse/keyboard pause | Recorded "yes" from a video is ignored; risky step waits |
 | 4. Hey Wrangle | Wake phrase on top of 1–3 | An hour of podcast audio starts nothing |
 
 Testing: the app takes audio files in place of the mic so sentence endings and the wake phrase can be tested

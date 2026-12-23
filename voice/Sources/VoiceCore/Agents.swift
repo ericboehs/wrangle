@@ -4,11 +4,25 @@ import Foundation
 /// (`wrangle agents parse|ask`); this side decides when to ask Ruby, holds the confirmation, and shows the answer,
 /// which is untrusted text: it is only shown and spoken, never read as a command or passed to anything.
 public enum Agents {
-    /// Worth asking `wrangle agents parse` about: anything else goes straight to `wrangle do`.
+    /// Worth asking `wrangle agents parse` about: anything else goes straight to `wrangle do`. Ruby decides whether a
+    /// live session is meant; this only has to let through everything Ruby reads (agent_ask.rb, agent_status.rb;
+    /// test/fixtures/voice_agent_sentences.txt is checked on both sides).
     public static func might(_ request: String) -> Bool {
-        request.firstMatch(of: /(?i)^\s*(?:ask|tell|list|show|which|what|are|any|my)\b/) != nil
-            && (request.firstMatch(of: /(?i)^\s*(?:ask|tell)\s+\S+\s+\S/) != nil
-                || request.firstMatch(of: /(?i)\bagents\b/) != nil)
+        let words = request.trimmingCharacters(in: .whitespacesAndNewlines).replacing(/[.!?]+$/, with: "")
+        let filler = /(?i)^(?:(?:hey|ok|okay|so|um|uh|please|wrangler)\b[,\s]*|(?:can|could|would)\s+you\s+)+/
+        let bare = words.replacing(filler, with: "")
+        if bare.firstMatch(of: /(?i)^(?:ask|tell)\s+\S+\s+\S/) != nil { return true }
+        if bare.firstMatch(of: /(?i)^(?:ask|tell|list|show|which|what|are|any|my)\b.*\bagents\b/) != nil { return true }
+        let status = [
+            /(?i)what(?:'s|’s|\s+is)\s+.+?\s+(?:status|doing|working\s+on|up\s+to)/,
+            /(?i)(?:what(?:'s|’s|\s+is)\s+)?(?:the\s+)?status\s+(?:of|on|for)\s+.+/,
+            /(?i)how(?:'s|’s|\s+is)\s+.+?\s+(?:doing|going)/,
+            /(?i)check\s+(?:on|in\s+(?:on|with))\s+.+/,
+            /(?i)(?:get|give\s+me)\s+(?:a\s+)?status(?:\s+(?:update|report))?\s+(?:from|on|for)\s+.+/,
+            /(?i)(?:go\s+to|open|switch\s+to)\s+.+?\s+and\s+ask\s+.+/,
+            /(?i).+?\s+status(?:\s+(?:update|report))?/,
+        ]
+        return status.contains { words.wholeMatch(of: $0) != nil || bare.wholeMatch(of: $0) != nil }
     }
 
     /// Shown and spoken only: no control, format (bidi, zero width), private or unassigned characters. Line breaks stay.

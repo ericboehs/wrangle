@@ -160,4 +160,10 @@ class AgentAskTest < Minitest::Test
     end
     refute Wrangle::AgentAsk.candidate?("open Botsun Builder")
   end
+
+  # The voice app decides in Swift which sentences to send here; both sides are checked against this list.
+  def test_every_sentence_the_voice_app_sends_is_read_here
+    path = File.join(__dir__, "fixtures", "voice_agent_sentences.txt")
+    File.readlines(path, chomp: true).each { assert Wrangle::AgentAsk.candidate?(_1), _1 }
+  end
 end

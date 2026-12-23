@@ -1,0 +1,18 @@
+ask Builder what broke the build
+tell Wrangler to run the tests
+which agents are running
+ask my agents who is busy
+hey ask Builder for status
+can you ask Botsun Builder for status
+what's Builder's status?
+What is Builder doing?
+what’s Wrangler working on
+status of Botsun Builder
+what's the status on Builder
+how's Wrangler going
+check on Wrangler.
+check in with Builder
+get a status update from Botsun Builder
+give me a status on Wrangler
+go to Builder and ask it what broke
+Builder status

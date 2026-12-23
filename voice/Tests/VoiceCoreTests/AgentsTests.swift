@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import VoiceCore
 
@@ -11,6 +12,17 @@ import Testing
         #expect(!Agents.might("ask"))
         #expect(!Agents.might("open Safari"))
         #expect(!Agents.might("click Ask"))
+    }
+
+    @Test func everySentenceRubyReadsReachesRuby() throws {
+        let root = (0..<4).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        let file = root.appending(path: "test/fixtures/voice_agent_sentences.txt")
+        let sentences = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init)
+        #expect(sentences.count > 15)
+        for sentence in sentences { #expect(Agents.might(sentence), "\(sentence)") }
+        for other in ["open Botsun Builder", "focus Safari", "type hello", "click Save", "scroll down"] {
+            #expect(!Agents.might(other), "\(other)")
+        }
     }
 
     @Test func optionsComeOffTheFrontOfTheArguments() throws {

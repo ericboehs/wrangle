@@ -15,9 +15,11 @@
   keyboard pauses it until you say something. A sentence said during a local command runs next. "Stop", "stop now",
   "no, stop" and the like, or Esc, end the step in progress, typing included, and "Stopped" shows once it has exited.
   A yes that comes too soon leaves the question up. During a call nothing is transcribed or kept. The microphone is
-  opened again when headphones come or go or its sound stops.
+  opened again when headphones come or go or its sound stops, but a slow one that still runs is kept. While something
+  runs, any short sentence with "stop" in it stops it ("stop typing", "I said stop"), except about media ("stop the
+  music"); "wait" and "hold on" keep the agent held until the next sentence. If pi is missing, the panel says so.
 - Plain voice commands also ask about Reply, Publish, Order and the agent's other risky labels, about Return in chat
-  and mail apps, and about Command–Return outside TextEdit and Notes.
+  and mail apps, about Shift–Command–D in Mail, and about Command–Return outside TextEdit and Notes.
 - `wrangle voice --test-build` builds a separate app that takes audio files (`--audio`) in place of the microphone; the
   real app refuses them.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with

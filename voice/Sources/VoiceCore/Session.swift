@@ -54,7 +54,7 @@ public struct Session: Equatable, Sendable {
     public enum Hold: Equatable, Sendable {
         /// Another app has the microphone; ends with the call.
         case call
-        /// The user used the mouse or keyboard; ends when they say something.
+        /// The user used the mouse or keyboard, or said "wait"; ends when they say something (else).
         case user
         /// The user is speaking; ends when the sentence is known.
         case speech
@@ -172,26 +172,30 @@ public struct Session: Equatable, Sendable {
         case let .question(ask, shown, until, work):
             return answered(sentence, text: text, ask: ask, shown: shown, until: until, work: work)
         case .working(.agent):
-            if Session.isStop(words) { return stop(.agent) }
+            if Session.stops(words) { return stop(.agent) }
             // A cough changes nothing the user did with the mouse or keyboard.
             guard !words.isEmpty else { return sync() }
-            userPaused = false
+            // "Wait" keeps the agent held until the next sentence.
+            userPaused = Session.isWait(words)
+            if userPaused { return sync() }
             // A yes to a question that is gone is never passed on as a correction.
             guard !Session.isYes(words) else { return sync() }
             // A correction ends the agent's hold; it is held again if something else still asks for it.
             agentHeld = false
             return [.say(text)] + sync()
         case .working(.local):
-            if Session.isStop(words) { return stop(.local) }
+            if Session.stops(words) { return stop(.local) }
+            // The agent may take this request over: then it is held.
+            if !words.isEmpty { userPaused = Session.isWait(words) }
             return queue(text, words)
         case .stopping:
-            if Session.isStop(words) { queued = nil; return [] }
+            if Session.stops(words) { queued = nil; return [] }
             return queue(text, words)
         case .listening:
             // Nothing should be running; if an agent is after all, it stops.
             if Session.isStop(words) { return [.stopAction] }
             // A stray word is more likely noise than a request, unless the agent just asked something.
-            guard !text.isEmpty, asked || Session.request(words) else { return [] }
+            guard !text.isEmpty, !Session.isWait(words), asked || Session.request(words) else { return [] }
             return [act(text, answering: asked)]
         }
     }
@@ -199,13 +203,16 @@ public struct Session: Equatable, Sendable {
     private mutating func answered(_ sentence: Heard, text: String, ask: Ask, shown: ContinuousClock.Instant,
                                    until: ContinuousClock.Instant, work: Work) -> [Effect] {
         let words = sentence.words
-        if Session.isStop(words) {
+        if Session.stops(words) {
             queued = nil
             // Only the agent still runs behind its question.
             phase = work == .agent ? .stopping(.agent) : .listening
             return [.answer(ask, yes: false), .stopAction]
         }
         guard !words.isEmpty else { return [] }
+        // "Wait" is no answer: the question stays, and if it lapses the agent is still held.
+        userPaused = Session.isWait(words)
+        if userPaused { return [] }
         if approves(sentence, shown: shown, until: until) { return resolve(ask, yes: true, work: work) }
         // Too soon, or not just "yes": it allows nothing, but it is no "no" either.
         if echoFree, Session.leansYes(words) { return [.sayAgain] }
@@ -361,12 +368,26 @@ public struct Session: Equatable, Sendable {
         return sync()
     }
 
-    /// Two words or more, and not a leftover yes.
-    private static func request(_ words: String) -> Bool { words.contains(" ") && !isYes(words) }
+    /// Two words or more, and not a leftover yes or a "hold on".
+    private static func request(_ words: String) -> Bool { words.contains(" ") && !isYes(words) && !isWait(words) }
 
     /// "Stop" (or "cancel"), alone or with the small words people put around it, never "stop the music".
     public static func isStop(_ words: String) -> Bool {
         words.wholeMatch(of: /(?:(?:no|wait|please|ok|okay|oh|hey|now|just) )*(?:stop|cancel)(?: (?:stop|cancel|now|it|that|this|please|right now))*/) != nil
+    }
+
+    /// While something runs, a short sentence with "stop" in it is a stop ("stop typing", "I said stop"): stopping
+    /// too much is safer than going on. Only stopping some media ("stop the music") is a request of its own.
+    public static func stops(_ words: String) -> Bool {
+        if isStop(words) { return true }
+        guard words.split(separator: " ").count <= 10 else { return false }
+        let media = /\bstop (?:(?:the|my|this|that|all|current|screen|voice|video|audio|playing|recording|listening to) )*(?:music|songs?|tracks?|playlist|album|podcast|radio|audio|sound|videos?|movie|film|episode|playback|playing|recording|stream|streaming|timers?|alarms?|stopwatch|countdown|spotify|youtube)\b/
+        return words.replacing(media, with: " ").split(separator: " ").contains("stop")
+    }
+
+    /// Nothing but "wait" or "hold on": neither a stop nor a correction.
+    static func isWait(_ words: String) -> Bool {
+        words.wholeMatch(of: /(?:(?:no|oh|ok|okay|hey|please|just|now) )*(?:wait|hold on|hold it|hang on|(?:a|one) (?:moment|second|sec|minute))(?: (?:wait|hold on|hang on|no|please|now|just|a|one|moment|second|sec|minute))*/) != nil
     }
 
     public static func isStopListening(_ words: String) -> Bool {

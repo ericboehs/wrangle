@@ -201,6 +201,14 @@ public final class Jobs {
 
     public init() {}
 
+    /// Starts `body` as the work. Cancelled before its first moment, it never begins.
+    public func start(_ body: @escaping @MainActor () async -> Void) {
+        work = Task {
+            guard !Task.isCancelled else { return }
+            await body()
+        }
+    }
+
     public func cancel() {
         work?.cancel()
         agent?.cancel()

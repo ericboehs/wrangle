@@ -57,6 +57,16 @@ class AgentSessionTest < Minitest::Test
     File.chmod(0o700, @fake)
   end
 
+  # The app shows the reason of a failure about no request once the agent has exited.
+  def test_a_missing_pi_is_said_without_a_request
+    env = @env.merge("WRANGLE_PI" => File.join(@dir, "gone"))
+    output, = Open3.capture2(env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", stdin_data: "")
+    failure = JSON.parse(output.lines.last)
+    assert_equal "failed", failure["type"]
+    refute failure.key?("request")
+    assert_match(/install pi/, failure["text"])
+  end
+
   # Sends the lines in turn, after each one that ends a request reading its reply, then ends the session.
   def session(*lines, args: [])
     Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", *args) do |input, output, _, child|

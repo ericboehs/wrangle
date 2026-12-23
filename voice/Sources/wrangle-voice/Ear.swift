@@ -20,7 +20,8 @@ final class Ear {
     var reopened: (_ processed: Bool) -> Void = { _ in }
 
     /// While another app has the microphone: sound is dropped before the voice detector, so nothing of a call is
-    /// transcribed, shown or kept, and what was half heard goes too.
+    /// transcribed, shown or kept, and what was half heard goes too. Opening or closing the microphone leaves it
+    /// alone, as a call may already be on: only the session clears it.
     var muted = false {
         didSet { if muted, !oldValue { forget() } }
     }
@@ -30,8 +31,9 @@ final class Ear {
     private var engine: AVAudioEngine?
     /// What the engine's tap and converter were made for.
     private var format: AVAudioFormat?
+    private var processed = false
     private var changes: NSObjectProtocol?
-    private var watchdog, reopening: Task<Void, Never>?
+    private var watchdog, reopening, checking: Task<Void, Never>?
     private var health = Microphone.Health()
     private let beat = Microphone.Beat()
     private var source: AsyncStream<Chunk>.Continuation?
@@ -60,8 +62,9 @@ final class Ear {
     func microphone() async throws -> Bool {
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Problem("Allow Microphone access for Wrangle Voice.") }
         let source = begin()
-        let processed = try open(source)
+        // Before opening: the last session's trouble must not cost this one its voice processing.
         health = Microphone.Health()
+        let processed = try open(source)
         watchdog = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
@@ -80,6 +83,8 @@ final class Ear {
             return try engine(source, voiceProcessing: voiceProcessing)
         }
         self.engine = engine
+        self.processed = processed
+        health.started()
         // Posted on a thread of its own, and the engine must not be let go from inside it.
         changes = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
                                                          queue: nil) { [weak self] _ in
@@ -126,16 +131,28 @@ final class Ear {
         self.engine = nil
     }
 
-    /// Headphones came or went, or another device was chosen: macOS has usually stopped the engine.
+    /// Headphones came or went, or another device was chosen: macOS has usually stopped the engine. One that still
+    /// runs as it was made is kept, with whatever is being said, and looked at once more when things have settled;
+    /// if its sound stops, the watchdog sees to it.
     private func changed() {
         guard engine != nil, reopening == nil else { return }
-        reopen()
+        health.settling(last: beat.last)
+        guard fine else { return reopen() }
+        guard checking == nil else { return }
+        checking = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !Task.isCancelled else { return }
+            checking = nil
+            if engine != nil, reopening == nil, !fine { reopen() }
+        }
     }
 
-    /// The engine still runs on the sound it was made for: some changes need nothing but another look.
     private var fine: Bool {
-        guard let engine, engine.isRunning, let last = beat.last, let format else { return false }
-        return engine.inputNode.outputFormat(forBus: 0) == format && ContinuousClock.now - last < .milliseconds(300)
+        guard let engine else { return false }
+        let input = engine.inputNode
+        return health.keeps(running: engine.isRunning,
+                            unchanged: input.outputFormat(forBus: 0) == format && input.isVoiceProcessingEnabled == processed,
+                            last: beat.last)
     }
 
     /// Closes the microphone and opens what there is now, a few times if it is not ready yet.
@@ -148,9 +165,9 @@ final class Ear {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self, !Task.isCancelled else { return }
-                if fine, let engine {
+                if fine {
                     reopening = nil
-                    reopened(engine.inputNode.isVoiceProcessingEnabled)
+                    reopened(processed)
                     return
                 }
                 close()
@@ -236,12 +253,11 @@ final class Ear {
     /// Closes the microphone and drops anything half heard or not yet transcribed.
     func stop() {
         forget()
-        listening?.cancel(); watchdog?.cancel(); reopening?.cancel()
-        listening = nil; watchdog = nil; reopening = nil
+        listening?.cancel(); watchdog?.cancel(); reopening?.cancel(); checking?.cancel()
+        listening = nil; watchdog = nil; reopening = nil; checking = nil
         #if WRANGLE_VOICE_TEST
         feeding?.cancel(); feeding = nil
         #endif
-        muted = false
         source?.finish(); source = nil
         close()
     }

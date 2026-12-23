@@ -33,6 +33,34 @@ public enum Microphone {
         public var takesTheMicrophone: Bool { running && !ours && devices > 0 }
     }
 
+    /// How many input devices each process uses, when CoreAudio may fail to say. A failed query keeps the last
+    /// answer, or counts as a call if there was none, but only `patience` times in a row (about as many seconds):
+    /// one that never succeeds must not pause the session for good.
+    public struct Devices: Sendable {
+        public static let patience = 5
+        private var known = [UInt32: (count: Int, failures: Int)]()
+
+        public init() {}
+
+        /// `count`: nil when the query failed.
+        public mutating func count(_ process: UInt32, _ count: Int?) -> Int {
+            if let count {
+                known[process] = (count, 0)
+                return count
+            }
+            var last = known[process] ?? (1, 0)
+            last.failures += 1
+            known[process] = last
+            return last.failures > Devices.patience ? 0 : last.count
+        }
+
+        /// Forgets processes that are gone: CoreAudio may use their numbers again.
+        public mutating func keep(_ processes: [UInt32]) {
+            let there = Set(processes)
+            known = known.filter { there.contains($0.key) }
+        }
+    }
+
     /// Whether sound still arrives, and how often the microphone may be opened again before giving up.
     public struct Health: Sendable {
         public static let silence = Duration.seconds(2)
@@ -49,6 +77,21 @@ public enum Microphone {
         public func silent(last: Instant?, now: Instant = .now) -> Bool {
             guard let last, last >= opened else { return now - opened > Health.settle }
             return now - last > Health.silence
+        }
+
+        /// It has just opened, or macOS says something about it changed: its next sound may take a while. A change
+        /// before any sound came gives no more time, so repeated ones cannot put the check off for ever.
+        public mutating func settling(last: Instant?, now: Instant = .now) {
+            if let last, last >= opened { opened = now }
+        }
+
+        /// Opening took a while itself: the time for its first sound counts from here.
+        public mutating func started(now: Instant = .now) { opened = now }
+
+        /// Whether the open engine stays: it runs, as it was made, and is not silent. A device that is only slow is
+        /// never opened again.
+        public func keeps(running: Bool, unchanged: Bool, last: Instant?, now: Instant = .now) -> Bool {
+            running && unchanged && !silent(last: last, now: now)
         }
 
         /// Opened three times or more lately.

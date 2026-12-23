@@ -1,6 +1,7 @@
 import Foundation
 import Testing
-import VoiceCore
+@testable import VoiceCore
+@testable import wrangle_voice
 
 private let t0 = ContinuousClock.now
 private func at(_ seconds: Double) -> ContinuousClock.Instant { t0 + .seconds(seconds) }
@@ -501,3 +502,126 @@ private func risky() throws -> Plan {
     #expect(!Feed.trusted(dir.appendingPathComponent("missing.wav").path))
 }
 
+
+@Test func whileSomethingRunsAShortSentenceWithStopStopsIt() {
+    for text in ["stop typing", "Stop doing that!", "I said stop.", "Stop, stop, don't send it.", "no no please stop that now",
+                 "can you stop", "Stop it. Stop the music.", "stop typing the video title"] {
+        for work in [Session.Work.local, .agent] {
+            var session = work == .agent ? working() : started()
+            if work == .local { _ = session.heard(said("open safari", from: 1)) }
+            _ = session.speechStarted()
+            let r = session.heard(said(text, from: 2))
+            #expect(r == [.stopAction], "\(text)")
+            #expect(session.phase == .stopping(work))
+        }
+        var asking = working()
+        _ = asking.ask(.agent(1), now: at(1))
+        let r = asking.heard(said(text, from: 3))
+        #expect(r == [.answer(.agent(1), yes: false), .stopAction], "\(text)")
+    }
+    for text in ["stop the music", "Stop the video", "stop my timer", "please stop the screen recording", "stop recording",
+                 "stop playing music", "stop that song and open mail", "the stopwatch app",
+                 "go to the page about the old bus stop and read me what it says there"] {
+        #expect(!Session.stops(Heard.words(text)), "\(text)")
+        var agent = working()
+        let r = agent.heard(Heard(text, started: at(2), ended: at(3)))
+        #expect(r == [.say(text)], "\(text)")
+        var local = started()
+        _ = local.heard(said("open safari", from: 1))
+        _ = local.heard(said(text, from: 2))
+        #expect(local.queued == text)
+    }
+}
+
+@Test func waitKeepsTheAgentHeldUntilTheNextSentence() {
+    for text in ["Wait.", "hold on", "Wait, wait!", "no, wait", "Hold on a second.", "just a moment"] {
+        var session = working()
+        _ = session.speechStarted()
+        do { let r = session.heard(said(text, from: 2)); #expect(r.isEmpty, "\(text)") }
+        #expect(session.holding == .user)
+        // A cough does not end it; the next sentence does, a plain "go ahead" too.
+        _ = session.speechStarted()
+        do { let r = session.heard(said("", from: 3)); #expect(r.isEmpty) }
+        var other = session
+        do { let r = session.heard(said("go ahead", from: 4)); #expect(r == [.resume]) }
+        do { let r = other.heard(said("the blue one", from: 4)); #expect(r == [.say("the blue one")]) }
+        #expect(session.holding == nil && other.holding == nil)
+    }
+    // With more in it, it is a correction.
+    var session = working()
+    do { let r = session.heard(said("wait, the other one", from: 2)); #expect(r == [.say("wait, the other one")]) }
+    // On a question it is no answer; if the question lapses the agent is still held.
+    _ = session.ask(.agent(1), now: at(3))
+    do { let r = session.heard(said("hold on", from: 5)); #expect(r.isEmpty) }
+    var lapsed = session
+    do { let r = session.heard(said("yes", from: 8)); #expect(r == [.answer(.agent(1), yes: true)]) }
+    do { let r = lapsed.tick(now: at(33)); #expect(r == [.hold, .answer(.agent(1), yes: false)]) }
+    // Said while the sentence is still looked at: never a request, and the agent starts held.
+    var local = started()
+    _ = local.heard(said("find the file", from: 1))
+    do { let r = local.heard(said("hold on", from: 2)); #expect(r.isEmpty && local.queued == nil) }
+    _ = local.delegate()
+    do { let r = local.agentStarted(); #expect(r == [.hold]) }
+    var idle = started()
+    do { let r = idle.heard(said("hold on", from: 1)); #expect(r.isEmpty) }
+}
+
+@Test func aSlowMicrophoneIsKeptWhenSomethingChanges() {
+    var health = Microphone.Health(opened: t0)
+    // Changes at start, before any sound, and with the last sound a second old.
+    #expect(health.keeps(running: true, unchanged: true, last: nil, now: at(1)))
+    #expect(health.keeps(running: true, unchanged: true, last: at(1), now: at(2)))
+    #expect(!health.keeps(running: false, unchanged: true, last: at(1.9), now: at(2)))
+    #expect(!health.keeps(running: true, unchanged: false, last: at(1.9), now: at(2)))
+    // A change gives its next sound four seconds, but only once: changes without sound do not hide a dead one.
+    health.settling(last: at(1), now: at(2))
+    health.settling(last: at(1), now: at(5))
+    #expect(health.keeps(running: true, unchanged: true, last: at(1), now: at(5.9)))
+    #expect(!health.keeps(running: true, unchanged: true, last: at(1), now: at(6.1)))
+    #expect(!health.struggling)
+}
+
+@Test func aFailedDeviceQueryIsACallOnlyForAWhile() {
+    var devices = Microphone.Devices()
+    func ask(_ id: UInt32, _ count: Int?) -> Int { devices.count(id, count) }
+    // Never known: a call at first, not for good.
+    for _ in 0..<Microphone.Devices.patience { let n = ask(1, nil); #expect(n == 1) }
+    for _ in 0..<3 { let n = ask(1, nil); #expect(n == 0) }
+    // Known: a slip keeps the last answer, for a call and for a helper without devices.
+    do { let n = ask(1, 2); #expect(n == 2) }
+    do { let n = ask(1, nil); #expect(n == 2) }
+    do { let n = ask(2, 0); #expect(n == 0) }
+    do { let n = ask(2, nil); #expect(n == 0) }
+    devices.keep([1])
+    do { let n = ask(2, nil); #expect(n == 1) }
+}
+
+/// Opening the microphone starts with a stop(). Nothing here opens one.
+@MainActor @Test func aCallAlreadyOnStaysMutedWhenTheMicrophoneOpens() {
+    let ear = Ear()
+    ear.muted = true
+    ear.stop()
+    #expect(ear.muted)
+}
+
+@MainActor @Test func aStopRightAfterAYesKeepsTheCommandFromStarting() async {
+    let jobs = Jobs()
+    var ran = false
+    jobs.start { ran = true }
+    jobs.cancel()
+    await jobs.work?.value
+    #expect(!ran)
+    jobs.start { ran = true }
+    await jobs.work?.value
+    #expect(ran)
+}
+
+@Test func theMailShortcutThatSendsAsks() throws {
+    func risky(_ key: String, _ app: String, _ bundle: String = "") throws -> Bool {
+        try Plan(request: "x", batch: #"[{"action":"key","key":"\#(key)"}]"#, app: app, bundle: bundle).risky
+    }
+    #expect(try risky("super+shift+d", "Mail"))
+    #expect(try risky("shift+super+d", "Post", "com.apple.mail"))
+    #expect(try !risky("super+d", "Mail"))
+    #expect(try !risky("super+shift+d", "Safari"))
+}

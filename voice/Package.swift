@@ -4,7 +4,7 @@ import PackageDescription
 
 // SwiftPM rejects a missing test directory; the gem omits Tests.
 let tests: [Target] = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Tests/VoiceCoreTests")
-    ? [.testTarget(name: "VoiceCoreTests", dependencies: ["VoiceCore"])] : []
+    ? [.testTarget(name: "VoiceCoreTests", dependencies: ["VoiceCore", "wrangle-voice"])] : []
 let package = Package(
     name: "wrangle-voice", platforms: [.macOS(.v26)],
     products: [.library(name: "VoiceCore", targets: ["VoiceCore"]),

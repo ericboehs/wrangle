@@ -34,6 +34,7 @@ public enum Risk {
             chatBundles.contains(bundle.lowercased()) || words.contains(where: chats.contains)
                 || chats.contains(words.joined())
         }
+        var mail: Bool { bundle.lowercased() == "com.apple.mail" || name.lowercased() == "mail" }
         var writer: Bool { writers.contains(bundle.isEmpty ? words.joined(separator: " ") : bundle.lowercased()) }
     }
 
@@ -44,6 +45,8 @@ public enum Risk {
         guard let key = parts.last else { return false }
         let held = Set(parts.dropLast())
         if held.contains("super"), ["delete", "backspace"].contains(key) { return true }
+        // Shift-Command-D sends the message in Mail.
+        if app.mail, key == "d", held.isSuperset(of: ["super", "shift"]) { return true }
         guard key == "return" else { return false }
         if held.contains("super"), !app.writer { return true }
         // Shift or Option with Return only starts a new line.

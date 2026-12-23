@@ -118,6 +118,9 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     let addressed = AgentMessage.addressed(#"{"type":"done","request":7,"text":"x"}"#)
     #expect(addressed.request == 7 && addressed.message == .done("x"))
     #expect(AgentMessage.addressed("noise").request == nil)
+    // The agent could not start at all: about no request.
+    let missing = AgentMessage.addressed(#"{"type":"failed","text":"Cannot run pi"}"#)
+    #expect(missing.request == nil && missing.message == .failed("Cannot run pi"))
     #expect(AgentReply.request(7, "no, the \"other\" one", app: "Mail").line
         == #"{"app":"Mail","id":7,"text":"no, the \"other\" one","type":"request"}"# + "\n")
 }

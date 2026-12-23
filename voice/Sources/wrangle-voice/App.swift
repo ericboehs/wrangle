@@ -25,6 +25,8 @@ final class App: NSObject {
     private var agentInput: FileHandle?
     /// The request the agent works on, until it says that one is over.
     private var agentRequest: Request?
+    /// Why the agent itself could not run (pi is missing), told about no request.
+    private var agentProblem: String?
     /// What a stopped agent had said by then, if it had already finished.
     private var finishedAnyway: String?
     /// What ran when the last session ended: nothing new starts before it has exited.
@@ -262,6 +264,7 @@ final class App: NSObject {
         timer?.cancel()
         lastResult = ""
         otherMic = nil
+        ear.muted = false
         panel.show(.listening, "Listening…", hint: Hint.listening(chord))
         micWatch.start()
         inputWatch.start()
@@ -319,6 +322,7 @@ final class App: NSObject {
         session.end()
         ticker?.cancel(); ticker = nil
         ear.stop()
+        ear.muted = false
         micWatch.stop()
         inputWatch.stop()
         let work = stopWork()
@@ -362,7 +366,7 @@ final class App: NSObject {
             case let .act(text, answering):
                 current += 1
                 let number = current
-                jobs.work = Task { await act(text, answering: answering, number: number) }
+                jobs.start { [weak self] in await self?.act(text, answering: answering, number: number) }
             case .stopAction: stopAction()
             case .hold: tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
@@ -524,7 +528,7 @@ final class App: NSObject {
         guard session.phase == .working(.agent) else { return }
         let why: String? = switch session.holding {
         case .call: callHeading
-        case .user: "Paused while you use the Mac: speak to go on"
+        case .user: "Paused: say something to go on"
         case .speech: "Holding while you speak…"
         case nil: nil
         }
@@ -607,7 +611,7 @@ final class App: NSObject {
             tell(.answer(id, yes: yes))
             showAgent(yes ? "Allowed: that one step" : "Not allowed")
         case let .plan(plan):
-            if yes { jobs.work = Task { await run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
+            if yes { jobs.start { [weak self] in await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .offer(request, app):
             if yes { startAgent(request, app: app, number: number) } else { done("Not sent to the agent.", as: .done, number: number) }
         case let .desk(id):
@@ -658,6 +662,7 @@ final class App: NSObject {
         child.standardError = FileHandle.nullDevice
         try child.run()
         agentProcess = child
+        agentProblem = nil
         agentInput = input.fileHandleForWriting
         Task { [weak self] in
             do {
@@ -672,7 +677,7 @@ final class App: NSObject {
             self.agentInput = nil
             guard var request = self.agentRequest else { return }
             // It was already on its way out (out of time, or pi crashed) and never read this sentence: a new one does.
-            if !request.known, !request.again, self.session.phase == .working(.agent) {
+            if self.agentProblem == nil, !request.known, !request.again, self.session.phase == .working(.agent) {
                 request.again = true
                 self.trace("the agent was gone; starting another")
                 if (try? self.send(request, to: agent)) != nil {
@@ -680,13 +685,15 @@ final class App: NSObject {
                     return
                 }
             }
-            self.agentFinished("The agent stopped", status: 1)
+            self.agentFinished(self.agentProblem ?? "The agent stopped", status: 1)
         }
     }
 
     /// Only what is about the request at work counts; a question for an older one is a no.
     private func heard(_ line: (request: Int?, message: AgentMessage)) {
         guard let request = line.request, request == agentRequest?.number else {
+            // About no request at all: the agent could not start, and ends now. Shown once it has.
+            if line.request == nil, case let .failed(text) = line.message, !text.isEmpty { agentProblem = text }
             trace("ignored, not about this request: \(line)")
             if case let .ask(id, _, _) = line.message { tell(.answer(id, yes: false)) }
             return
@@ -735,6 +742,7 @@ final class App: NSObject {
     }
 
     private func invoke(_ args: [String], expected: String? = nil) async throws -> (String, Int32) {
+        try Task.checkCancellation()
         let child = Process(), pipe = Pipe()
         child.executableURL = URL(fileURLWithPath: ruby)
         child.arguments = [wrangle, "do"] + args

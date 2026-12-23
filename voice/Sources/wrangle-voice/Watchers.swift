@@ -9,13 +9,20 @@ final class MicWatch {
     var changed: (_ other: String?) -> Void = { _ in }
     private var task: Task<Void, Never>?
     private var last: String?
+    private var devices = Microphone.Devices()
 
     func start() {
         stop()
         task = Task { [weak self] in
             while !Task.isCancelled {
-                let other = await Task.detached { MicWatch.otherRecording() }.value
+                guard var devices = self?.devices else { return }
+                let other: String?
+                (other, devices) = await Task.detached { [devices] in
+                    var devices = devices
+                    return (MicWatch.otherRecording(&devices), devices)
+                }.value
                 guard let self, !Task.isCancelled else { return }
+                self.devices = devices
                 if other != self.last {
                     self.last = other
                     self.changed(other)
@@ -29,10 +36,11 @@ final class MicWatch {
         task?.cancel()
         task = nil
         last = nil
+        devices = Microphone.Devices()
     }
 
     /// The bundle id (or pid) of a process taking the microphone, other than this app and what it started, or nil.
-    nonisolated static func otherRecording() -> String? {
+    nonisolated static func otherRecording(_ devices: inout Microphone.Devices) -> String? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
@@ -41,6 +49,7 @@ final class MicWatch {
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return nil }
+        devices.keep(objects)
         for object in objects {
             var running: UInt32 = 0
             guard read(object, kAudioProcessPropertyIsRunningInput, &running), running != 0 else { continue }
@@ -48,19 +57,19 @@ final class MicWatch {
             guard read(object, kAudioProcessPropertyPID, &pid), pid > 0 else { continue }
             let name = bundleID(object).flatMap { $0.isEmpty ? nil : $0 } ?? "process \(pid)"
             let recorder = Microphone.Recorder(name: name, running: true, ours: InputWatch.ours(pid),
-                                               devices: inputDevices(object))
+                                               devices: devices.count(object, inputDevices(object)))
             if recorder.takesTheMicrophone { return name }
         }
         return nil
     }
 
-    /// How many input devices the process uses.
-    nonisolated private static func inputDevices(_ object: AudioObjectID) -> Int {
+    /// How many input devices the process uses; nil when CoreAudio does not say.
+    nonisolated private static func inputDevices(_ object: AudioObjectID) -> Int? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyDevices,
                                                  mScope: kAudioObjectPropertyScopeInput,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr else { return 0 }
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr else { return nil }
         return Int(size) / MemoryLayout<AudioObjectID>.size
     }
 

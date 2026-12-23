@@ -574,14 +574,16 @@ when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), w
 shows under the panel. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
 are dropped, unless the agent just asked you something. A sentence said while a local command still runs waits and
 runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
-now”, “no, stop”, “please stop”… but not “stop the music”), or press Esc, to stop only what is running, even in the
+now”, “I said stop”, “stop typing”: any short sentence with “stop” in it, but not “stop the music”, “the video”,
+“the timer” or “recording”), or press Esc, to stop only what is running, even in the
 middle of typing: the panel says “Stopped” once it really has;
 say **“stop listening”**, tap Control–Option–Space again, or say nothing for two minutes (while nothing runs) to end
 the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs
 or a question is up. If another app starts using a microphone (a call), the session pauses and says so until it
 lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only Control–Option–Space and Esc work.
-Background audio helpers that use no input device do not count as a call. When headphones come or go, or no sound
-arrives for two seconds, the microphone is opened again, and a question that was up is a no.
+Background audio helpers that use no input device do not count as a call; if macOS cannot say whether one does, it
+counts as a call for about five seconds at most. When headphones come or go and stop the microphone, or no sound
+arrives for two seconds (four after a change), it is opened again, and a question that was up is a no.
 
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
 your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and spoken at least 1.2 s after
@@ -619,7 +621,7 @@ Recognition happens on this Mac. It understands the same requests as `wrangle do
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
 front; it is settled again for every sentence. A spoken yes is needed, and the question names the app, for clicks on the
 words the agent asks about (Send, Delete, Reply, Publish, Place order…, listed below) and Sign Out or Log Out; for
-Command–Delete and Command–Backspace; for Return, or a typed newline, in Messages, Slack, Teams, Mail, Outlook,
+Command–Delete and Command–Backspace; for Shift–Command–D in Mail, which sends; for Return, or a typed newline, in Messages, Slack, Teams, Mail, Outlook,
 Discord, WhatsApp, Signal and Telegram; and for Command–Return anywhere but TextEdit and Notes. Everything else runs at
 once, so mind what is in front: Return in a chat on a web page is not recognised. Say “stop”, press Esc, or end the session to interrupt a request; it
 can't undo steps already sent. Stopping lets go of any key or button the request was holding.
@@ -658,7 +660,7 @@ While the agent works:
 
 - **Correct it by talking.** As soon as you start speaking it holds at its next step; what you said reaches it before
   its next move and counts as said (it may type it and open sites it names). If nothing was heard after all, it goes
-  on. “Stop” stops it; the session stays.
+  on. “Wait” or “hold on” keeps it held until your next sentence. “Stop” stops it; the session stays.
 - **Using the mouse or keyboard pauses it** until you say something (a cough does not count; input this app's own tools send does not count;
   only that you used them is noticed, never what you typed, and nothing is kept).
 - **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the

@@ -55,12 +55,12 @@ module Wrangle
               "amazon" => ["amazon.com"], "reddit" => ["reddit.com"], "bbc" => ["bbc.co.uk", "bbc.com"] }.freeze
     # Return and newlines are refused everywhere else: in a browser, a chat or a web app they send.
     RETURN_OK = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"].freeze
-    WORDS = ["delete", "send", "buy", "pay", "purchase", "remove", "erase", "empty", "submit", "post", 'sign\\s+out',
-             'log\\s*out', 'shut\\s+down', "restart", "confirm", "order", 'check\\s*out', "subscribe", "unsubscribe",
-             "transfer", "install", "uninstall", "allow", "trust", "agree", "authorize", "discard", "trash", "reset",
-             "don['’]t\\s+save", "publish", "merge", "approve", "accept", "share", "deploy", 'force\\s+quit', "ok",
-             "yes", "continue", "clear", "archive", "leave", "replace", "repost", "retweet", "comment", "reply",
-             "commit", "push", "run", "execute", "follow", "like", "paste", "auto-?fill"].freeze
+    # Generic buttons (OK, Yes, Continue, Confirm, Accept, Agree, Approve) are not here: the Mac tool reads the
+    # dialog around one and asks only when that dialog says one of these.
+    WORDS = ["delete", "remove", "erase", "empty", "trash", "discard", "reset", "don['’]t\\s+save", "send",
+             "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order",
+             'check\\s*out', "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "trust",
+             "authorize", 'shut\\s+down', "restart", 'force\\s+quit', "merge", "deploy"].freeze
     # Also handed to the Mac tool, which checks the line of text a click really lands on.
     RISK = "\\b(?:#{WORDS.join("|")})\\b".freeze
 
@@ -322,7 +322,7 @@ module Wrangle
     def check_click(step, finder)
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
       refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
-      ask("the label may send, delete, buy or confirm") if step["says"].match?(/#{RISK}/i)
+      ask("the label may send, delete or buy") if step["says"].match?(/#{RISK}/i)
       refuse("no Open in Finder: it opens the selected file") if finder && step["says"].to_s.match?(/\bopen\b/i)
     end
 

@@ -82,11 +82,11 @@ public struct Plan: Equatable, Sendable {
         var risky: Bool {
             switch action {
             case "click":
-                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|restart|check\s*out|clear|archive|discard|reset|trash)\b"#
+                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|restart|check\s*out|discard|reset|trash)\b"#
                 return says?.range(of: words, options: .regularExpression) != nil
             case "key":
                 let parts = key?.lowercased().split(separator: "+") ?? []
-                return parts.contains("super") && ["q", "delete", "backspace"].contains(parts.last ?? "")
+                return parts.contains("super") && ["delete", "backspace"].contains(parts.last ?? "")
             default: return false
             }
         }

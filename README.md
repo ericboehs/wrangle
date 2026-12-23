@@ -584,7 +584,7 @@ compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what e
 
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
-front. Clicks like Send, Delete, Archive or Log Out and Command–Q, Command–Delete or Command–Backspace need a short
+front. Clicks like Send, Delete, Empty or Log Out and Command–Delete or Command–Backspace need a short
 tap within eight seconds; the question names the app. Holding the key instead drops the question and starts a new
 recording, so retrying never approves. Esc cancels listening or confirmation. Everything else runs at once, typing
 and pressing Return included, so mind what is in front. Tap the talk key or use **Stop** in the menu to interrupt
@@ -624,11 +624,18 @@ That can include private text, other windows of the same app and any apps the ag
 and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
 Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
 before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
-words (Send, Delete, OK, Continue, Archive and more) in click labels, and again reads the line of text a click lands
-on and the control under the pointer just before the button goes down.
+words in click labels, and again reads the line of text a click lands on and the control under the pointer just
+before the button goes down. The words: delete, remove, erase, empty, trash, discard, reset, don't save, send,
+submit, post, reply, publish, repost, retweet, buy, pay, purchase, order, check out, subscribe, unsubscribe,
+transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge and deploy. A generic
+button (OK, Yes, Continue, Confirm, Accept, Agree, Approve) is judged by its dialog: clicking it, pressing it with
+Space or Return, or Return when it is the default button asks only when the nearest sheet or dialog around it
+(on a web page, the nearest group with text of its own, not the whole page) says one of those words, read by
+accessibility or else by OCR inside it, and asks when that dialog cannot be read at all.
 
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
-the pointer or with the keyboard, Return where a dialog's default button is risky, Return or a newline outside
+the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's
+default button is risky, Return or a newline outside
 TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
 Command–Return, and Delete or typing right after Select All. The question quotes only the risky word it found (at
 most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.

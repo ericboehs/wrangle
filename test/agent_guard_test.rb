@@ -17,17 +17,20 @@ class AgentGuardTest < Minitest::Test
   end
 
   def test_every_click_form_and_late_refusals
-    labels = %w[delete send buy pay purchase remove erase empty submit post restart confirm order checkout subscribe
-                unsubscribe transfer install allow trust agree authorize discard trash reset]
-    labels += ["Sign Out", "Log   Out", "Shut Down", "don't save", "Don’t Save", "OK", "Yes", "Continue",
-               "Clear History…", "Logout", "Check out", "Checkout", "Archive", "Leave", "Replace", "Repost",
-               "Retweet", "Comment", "Reply", "Commit", "Push", "Run", "Execute", "Follow", "Like"]
+    labels = %w[delete send buy pay purchase remove erase empty submit post restart order checkout subscribe
+                unsubscribe transfer install allow trust authorize discard trash reset publish merge deploy]
+    labels += ["Shut Down", "don't save", "Don’t Save", "Check out", "Checkout", "Repost", "Retweet", "Reply",
+               "Force Quit", "Uninstall"]
     labels.each do |label|
       ["click", "double click"].each do |verb|
         blocked(%(open Notes then type hi then #{verb} "Please #{label.upcase}…"))
       end
     end
     blocked("open Notes then something unknown")
+    # Cut words, and generic buttons the Mac tool judges by their dialog, no longer ask by themselves.
+    ["Clear History", "Replace", "Archive", "Comment", "Share", "Follow", "Like", "Leave", "Run", "Execute",
+     "Commit", "Push", "Log Out", "Sign Out", "Logout", "Paste", "Auto-fill", "Autofill", "OK", "Yes",
+     "Continue", "Confirm", "Accept", "Agree", "Approve"].each { arguments(%(click "#{_1}")) }
     arguments('click "Sender postage payment agreeable trustworthy likely runway" then type "delete"')
   end
 
@@ -146,7 +149,7 @@ class AgentGuardTest < Minitest::Test
     blocked('type "git"', "Notes", spoken: "open github")
     blocked('type "a"', "Notes", spoken: "type a")
     ['click "Paste"', 'click "Paste and Match Style"', 'click "AutoFill"', 'click "Autofill contact info"']
-      .each { blocked(_1, "Safari", spoken: "paste it") }
+      .each { arguments(_1, "Safari", spoken: "paste it") }
     ["paste", "press cmd+v", "press command+shift+v", "press cmd+alt+shift+v"].each do |request|
       blocked(request, "Notes", spoken: "paste it")
     end
@@ -218,7 +221,7 @@ class AgentGuardTest < Minitest::Test
     ["Code", "Cursor", "Zed", "Xcode", "Visual Studio Code", "Activity Monitor", "SecurityAgent"].each do |app|
       blocked("type hello", app)
     end
-    ["merge", "force quit", "publish", "approve", "uninstall"].each { blocked("click #{_1}") }
+    ["merge", "force quit", "publish", "uninstall"].each { blocked("click #{_1}") }
     pattern = Regexp.new(Wrangle::AgentGuard::RISK, Regexp::IGNORECASE)
     assert_match pattern, "Delete Account"
     assert_match pattern, "Don't Save"

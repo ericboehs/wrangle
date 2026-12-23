@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What `this-mac --refuse-text` decides from what has the keyboard, kept apart from Accessibility so it can be
@@ -241,5 +242,56 @@ extension FocusGuard {
             default: $0
             }
         }))
+    }
+}
+
+/// Generic buttons (OK, Yes, Continue…) say nothing of what they do: the dialog around one is read instead, and
+/// only a risky word there asks. A dialog that cannot be read asks too: fail closed.
+extension FocusGuard {
+    public static let generic = try! NSRegularExpression(
+        pattern: #"(?i)\b(?:ok|okay|yes|continue|confirm|accept|agree|approve)\b"#)
+
+    public static func isGeneric(_ texts: [String]) -> Bool {
+        texts.contains { generic.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+    }
+
+    /// Nil when the control is not generic, is risky by itself (its own reason covers it) or its dialog says
+    /// nothing risky. `dialog` is nil, or holds no text, when it could not be read. The tag is made from the
+    /// control and the risky words alone, so OCR reading the rest a little differently does not ask again.
+    public static func dialogReason(_ prefix: String, control: [String], dialog: [String]?,
+                                    refused: NSRegularExpression) -> String?
+    {
+        guard isGeneric(control), risky(control, refused: refused) == nil else { return nil }
+        let button = risky(control, refused: generic) ?? "\"?\""
+        guard let dialog, dialog.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        else { return "\(prefix) \(button) in a dialog that cannot be read (#\(tag(control)))" }
+        guard let words = risky(dialog, refused: refused) else { return nil }
+        return "\(prefix) \(button) in a dialog that reads \(words) (#\(tag(control + [words.lowercased()])))"
+    }
+
+    public static let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog", "AXFloatingWindow",
+                                                     "AXApplicationDialog", "AXApplicationAlertDialog"]
+    public static let groupRoles: Set<String> = ["AXGroup", "AXForm"]
+
+    /// Which of a control's ancestors (nearest first) is its dialog: the nearest sheet, dialog or alert. On a web
+    /// page, whose window always holds risky words somewhere, the nearest group with text of its own before the
+    /// web area; else the web area. Else the window. Nil when none is found (unreadable: ask).
+    public static func dialogIndex(_ ancestors: [(role: String?, subrole: String?)], hasText: (Int) -> Bool) -> Int? {
+        var group: Int?
+        for (index, node) in ancestors.enumerated() {
+            if node.role == "AXSheet" || dialogSubroles.contains(node.subrole ?? "") { return index }
+            if node.role == "AXWebArea" { return group ?? index }
+            if group == nil, groupRoles.contains(node.role ?? ""), hasText(index) { group = index }
+            if node.role == "AXWindow" { return index }
+        }
+        return nil
+    }
+
+    /// OCR lines wholly inside a rectangle of the picture: the fallback text of a dialog.
+    public static func lines(_ lines: [OCRLine], inside rect: CGRect) -> [String] {
+        let outer = rect.insetBy(dx: -2, dy: -2)
+        return lines.filter { (line: OCRLine) -> Bool in
+            outer.contains(CGRect(x: Double(line.x), y: Double(line.y), width: Double(line.w), height: Double(line.h)))
+        }.map(\.text)
     }
 }

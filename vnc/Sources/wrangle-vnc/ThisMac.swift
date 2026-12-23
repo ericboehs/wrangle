@@ -434,11 +434,81 @@ enum ThisMac {
         }
     }
 
-    /// The default buttons of the focused window and its sheets, each as what it says of itself.
-    private static func defaultButtons(in app: AXUIElement) -> [[String]] {
+    /// The default buttons of the focused window and its sheets, each as what it says of itself, with the text of
+    /// the window or sheet it belongs to (nil when unreadable).
+    private static func defaultButtons(in app: AXUIElement) -> [(texts: [String], dialog: [String]?)] {
         guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return [] }
         let sheets = children(window).filter { role($0) == "AXSheet" }
-        return ([window] + sheets).compactMap { element(attribute($0, kAXDefaultButtonAttribute)) }.map(texts)
+        return ([window] + sheets).compactMap { owner in
+            element(attribute(owner, kAXDefaultButtonAttribute)).map { button in
+                let said = texts(of: button)
+                return (said, FocusGuard.isGeneric(said) ? dialogTexts(of: owner) : nil)
+            }
+        }
+    }
+
+    /// Every default button that would ask: its own risky word, or a generic one in a risky or unreadable dialog.
+    private static func defaultButtonReasons(in app: AXUIElement, refused: NSRegularExpression) -> [String?] {
+        let buttons = defaultButtons(in: app)
+        let prefix = "Return would press the default button"
+        return [FocusGuard.defaultButtonRefusal(buttons.map(\.texts), refused: refused)]
+            + buttons.map { FocusGuard.dialogReason(prefix, control: $0.texts, dialog: $0.dialog, refused: refused) }
+    }
+
+    // MARK: The dialog around a generic button
+
+    private static func ancestors(of control: AXUIElement) -> [AXUIElement] {
+        var found: [AXUIElement] = []
+        var node = control
+        while found.count < 40, let parent = element(attribute(node, kAXParentAttribute)) {
+            found.append(parent)
+            node = parent
+        }
+        return found
+    }
+
+    /// The texts an element and what is inside it say of themselves, a bounded number of elements.
+    private static func gather(_ root: AXUIElement, limit: Int = 300) -> [String] {
+        var queue = [root]
+        var said: [String] = []
+        var index = 0
+        while index < queue.count, index < limit {
+            let node = queue[index]
+            index += 1
+            said += texts(of: node)
+            queue += children(node).prefix(limit - queue.count)
+        }
+        return said.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    private static func frame(of node: AXUIElement) -> CGRect? {
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard let position = attribute(node, kAXPositionAttribute), let extent = attribute(node, kAXSizeAttribute),
+            AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(extent as! AXValue, .cgSize, &size)
+        else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    /// What a dialog says: by accessibility, else the OCR lines inside it. Nil when neither reads anything.
+    private static func dialogTexts(of dialog: AXUIElement) -> [String]? {
+        let said = gather(dialog)
+        if !said.isEmpty { return said }
+        guard let box = frame(of: dialog) else { return nil }
+        let rect = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
+                          width: box.width * scale, height: box.height * scale)
+        let seen = FocusGuard.lines(onScreen, inside: rect)
+        return seen.isEmpty ? nil : seen
+    }
+
+    /// The text of the dialog a control belongs to: see FocusGuard.dialogIndex for which ancestor that is.
+    private static func dialogTexts(around control: AXUIElement?) -> [String]? {
+        guard let control else { return nil }
+        let own = Set(texts(of: control))
+        let chain = ancestors(of: control)
+        let kinds = chain.map { (role: role($0), subrole: attribute($0, kAXSubroleAttribute) as? String) }
+        let index = FocusGuard.dialogIndex(kinds) { gather(chain[$0], limit: 60).contains { !own.contains($0) } }
+        return index.flatMap { dialogTexts(of: chain[$0]) }
     }
 
     /// With --refuse-text, before every key without Command or Control and every typed character. `enter`: the
@@ -471,7 +541,9 @@ enum ThisMac {
         // Both are read: a yes to the focused field's word never skips the dialog's default button.
         let reasons = [
             FocusGuard.reason("what has the keyboard reads", texts: focused.map(texts) ?? [], refused: refused),
-            enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil,
+        ] + (enter ? defaultButtonReasons(in: app, refused: refused) : []) + [
+            input == .press ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map(texts) ?? [],
+                                                      dialog: dialogTexts(around: focused), refused: refused) : nil,
         ]
         if askable { checkedFocus = focused }
         let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
@@ -488,7 +560,7 @@ enum ThisMac {
             guard let target, let refused else { break }
             reasons += lineReasons(at: target)
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
-            reasons.append(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused))
+            reasons += controlReasons(at: point, target: target, refused: refused)
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if let input = FocusGuard.input(forKey: keysyms) {
@@ -520,10 +592,14 @@ enum ThisMac {
     private static var checkedFocus: AXUIElement?
 
     /// What the element under a point says of itself, and its control's when it sits inside one.
-    private static func controlTexts(at point: CGPoint) -> [String] {
+    private static func hitElement(at point: CGPoint) -> AXUIElement? {
         var hit: AXUIElement?
         AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
-        guard let hit else { return [] }
+        return hit
+    }
+
+    private static func controlTexts(at point: CGPoint) -> [String] {
+        guard let hit = hitElement(at: point) else { return [] }
         var said = texts(of: hit)
         let controls: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
                                      "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
@@ -538,8 +614,34 @@ enum ThisMac {
     /// a yes would rerun the step and click again.
     private static func checkControl(at point: CGPoint, askable: Bool) throws {
         guard let refused else { return }
-        try askFirst(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused),
-                     askable: askable)
+        let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
+        switch FocusGuard.verdict(controlReasons(at: point, target: target, refused: refused), allowed: allowedAsks,
+                                  askable: askable) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+    }
+
+    /// The control under a point: its own risky word, and for a generic one (by accessibility, or by the OCR line
+    /// there when accessibility reads nothing) the dialog around it.
+    private static func controlReasons(at point: CGPoint, target: VNCBatchPoint, refused: NSRegularExpression)
+        -> [String?]
+    {
+        let said = controlTexts(at: point)
+        let control = said.isEmpty ? linesAt(target) : said
+        return [
+            FocusGuard.reason("the control there reads", texts: said, refused: refused),
+            FocusGuard.dialogReason("the control there reads", control: control,
+                                    dialog: dialogTexts(around: hitElement(at: point)), refused: refused),
+        ]
+    }
+
+    private static func linesAt(_ target: VNCBatchPoint) -> [String] {
+        onScreen.filter {
+            (($0.x - 4)...($0.x + $0.w + 4)).contains(target.x) && (($0.y - 4)...($0.y + $0.h + 4)).contains(target.y)
+        }.map(\.text)
     }
 
     /// Put to the user unless they already said yes to exactly this reason for this step.

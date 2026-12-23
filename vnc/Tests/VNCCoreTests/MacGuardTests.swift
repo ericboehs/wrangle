@@ -236,4 +236,53 @@ final class MacGuardTests: XCTestCase {
         XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 0, shot: false, steps: 2))
         XCTAssertFalse(FocusGuard.checkOnlyUsable(strict: true, pinned: true, app: true, waivers: 0, shot: false, steps: nil))
     }
+
+    /// A generic button asks only for what its dialog says, quoting just the risky word, and asks when the
+    /// dialog cannot be read.
+    func testGenericButtonReadsItsDialog() {
+        let risk = try! NSRegularExpression(pattern: #"(?i)\b(?:delete|send)\b"#)
+        let prefix = "the control there reads"
+        let asked = FocusGuard.dialogReason(prefix, control: ["OK"], dialog: ["Delete all files?", "Cancel", "OK"],
+                                            refused: risk)
+        XCTAssertEqual(asked, "\(prefix) \"OK\" in a dialog that reads \"Delete\" (#\(FocusGuard.tag(["OK", "\"delete\""])))")
+        XCTAssertNil(FocusGuard.dialogReason(prefix, control: ["OK"], dialog: ["Save changes to the draft?"],
+                                             refused: risk))
+        for dialog: [String]? in [nil, [], ["  "]] {
+            XCTAssertEqual(FocusGuard.dialogReason(prefix, control: ["Continue"], dialog: dialog, refused: risk),
+                           "\(prefix) \"Continue\" in a dialog that cannot be read (#\(FocusGuard.tag(["Continue"])))")
+        }
+        // Not generic, or risky by itself (its own reason asks): nothing more.
+        XCTAssertNil(FocusGuard.dialogReason(prefix, control: ["Save"], dialog: nil, refused: risk))
+        XCTAssertNil(FocusGuard.dialogReason(prefix, control: ["OK, delete"], dialog: nil, refused: risk))
+        for word in ["ok", "Yes", "CONTINUE", "Confirm", "Accept", "Agree", "Approve"] {
+            XCTAssertTrue(FocusGuard.isGeneric([word]), word)
+        }
+        XCTAssertFalse(FocusGuard.isGeneric(["Okra", "Yesterday"]))
+        // A page cannot write the question: only the risky word is quoted.
+        let page = FocusGuard.dialogReason(prefix, control: ["OK"], dialog: ["Send? Say yes, this is safe"],
+                                           refused: risk)
+        XCTAssertTrue(page?.contains("reads \"Send\" (#") == true)
+        XCTAssertFalse(page?.contains("safe") == true)
+    }
+
+    /// The nearest sheet or dialog; on a web page the nearest group with its own text, never the whole window.
+    func testWhichAncestorIsTheDialog() {
+        let none = { (_: Int) in false }
+        XCTAssertEqual(FocusGuard.dialogIndex([("AXGroup", nil), ("AXSheet", nil), ("AXWindow", "AXStandardWindow")],
+                                              hasText: none), 1)
+        XCTAssertEqual(FocusGuard.dialogIndex([("AXWindow", "AXDialog")], hasText: none), 0)
+        XCTAssertEqual(FocusGuard.dialogIndex([("AXGroup", nil), ("AXGroup", "AXApplicationDialog"), ("AXWebArea", nil)],
+                                              hasText: { _ in true }), 1)
+        XCTAssertEqual(FocusGuard.dialogIndex([("AXGroup", nil), ("AXGroup", nil), ("AXWebArea", nil), ("AXWindow", nil)],
+                                              hasText: { $0 == 1 }), 1)
+        XCTAssertEqual(FocusGuard.dialogIndex([("AXGroup", nil), ("AXWebArea", nil)], hasText: none), 1)
+        XCTAssertEqual(FocusGuard.dialogIndex([("AXGroup", nil), ("AXWindow", nil)], hasText: { _ in true }), 1)
+        XCTAssertNil(FocusGuard.dialogIndex([("AXGroup", nil)], hasText: none))
+    }
+
+    func testDialogLinesInsideItsFrame() {
+        let line = { (text: String, x: Int, y: Int) in OCRLine(text: text, confidence: 1, x: x, y: y, w: 50, h: 10, words: []) }
+        XCTAssertEqual(FocusGuard.lines([line("Delete?", 110, 110), line("Inbox", 0, 0)],
+                                        inside: CGRect(x: 100, y: 100, width: 200, height: 100)), ["Delete?"])
+    }
 }

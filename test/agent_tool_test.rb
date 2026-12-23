@@ -103,7 +103,7 @@ class AgentToolTest < Minitest::Test
     refute(@calls.any? { _1.include?("--check-only") })
     # The approved step keeps every screen check; it may only skip a question asked for exactly this reason.
     assert(@calls.all? { strict?(_1) })
-    assert_equal ["--allow-ask", "the label may send, delete, buy or confirm"],
+    assert_equal ["--allow-ask", "the label may send, delete or buy"],
                  @calls[0].values_at(@calls[0].index("--allow-ask"), @calls[0].index("--allow-ask") + 1)
     refute_includes @calls[1], "--allow-ask"
     assert(@calls.all? { _1.include?("--require-front") })
@@ -178,7 +178,7 @@ class AgentToolTest < Minitest::Test
     assert_equal Wrangle::AgentTool::ASK, status
     assert_equal 1, @calls.size
     assert_includes @calls.first, "--check-only"
-    label = "the label may send, delete, buy or confirm"
+    label = "the label may send, delete or buy"
     assert_equal [label, text, control], pending["reasons"]
     assert_equal "Click “Delete account”\nWhy ask: #{label}; the text and control there read \"Delete\" (#ff7411)",
                  pending["detail"]

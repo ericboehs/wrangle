@@ -18,14 +18,18 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
 
 @Test func riskAndTarget() throws {
     for label in ["DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
-                  "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout", "Clear History…",
-                  "Archive", "Discard", "Reset", "Move to Trash"] {
+                  "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout",
+                  "Discard", "Reset", "Move to Trash"] {
         let p = try plan(#"[{"action":"open","app":"Mail"},{"action":"click","says":"\#(label)"}]"#)
         #expect(p.risky, "\(label)")
     }
-    for key in ["super+q", "super+shift+Delete", "alt+super+BackSpace"] {
+    for key in ["super+shift+Delete", "alt+super+BackSpace"] {
         #expect(try plan(#"[{"action":"key","key":"\#(key)"}]"#).risky)
     }
+    for label in ["Clear History…", "Archive"] {
+        #expect(try !plan(#"[{"action":"click","says":"\#(label)"}]"#).risky, "\(label)")
+    }
+    #expect(try !plan(#"[{"action":"key","key":"super+q"}]"#).risky)
     let safe = try plan(#"[{"action":"click","says":"Sender postage payment"},{"action":"type","text":"Delete"},{"action":"key","key":"ctrl+q"},{"action":"open","url":"https://example.org"}]"#)
     #expect(!safe.risky)
     // Run only in the app the preview was made for, and only if it is still in front.

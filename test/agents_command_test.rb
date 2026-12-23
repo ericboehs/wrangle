@@ -5,7 +5,7 @@ require "test_helper"
 class AgentsCommandTest < Minitest::Test
   # A stand-in for the relay: records every call and answers from a script.
   class FakeLink
-    attr_reader :asked, :listed
+    attr_reader :asked, :listed, :addressed
     attr_accessor :available, :reply, :sessions_error
 
     def initialize(sessions)
@@ -25,8 +25,9 @@ class AgentsCommandTest < Minitest::Test
       @sessions
     end
 
-    def ask(pid, words, seconds:)
+    def ask(pid, words, seconds:, name: nil, session_id: nil)
       @asked << [pid, words, seconds]
+      @addressed = [name, session_id]
       reply.respond_to?(:call) ? reply.call : reply
     end
   end
@@ -55,7 +56,25 @@ class AgentsCommandTest < Minitest::Test
     assert_equal({ "kind" => "ask", "pid" => 11, "name" => "Botsun Builder", "words" => "what broke the build",
                    "names" => ["Botsun Builder", "Wrangler"] }, plan)
     assert_empty @link.asked
-    assert_equal "none", @command.interpret("ask Safari to open github")["kind"]
+    assert_equal "none", @command.interpret("ask the weather for tomorrow")["kind"]
+  end
+
+  def test_words_for_a_missing_agent_never_fall_through_to_wrangle_do
+    plan = @command.interpret("ask Zebra what broke the build")
+    assert_equal ["say", "No agent named Zebra", "Nothing was sent."], plan.values_at("kind", "heading", "text")
+    @link.sessions_error = "relay died"
+    plan = @command.interpret("ask Builder what broke")
+    assert_equal ["say", "No agent named Builder"], plan.values_at("kind", "heading")
+    assert_match(/relay died/, plan["text"])
+    assert_equal "none", @command.interpret("tell me a joke")["kind"]
+    assert_empty @link.asked
+  end
+
+  def test_ask_addresses_by_session_id_and_checks_the_name
+    @link.instance_variable_set(:@sessions, [{ "name" => "Wrangler", "pid" => 22, "status" => "idle",
+                                               "sessionId" => "abc-123" }])
+    run_json("ask", "--json", "--pid", "22", "--name", "Wrangler", "--", "hi")
+    assert_equal %w[Wrangler abc-123], @link.addressed
   end
 
   def test_listing_needs_no_tap
@@ -79,7 +98,7 @@ class AgentsCommandTest < Minitest::Test
     @link.available = true
     @link.sessions_error = "boom"
     assert_equal "say", @command.interpret("list my agents")["kind"]
-    assert_equal({ "kind" => "none" }, @command.interpret("ask Builder hi"))
+    assert_equal "No agent named Builder", @command.interpret("ask Builder hi")["heading"]
   end
 
   def test_ask_sends_to_that_pid_only_while_it_still_has_that_name

@@ -79,14 +79,25 @@ module Wrangle
         next unless row.is_a?(Hash) && !row["subagent"] && !row["printMode"]
 
         name = self.class.clean(row["name"]).tr("\n", " ")
-        { "name" => name, "pid" => row["pid"], "status" => self.class.clean(row["status"]) } unless name.empty?
+        next if name.empty?
+
+        id = row["sessionId"].is_a?(String) && !row["sessionId"].empty? ? row["sessionId"] : nil
+        { "name" => name, "pid" => row["pid"], "status" => self.class.clean(row["status"]),
+          "sessionId" => id }.compact
       end
     end
 
-    # The answer, cleaned, or nil when it did not come in time. Only the pid addresses it: a name may be shared.
-    def ask(pid, words, seconds: ASK_SECONDS)
-      answer = call("ask", { "to" => pid.to_s, "message" => self.class.envelope(words), "from" => FROM,
+    # The answer, cleaned, or nil when it did not come in time. The session id addresses it when the list gave one
+    # (the relay tries it before anything else), else the pid: never a name, which may be shared. With a name, an
+    # answer from any other session is refused: a pid that ended just before is read by the relay as a name prefix.
+    def ask(pid, words, seconds: ASK_SECONDS, name: nil, session_id: nil)
+      to = session_id.to_s.empty? ? pid.to_s : session_id.to_s
+      answer = call("ask", { "to" => to, "message" => self.class.envelope(words), "from" => FROM,
                              "timeoutMs" => seconds * 1000 }, seconds + 15)
+      answered = self.class.clean(answer["to"]).tr("\n", " ")
+      if name && answered != name
+        raise Unavailable, "the relay reached #{answered.empty? ? "an unnamed session" : answered}, not #{name}"
+      end
       return nil if answer["timedOut"]
 
       self.class.clean(answer["reply"])

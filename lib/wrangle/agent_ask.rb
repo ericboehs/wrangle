@@ -15,6 +15,7 @@ module Wrangle
     # Never the start of a name: "tell me a joke", "ask the weather".
     NOT_NAMES = %w[a an and are can could did do does for her him how i if is it me my of on our please she so
                    that the them they this to us we what when where which who why will would you your].freeze
+    BROADCAST = /\A(?:ask|tell)\s+(?:all\s+)?(?:of\s+)?(?:my|the)\s+agents\b/i
     MOST_WORDS = 4
 
     module_function
@@ -31,7 +32,10 @@ module Wrangle
     def parse(text, sessions)
       text = text.to_s.strip.sub(/[.!?]+\z/, "")
       if (rest = text[LIST, 1])
-        return rest.match?(STATUS) ? [:list] : [:broadcast]
+        return [:list] if rest.match?(STATUS)
+
+        # "show me the agents tab" is a request for the app in front; only "ask my agents to …" is for them all.
+        return text.match?(BROADCAST) ? [:broadcast] : nil
       end
 
       verb, rest = text.match(VERB)&.captures
@@ -39,6 +43,20 @@ module Wrangle
 
       explicit = rest.match?(EXPLICIT)
       addressed(verb.downcase, rest.sub(EXPLICIT, "").sub(/\Athe\s+/i, ""), sessions, explicit)
+    end
+
+    # The name in a request shaped like one to an agent ("ask Builder …", "tell the agent Zed to …"), else nil.
+    # Speech writes a name capitalized, so "ask the weather …" is not one; "ask Safari …" is.
+    def addressee(text)
+      _verb, rest = text.to_s.strip.match(VERB)&.captures
+      return unless rest
+
+      explicit = rest.match?(EXPLICIT)
+      words = rest.sub(EXPLICIT, "").sub(/\Athe\s+/i, "").split
+      name = words.first.to_s.sub(/[,:;.!?]+\z/, "")
+      return if words.length < 2 || name.empty? || NOT_NAMES.include?(name.downcase)
+
+      name if explicit || name.match?(/\A\p{Lu}/)
     end
 
     def addressed(verb, rest, sessions, explicit)

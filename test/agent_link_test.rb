@@ -51,6 +51,19 @@ class AgentLinkTest < Minitest::Test
     assert args["message"].end_with?("\n\nrun the tests")
   end
 
+  def test_asks_by_session_id_when_listed_and_refuses_an_answer_from_another_session
+    rows = link("list" => { "ok" => true, "sessions" => [SESSIONS[1].merge("sessionId" => "abc")] }).sessions
+    assert_equal "abc", rows.first["sessionId"]
+    reply = link("ask" => { "ok" => true, "to" => "Wrangler", "reply" => "ok" })
+            .ask(22, "hi", name: "Wrangler", session_id: "abc")
+    assert_equal "ok", reply
+    assert_equal "abc", @calls.last[1]["to"]
+    error = assert_raises(Wrangle::AgentLink::Unavailable) do
+      link("ask" => { "ok" => true, "to" => "220 Notes", "reply" => "secret" }).ask(22, "hi", name: "Wrangler")
+    end
+    assert_equal "the relay reached 220 Notes, not Wrangler", error.message
+  end
+
   def test_a_timeout_is_nil_and_a_refusal_is_unavailable
     assert_nil link("ask" => { "ok" => true, "reply" => nil, "timedOut" => true }).ask(22, "hi", seconds: 5)
     error = assert_raises(Wrangle::AgentLink::Unavailable) { link("list" => { "ok" => false, "error" => "no\e[31m" }).sessions }

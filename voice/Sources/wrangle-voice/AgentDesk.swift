@@ -15,6 +15,11 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     private let options: Agents.Options
     private var confirm = Agents.Confirm()
     private var waiting = [Int: Task<Void, Never>]()
+    /// Answers waiting for the app to be quiet: never shown or spoken over anything else, and never dropped.
+    private var inbox = Agents.Inbox<Agents.Answer>()
+    private var delivering: Task<Void, Never>?
+    /// The last answer stays up this long (or until Esc) before the next replaces it.
+    private var answerUntil = ContinuousClock.now
     private var asked = 0
     /// The waiting note is on the panel (Esc only hides it; the answer still comes).
     private var noting = false
@@ -25,7 +30,8 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     /// The panel through the app, so its own hide timer stays in charge. nil seconds: until replaced.
     var present: (Panel.Style, String, String, String, Duration?) -> Void = { _, _, _, _, _ in }
     var dismiss: () -> Void = {}
-    var idle: () -> Bool = { true }
+    /// The app's side of quiet: its session, and whether a command or agent run is going.
+    var state: () -> (session: Session, running: Bool) = { (.idle, false) }
     var escapeKey: (Bool) -> Void = { _ in }
 
     init(ruby: String, wrangle: String, chord: String, dry: Bool, options: Agents.Options) {
@@ -54,6 +60,9 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         case let .list(heading, text): present(.done, heading, text, "", .seconds(10))
         case let .say(heading, text): present(.failure, heading, text, "", .seconds(9))
         case let .ask(question):
+            if let problem = question.problem {
+                present(.failure, problem, "Nothing was sent.", "", .seconds(9)); return true
+            }
             let (heading, detail) = question.prompt
             if dry { present(.done, "Dry run, would " + heading.prefix(1).lowercased() + heading.dropFirst(), "", "", .seconds(7)); return true }
             confirm.offer(question)
@@ -62,13 +71,34 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         return true
     }
 
-    /// The talk key went down while the app was idle. True when it was this question's tap.
+    /// A question waits for a tap, the speech model's news must not cover it.
+    var asking: Bool { confirm.pending != nil }
+
+    /// The talk key went down while the app was idle. True when it was on this question: nothing is sent yet.
     func press() -> Bool {
         switch confirm.press() {
         case .none: return false
-        case .early: return true
-        case let .send(question): send(question); return true
+        case .early, .down: return true
         }
+    }
+
+    /// The key came up. True when it was this question's: a short tap sends, a longer one drops it.
+    func release() -> Bool {
+        switch confirm.release() {
+        case .none: return false
+        case let .send(question): send(question); return true
+        case .dropped: dismiss(); letEscapeGo(); return true
+        }
+    }
+
+    /// Still held after a tap's time: the question is dropped and the app listens again. True when it was.
+    func hold() -> Bool {
+        confirm.hold()
+    }
+
+    /// Any key down, or the microphone opening: the voice stops so it never reaches the microphone.
+    func hush() {
+        voice.stopSpeaking(at: .immediate)
     }
 
     /// Esc while the app is idle: drops the question, stops the voice, or hides the waiting note.
@@ -76,12 +106,13 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         let mine = confirm.cancel() || voice.isSpeaking || noting
         voice.stopSpeaking(at: .immediate)
         noting = false
+        answerUntil = .now
         if mine { dismiss() }
         return mine
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.release() }
+        Task { @MainActor in self.letEscapeGo() }
     }
 
     /// Takes Esc for `seconds`, and the panel with it.
@@ -91,13 +122,14 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         escapeKey(true)
         Task {
             try? await Task.sleep(for: seconds)
-            release()
+            letEscapeGo()
         }
     }
 
     /// Lets Esc go once nothing here is left to answer it.
-    private func release() {
-        guard ContinuousClock.now >= holdEscape, confirm.pending == nil, !voice.isSpeaking, idle() else { return }
+    private func letEscapeGo() {
+        guard ContinuousClock.now >= holdEscape, confirm.pending == nil, !voice.isSpeaking, state().session == .idle
+        else { return }
         noting = false
         escapeKey(false)
     }
@@ -127,18 +159,41 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
                 guard !Task.isCancelled else { return }
                 answer = Agents.Answer(error.localizedDescription, status: 1, name: question.name)
             }
-            // Another request has the panel: the answer waits for it to finish, a minute at most.
-            for _ in 0..<120 where !idle() || confirm.pending != nil {
-                try? await Task.sleep(for: .milliseconds(500))
-            }
             guard !Task.isCancelled else { return }
-            noting = false
-            show(answer.replied ? .agent : .failure, answer.heading, answer.detail, "esc to dismiss",
-                 for: .seconds(answer.replied ? 20 : 9))
-            if options.speak, !answer.spoken.isEmpty {
-                voice.stopSpeaking(at: .immediate)
-                voice.speak(AVSpeechUtterance(string: answer.spoken))
+            inbox.add(answer)
+            deliver()
+        }
+    }
+
+    /// Nothing else is going on: only then may an answer take the panel and the voice.
+    private var quiet: Bool {
+        let (session, running) = state()
+        return Agents.quiet(session, running: running, asking: confirm.pending != nil, speaking: voice.isSpeaking)
+            && ContinuousClock.now >= answerUntil
+    }
+
+    /// Shows the queued answers one at a time, each only once the app is quiet. However long that takes.
+    private func deliver() {
+        guard delivering == nil else { return }
+        delivering = Task {
+            while !inbox.isEmpty {
+                if let answer = inbox.next(quiet: quiet) { reveal(answer) } else {
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
             }
+            delivering = nil
+        }
+    }
+
+    /// Called only when quiet, in the same turn as the check, so nothing can come between.
+    private func reveal(_ answer: Agents.Answer) {
+        noting = false
+        let seconds: Duration = answer.replied ? .seconds(20) : .seconds(9)
+        show(answer.replied ? .agent : .failure, answer.heading, answer.detail, "esc to dismiss", for: seconds)
+        answerUntil = .now + seconds
+        if options.speak, !answer.spoken.isEmpty {
+            voice.stopSpeaking(at: .immediate)
+            voice.speak(AVSpeechUtterance(string: answer.spoken))
         }
     }
 

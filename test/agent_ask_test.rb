@@ -62,8 +62,21 @@ class AgentAskTest < Minitest::Test
       assert Wrangle::AgentAsk.candidate?(text), text
     end
     assert_equal [:broadcast], parse("ask my agents to run the tests")
+    assert_nil parse("show me the agents tab")
+    assert_nil parse("open my agents folder in Finder")
+    assert_nil parse("my agents folder in Finder")
+    assert_nil parse("show the agents tab")
     refute Wrangle::AgentAsk.candidate?("next tab")
     assert Wrangle::AgentAsk.candidate?("ask Builder hi")
+  end
+
+  def test_the_addressee_of_a_request_shaped_for_an_agent
+    assert_equal "Zebra", Wrangle::AgentAsk.addressee("ask Zebra what broke")
+    assert_equal "zed", Wrangle::AgentAsk.addressee("tell the agent zed to stop")
+    assert_nil Wrangle::AgentAsk.addressee("ask the weather for tomorrow")
+    assert_nil Wrangle::AgentAsk.addressee("tell me a joke")
+    assert_nil Wrangle::AgentAsk.addressee("ask Zebra")
+    assert_nil Wrangle::AgentAsk.addressee("next tab")
   end
 
   def test_one_slip_at_most

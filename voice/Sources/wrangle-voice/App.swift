@@ -58,7 +58,8 @@ final class App: NSObject {
         hotKeys.cancel = { [weak self] in self?.escape() }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         Hearing.shared.announce = { [weak self] message, style in
-            if self?.session == .idle { self?.finish(message, as: style) }
+            guard let self, Agents.mayAnnounce(session, asking: desk.asking) else { return }
+            finish(message, as: style)
         }
         if heard == nil { Hearing.shared.warm() }
         connectDesk()
@@ -101,7 +102,7 @@ final class App: NSObject {
             }
         }
         desk.dismiss = { [weak self] in self?.finish("") }
-        desk.idle = { [weak self] in self?.session == .idle }
+        desk.state = { [weak self] in (self?.session ?? .idle, self?.process != nil) }
         desk.escapeKey = { [weak self] on in try? self?.hotKeys.enableEscape(on) }
         desk.warm()
     }
@@ -185,7 +186,17 @@ final class App: NSObject {
     private func key(_ down: Bool) {
         let now = ContinuousClock.now
         if down {
-            if session == .idle, desk.press() { return }
+            desk.hush()
+            if session == .idle, desk.press() {
+                // A tap sends on release; holding on drops the question and listens instead.
+                holding = Task {
+                    try? await Task.sleep(for: Session.tap)
+                    guard !Task.isCancelled, desk.hold() else { return }
+                    timer?.cancel()
+                    if session.press(now: .now) == .listen { listen() }
+                }
+                return
+            }
             let before = session
             switch session.press(now: now) {
             case .listen: timer?.cancel(); listen()
@@ -222,6 +233,7 @@ final class App: NSObject {
             return
         }
         holding?.cancel()
+        if desk.release() { return }
         switch session.release(now: now) {
         case .confirmed(let plan):
             timer?.cancel()
@@ -241,6 +253,7 @@ final class App: NSObject {
     }
 
      private func listen() {
+        desk.hush()
         do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, as: .failure); return }
         let correcting = session != .listening
         let hint = correcting ? correctionHint(chord) : "Tap \(keys(chord)) to send  ·  esc to cancel"

@@ -97,12 +97,28 @@ public enum Agents {
             self.pid = pid; self.name = name; self.words = words
         }
 
-        /// What `wrangle agents ask` gets: the pid addresses it, the name must still belong to that pid.
-        public var arguments: [String] { ["agents", "ask", "--json", "--pid", String(pid), "--name", name, "--", words] }
+        /// What `wrangle agents ask` gets: the pid addresses it, the name must still belong to that pid. Exactly the
+        /// words shown: `problem` refuses any with characters the panel would not show.
+        public var arguments: [String] {
+            ["agents", "ask", "--json", "--pid", String(pid), "--name", name, "--", visible(words)]
+        }
 
         /// The confirmation: who, and exactly the words that will be sent.
         public var prompt: (heading: String, detail: String) {
             ("Ask \(name): “\(visible(words))”", "Agents can run commands. Check the words before you send them.")
+        }
+
+        public static let longestName = 40
+
+        /// Why this cannot be confirmed, or nil: the panel must show every word that is sent, uncut, and nothing else.
+        public var problem: String? {
+            if name.count > Question.longestName { return "That agent's name is too long to confirm." }
+            if visible(words) != words.trimmingCharacters(in: .whitespacesAndNewlines) {
+                return "Those words have characters that cannot be shown. Nothing was sent."
+            }
+            let heading = prompt.heading
+            if brief(heading, lines: 3, characters: 300) != heading { return "Too long to confirm. Try a shorter question." }
+            return nil
         }
     }
 
@@ -128,36 +144,89 @@ public enum Agents {
         }
     }
 
-    /// The tap that sends a question. A tap begun within `arming` of it appearing never sends: the user may still
-    /// have been tapping to finish speaking. Unanswered for `wait`, it lapses.
+    /// The tap that sends a question, as `Session` takes one: only a release within `Session.tap` of the key going
+    /// down sends. Holding on means the user is speaking again: the question is dropped and the app listens. A tap
+    /// begun within `arming` of it appearing never sends: the user may still have been tapping to finish speaking.
+    /// Unanswered for `wait`, it lapses.
     public struct Confirm: Equatable, Sendable {
         public static let arming = Duration.milliseconds(600)
         public static let wait = Duration.seconds(15)
-        public enum Press: Equatable, Sendable { case none, early, send(Question) }
+        public enum Press: Equatable, Sendable { case none, early, down }
+        public enum Release: Equatable, Sendable { case none, send(Question), dropped }
 
         public private(set) var pending: Question?
         private var shown = ContinuousClock.now
+        private var down: ContinuousClock.Instant?
 
         public init() {}
 
         public mutating func offer(_ question: Question, now: ContinuousClock.Instant = .now) {
             pending = question
             shown = now
+            down = nil
         }
 
+        /// The key went down. Nothing is sent until it comes up.
         public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
-            guard let question = pending else { return .none }
-            guard now - shown < Confirm.wait else { pending = nil; return .none }
+            guard pending != nil else { return .none }
+            guard now - shown < Confirm.wait else { cancel(); return .none }
             guard now - shown >= Confirm.arming else { return .early }
+            down = now
+            return .down
+        }
+
+        /// The key came up: a short tap sends, anything longer drops the question.
+        public mutating func release(now: ContinuousClock.Instant = .now) -> Release {
+            guard let since = down else { return .none }
+            down = nil
+            guard let question = pending, now - since < Session.tap, since - shown < Confirm.wait else {
+                cancel()
+                return .dropped
+            }
             pending = nil
             return .send(question)
+        }
+
+        /// Still held after a tap's time: the question is dropped, and the user is speaking again.
+        public mutating func hold(now: ContinuousClock.Instant = .now) -> Bool {
+            guard let since = down, pending != nil, now - since >= Session.tap else { return false }
+            cancel()
+            return true
         }
 
         /// True when there was one to drop.
         @discardableResult
         public mutating func cancel() -> Bool {
-            defer { pending = nil }
+            defer { pending = nil; down = nil }
             return pending != nil
+        }
+    }
+
+    /// Nothing else is going on: no question, offer, recording, running command or agent run, and no voice. Only
+    /// then is an agent's answer shown or spoken, so it can never cover something a tap would answer.
+    public static func quiet(_ session: Session, running: Bool, asking: Bool, speaking: Bool) -> Bool {
+        session == .idle && !running && !asking && !speaking
+    }
+
+    /// The speech model's news may take the panel only when nothing on it waits for a tap.
+    public static func mayAnnounce(_ session: Session, asking: Bool) -> Bool {
+        session == .idle && !asking
+    }
+
+    /// Answers waiting for the app to be quiet, in the order they came. None is dropped: each waits its turn.
+    public struct Inbox<Item: Sendable>: Sendable {
+        public private(set) var items = [Item]()
+
+        public init() {}
+
+        public var isEmpty: Bool { items.isEmpty }
+
+        public mutating func add(_ item: Item) { items.append(item) }
+
+        /// The next answer, only when it is quiet; otherwise it stays queued.
+        public mutating func next(quiet: Bool) -> Item? {
+            guard quiet, !items.isEmpty else { return nil }
+            return items.removeFirst()
         }
     }
 }

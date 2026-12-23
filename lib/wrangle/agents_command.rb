@@ -56,9 +56,13 @@ module Wrangle
       sessions = @link.sessions
       names = { "names" => sessions.map { |row| row["name"] } }
       kind, *rest = AgentAsk.parse(text, sessions)
+      return names.merge(unaddressed(text) || { "kind" => "none" }) if kind.nil?
+
       names.merge(planned(kind, rest, sessions))
     rescue AgentLink::Unavailable => e
-      AgentAsk.list?(text) ? say("The agents did not answer", e.message) : { "kind" => "none" }
+      return say("The agents did not answer", e.message) if AgentAsk.list?(text)
+
+      unaddressed(text, e.message) || { "kind" => "none" }
     end
 
     def self.listing(sessions)
@@ -91,6 +95,14 @@ module Wrangle
       when :unclear then say(*rest.first.split("\n", 2))
       else { "kind" => "none" }
       end
+    end
+
+    # Words meant for a named agent that is not there never go on to `wrangle do` or its agent instead.
+    def unaddressed(text, problem = nil)
+      name = AgentAsk.addressee(text)
+      return unless name
+
+      say("No agent named #{name}", "Nothing was sent.#{" #{problem}" if problem}")
     end
 
     def say(heading, text = "") = { "kind" => "say", "heading" => heading, "text" => text.to_s }
@@ -143,11 +155,11 @@ module Wrangle
       raise ArgumentError, "usage: wrangle agents ask --pid PID --name NAME WORDS" unless pid && !name.empty?
       raise ArgumentError, "nothing to ask" if words.strip.empty?
 
-      unless @link.sessions.any? { |row| row["pid"] == pid && row["name"] == name }
-        return failed("#{name} is not running", "Nothing was sent.")
-      end
+      row = @link.sessions.find { |session| session["pid"] == pid && session["name"] == name }
+      return failed("#{name} is not running", "Nothing was sent.") unless row
 
-      replied(name, @link.ask(pid, words, seconds: options[:seconds]), options[:seconds])
+      reply = @link.ask(pid, words, seconds: options[:seconds], name: name, session_id: row["sessionId"])
+      replied(name, reply, options[:seconds])
     rescue AgentLink::Unavailable => e
       failed("Could not ask #{name}", e.message)
     end

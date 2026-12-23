@@ -628,10 +628,27 @@ While the agent works:
   and an unanswered question is a no after 30 s. Time spent on questions and corrections does not count against the
   agent's five minutes.
 
+**Show me, not do it.** Ask where something is or how to do something ("where is the search bar?", "circle the
+Save button", "show me how to change the font") and the agent draws on the screen instead of clicking: a
+hand-drawn circle, box, arrow or short label, a few numbered for steps, on text it reads on the screen or on a
+point of the picture it saw (mapped to screen points, Retina included). Drawing sends no input, so it is never
+asked about. The drawing is click-through, never takes the keyboard, shows on every space, and goes on your
+next request, before each step the agent acts in, whenever a question is up, and 15 s after the last mark (Esc
+stays yours once the agent is done). It never appears in the agent's own
+pictures, which hold only the app in front and the menu bar. Because the agent reads pages that may be hostile, a
+drawing cannot pass for the panel: it is always below the panel's window level and kept out of its area (labels
+60 points away, so no words sit beside it; a mark the panel grows over goes at once), outlines only with no filled
+areas, at most five marks, no outline bigger than 480×320 points, labels only a step number or at most 24 letters,
+digits and plain punctuation with no risky word (send, delete, OK…) and no control or bidi characters, placed beside
+their target and never over other text on the screen. A point of the picture is the centre of its mark, and is
+refused once the app has moved to another display. Only the voice app draws: the
+`draw` tool and its words are offered with `--protocol` alone.
+
 From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immediately, without confirmation, in the
 app in front (which must be NAME, if given). At a terminal it asks the same questions as `Allow? [y/N]`; when its
 input is not a terminal it refuses those steps instead. `--protocol` is the voice app's line-JSON interface: out
-`step`, `ask {id, question, detail}`, `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
+`step`, `ask {id, question, detail}`, `draw {marks: [{shape, x, y, w, h, label}]}` (top-left screen points),
+`done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
 `resume` and `stop`. The model's words travel only in `step` and `done` texts; a question's words are composed by
 Wrangle from the checked step.
 

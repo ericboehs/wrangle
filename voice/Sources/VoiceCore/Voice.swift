@@ -132,6 +132,9 @@ public func isStop(_ said: String) -> Bool {
 /// the model's words arrive only inside `step` and `done`, which the panel marks as the agent's.
 public enum AgentMessage: Equatable, Sendable {
     case step(String), ask(id: Int, question: String, detail: String), done(String), failed(String), other(String)
+    /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
+    /// `avoid`: the lines of text on the screen, which no label covers.
+    case draw([Mark], avoid: [CGRect] = [])
 
     public init(_ line: String) {
         struct Wire: Decodable { let type: String; let text, question, detail: String?; let id: Int? }
@@ -143,6 +146,16 @@ public enum AgentMessage: Equatable, Sendable {
             self = .ask(id: id, question: question, detail: wire.detail ?? "")
         case "done": self = .done(wire.text ?? "")
         case "failed": self = .failed(wire.text ?? "")
+        case "draw":
+            let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+            let boxes = (object?["avoid"] as? [Any] ?? []).prefix(400).compactMap { box -> CGRect? in
+                let list = box as? [Any] ?? []
+                let numbers = list.compactMap { $0 as? NSNumber }.map(\.doubleValue)
+                guard numbers.count == list.count else { return nil }
+                guard numbers.count == 4, numbers.allSatisfy(\.isFinite) else { return nil }
+                return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+            }
+            self = .draw(Drawing.marks(object?["marks"] as? [[String: Any]] ?? []), avoid: boxes)
         default: self = .other(line)
         }
     }

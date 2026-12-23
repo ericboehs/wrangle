@@ -45,6 +45,14 @@ module Wrangle
       parser.on("--keep DIR", "Save each recording (WAV) and what each recognizer heard") { |v| options[:keep] = v }
     end
 
+    def agent_options(parser, options)
+      parser.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
+      parser.on("--agent-direct", "Like --agent, but without asking first") do
+        options[:agent] = options[:direct] = true
+      end
+      parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
+    end
+
     # Ahead of the app's own arguments.
     def hearing(options, keep: false)
       args = ["--speech", options.fetch(:speech, "parakeet")]
@@ -85,14 +93,6 @@ module Wrangle
     rescue OptionParser::ParseError => e
       warn e.message
       2
-    end
-
-    def agent_options(parser, options)
-      parser.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
-      parser.on("--agent-direct", "Like --agent, but without asking first") do
-        options[:agent] = options[:direct] = true
-      end
-      parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
     end
 
     def start(argv, options, parser)

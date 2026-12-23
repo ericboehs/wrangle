@@ -178,18 +178,22 @@ module Wrangle
 
     # Stops the recording and returns what was heard, "" for nothing.
     def heard
+      # This recording's own: a new one may start while this still waits, and its file is not this one's to
+      # read or delete.
+      take = @take
+      path = heard_path
       command("stop")
       idle_since = nil
       wait_for(HEARD, "voxtype did not finish in #{HEARD} s") do
-        next true if File.file?(heard_path) && state == "idle"
+        next true if @take != take || (File.file?(path) && state == "idle")
 
         # Idle and nothing written for a moment: there was no speech.
         idle_since = state == "idle" ? idle_since || @clock.call : nil
         idle_since && @clock.call - idle_since > 1
       end
-      File.file?(heard_path) ? File.read(heard_path, encoding: Encoding::UTF_8).scrub.strip : ""
+      @take == take && File.file?(path) ? File.read(path, encoding: Encoding::UTF_8).scrub.strip : ""
     ensure
-      FileUtils.rm_f(transcripts) # read once, not kept
+      FileUtils.rm_f([path, "#{path}.done"]) # read once, not kept
     end
 
     private

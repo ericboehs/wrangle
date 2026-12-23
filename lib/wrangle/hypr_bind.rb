@@ -41,13 +41,15 @@ module Wrangle
     # Someone else's bind on this key, which binding it here would replace. When Hyprland cannot say, it may be.
     def taken? = holder == :taken
 
-    # This very command's bind, left by an app of this kind that was killed, is taken over, so it is let go of
-    # when this one ends. Hyprland's Lua binds show their description, hyprlang ones their command.
+    # A bind this app added and left behind when it was killed (its description says so) is taken over, so it is
+    # let go of when this one ends. A bind that only runs the same command is the user's own config line: it
+    # works as it is, and is never removed.
     def bind
       return true if @bound
 
       case holder
       when :ours then @bound = true
+      when :same then true
       when :free then @bound = add
       else false
       end
@@ -55,7 +57,7 @@ module Wrangle
 
     # Lets go of this very command's bind if one is left from an app that was killed.
     def reclaim
-      release if holder == :ours
+      release if %i[ours same].include?(holder)
     end
 
     def unbind
@@ -82,7 +84,7 @@ module Wrangle
       lua(code) || keyword("bind", "#{@mods.join(" ")}, #{@key}, exec, #{@command}")
     end
 
-    # :free, :ours, or :taken (someone else's, or unknown).
+    # :free, :ours (added by this app), :same (runs this command), or :taken (someone else's, or unknown).
     def holder
       output, ok = @run.call("hyprctl", "binds", "-j")
       return :taken unless ok
@@ -93,7 +95,9 @@ module Wrangle
       end
       return :free if found.empty?
 
-      found.all? { _1["description"] == description || _1["arg"] == @command } ? :ours : :taken
+      return :ours if found.all? { _1["description"] == description }
+
+      found.all? { _1["description"] == description || _1["arg"] == @command } ? :same : :taken
     rescue JSON::ParserError, DriverUnavailable
       :taken
     end

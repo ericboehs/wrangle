@@ -61,14 +61,14 @@ class HyprBindTest < Minitest::Test
                            "arg" => "200", "description" => "Wrangle Voice: ruby wrangle voice escape" }])
     hyprlang = JSON.generate([{ "modmask" => 0, "key" => "Escape", "submap" => "", "dispatcher" => "exec",
                                 "arg" => "ruby wrangle voice escape", "description" => "" }])
-    [lua, hyprlang].each do |binds|
-      run, calls = hyprctl(binds:)
-      key = Wrangle::HyprBind.new("escape", "ruby wrangle voice escape", run:)
-      refute key.taken?
-      assert key.bind
-      key.unbind
-      assert_equal ["hyprctl", "eval", 'hl.unbind("ESCAPE")'], calls.last
+    run, calls = hyprctl(binds: lua)
+    key = Wrangle::HyprBind.new("escape", "ruby wrangle voice escape", run:)
+    refute key.taken?
+    assert key.bind
+    key.unbind
+    assert_equal ["hyprctl", "eval", 'hl.unbind("ESCAPE")'], calls.last
 
+    [lua, hyprlang].each do |binds|
       run, calls = hyprctl(binds:)
       Wrangle::HyprBind.new("escape", "ruby wrangle voice escape", run:).reclaim
       assert_equal ["hyprctl", "eval", 'hl.unbind("ESCAPE")'], calls.last
@@ -76,6 +76,18 @@ class HyprBindTest < Minitest::Test
       Wrangle::HyprBind.new("escape", "someone else's", run:).reclaim
       assert_equal 1, calls.length
     end
+  end
+
+  # The line the user keeps in their config runs the same command: it is used, and quitting leaves it there.
+  def test_the_users_own_bind_of_this_command_is_never_removed
+    theirs = JSON.generate([{ "modmask" => 12, "key" => "SPACE", "submap" => "", "dispatcher" => "exec",
+                              "arg" => "ruby wrangle voice toggle", "description" => "Wrangle Voice" }])
+    run, calls = hyprctl(binds: theirs)
+    key = Wrangle::HyprBind.new("ctrl+alt+space", "ruby wrangle voice toggle", run:)
+    assert key.bind
+    refute key.bound?
+    key.unbind
+    assert_equal [%w[hyprctl binds -j]], calls
   end
 
   def test_when_hyprland_cannot_say_the_key_counts_as_taken

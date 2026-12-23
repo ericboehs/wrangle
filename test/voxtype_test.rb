@@ -131,6 +131,31 @@ class VoxtypeTest < Minitest::Test
     end
   end
 
+  # A tap again while the last words are still waited for: the old wait gives up and leaves the new file alone.
+  def test_an_older_wait_leaves_a_newer_recording_alone
+    with_fake do |binary, dir|
+      voice = File.join(dir, "voice")
+      newer = nil
+      clock = lambda do
+        newer&.call
+        newer = nil
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+      ears = Wrangle::Voxtype.new(binary:, dir: voice, clock:)
+      ears.start
+      ears.record
+      File.write(File.join(voice, "state.say"), "")
+      newer = lambda do
+        ears.record
+        File.write(File.join(voice, "heard-2.txt"), "New tab.\n")
+      end
+      assert_equal "", ears.heard
+      assert_path_exists File.join(voice, "heard-2.txt")
+    ensure
+      ears&.stop
+    end
+  end
+
   def test_it_logs_quietly_and_appends
     with_fake do |binary, dir|
       log = File.join(dir, "voice.log")

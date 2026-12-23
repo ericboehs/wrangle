@@ -74,15 +74,12 @@ public struct Plan: Equatable, Sendable {
             }.joined(separator: "-")
         }
 
-        var risky: Bool {
+        func risky(in app: Risk.App) -> Bool {
             switch action {
-            case "click":
-                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|restart|check\s*out|discard|reset|trash)\b"#
-                return says?.range(of: words, options: .regularExpression) != nil
-            case "key":
-                let parts = key?.lowercased().split(separator: "+") ?? []
-                return parts.contains("super") && ["delete", "backspace"].contains(parts.last ?? "")
-            default: return false
+            case "click": Risk.click(says ?? "")
+            case "key": Risk.key(key ?? "", in: app)
+            case "type": Risk.typing(text ?? "", in: app)
+            default: false
             }
         }
     }
@@ -99,14 +96,20 @@ public struct Plan: Equatable, Sendable {
         return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
     }
 
-    public init(request: String, batch: String, app: String) throws {
+    /// `bundle`: the front app's bundle id, which stays the same in every language.
+    public init(request: String, batch: String, app: String, bundle: String = "") throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
         guard !steps.isEmpty, !app.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         self.request = request
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
-        risky = steps.contains(where: \.risky)
+        var front = Risk.App(name: app, bundle: bundle)
+        risky = steps.reduce(false) { risky, step in
+            // What follows an open happens in the app it opens; an address goes to a browser.
+            if step.action == "open" { front = Risk.App(name: step.app ?? "browser") }
+            return step.risky(in: front) || risky
+        }
     }
 }
 /// Under the HUD in a session: how to go on.
@@ -121,6 +124,12 @@ public enum Hint {
         echoFree ? "Say “yes” to allow just this  ·  anything else, or esc, is no"
             : "Spoken yes is off: voice processing is unavailable  ·  esc for no"
     }
+    /// A yes that did not count: begun too soon, or not just "yes".
+    public static let again = "Not counted yet: say just “yes” again  ·  “no” or esc for no"
+    /// During a call nothing is heard, so only keys work.
+    public static func paused(_ chord: String, esc: Bool) -> String {
+        "Not listening meanwhile  ·  press \(esc ? "esc to stop it, " : "")\(keys(chord)) to stop"
+    }
 }
 
 /// One line from `wrangle agent --protocol`. Only `ask` ever becomes a question, and its words are the guard's;
@@ -130,6 +139,12 @@ public enum AgentMessage: Equatable, Sendable {
     /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
     /// `avoid`: the lines of text on the screen, which no label covers.
     case draw([Mark], avoid: [CGRect] = [])
+
+    /// With the number of the request the line is about, as the app gave it.
+    public static func addressed(_ line: String) -> (request: Int?, message: AgentMessage) {
+        struct Wire: Decodable { let request: Int? }
+        return ((try? JSONDecoder().decode(Wire.self, from: Data(line.utf8)))?.request, AgentMessage(line))
+    }
 
     public init(_ line: String) {
         struct Wire: Decodable { let type: String; let text, question, detail: String?; let id: Int? }
@@ -159,8 +174,9 @@ public enum AgentMessage: Equatable, Sendable {
 /// What the app writes to `wrangle agent --protocol`, one JSON object a line.
 public enum AgentReply: Equatable, Sendable {
     case answer(Int, yes: Bool), say(String), hold, resume, stop
-    /// A new request in the session's agent, in the app that is in front now.
-    case request(String, app: String)
+    /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
+    /// carries its number.
+    case request(Int, String, app: String)
 
     public var line: String {
         let object: [String: Any] = switch self {
@@ -169,7 +185,7 @@ public enum AgentReply: Equatable, Sendable {
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]
-        case let .request(text, app): ["type": "request", "text": text, "app": app]
+        case let .request(id, text, app): ["type": "request", "id": id, "text": text, "app": app]
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self) + "\n"

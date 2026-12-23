@@ -14,16 +14,39 @@ final class Ear {
     var level: (Float) -> Void = { _ in }
     var failed: (String) -> Void = { _ in }
 
+    /// The microphone changed or went silent: what was being said is lost, and it is opened again.
+    var lost: () -> Void = {}
+    /// It is open again. Whether voice processing is on: without it a spoken yes is never accepted.
+    var reopened: (_ processed: Bool) -> Void = { _ in }
+
+    /// While another app has the microphone: sound is dropped before the voice detector, so nothing of a call is
+    /// transcribed, shown or kept, and what was half heard goes too.
+    var muted = false {
+        didSet { if muted, !oldValue { forget() } }
+    }
+
+    private typealias Chunk = (samples: [Float], at: ContinuousClock.Instant)
+
     private var engine: AVAudioEngine?
-    private var source: AsyncStream<(samples: [Float], at: ContinuousClock.Instant)>.Continuation?
+    /// What the engine's tap and converter were made for.
+    private var format: AVAudioFormat?
+    private var changes: NSObjectProtocol?
+    private var watchdog, reopening: Task<Void, Never>?
+    private var health = Microphone.Health()
+    private let beat = Microphone.Beat()
+    private var source: AsyncStream<Chunk>.Continuation?
     private var listening: Task<Void, Never>?
-    private var feeding: Task<Void, Never>?
     private var transcribing: Task<Void, Never>?
     private var guessing: Task<Void, Never>?
-    /// Bumped on every stop: a sentence from an earlier start is never delivered.
+    /// Sentences not yet transcribed.
+    private var waiting = 0
+    /// Bumped on every stop, mute and change of microphone: nothing heard before it is ever delivered.
     private var generation = 0
+    #if WRANGLE_VOICE_TEST
+    private var feeding: Task<Void, Never>?
     /// Sentences heard so far (with words or not): a feed waits for the last file's to be dealt with.
     private var heardCount = 0
+    #endif
 
     private static var detector: Task<VadManager, Error>?
 
@@ -36,17 +59,44 @@ final class Ear {
     /// voice processing is on: without it a spoken yes is never accepted.
     func microphone() async throws -> Bool {
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Problem("Allow Microphone access for Wrangle Voice.") }
+        let source = begin()
+        let processed = try open(source)
+        health = Microphone.Health()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !Task.isCancelled else { return }
+                if reopening == nil, health.silent(last: beat.last) { reopen() }
+            }
+        }
+        return processed
+    }
+
+    /// A fresh engine, tap and converter for whatever the input device is now.
+    private func open(_ source: AsyncStream<Chunk>.Continuation) throws -> Bool {
+        let (engine, processed) = try Microphone.open { voiceProcessing in
+            // Voice processing that keeps stopping the engine is given up, and spoken yes with it.
+            if voiceProcessing, health.struggling { throw Problem("Voice processing keeps stopping the microphone.") }
+            return try engine(source, voiceProcessing: voiceProcessing)
+        }
+        self.engine = engine
+        // Posted on a thread of its own, and the engine must not be let go from inside it.
+        changes = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                                         queue: nil) { [weak self] _ in
+            Task { @MainActor in self?.changed() }
+        }
+        return processed
+    }
+
+    private func engine(_ source: AsyncStream<Chunk>.Continuation, voiceProcessing: Bool) throws
+        -> (AVAudioEngine, processed: Bool) {
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        var processed = false
-        do {
+        if voiceProcessing {
             try input.setVoiceProcessingEnabled(true)
             // Other apps' sound stays as loud as it can.
             input.voiceProcessingOtherAudioDuckingConfiguration =
                 AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
-            processed = input.isVoiceProcessingEnabled
-        } catch {
-            processed = false
         }
         let native = input.outputFormat(forBus: 0)
         guard native.sampleRate > 0, native.channelCount > 0,
@@ -54,17 +104,70 @@ final class Ear {
                                          interleaved: false),
               let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: single, to: mono) else { throw Problem("No usable microphone.") }
-        let source = begin()
         input.installTap(onBus: 0, bufferSize: 2048, format: native,
-                         block: Self.tap(single, converter, source) { @MainActor [weak self] value in self?.level(value) })
+                         block: Self.tap(single, converter, source, beat) { @MainActor [weak self] value in self?.level(value) })
         // Voice processing needs the output side running too.
-        _ = engine.outputNode
+        if voiceProcessing { _ = engine.outputNode }
+        format = native
         engine.prepare()
-        try engine.start()
-        self.engine = engine
-        return processed
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+        return (engine, voiceProcessing && input.isVoiceProcessingEnabled)
     }
 
+    private func close() {
+        if let changes { NotificationCenter.default.removeObserver(changes) }
+        changes = nil
+        guard let engine else { return }
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+        self.engine = nil
+    }
+
+    /// Headphones came or went, or another device was chosen: macOS has usually stopped the engine.
+    private func changed() {
+        guard engine != nil, reopening == nil else { return }
+        reopen()
+    }
+
+    /// The engine still runs on the sound it was made for: some changes need nothing but another look.
+    private var fine: Bool {
+        guard let engine, engine.isRunning, let last = beat.last, let format else { return false }
+        return engine.inputNode.outputFormat(forBus: 0) == format && ContinuousClock.now - last < .milliseconds(300)
+    }
+
+    /// Closes the microphone and opens what there is now, a few times if it is not ready yet.
+    private func reopen() {
+        guard let source else { return }
+        forget()
+        lost()
+        reopening = Task { [weak self] in
+            // Devices come and go in several steps.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !Task.isCancelled else { return }
+                if fine, let engine {
+                    reopening = nil
+                    reopened(engine.inputNode.isVoiceProcessingEnabled)
+                    return
+                }
+                close()
+                guard health.reopen() else {
+                    reopening = nil
+                    failed("The microphone stopped working. Check the input device, then start again.")
+                    return
+                }
+                guard let processed = try? open(source) else { continue }
+                reopening = nil
+                reopened(processed)
+                return
+            }
+        }
+    }
+
+    #if WRANGLE_VOICE_TEST
     /// Feeds files in place of the microphone, in real time, with the waits between them.
     func files(_ feed: [Feed], audio: [String: [Float]], state: @escaping @MainActor () -> Session) {
         let source = begin()
@@ -120,32 +223,41 @@ final class Ear {
         }
     }
 
-    /// Closes the microphone and drops anything half heard or not yet transcribed.
-    func stop() {
+    #endif
+
+    /// Drops what is half heard or not yet transcribed.
+    private func forget() {
         generation += 1
-        feeding?.cancel(); listening?.cancel(); transcribing?.cancel(); guessing?.cancel()
-        feeding = nil; listening = nil; transcribing = nil; guessing = nil
-        source?.finish(); source = nil
-        if let engine {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-        }
-        engine = nil
+        transcribing?.cancel(); guessing?.cancel()
+        transcribing = nil; guessing = nil
+        waiting = 0
     }
 
-    private func begin() -> AsyncStream<(samples: [Float], at: ContinuousClock.Instant)>.Continuation {
+    /// Closes the microphone and drops anything half heard or not yet transcribed.
+    func stop() {
+        forget()
+        listening?.cancel(); watchdog?.cancel(); reopening?.cancel()
+        listening = nil; watchdog = nil; reopening = nil
+        #if WRANGLE_VOICE_TEST
+        feeding?.cancel(); feeding = nil
+        #endif
+        muted = false
+        source?.finish(); source = nil
+        close()
+    }
+
+    private func begin() -> AsyncStream<Chunk>.Continuation {
         stop()
         Self.warm()
-        let (stream, source) = AsyncStream.makeStream(of: (samples: [Float], at: ContinuousClock.Instant).self,
-                                                      bufferingPolicy: .bufferingNewest(16_000 * 70 / 1024))
+        let (stream, source) = AsyncStream.makeStream(of: Chunk.self, bufferingPolicy: .bufferingNewest(16_000 * 70 / 1024))
         self.source = source
-        let generation = generation
         listening = Task { [weak self] in
             let vad: VadManager
             do {
                 guard let loaded = try await Ear.detector?.value else { return }
                 vad = loaded
             } catch {
+                guard !Task.isCancelled else { return }
                 self?.failed("The voice detector could not load: \(error.localizedDescription)")
                 return
             }
@@ -154,7 +266,19 @@ final class Ear {
             var pending = [Float]()
             var pendingAt = ContinuousClock.now
             var lastGuess = ContinuousClock.now
+            var generation = self?.generation
             for await (samples, at) in stream {
+                guard let self, !Task.isCancelled else { return }
+                // After a mute, a new microphone or a gap in the sound, nothing from before is joined to what comes.
+                let gap = at - (pendingAt + .seconds(Double(pending.count) / Double(Sentences.rate)))
+                if generation != self.generation || gap > .seconds(1) {
+                    if sentences.speaking, generation == self.generation { self.lostSentence() }
+                    generation = self.generation
+                    pending = []
+                    sentences.reset()
+                    state = await vad.makeStreamState()
+                }
+                if self.muted { pendingAt = at; continue }
                 // Timed by the newest audio: what is left over came just before it.
                 pendingAt = at - .seconds(Double(pending.count) / Double(Sentences.rate))
                 pending += samples
@@ -165,19 +289,20 @@ final class Ear {
                     pendingAt = chunkAt + .seconds(Double(Sentences.chunk) / Double(Sentences.rate))
                     guard let result = try? await vad.processStreamingChunk(chunk, state: state) else { continue }
                     state = result.state
+                    // Muted, stopped or reopened while the detector ran.
+                    guard generation == self.generation, !Task.isCancelled else { break }
                     for event in sentences.feed(chunk, probability: result.probability, at: chunkAt) {
-                        guard let self, self.generation == generation else { return }
                         switch event {
                         case .started:
                             lastGuess = .now
                             self.started()
-                        case let .ended(samples, started, ended):
-                            self.transcribe(samples, started: started, ended: ended, generation: generation)
+                        case let .ended(samples, started, speech, ended):
+                            self.transcribe(samples) { Heard($0, started: started, speech: speech, ended: ended) }
                         }
                     }
                     if sentences.speaking, ContinuousClock.now - lastGuess > .seconds(1) {
                         lastGuess = .now
-                        self?.guess(sentences.sofar, generation: generation)
+                        self.guess(sentences.sofar)
                     }
                 }
             }
@@ -185,43 +310,52 @@ final class Ear {
         return source
     }
 
+    /// A sentence cut off by a gap in the sound: it counts as one with no words.
+    private func lostSentence() {
+        sentence(Heard("", started: .now, ended: .now))
+    }
+
     /// Sentences are transcribed one after another, so they arrive in the order they were said.
-    private func transcribe(_ samples: [Float], started: ContinuousClock.Instant, ended: ContinuousClock.Instant,
-                            generation: Int) {
+    private func transcribe(_ samples: [Float], _ heard: @escaping (String) -> Heard) {
         guessing?.cancel()
         let previous = transcribing
+        let generation = generation
+        waiting += 1
         transcribing = Task { [weak self] in
             await previous?.value
+            guard !Task.isCancelled else { return }
             let text = await Hearing.shared.transcribe(samples)
             guard let self, !Task.isCancelled, self.generation == generation else { return }
-            self.heardCount += 1
-            self.sentence(Heard(text, started: started, ended: ended))
+            waiting -= 1
+            #if WRANGLE_VOICE_TEST
+            heardCount += 1
+            #endif
+            sentence(heard(text))
         }
     }
 
-    /// The live text while someone speaks: Parakeet on what was said so far, at most one guess at a time.
-    private func guess(_ samples: [Float], generation: Int) {
-        guard guessing == nil, transcribing == nil || transcribing?.isCancelled == true else { return }
+    /// The live text while someone speaks: Parakeet on what was said so far, at most one guess at a time, and
+    /// none while a whole sentence waits for the recognizer.
+    private func guess(_ samples: [Float]) {
+        guard guessing == nil, waiting == 0 else { return }
+        let generation = generation
         guessing = Task { [weak self] in
             defer { if self?.generation == generation { self?.guessing = nil } }
             guard let text = await Hearing.shared.guess(samples), let self, !Task.isCancelled,
                   self.generation == generation, !text.isEmpty else { return }
-            self.partial(text)
+            partial(text)
         }
     }
 
     /// Channel one only (voice processing may give several), at 16 kHz, timed by when the hardware captured it.
     nonisolated private static func tap(_ single: AVAudioFormat, _ converter: AVAudioConverter,
-                                        _ source: AsyncStream<(samples: [Float], at: ContinuousClock.Instant)>.Continuation,
+                                        _ source: AsyncStream<Chunk>.Continuation, _ beat: Microphone.Beat,
                                         _ level: @escaping @MainActor @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
         { buffer, when in
-            // How long ago the first sample was captured. Late is never early: an unknown time counts as now.
-            var at = ContinuousClock.now
-            if when.isHostTimeValid {
-                let ago = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-                    - AVAudioTime.seconds(forHostTime: when.hostTime)
-                if ago > 0, ago < 5 { at = at - .seconds(ago) }
-            }
+            // Without a sure time it could pass for newer than it is, so it is dropped.
+            let ago = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: mach_absolute_time())
+                - AVAudioTime.seconds(forHostTime: when.hostTime) : nil
+            guard let at = Microphone.captured(ago: ago, now: .now) else { return }
             guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0,
                   let first = AVAudioPCMBuffer(pcmFormat: single, frameCapacity: buffer.frameLength) else { return }
             first.frameLength = buffer.frameLength
@@ -229,6 +363,7 @@ final class Ear {
             let heard = loudness(first)
             Task { @MainActor in level(heard) }
             guard let output = convert(first, converter), let samples = output.floatChannelData else { return }
+            beat.beat()
             source.yield((Array(UnsafeBufferPointer(start: samples[0], count: Int(output.frameLength))), at))
         }
     }

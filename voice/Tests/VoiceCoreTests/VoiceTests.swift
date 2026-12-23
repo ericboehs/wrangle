@@ -19,7 +19,8 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
 @Test func riskAndTarget() throws {
     for label in ["DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
                   "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout",
-                  "Discard", "Reset", "Move to Trash"] {
+                  "Discard", "Reset", "Move to Trash", "Reply", "Reply All", "Publish", "Repost", "Place order", "Place Order",
+                  "Subscribe", "Install", "Don’t Save"] {
         let p = try plan(#"[{"action":"open","app":"Mail"},{"action":"click","says":"\#(label)"}]"#)
         #expect(p.risky, "\(label)")
     }
@@ -35,6 +36,38 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     // Run only in the app the preview was made for, and only if it is still in front.
     #expect(safe.arguments == ["opaque", "--app", "Mail", "--require-front"])
     #expect(throws: (any Error).self) { try Plan(request: "x", batch: #"[{"action":"key","key":"a"}]"#, app: "") }
+}
+
+private func risky(_ steps: String, app: String, bundle: String = "") throws -> Bool {
+    try Plan(request: "x", batch: "[\(steps)]", app: app, bundle: bundle).risky
+}
+
+// Return sends in a chat or a mail; Command-Return nearly anywhere; nothing else asks.
+@Test func returnAsksOnlyWhereItSends() throws {
+    let enter = #"{"action":"key","key":"Return"}"#, send = #"{"action":"key","key":"super+Return"}"#
+    let hello = #"{"action":"type","text":"on my way"}"#
+    for app in ["Messages", "Slack", "Microsoft Teams", "Mail", "Microsoft Outlook", "Discord", "\u{200E}WhatsApp", "Signal",
+                "Telegram", "Telegram Desktop"] {
+        #expect(try risky("\(hello),\(enter)", app: app), "\(app)")
+        #expect(try risky(send, app: app), "\(app)")
+        #expect(try risky(#"{"action":"type","text":"hi\n"}"#, app: app), "\(app)")
+        #expect(try risky(#"{"action":"type","text":"hi\\n"}"#, app: app), "\(app)")
+        #expect(try !risky(hello, app: app), "\(app)")
+        #expect(try !risky(#"{"action":"key","key":"shift+Return"}"#, app: app), "\(app)")
+        #expect(try risky(#"{"action":"open","app":"\#(app)"},\#(enter)"#, app: "Finder"), "\(app)")
+    }
+    // By bundle id, whatever the language.
+    #expect(try risky(enter, app: "Nachrichten", bundle: "com.apple.MobileSMS"))
+    for app in ["Safari", "TextEdit", "Notes", "Finder", "Calculator", "Airmail Notes"] {
+        #expect(try !risky("\(hello),\(enter)", app: app), "\(app)")
+        #expect(try !risky(#"{"action":"type","text":"hi\n"}"#, app: app), "\(app)")
+    }
+    #expect(try risky(send, app: "Safari"))
+    #expect(try !risky(send, app: "TextEdit"))
+    #expect(try !risky(send, app: "Notizen", bundle: "com.apple.Notes"))
+    // The app the plan opens counts from there on, not before.
+    #expect(try !risky(#"{"action":"open","app":"Notes"},\#(enter)"#, app: "Messages"))
+    #expect(try risky(#"\#(enter),{"action":"open","app":"Notes"}"#, app: "Messages"))
 }
 
 @Test func questionsNameTheAppAndAgentTextIsMarked() {
@@ -82,8 +115,11 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(AgentReply.answer(2, yes: true).line == #"{"id":2,"type":"answer","yes":true}"# + "\n")
     #expect(AgentReply.say("a \"b\"\nc").line == #"{"text":"a \"b\"\nc","type":"say"}"# + "\n")
     #expect(AgentReply.hold.line == #"{"type":"hold"}"# + "\n")
-    #expect(AgentReply.request("no, the \"other\" one", app: "Mail").line
-        == #"{"app":"Mail","text":"no, the \"other\" one","type":"request"}"# + "\n")
+    let addressed = AgentMessage.addressed(#"{"type":"done","request":7,"text":"x"}"#)
+    #expect(addressed.request == 7 && addressed.message == .done("x"))
+    #expect(AgentMessage.addressed("noise").request == nil)
+    #expect(AgentReply.request(7, "no, the \"other\" one", app: "Mail").line
+        == #"{"app":"Mail","id":7,"text":"no, the \"other\" one","type":"request"}"# + "\n")
 }
 
 // A correction's job never replaces the agent's run: stop cancels both.

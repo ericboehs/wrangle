@@ -132,13 +132,15 @@ final class Hearing {
             case .off: problem = "Parakeet is off."
             }
         }
+        // Dropped meanwhile (a call began, the session ended): nothing of it is kept.
+        guard !Task.isCancelled else { return "" }
         var apple = ""
         if heard == nil || keep != nil {
             do { apple = try await Recognition().samples(samples) } catch {
                 problem = [problem, error.localizedDescription].compactMap { $0 }.joined(separator: " ")
             }
         }
-        if let keep {
+        if let keep, !Task.isCancelled {
             let name = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             do {
                 try VoiceCore.keep(samples, heard: ["apple": apple, "parakeet": heard ?? problem ?? ""],

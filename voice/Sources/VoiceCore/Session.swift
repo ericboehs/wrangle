@@ -1,13 +1,14 @@
 import Foundation
 
 /// One sentence as the session heard it. `started` is the instant of the first sample that was transcribed,
-/// pre-roll included: nothing captured before it can be in `text`.
+/// pre-roll included: nothing captured before it can be in `text`. `speech` is when the detector heard speech.
 public struct Heard: Equatable, Sendable {
     public let text: String
-    public let started, ended: ContinuousClock.Instant
+    public let started, speech, ended: ContinuousClock.Instant
 
-    public init(_ text: String, started: ContinuousClock.Instant, ended: ContinuousClock.Instant) {
-        self.text = text; self.started = started; self.ended = ended
+    public init(_ text: String, started: ContinuousClock.Instant, speech: ContinuousClock.Instant? = nil,
+                ended: ContinuousClock.Instant) {
+        self.text = text; self.started = started; self.speech = speech ?? started; self.ended = ended
     }
 
     /// Lower case, without punctuation, single spaces: what the spoken controls compare.
@@ -34,7 +35,7 @@ public enum Ask: Equatable, Sendable {
 }
 
 /// The voice session: ⌃⌥Space starts it, each sentence is acted on when the user stops talking, ⌃⌥Space or
-/// "stop listening" ends it. Pure logic: the app does what the returned effects say.
+/// "stop listening" ends it. Pure logic: the app does what the returned effects say, in order.
 public struct Session: Equatable, Sendable {
     public enum Work: Equatable, Sendable { case local, agent }
 
@@ -43,11 +44,20 @@ public struct Session: Equatable, Sendable {
         /// Waiting for a sentence; nothing runs.
         case listening
         case working(Work)
-        /// The agent holds at its next step: the user started speaking, or used the mouse or keyboard
-        /// (`byUser`). The next sentence is a correction; one with no words resumes it.
-        case held(byUser: Bool)
+        /// Told to stop; what ran has not exited yet.
+        case stopping(Work)
         /// Waiting for a spoken yes. `work`: what was running when it was asked.
         case question(Ask, shown: ContinuousClock.Instant, until: ContinuousClock.Instant, work: Work)
+    }
+
+    /// Why the agent waits at its next step. Each reason is kept, and ends, on its own.
+    public enum Hold: Equatable, Sendable {
+        /// Another app has the microphone; ends with the call.
+        case call
+        /// The user used the mouse or keyboard; ends when they say something.
+        case user
+        /// The user is speaking; ends when the sentence is known.
+        case speech
     }
 
     public enum Effect: Equatable, Sendable {
@@ -61,6 +71,10 @@ public struct Session: Equatable, Sendable {
         case stopAction
         case hold, resume, say(String)
         case answer(Ask, yes: Bool)
+        /// A yes that does not count, begun too soon or not just "yes": the question stays, say so.
+        case sayAgain
+        /// A sentence that was waiting its turn will not run: say so.
+        case skipped(String)
     }
 
     /// A yes must start this long after its question appeared.
@@ -76,11 +90,19 @@ public struct Session: Equatable, Sendable {
     public private(set) var phase = Phase.idle
     /// The agent's last reply asked the user something.
     public private(set) var asked = false
-    /// Another process has the microphone (a call): sentences are dropped meanwhile.
+    /// Another process has the microphone (a call): nothing is heard meanwhile.
     public private(set) var micBusy = false
+    /// Said while a local command ran: runs next.
+    public private(set) var queued: String?
     /// The microphone removes the Mac's own sound (voice processing), or the audio comes from files. Without
     /// it a spoken yes is never accepted.
     public var echoFree = false
+    /// Sentences begun and not yet known.
+    private var speaking = 0
+    private var userPaused = false
+    /// The agent has this request, so it can be held; and what it was last told.
+    private var agentReady = false
+    private var agentHeld = false
     private(set) var lastHeard = ContinuousClock.now
 
     public init(echoFree: Bool = false) { self.echoFree = echoFree }
@@ -89,7 +111,7 @@ public struct Session: Equatable, Sendable {
     /// Esc is taken only while something runs or a question is up.
     public var holdsEscape: Bool {
         switch phase {
-        case .working, .held, .question: true
+        case .working, .stopping, .question: true
         case .idle, .listening: false
         }
     }
@@ -99,13 +121,23 @@ public struct Session: Equatable, Sendable {
         if case let .question(ask, _, _, _) = phase { return ask }
         return nil
     }
+    /// Why the working agent waits, if it does.
+    public var holding: Hold? { phase == .working(.agent) ? reason : nil }
+    private var reason: Hold? { micBusy ? .call : userPaused ? .user : speaking > 0 ? .speech : nil }
+
+    /// Tells the agent to hold or go on, whenever the reasons and what it was told differ. Every change ends here.
+    private mutating func sync() -> [Effect] {
+        guard phase == .working(.agent), agentReady, (reason != nil) != agentHeld else { return [] }
+        agentHeld.toggle()
+        return [agentHeld ? .hold : .resume]
+    }
 
     /// ⌃⌥Space: starts a session, or ends it from anywhere.
     public mutating func toggle(now: ContinuousClock.Instant = .now) -> Effect {
-        guard phase == .idle else { self = Session(echoFree: echoFree); return .end }
+        let starts = phase == .idle
+        end()
+        guard starts else { return .end }
         phase = .listening
-        asked = false
-        micBusy = false
         lastHeard = now
         return .start
     }
@@ -113,24 +145,24 @@ public struct Session: Equatable, Sendable {
     public mutating func end() { self = Session(echoFree: echoFree) }
 
     /// The user started speaking. While the agent works it holds at its next step.
-    public mutating func speechStarted(now: ContinuousClock.Instant = .now) -> Effect? {
-        guard active, !micBusy else { return nil }
+    public mutating func speechStarted(now: ContinuousClock.Instant = .now) -> [Effect] {
+        guard active, !micBusy else { return [] }
         lastHeard = now
-        guard phase == .working(.agent) else { return nil }
-        phase = .held(byUser: false)
-        return .hold
+        speaking += 1
+        return sync()
     }
 
-    /// The user moved the mouse or typed. Only the agent can be held; it waits until the user speaks.
-    public mutating func userInput() -> Effect? {
-        guard phase == .working(.agent) else { return nil }
-        phase = .held(byUser: true)
-        return .hold
+    /// The user moved the mouse or typed. Only the agent can be held; it waits until the user says something.
+    public mutating func userInput() -> [Effect] {
+        guard phase == .working(.agent) else { return [] }
+        userPaused = true
+        return sync()
     }
 
     /// A whole sentence. Returns what to do, in order.
     public mutating func heard(_ sentence: Heard, now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
+        speaking = max(0, speaking - 1)
         lastHeard = now
         let words = sentence.words
         let text = clean(sentence.text)
@@ -138,41 +170,70 @@ public struct Session: Equatable, Sendable {
         switch phase {
         case .idle: return []
         case let .question(ask, shown, until, work):
-            // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
-            guard sentence.started >= shown else { return Session.isStop(words) ? [.stopAction] : [] }
-            let yes = approves(sentence, shown: shown, until: until)
-            phase = after(ask, yes: yes, work: work)
-            var effects = [Effect.answer(ask, yes: yes)]
-            if Session.isStop(words) { effects.append(.stopAction) }
-            // Anything else on the agent's question is a no and a correction.
-            else if case .agent = ask, !yes, !words.isEmpty, !["no", "nope", "no thanks", "cancel"].contains(words) {
-                effects.append(.say(text))
-            }
-            return effects
-        case .working(.agent), .held:
-            if Session.isStop(words) { phase = .working(.agent); return [.stopAction] }
-            let held = phase != .working(.agent)
-            phase = .working(.agent)
-            if text.isEmpty { return held ? [.resume] : [] }
-            return [.say(text)]
+            return answered(sentence, text: text, ask: ask, shown: shown, until: until, work: work)
+        case .working(.agent):
+            if Session.isStop(words) { return stop(.agent) }
+            // A cough changes nothing the user did with the mouse or keyboard.
+            guard !words.isEmpty else { return sync() }
+            userPaused = false
+            // A yes to a question that is gone is never passed on as a correction.
+            guard !Session.isYes(words) else { return sync() }
+            // A correction ends the agent's hold; it is held again if something else still asks for it.
+            agentHeld = false
+            return [.say(text)] + sync()
         case .working(.local):
-            return Session.isStop(words) ? [.stopAction] : []
+            if Session.isStop(words) { return stop(.local) }
+            return queue(text, words)
+        case .stopping:
+            if Session.isStop(words) { queued = nil; return [] }
+            return queue(text, words)
         case .listening:
-            guard !text.isEmpty, !Session.isStop(words) else { return [] }
+            // Nothing should be running; if an agent is after all, it stops.
+            if Session.isStop(words) { return [.stopAction] }
             // A stray word is more likely noise than a request, unless the agent just asked something.
-            guard asked || words.split(separator: " ").count > 1 else { return [] }
-            let answering = asked
-            asked = false
-            phase = .working(.local)
-            return [.act(text, answering: answering)]
+            guard !text.isEmpty, asked || Session.request(words) else { return [] }
+            return [act(text, answering: asked)]
         }
     }
 
-    /// A yes: short, exactly "yes" or "yes do it", begun at least `arming` after the question appeared and before
-    /// it lapsed, from a source that cannot hear the Mac itself.
+    private mutating func answered(_ sentence: Heard, text: String, ask: Ask, shown: ContinuousClock.Instant,
+                                   until: ContinuousClock.Instant, work: Work) -> [Effect] {
+        let words = sentence.words
+        if Session.isStop(words) {
+            queued = nil
+            // Only the agent still runs behind its question.
+            phase = work == .agent ? .stopping(.agent) : .listening
+            return [.answer(ask, yes: false), .stopAction]
+        }
+        guard !words.isEmpty else { return [] }
+        if approves(sentence, shown: shown, until: until) { return resolve(ask, yes: true, work: work) }
+        // Too soon, or not just "yes": it allows nothing, but it is no "no" either.
+        if echoFree, Session.leansYes(words) { return [.sayAgain] }
+        // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
+        guard sentence.speech >= shown else { return work == .local ? queue(text, words) : [] }
+        let corrects = !Session.leansYes(words) && !["no", "nope", "no thanks"].contains(words)
+        var effects = resolve(ask, yes: false, work: work)
+        if case .agent = ask, corrects {
+            agentHeld = false
+            effects.append(.say(text))
+            effects += sync()
+        }
+        return effects
+    }
+
+    /// The question's answer; what else holds the agent is told first, so no step slips in between.
+    private mutating func resolve(_ ask: Ask, yes: Bool, work: Work) -> [Effect] {
+        phase = after(ask, yes: yes, work: work)
+        return sync() + [.answer(ask, yes: yes)]
+    }
+
+    /// A yes: short, exactly "yes" or "yes do it", its speech begun at least `arming` after the question appeared,
+    /// with nothing captured before the question in it, before it lapsed, from a source that cannot hear the Mac
+    /// itself.
     public func approves(_ sentence: Heard, shown: ContinuousClock.Instant, until: ContinuousClock.Instant) -> Bool {
-        echoFree && Session.yeses.contains(sentence.words) && sentence.started - shown >= Session.arming
-            && sentence.started < until && sentence.ended - sentence.started <= Session.longestYes
+        echoFree && Session.yeses.contains(sentence.words) && sentence.started >= shown
+            && sentence.speech - shown >= Session.arming && sentence.speech < until
+            && sentence.ended - sentence.started <= Session.longestYes
     }
 
     private func after(_ ask: Ask, yes: Bool, work: Work) -> Phase {
@@ -184,6 +245,33 @@ public struct Session: Equatable, Sendable {
         }
     }
 
+    private mutating func stop(_ work: Work) -> [Effect] {
+        queued = nil
+        phase = .stopping(work)
+        return [.stopAction]
+    }
+
+    private mutating func act(_ text: String, answering: Bool) -> Effect {
+        asked = false
+        userPaused = false
+        phase = .working(.local)
+        return .act(text, answering: answering)
+    }
+
+    /// One sentence waits for the local command to end; a later one takes its place.
+    private mutating func queue(_ text: String, _ words: String) -> [Effect] {
+        guard Session.request(words) else { return [] }
+        defer { queued = text }
+        return queued.map { [.skipped($0)] } ?? []
+    }
+
+    /// After something ended: the sentence that waited, if any.
+    public mutating func next() -> Effect? {
+        guard phase == .listening, !micBusy, let text = queued else { return nil }
+        queued = nil
+        return act(text, answering: false)
+    }
+
     /// The local command did not understand: the agent takes the sentence.
     public mutating func delegate() -> Bool {
         guard phase == .working(.local) else { return false }
@@ -191,38 +279,53 @@ public struct Session: Equatable, Sendable {
         return true
     }
 
-    /// A question goes up. Only while something runs, and never over another one; otherwise it is a no at once.
+    /// The agent has been sent the request: it is held at once if there is a reason to (a call began meanwhile),
+    /// and what was said since is a correction, as anything said while it works.
+    public mutating func agentStarted() -> [Effect] {
+        guard phase == .working(.agent) else { return [] }
+        agentReady = true
+        agentHeld = false
+        let held = sync()
+        guard let text = queued else { return held }
+        queued = nil
+        agentHeld = false
+        return [.say(text)] + sync()
+    }
+
+    /// A question goes up. Only while something runs, and never over another one or while the agent is held;
+    /// otherwise it is a no at once.
     public mutating func ask(_ ask: Ask, now: ContinuousClock.Instant = .now) -> Bool {
         guard case let .working(work) = phase else { return false }
-        if case .agent = ask, work != .agent { return false }
+        if case .agent = ask, work != .agent || reason != nil { return false }
         phase = .question(ask, shown: now, until: now + Session.answerWait, work: work)
         return true
     }
 
-    /// Esc: no to a question, otherwise it stops what runs. Nil when Esc is not the session's.
-    public mutating func escape() -> Effect? {
+    /// Esc: no to a question, otherwise it stops what runs. Empty when Esc is not the session's.
+    public mutating func escape() -> [Effect] {
         switch phase {
-        case let .question(ask, _, _, work):
-            phase = after(ask, yes: false, work: work)
-            return .answer(ask, yes: false)
-        case .working, .held:
-            phase = .working(phase == .working(.local) ? .local : .agent)
-            return .stopAction
-        case .idle, .listening: return nil
+        case let .question(ask, _, _, work): return resolve(ask, yes: false, work: work)
+        case let .working(work): return stop(work)
+        case .stopping, .idle, .listening: return []
         }
     }
 
     /// The time checks: a lapsed question is a no; two quiet minutes with nothing running end the session.
-    public mutating func tick(now: ContinuousClock.Instant = .now) -> Effect? {
+    public mutating func tick(now: ContinuousClock.Instant = .now) -> [Effect] {
         switch phase {
         case let .question(ask, _, until, work) where now >= until:
-            phase = after(ask, yes: false, work: work)
-            return .answer(ask, yes: false)
+            // Half a minute old by now: what waited is not run out of the blue.
+            return dropQueue() + resolve(ask, yes: false, work: work)
         case .listening where now - lastHeard >= Session.idleEnd:
             end()
-            return .end
-        default: return nil
+            return [.end]
+        default: return []
         }
+    }
+
+    private mutating func dropQueue() -> [Effect] {
+        defer { queued = nil }
+        return queued.map { [.skipped($0)] } ?? []
     }
 
     /// What ran has ended. `reply`: the agent's answer, if it was the agent.
@@ -231,25 +334,56 @@ public struct Session: Equatable, Sendable {
         if let reply { asked = reply.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") }
         if case .question(.desk, _, _, _) = phase { return }
         phase = .listening
+        userPaused = false
+        agentReady = false
+        agentHeld = false
         lastHeard = now
     }
 
-    /// Another process took the microphone, or let it go. The agent holds meanwhile and goes on afterwards.
-    public mutating func microphone(busy: Bool, now: ContinuousClock.Instant = .now) -> Effect? {
-        guard active, busy != micBusy else { return nil }
+    /// Another process took the microphone, or let it go. Nothing is heard meanwhile, and the agent holds.
+    public mutating func microphone(busy: Bool, now: ContinuousClock.Instant = .now) -> [Effect] {
+        guard active, busy != micBusy else { return [] }
         micBusy = busy
         lastHeard = now
-        if busy, phase == .working(.agent) { phase = .held(byUser: true); return .hold }
-        if !busy, phase == .held(byUser: true) { phase = .working(.agent); return .resume }
-        return nil
+        guard busy else { return sync() }
+        // What was being said is dropped with the sound.
+        speaking = 0
+        return sync() + dropQueue()
     }
 
-    /// "Stop" (or "cancel"): stops what runs, the session stays.
+    /// The microphone changed or went silent: what was being said is lost, and a question that was up is a no,
+    /// since nobody knows what its answer would have come through.
+    public mutating func soundLost() -> [Effect] {
+        guard active else { return [] }
+        speaking = 0
+        echoFree = false
+        if case let .question(ask, _, _, work) = phase { return resolve(ask, yes: false, work: work) }
+        return sync()
+    }
+
+    /// Two words or more, and not a leftover yes.
+    private static func request(_ words: String) -> Bool { words.contains(" ") && !isYes(words) }
+
+    /// "Stop" (or "cancel"), alone or with the small words people put around it, never "stop the music".
     public static func isStop(_ words: String) -> Bool {
-        ["stop", "cancel", "stop it", "stop that"].contains(words)
+        words.wholeMatch(of: /(?:(?:no|wait|please|ok|okay|oh|hey|now|just) )*(?:stop|cancel)(?: (?:stop|cancel|now|it|that|this|please|right now))*/) != nil
     }
 
     public static func isStopListening(_ words: String) -> Bool {
-        ["stop listening", "stop listening please", "please stop listening"].contains(words)
+        words.wholeMatch(of: /(?:(?:no|please|ok|okay) )*stop listening(?: (?:please|now))*/) != nil
+    }
+
+    /// Nothing but a yes, in any wording.
+    static func isYes(_ words: String) -> Bool {
+        words.wholeMatch(of: /(?:yes|yeah|yep|yup|sure|ok|okay|do it|go ahead)(?: (?:yes|yeah|please|sure|do|it|that|go|ahead|send))*/) != nil
+    }
+
+    /// Begins like a yes: asked to say it plainly instead of being taken for a no.
+    static func leansYes(_ words: String) -> Bool {
+        let list = words.split(separator: " ")
+        if isYes(words) { return true }
+        guard let first = list.first, list.count <= 6 else { return false }
+        return ["yes", "yeah", "yep", "yup", "sure", "ok", "okay"].contains(first)
+            && !list.contains { ["no", "not", "don", "dont", "stop", "cancel", "but"].contains($0) }
     }
 }

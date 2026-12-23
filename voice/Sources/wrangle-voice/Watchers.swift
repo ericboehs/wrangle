@@ -1,8 +1,9 @@
 import AppKit
 import CoreAudio
+import VoiceCore
 
 /// Another process recording from a microphone (a call, a dictation app): found through CoreAudio's process
-/// objects, polled once a second while a session is on.
+/// objects, only those with an input device (Microphone.Recorder), polled once a second while a session is on.
 @MainActor
 final class MicWatch {
     var changed: (_ other: String?) -> Void = { _ in }
@@ -30,7 +31,7 @@ final class MicWatch {
         last = nil
     }
 
-    /// The bundle id (or pid) of a process other than this one taking audio input, or nil.
+    /// The bundle id (or pid) of a process taking the microphone, other than this app and what it started, or nil.
     nonisolated static func otherRecording() -> String? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
@@ -40,16 +41,27 @@ final class MicWatch {
         guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return nil }
-        let mine = getpid()
         for object in objects {
             var running: UInt32 = 0
             guard read(object, kAudioProcessPropertyIsRunningInput, &running), running != 0 else { continue }
             var pid: pid_t = -1
-            guard read(object, kAudioProcessPropertyPID, &pid), pid != mine, pid > 0 else { continue }
-            if let name = bundleID(object), !name.isEmpty { return name }
-            return "process \(pid)"
+            guard read(object, kAudioProcessPropertyPID, &pid), pid > 0 else { continue }
+            let name = bundleID(object).flatMap { $0.isEmpty ? nil : $0 } ?? "process \(pid)"
+            let recorder = Microphone.Recorder(name: name, running: true, ours: InputWatch.ours(pid),
+                                               devices: inputDevices(object))
+            if recorder.takesTheMicrophone { return name }
         }
         return nil
+    }
+
+    /// How many input devices the process uses.
+    nonisolated private static func inputDevices(_ object: AudioObjectID) -> Int {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyDevices,
+                                                 mScope: kAudioObjectPropertyScopeInput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr else { return 0 }
+        return Int(size) / MemoryLayout<AudioObjectID>.size
     }
 
     nonisolated private static func bundleID(_ object: AudioObjectID) -> String? {
@@ -85,7 +97,7 @@ final class InputWatch {
     func start() {
         guard monitor == nil else { return }
         let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                            .leftMouseDragged, .scrollWheel, .keyDown]
+                                            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .keyDown]
         monitor = NSEvent.addGlobalMonitorForEvents(matching: kinds) { [weak self] event in
             let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
             MainActor.assumeIsolated {

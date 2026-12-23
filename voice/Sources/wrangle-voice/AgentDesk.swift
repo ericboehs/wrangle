@@ -20,8 +20,6 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     /// The last answer stays up this long (or until Esc) before the next replaces it.
     private var answerUntil = ContinuousClock.now
     private var asked = 0
-    /// The waiting note is on the panel (Esc only hides it; the answer still comes).
-    private var noting = false
     private let voice = AVSpeechSynthesizer()
     /// Esc is taken from every app while it is held, so only as long as something here answers it.
     private var holdEscape = ContinuousClock.now
@@ -48,7 +46,8 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    enum Outcome { case notMine, handled, ask(Agents.Question, heading: String, detail: String) }
+    /// `shown`: a list, or why not, for the panel to keep.
+    enum Outcome { case notMine, shown(Panel.Style, String), ask(Agents.Question, heading: String, detail: String) }
 
     /// Whether the request was for the agents. A question to send is returned for the session to ask by voice.
     func take(_ request: String) async throws -> Outcome {
@@ -58,32 +57,29 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         if let names = Agents.Plan.names(out) { Self.names = names }
         switch Agents.Plan(out) {
         case .none: return .notMine
-        case let .list(heading, text): present(.done, heading, text, "", .seconds(10))
-        case let .say(heading, text): present(.failure, heading, text, "", .seconds(9))
+        case let .list(heading, text): return .shown(.done, heading + "\n" + text)
+        case let .say(heading, text): return .shown(.failure, heading + "\n" + text)
         case let .ask(question):
-            if let problem = question.problem {
-                present(.failure, problem, "Nothing was sent.", "", .seconds(9)); return .handled
-            }
+            if let problem = question.problem { return .shown(.failure, problem + "\nNothing was sent.") }
             let (heading, detail) = question.prompt
-            if dry { present(.done, "Dry run, would " + heading.prefix(1).lowercased() + heading.dropFirst(), "", "", .seconds(7)); return .handled }
+            if dry { return .shown(.done, "Dry run, would " + heading.prefix(1).lowercased() + heading.dropFirst()) }
             return .ask(question, heading: heading, detail: detail)
         }
-        return .handled
     }
 
-    /// Something here answers Esc: the voice, or the waiting note.
-    var wantsEscape: Bool { voice.isSpeaking || noting || ContinuousClock.now < holdEscape }
+    /// Something here answers Esc: the voice, or an answer on the panel.
+    var wantsEscape: Bool { voice.isSpeaking || ContinuousClock.now < holdEscape }
 
     /// Any key down, or the microphone opening: the voice stops so it never reaches the microphone.
     func hush() {
         voice.stopSpeaking(at: .immediate)
     }
 
-    /// Esc while the app is idle: drops the question, stops the voice, or hides the waiting note.
+    /// Esc while the app is idle: stops the voice, or lets the answer go.
     func escape() -> Bool {
-        let mine = voice.isSpeaking || noting
+        let mine = wantsEscape
         voice.stopSpeaking(at: .immediate)
-        noting = false
+        holdEscape = .now
         answerUntil = .now
         if mine { dismiss() }
         return mine
@@ -107,7 +103,6 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     /// Lets Esc go once nothing here is left to answer it.
     private func letEscapeGo() {
         guard ContinuousClock.now >= holdEscape, !voice.isSpeaking, !state().session.holdsEscape else { return }
-        noting = false
         escapeKey(false)
     }
 
@@ -116,16 +111,12 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         voice.stopSpeaking(at: .immediate)
         waiting.values.forEach { $0.cancel() }
         waiting = [:]
-        noting = false
     }
 
-    /// Sent after a spoken yes.
-    func send(_ question: Agents.Question) {
+    /// Sent after a spoken yes. Returns what the panel says until the answer comes.
+    func send(_ question: Agents.Question) -> String {
         asked += 1
         let id = asked
-        noting = true
-        show(.working, "Waiting for \(question.name)…", "“\(Agents.visible(question.words))”",
-             "esc to hide  ·  the answer shows here when it comes", for: .seconds(8))
         waiting[id] = Task {
             defer { waiting[id] = nil }
             let answer: Agents.Answer
@@ -140,6 +131,7 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
             inbox.add(answer)
             deliver()
         }
+        return "Waiting for \(question.name)…\n“\(Agents.visible(question.words))”"
     }
 
     /// Nothing else is going on: only then may an answer take the panel and the voice.
@@ -164,7 +156,6 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Called only when quiet, in the same turn as the check, so nothing can come between.
     private func reveal(_ answer: Agents.Answer) {
-        noting = false
         let seconds: Duration = answer.replied ? .seconds(20) : .seconds(9)
         show(answer.replied ? .agent : .failure, answer.heading, answer.detail, "esc to dismiss", for: seconds)
         answerUntil = .now + seconds

@@ -17,12 +17,15 @@ public struct Sentences: Sendable {
 
     public enum Event: Equatable, Sendable {
         case started
-        case ended(samples: [Float], started: ContinuousClock.Instant, ended: ContinuousClock.Instant)
+        /// `started`: the first sample, pre-roll included. `speech`: the first loud chunk.
+        case ended(samples: [Float], started: ContinuousClock.Instant, speech: ContinuousClock.Instant,
+                   ended: ContinuousClock.Instant)
     }
 
     private var preroll = [(samples: [Float], at: ContinuousClock.Instant)]()
     private var current: [Float]?
     private var started = ContinuousClock.now
+    private var speech = ContinuousClock.now
     private var quiet = 0
 
     public init() {}
@@ -41,6 +44,7 @@ public struct Sentences: Sendable {
                 return []
             }
             started = preroll.first?.at ?? at
+            speech = at
             current = preroll.flatMap(\.samples) + samples
             preroll = []
             quiet = 0
@@ -54,7 +58,8 @@ public struct Sentences: Sendable {
         }
         current = nil
         quiet = 0
-        return [.ended(samples: Array(sentence.prefix(Sentences.longest)), started: started, ended: at + length)]
+        return [.ended(samples: Array(sentence.prefix(Sentences.longest)), started: started, speech: speech,
+                       ended: at + length)]
     }
 
     /// The source ended or the session stopped: what was being said is dropped, never acted on half heard.
@@ -65,7 +70,7 @@ public struct Sentences: Sendable {
     }
 }
 
-/// Audio files fed to the app in place of the microphone, for tests, with steps that wait for the session.
+/// Audio files fed to a test build in place of the microphone, with steps that wait for the session.
 public enum Feed: Equatable, Sendable {
     case file(String)
     /// Silence until a question is up, then this long more.

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "test_helper"
+require "fileutils"
 require "json"
 require "open3"
 
@@ -43,7 +44,13 @@ class LongListTest < Minitest::Test
     "a list that does not answer" => ["#{refusal.sub("totalNow: 9", "totalNow: nil")} != nil", true],
     "a row without text" => ["#{refusal.sub('text: "x"', 'text: ""')} != nil", true],
     "a twin next to it" => ["#{refusal.sub('["y"]', '["y", "x"]')} != nil", true],
-    "a neighbour that cannot be read" => ["#{refusal.sub('["y"]', "[nil]")} != nil", true]
+    "a neighbour that cannot be read" => ["#{refusal.sub('["y"]', "[nil]")} != nil", true],
+    "a neighbour that says nothing" => ["#{refusal.sub('["y"]', '[""]')} != nil", true],
+    "a table with rows" => [%{isRowList(role: "table", hasRows: true, shown: [])}, true],
+    "Finder's icons" => [%{isRowList(role: "list", hasRows: false, shown: ["group", "image"])}, true],
+    "a group of buttons" => [%{isRowList(role: "group", hasRows: false, shown: ["button"])}, false],
+    "a group that says it has rows" => [%{isRowList(role: "group", hasRows: true, shown: ["row"])}, false],
+    "a list of buttons" => [%{isRowList(role: "list", hasRows: false, shown: ["row", "button"])}, false]
   }.freeze
 
   def test_which_rows_are_read_and_which_may_be_acted_on
@@ -57,6 +64,24 @@ class LongListTest < Minitest::Test
     end
     assert_predicate status, :success?, output
     CASES.zip(output.lines) { |(name, (_, wanted)), line| assert_equal wanted, JSON.parse(line), name }
+  end
+
+  # The helper's own code over made-up accessibility answers: every AX call it makes is replaced, so
+  # nothing on this Mac is read. Each check prints its name and whether it holds.
+  def test_the_helper_over_made_up_elements
+    needs_swift
+    helper, tail = File.read(HELPER).split("// `helper --serve` stays running", 2)
+    refute_nil tail, "the end of the helper moved: update this test"
+    output, status = Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "main.swift"), helper + File.read("#{__dir__}/fixtures/long_list_checks.swift"))
+      FileUtils.cp("#{__dir__}/fixtures/made_up_ax.swift", dir)
+      built = Open3.capture2e("/usr/bin/xcrun", "swiftc", "-suppress-warnings", "-o", File.join(dir, "checks"),
+                              File.join(dir, "main.swift"), File.join(dir, "made_up_ax.swift"))
+      built.last.success? ? Open3.capture2e(File.join(dir, "checks")) : built
+    end
+    assert_predicate status, :success?, output
+    assert_equal 22, output.lines.length, output
+    assert_empty(output.lines.reject { |line| line.start_with?("ok ") })
   end
 
   def test_message_rows_can_be_told_apart_and_the_rest_looked_at_closer

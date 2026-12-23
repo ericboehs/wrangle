@@ -223,7 +223,8 @@ module Wrangle
 
     def replay_choice(step)
       matches = @observation.fetch("candidates").each_with_index.select { |candidate, _| step_fits?(step, candidate) }
-      return nil unless matches.one?
+      # A row off screen may have the same label, so a saved label cannot pick a listed one.
+      return nil if !matches.one? || matches.first.first["row_id"]
 
       text = step["operation"] == "SET_TEXT" ? replay_text(step["text_source"]) : nil
       return nil if step["operation"] == "SET_TEXT" && text.nil?
@@ -447,7 +448,7 @@ module Wrangle
     # A consequential action the caller approved up front: `--allow OPERATION[:label pattern]`
     # (e.g. TOGGLE:list view). A bare operation allows any label; patterns match the whole label.
     def preapproved?(proposal, pending)
-      rule = DesktopPolicy.approval_rule(@task_allow, pending)
+      rule = DesktopObservation.approval_rule(@observation, @task_allow, pending)
       return false unless rule
 
       @log&.record("preapproved", "proposal_id" => proposal["proposal_id"], "rule" => rule,
@@ -534,7 +535,7 @@ module Wrangle
 
     def task_action(candidate, choice)
       { "operation" => choice.operation, "role" => candidate["role"], "label" => candidate["label"],
-        "target_key" => candidate["target_key"], "subrole" => candidate["subrole"],
+        "target_key" => candidate["target_key"], "subrole" => candidate["subrole"], "row" => candidate["row"],
         "text" => choice.text && { "source" => choice.text_source, "characters" => choice.text.length } }.compact
     end
 

@@ -3,6 +3,7 @@
 require "digest"
 require "json"
 
+require_relative "desktop_policy"
 require_relative "errors"
 require_relative "observation"
 
@@ -66,6 +67,15 @@ module Wrangle
       def actionable?(observation)
         coverage = observation["coverage"] || {}
         !coverage["truncated"] || coverage["only_rows_off_screen"].to_i.positive?
+      end
+
+      # The approval rule that covers an action, or nil. A rule names a label, and in a view with rows off
+      # screen a row that is not listed may carry the same one, so there it covers nothing: such an
+      # action (on a row, or on the row just selected) needs approval for the ref that was shown.
+      def approval_rule(observation, rules, action)
+        return nil if observation&.dig("coverage", "only_rows_off_screen")
+
+        DesktopPolicy.approval_rule(rules, action)
       end
 
       def reject_ambiguous_actions(candidates)
@@ -153,6 +163,9 @@ module Wrangle
       observed_candidates = []
       walk(@snapshot["tree"], observed_candidates)
       candidates, ambiguous_actions = self.class.reject_ambiguous_actions(observed_candidates)
+      candidates, possible_twins = withhold_possible_twins(candidates)
+      ambiguous_actions += possible_twins
+      candidates = withhold_actions_on_the_unseen(candidates) if selection_off_screen?(@snapshot["tree"])
       body = {
         "schema" => "wrangle.observation.v1", "driver" => @driver,
         "scope" => { "id" => @scope.id, "root" => @scope.root, "app" => @scope.app,
@@ -189,8 +202,57 @@ module Wrangle
         "label" => node["name"].to_s,
         "value" => scalar(node["value"]), "states" => Array(node["states"]).map(&:to_s),
         "operations" => operations, "children_count" => node["children_count"],
-        "target_key" => node["target_key"], "row_id" => node["row_id"]
+        "target_key" => node["target_key"], "row_id" => node["row_id"],
+        "row" => node["row_text"], "press_selects" => node["press_selects"]
       }.compact
+    end
+
+    # A named control that would not say what it can do may be the twin of one that did.
+    def withhold_possible_twins(candidates)
+      unread = unread_controls(@snapshot["tree"])
+      return [candidates, []] if unread.empty?
+
+      twins = []
+      kept = candidates.filter_map do |candidate|
+        same = unread.any? do |node|
+          node["ref_id"] != candidate["ref"] && node["name"] == candidate["label"] &&
+            node["role"].to_s.downcase == candidate["role"]
+        end
+        next candidate unless same
+
+        (candidate["operations"] - ["DRILL"]).each do |operation|
+          twins << self.class.action_descriptor(candidate, operation).merge("matches" => 2)
+        end
+        withhold(candidate, candidate["operations"] & ["DRILL"])
+      end
+      [kept, twins]
+    end
+
+    def unread_controls(node)
+      own = node["operations_unread"] ? [node] : []
+      own + Array(node["children"]).grep(Hash).flat_map { |child| unread_controls(child) }
+    end
+
+    # A selected row that is off screen would be acted on unseen, by a button or a key. Only an action
+    # that merely selects something else is left.
+    def withhold_actions_on_the_unseen(candidates)
+      candidates.filter_map do |candidate|
+        harmless = %w[DRILL SELECT]
+        harmless << "PRESS" if candidate["press_selects"]
+        withhold(candidate, candidate["operations"] & harmless)
+      end
+    end
+
+    # `withheld` keeps what the control does offer, so that is not mistaken for a change afterwards.
+    def withhold(candidate, kept)
+      return candidate if kept == candidate["operations"]
+
+      candidate.merge("operations" => kept, "withheld" => candidate["operations"] - kept) unless kept.empty?
+    end
+
+    def selection_off_screen?(node)
+      node["selection_off_screen"] == true ||
+        Array(node["children"]).grep(Hash).any? { |child| selection_off_screen?(child) }
     end
 
     def window_control?(_role, node)
@@ -229,7 +291,8 @@ module Wrangle
       { "provenance" => provenance, "truncated" => truncated,
         "candidate_count" => candidates.length,
         "ambiguous_action_count" => ambiguous_actions.sum { |action| action.fetch("matches") },
-        "ocr" => "not_used", "only_rows_off_screen" => only_rows_off_screen }.compact
+        "ocr" => "not_used", "only_rows_off_screen" => only_rows_off_screen,
+        "selection_off_screen" => (true if selection_off_screen?(@snapshot["tree"])) }.compact
     end
 
     # How many rows are off screen when nothing else is missing, else nil. The helper must say that

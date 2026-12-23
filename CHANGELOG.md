@@ -18,10 +18,17 @@
 - macOS apps: a list of more than 40 rows, such as Mail's messages, is listed by the rows on screen (sender, date,
   subject), and those can be selected; before, reading rows that were scrolled away used up the time. The other
   controls of the window work too. "Look closer" on the list reads further, but in Mail it can run out of time, and
-  then nothing in that closer view can be acted on. A label in `steps` is matched against the rows on screen only.
+  then nothing in that closer view can be acted on.
+- In a window with rows off screen, one of them may read the same as a listed row. So `steps`, saved skills and
+  planned steps do not pick a row by its label (use its ref, in `act` or as the first step), and `--approve-op` and
+  `--allow` approve nothing there: approve the ref. The approval shows the text of the row the control is in.
+- While a selected row is off screen, or a list cannot say what is selected, only selecting something is offered in
+  that window: "Archive" or Return would act on a row nobody saw.
+- macOS apps: a control that would not say what it can do counts as a possible twin of one with the same role and name,
+  so neither is acted on. Before, it was left out and the other one looked unique.
 - A row of such a list is acted on only while it is the same element with the same text, in a list of the same
-  length, and unlike the rows next to it; otherwise the action is refused and nothing is sent. This needs the kept
-  helper: with `WRANGLE_MACOS_HELPER` or `WRANGLE_MACOS_HELPER_ONESHOT=1` a window with such a list is read-only.
+  length, and unlike the rows next to it, which must be readable; otherwise the action is refused and nothing is
+  sent. This needs the kept helper: with `WRANGLE_MACOS_HELPER` or `WRANGLE_MACOS_HELPER_ONESHOT=1` a window with such a list is read-only.
 - A macOS snapshot stops reading after 15 s, and one read may take 3 s. What was not read by then, or did not answer
   (a timeout, a control that went away), makes the view incomplete, and actions are refused. An app that twice
   answers a plain failure for a detail such as a description or an action list is taken to have none.

@@ -363,7 +363,7 @@ module Wrangle
         "app" => @scope.app, "operation" => proposal["operation"],
         "role" => candidate["role"], "label" => candidate["label"],
         "typed_text" => proposal["text"] || Array(@task_typed).last
-      }
+      }.merge(candidate.slice("row"))
     end
 
     def parked_session_name

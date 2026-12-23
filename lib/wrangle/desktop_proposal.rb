@@ -41,6 +41,7 @@ module Wrangle
         "action" => { "ref" => proposal["number"], "operation" => proposal["operation"],
                       "role" => proposal.dig("candidate", "role"),
                       "label" => proposal.dig("candidate", "label"),
+                      "row" => proposal.dig("candidate", "row"),
                       "text" => text && { "source" => "explicit", "characters" => text.length } }.compact,
         "policy" => proposal["policy"]
       }

@@ -76,6 +76,8 @@ public enum Feed: Equatable, Sendable {
     case working
     case pause(Double)
 
+    public var isFile: Bool { if case .file = self { true } else { false } }
+
     /// `--audio` takes a comma-separated list: files, `question`, `idle`, `working`, `pause:SECONDS`.
     public static func parse(_ list: String) throws -> [Feed] {
         try list.split(separator: ",").map { item in

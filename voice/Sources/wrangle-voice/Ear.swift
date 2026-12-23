@@ -22,6 +22,8 @@ final class Ear {
     private var guessing: Task<Void, Never>?
     /// Bumped on every stop: a sentence from an earlier start is never delivered.
     private var generation = 0
+    /// Sentences heard so far (with words or not): a feed waits for the last file's to be dealt with.
+    private var heardCount = 0
 
     private static var detector: Task<VadManager, Error>?
 
@@ -74,7 +76,16 @@ final class Ear {
                 try? await Task.sleep(for: step)
                 return !Task.isCancelled
             }
+            var before: Int?
             for item in feed {
+                // What a file said is heard and acted on before any wait starts counting.
+                if let before, item == .idle {
+                    let until = ContinuousClock.now + .seconds(15)
+                    while await MainActor.run(body: { self.heardCount }) == before, .now < until {
+                        guard await push(quiet) else { return }
+                    }
+                }
+                before = item.isFile ? await MainActor.run { self.heardCount } : nil
                 switch item {
                 case let .file(path):
                     let samples = audio[path] ?? []
@@ -144,7 +155,8 @@ final class Ear {
             var pendingAt = ContinuousClock.now
             var lastGuess = ContinuousClock.now
             for await (samples, at) in stream {
-                if pending.isEmpty { pendingAt = at }
+                // Timed by the newest audio: what is left over came just before it.
+                pendingAt = at - .seconds(Double(pending.count) / Double(Sentences.rate))
                 pending += samples
                 while pending.count >= Sentences.chunk {
                     let chunk = Array(pending.prefix(Sentences.chunk))
@@ -182,6 +194,7 @@ final class Ear {
             await previous?.value
             let text = await Hearing.shared.transcribe(samples)
             guard let self, !Task.isCancelled, self.generation == generation else { return }
+            self.heardCount += 1
             self.sentence(Heard(text, started: started, ended: ended))
         }
     }

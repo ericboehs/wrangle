@@ -601,7 +601,8 @@ compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what e
 between files `--audio question`, `idle` or `working` waits (in silence) until a question is up (then 2 s more),
 nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. Only your own files that no one
 else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
-counts. `--heard TEXT` acts on TEXT as one sentence and ends the session.
+counts. `--heard TEXT` acts on TEXT as one sentence and ends the session. With `WRANGLE_VOICE_TRACE=1` the app writes what
+it heard and did to stderr (spoken words included), for such tests.
 
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in

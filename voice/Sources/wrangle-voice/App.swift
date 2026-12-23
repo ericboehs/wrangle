@@ -162,6 +162,7 @@ final class App: NSObject {
     private func connectWatchers() {
         micWatch.changed = { [weak self] other in
             guard let self, session.active else { return }
+            trace("other microphone user: \(other ?? "none")")
             otherMic = other
             let effect = session.microphone(busy: other != nil)
             if let effect { apply([effect]) }
@@ -169,6 +170,7 @@ final class App: NSObject {
         }
         inputWatch.used = { [weak self] in
             guard let self, let effect = session.userInput() else { return }
+            trace("the user used the mouse or keyboard")
             apply([effect])
         }
     }
@@ -176,6 +178,7 @@ final class App: NSObject {
     private func connectEar() {
         ear.started = { [weak self] in
             guard let self else { return }
+            trace("speech starts")
             desk.hush()
             if let effect = session.speechStarted() { apply([effect]) }
             if session.phase == .listening { panel.show(.listening, "Listening…", hint: Hint.listening(chord)) }
@@ -206,6 +209,7 @@ final class App: NSObject {
     }
 
     private func startSession() {
+        trace("session starts")
         overlay.clear()
         desk.hush()
         timer?.cancel()
@@ -234,6 +238,7 @@ final class App: NSObject {
                     let processed = try await ear.microphone()
                     guard session.active else { ear.stop(); return }
                     session.echoFree = processed
+                    trace("microphone open, voice processing \(processed)")
                     if !processed {
                         lastResult = "Voice processing is unavailable, so a spoken yes is off: questions can only be no."
                         lastStyle = .failure
@@ -250,7 +255,9 @@ final class App: NSObject {
 
     /// Ends the session and stops everything: actions, the agent, the microphone.
     @objc private func endSession() {
-        let was = session.active
+        // The session may already have ended itself ("stop listening", two quiet minutes): the rest still runs.
+        let was = ticker != nil
+        trace("session ends")
         session.end()
         ticker?.cancel(); ticker = nil
         ear.stop()
@@ -265,14 +272,26 @@ final class App: NSObject {
         if was { heard != nil && !lastResult.isEmpty ? note(lastResult, as: lastStyle) : note("Session ended", as: .done) }
     }
 
+    /// WRANGLE_VOICE_TRACE=1: what the session heard and did, on stderr, for tests with --audio.
+    private let tracing = ProcessInfo.processInfo.environment["WRANGLE_VOICE_TRACE"] == "1"
+    private func trace(_ line: @autoclosure () -> String) {
+        guard tracing else { return }
+        FileHandle.standardError.write(Data("[\(Date().formatted(.iso8601))] \(line())\n".utf8))
+    }
+
     private func hear(_ heard: Heard) {
+        let before = session.phase
         let effects = session.heard(heard)
+        var timing = ""
+        if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question)" }
+        trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
         apply(effects)
         if effects.isEmpty, session.phase == .listening { showListening() }
     }
 
     private func apply(_ effects: [Session.Effect]) {
         for effect in effects {
+            trace("do \(effect)")
             switch effect {
             case .start: startSession()
             case .end: endSession(); return
@@ -376,6 +395,7 @@ final class App: NSObject {
     /// A request has ended: what came of it shows under "Listening".
     private func done(_ message: String, as style: Panel.Style, number: Int, reply: String? = nil) {
         guard number == current, session.active else { return }
+        trace("done \(style): \(message)")
         session.finished(reply: reply)
         let note = Hearing.shared.take()
         lastResult = [message, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -392,6 +412,7 @@ final class App: NSObject {
     }
 
     private func showQuestion(_ question: String, detail: String) {
+        trace("ask \(question) / \(detail)")
         overlay.clear()
         panel.show(.ask, question, detail: detail, hint: Hint.question(echoFree: session.echoFree))
         refreshEscape()
@@ -549,6 +570,7 @@ final class App: NSObject {
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
     private func hear(_ message: AgentMessage) -> (String, Int32)? {
+        trace("agent says \(message)")
         switch message {
         case .step(let text), .other(let text):
             // Never up while the agent clicks: it could stand in the way of the click.

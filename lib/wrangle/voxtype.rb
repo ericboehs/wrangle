@@ -14,6 +14,8 @@ module Wrangle
     SETUP = "install voxtype 1.3 or later (https://voxtype.io), then run: voxtype setup model " \
             "(choose Parakeet Ultra Q8_0), or set WRANGLE_VOXTYPE to its binary"
     WORKER_SETUP = "reinstall voxtype, or set VOXTYPE_GGUF_WORKER to it"
+    # Where a system package puts the worker.
+    SYSTEM = %w[/usr/lib/voxtype /usr/local/lib/voxtype].freeze
     # The daemon loads the model at start; a recording is transcribed in about a second.
     READY = 60
     HEARD = 30
@@ -51,15 +53,15 @@ module Wrangle
 
     # The program voxtype runs a GGUF model in. voxtype looks for that name beside itself and on PATH; the files of
     # a release download keep the release's name, voxtype-VERSION-SYSTEM.gguf-worker, which it does not find.
-    def self.worker(binary, env: ENV)
+    def self.worker(binary, env: ENV, system: SYSTEM)
       chosen = env["VOXTYPE_GGUF_WORKER"].to_s
       return (File.executable?(chosen) ? chosen : nil) unless chosen.empty?
 
-      # Its own first, so another voxtype's worker on PATH is not taken instead.
+      # Its own first, then the system's, so another voxtype's worker on PATH is not taken instead.
       own = [binary, File.realpath(binary)].flat_map do |path|
         [File.join(File.dirname(path), "voxtype-gguf-worker"), "#{path}.gguf-worker"]
       end
-      folders = [*env["PATH"].to_s.split(File::PATH_SEPARATOR), "/usr/lib/voxtype", "/usr/local/lib/voxtype"]
+      folders = [*system, *env["PATH"].to_s.split(File::PATH_SEPARATOR)]
       [*own, *folders.map { File.join(_1, "voxtype-gguf-worker") }].find { File.file?(_1) && File.executable?(_1) }
     end
 

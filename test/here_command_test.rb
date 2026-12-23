@@ -554,13 +554,18 @@ class HereCommandTest < Minitest::Test
     @fake.layers = { "V-1" => { "levels" => { level => [layer] } } }
   end
 
+  # The notification layer, all of it over foot.
+  TOASTS = [150, 60, 750, 640].freeze
+
   def test_an_omarchy_layer_that_shows_nothing_near_the_name_is_no_obstacle
-    @reader.answers = [[["Save", 200, 100]]] * 3
+    @reader.answers = [[["Save", 200, 100]]] * 4
     omarchy("omarchy-dock", [0, 26, 1920, 1054])
     assert_equal 0, command.run(%w[click-text Save])
 
-    omarchy("omarchy-notifications", [0, 0, 1920, 1080], level: "3")
+    omarchy("omarchy-notifications", TOASTS, level: "3")
     @fake.alone = @fake.ppm(spot: [500, 100])
+    assert_equal 1, command.run(%w[click-text Save]), "chromium shows under the toasts too: their box is unknown"
+    @fake.windows[0]["workspace"] = { "id" => 2 }
     assert_equal 0, command.run(%w[click-text Save]), "a toast more than 48 away"
     @fake.alone = @fake.ppm.sub("\0".b, "\x08".b)
     assert_equal 0, command.run(%w[click-text Save]), "a window drawn slightly see-through"
@@ -569,7 +574,7 @@ class HereCommandTest < Minitest::Test
 
   def test_nothing_is_clicked_where_an_omarchy_layer_shows_something
     @reader.answers = [[["Save", 200, 100]]] * 4
-    omarchy("omarchy-notifications", [0, 0, 1920, 1080], level: "3")
+    omarchy("omarchy-notifications", TOASTS, level: "3")
     [[240, 110], [370, 110], [240, 30]].each do |spot|
       @fake.alone = @fake.ppm(spot:)
       assert_equal 1, command.run(%w[click-text Save]), "drawn at #{spot}: over the name, or so near it takes clicks"

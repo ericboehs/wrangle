@@ -861,23 +861,30 @@ A full stop that ends the request is not part of the name (`Click Save.`); put a
 Omarchy's notifications and its dock are drawn on layers far larger than what they show, which let clicks through
 elsewhere. For those two, wrangle compares the window's own picture with the screen once the pointer is there, and
 refuses when anything is drawn within 48 (layout) pixels of the name, or when the name is along the screen edge that
-brings back an auto-hidden dock. Any other layer over the name (a launcher, a menu, a dialog, another notification
+brings back an auto-hidden dock. The notification layer also takes clicks in the empty part beside a narrow toast,
+so a name is refused anywhere in the box around all toasts; when that layer reaches over other windows too, or over
+the bare desktop, where the box cannot be worked out, a name under it is refused as long as anything shows there (or
+could, over the bare desktop). Any other layer over the name (a launcher, a menu, a dialog, another notification
 daemon) refuses the click wherever it draws. The comparison needs `grim` 1.5; without it these two refuse as well.
 `wrangle here click X Y` checks none of this.
 
-"Close the window" closes the window in front, as Super–W does on Omarchy, without asking first; an app with unsaved
-work may ask. The rest of the request does not go on to the window behind it.
+"Close the window" closes the window in front, as Super–W does on Omarchy. `wrangle do` does not ask first, and
+neither may the app: a terminal can close with a program still running in it. Wrangle Voice asks when the window is a
+terminal or the request has more steps (below). The rest of the request does not go on to the window behind it.
 
 ### Voice on Linux (Hyprland)
 
-`wrangle voice` on Omarchy is the Mac's push-to-talk for plain requests: tap a key, speak, tap it again to send
-(a recording left open is dropped after a minute), and Esc cancels. It understands what `wrangle do` does here,
-clicking by name included, and runs it in the window that was in front when you sent it, only if that window is
-still in front. A click on Send, Delete, Archive, Log Out and the like, Ctrl–Q, Alt–F4, Delete (which moves files
-to the trash in a file manager) and any Super chord (the desktop takes those: a terminal, another workspace) ask
-first ("close the window" does not): the panel names the app, a tap within eight seconds is yes (one in the first
-half second is ignored, as meant for what came before), Esc or waiting is no. Everything else runs at once. A request it does not understand is not sent anywhere: the agent fallback is macOS only for now,
-and the panel says so.
+`wrangle voice` on Omarchy is the Mac's push-to-talk for plain requests: tap a key, speak, tap it again to send (a
+recording left open is dropped after a minute), and Esc cancels. It understands what `wrangle do` does here, clicking
+by name included, and runs it in the window that was in front when you sent it, only if that window is still in front
+(another one that comes up while your words are transcribed stops it). A click on Send, Delete, Archive, Log Out and
+the like, Ctrl–Q, Alt–F4, Delete (which moves files to the trash in a file manager) and any Super chord (the desktop
+takes those: a terminal, another workspace) ask first. So does "close the window" when that window is a terminal (or
+does not say what app it is), which may close without asking whatever runs in it, and when the request has any other
+step; on its own, in any other app, it runs at once. The panel names the app, a tap within eight seconds is yes (one
+in the first half second is ignored, as meant for what came before), Esc or waiting is no. Everything else runs at
+once. A request it does not understand is not sent anywhere: the agent fallback is macOS only for now, and the panel
+says so.
 
 Speech is [voxtype](https://voxtype.io) 1.3 with Parakeet Ultra (Q8_0 GGUF), on this machine. Install voxtype
 (on your `PATH`, under `~/.local/opt/voxtype-*/bin`, or named by `WRANGLE_VOXTYPE`) and fetch the model with

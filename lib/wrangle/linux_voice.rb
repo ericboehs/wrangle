@@ -97,21 +97,35 @@ module Wrangle
       finish(e.message, :failure)
     end
 
+    # The request is for the window in front at this tap, not for one that comes up while it is transcribed.
     def submit
+      front = @desktop.front or return refuse("Cannot tell which app is in front.")
+
       @state = :running
       cancel_timer
       escape_off
       @hud.show(:working, "Hearing…")
       @hearing = true
-      start(:heard) { @heard || @ears.heard }
+      start(:heard, front) { @heard || @ears.heard }
+    rescue Error => e
+      refuse(e.message)
     end
 
-    def heard(text)
+    # Nothing is sent, and the recording is dropped.
+    def refuse(message)
+      @ears.cancel unless @heard
+    rescue Error
+      nil
+    ensure
+      finish(message, :failure)
+    end
+
+    def heard(front, text)
       @hearing = false
       request = Spoken.request(text)
       return finish("") if request.empty?
 
-      front = @desktop.front or return finish("Cannot tell which app is in front.", :failure)
+      return finish(gone(name(front)), :failure) unless front?(front)
 
       @hud.show(:working, request)
       start(:previewed, request, front) { @runner.call([request, "--front", "--dry-run"]) }
@@ -124,7 +138,7 @@ module Wrangle
       end
       return finish(output, :failure) unless status.zero?
 
-      plan = VoicePlan.new(request:, batch: output, app: name(front))
+      plan = VoicePlan.new(request:, batch: output, app: name(front), window: front)
       return finish("Dry run, would:\n#{plan.summary}") if @dry
       return execute(plan, front) unless plan.risky?
 
@@ -151,13 +165,15 @@ module Wrangle
       plan.looks? ? @hud.hide(wait: true) : @hud.show(:working, plan.request, detail: "Running…")
       # The run is pinned to that window: `wrangle do` checks it is still in front before its first step.
       start(:ran, plan) do |ticket|
-        now = @desktop.front
-        next ["#{plan.app} is no longer in front; nothing was sent", 1] unless now&.fetch("address") == front["address"]
+        next [gone(plan.app), 1] unless front?(front)
 
         @runner.call([plan.request, "--front", "--window", front["address"]], expected: plan.batch,
                                                                               live: -> { ticket == @ticket })
       end
     end
+
+    def front?(window) = @desktop.front&.fetch("address") == window["address"]
+    def gone(app) = "#{app} is no longer in front; nothing was sent"
 
     def ran(plan, (output, status))
       status.zero? ? finish(plan.report(output)) : finish(output, :failure)

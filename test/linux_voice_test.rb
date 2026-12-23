@@ -254,6 +254,46 @@ class LinuxVoiceTest < Minitest::Test
     assert_equal [:failure, "Ghostty is no longer in front; nothing was sent", "", ""], @hud.last
   end
 
+  # The request was for the window in front at the tap that sent it.
+  def test_another_window_in_front_while_it_transcribes_stops_it
+    queued_jobs
+    @ears.text = "close the window"
+    tap_key
+    tap_key
+    @front = FRONT.merge("address" => "0x2", "class" => "chromium")
+    run_job
+    assert_empty @runner.calls, "not even previewed for the other window"
+    assert_equal [:failure, "Ghostty is no longer in front; nothing was sent", "", ""], @hud.last
+  end
+
+  def test_closing_a_terminal_asks_and_closing_another_app_does_not
+    close = '[{"action":"close"}]'
+    @ears.text = "Close the window."
+    @runner.replies = [[close, 0]]
+    tap_key
+    tap_key
+    assert_equal :confirming, @voice.state
+    @voice.handle(:escape)
+
+    @front = FRONT.merge("class" => "chromium")
+    @runner.replies = [[close, 0], ["step 1 close the window ok", 0]]
+    tap_key
+    tap_key
+    assert_equal :idle, @voice.state
+    assert_equal [:done, "Close the window", "", ""], @hud.last
+  end
+
+  def test_a_desktop_that_does_not_answer_drops_the_recording
+    tap_key
+    broken = -> { raise Wrangle::DriverUnavailable, "hyprctl does not answer" }
+    @voice.instance_variable_get(:@desktop).define_singleton_method(:front, &broken)
+    @ears.define_singleton_method(:cancel) { (@calls << :cancel) && raise(Wrangle::DriverUnavailable, "gone") }
+    tap_key
+    assert_equal %i[record cancel], @ears.calls
+    assert_equal [:failure, "hyprctl does not answer", "", ""], @hud.last
+    assert_equal :idle, @voice.state
+  end
+
   def test_a_tap_while_it_works_stops_it_and_its_result_is_dropped
     @ears.text = "new tab"
     @runner.replies = [[NEW_TAB, 0], ["step 1 ok", 0]]

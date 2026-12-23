@@ -18,29 +18,27 @@ module Wrangle
 
     module_function
 
-    # The first of layers that surely takes a click in area [x, y, w, h].
+    # The first of layers that surely takes a click in area [x, y, w, h]. screens: each monitor's name and its
+    # [[x, y], [width, height]].
     def solid(layers, area, screens) = layers.find { |layer| !sparse?(layer) || strip?(layer, area, screens) }
 
     def sparse?(layer) = SPARSE.include?(layer["namespace"])
 
-    # Along the dock's long side that is nearer to the edge of its screen. screens: [[x, y], [width, height]] each.
+    # Along the dock's long side that is nearer to the edge of the monitor it is on. An unknown one: anywhere.
     def strip?(layer, area, screens)
       return false unless layer["namespace"] == "omarchy-dock"
 
+      screen = screens[layer["monitor"]] or return true
       at = layer["w"] >= layer["h"] ? 1 : 0
       start = layer.values_at("x", "y")[at]
       size = layer.values_at("w", "h")[at]
-      return area[at] + area[at + 2] > start + size - STRIP if far?(start + (size / 2.0), at, screens)
+      return area[at] + area[at + 2] > start + size - STRIP if far?(start + (size / 2.0), at, screen)
 
       area[at] < start + STRIP
     end
 
     # Past the middle of its screen, along axis.
-    def far?(middle, axis, screens)
-      screens.any? do |from, length|
-        middle.between?(from[axis], from[axis] + length[axis]) && middle > from[axis] + (length[axis] / 2.0)
-      end
-    end
+    def far?(middle, axis, (from, length)) = middle > from[axis] + (length[axis] / 2.0)
 
     # Whether the screen shows just the window around area: alone is the window's own picture, shown the screen
     # where it is, both [width, height, bytes].
@@ -60,7 +58,8 @@ module Wrangle
     end
 
     def alike?(one, other)
-      one == other || one.bytes.zip(other.bytes).all? { |a, b| b && (a - b).abs <= FAINT }
+      one == other || (one.bytesize == other.bytesize &&
+                       one.bytes.zip(other.bytes).all? { |a, b| (a - b).abs <= FAINT })
     end
 
     def span(start, size, scale, limit)

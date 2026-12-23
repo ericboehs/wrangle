@@ -6,6 +6,10 @@ require "test_helper"
 class VoicePlanTest < Minitest::Test
   def plan(steps) = Wrangle::VoicePlan.new(request: "r", batch: JSON.generate(steps), app: "Ghostty")
 
+  def close_asks?(window, *before)
+    Wrangle::VoicePlan.new(request: "r", batch: JSON.generate([*before, { action: "close" }]), app: "A", window:).risky?
+  end
+
   def test_steps_in_words
     words = plan([{ action: "click", says: "Save", count: 2 }, { action: "click", says: "File", button: "right" },
                   { action: "key", key: "ctrl+shift+Page_Down" }, { action: "type", text: "hi\nthere" },
@@ -32,10 +36,23 @@ class VoicePlanTest < Minitest::Test
 
     safe = [{ action: "click", says: "Save" }, { action: "click", says: "Sender" }, { action: "key", key: "ctrl+w" },
             { action: "key", key: "q" }, { action: "type", text: "delete everything" },
-            { action: "open", url: "pay.com" },
-            # Asked for in so many words, and the app itself asks about unsaved work.
-            { action: "close" }]
+            { action: "open", url: "pay.com" }]
     safe.each { refute plan([_1]).risky?, _1.inspect }
+  end
+
+  # A terminal may close without asking, whatever runs in it, and dictated text can end in "and close the window".
+  def test_closing_the_window_asks_unless_it_is_all_that_was_asked_for_and_no_terminal
+    %w[foot footclient com.mitchellh.ghostty kitty Alacritty org.wezfurlong.wezterm org.kde.konsole XTerm st
+       gnome-terminal-server org.gnome.Console org.gnome.Ptyxis org.omarchy.btop TUI.float].each do |name|
+      assert close_asks?({ "class" => name }), name
+    end
+    assert close_asks?({ "class" => "mine", "initialClass" => "foot" })
+    [{}, { "class" => "" }, { "class" => nil }].each { assert close_asks?(_1), "no class: it may be a terminal" }
+
+    %w[chromium org.gnome.Nautilus Slack steam libreoffice-writer].each do |name|
+      refute close_asks?({ "class" => name }), name
+      assert close_asks?({ "class" => name }, { action: "type", text: "I went home" }), "#{name}, after another step"
+    end
   end
 
   def test_report_and_what_reads_the_screen

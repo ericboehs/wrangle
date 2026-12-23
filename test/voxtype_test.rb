@@ -96,6 +96,9 @@ class VoxtypeTest < Minitest::Test
       path = { "PATH" => File.dirname(on_path) }
       assert_equal worker, Wrangle::Voxtype.worker(binary, env: path), "its own before another voxtype's"
       File.delete(worker)
+      system = program(dir, "system/voxtype-gguf-worker")
+      assert_equal system, Wrangle::Voxtype.worker(binary, env: path, system: [File.dirname(system)]),
+                   "the system's before one on PATH"
       assert_equal on_path, Wrangle::Voxtype.worker(binary, env: path)
     end
   end

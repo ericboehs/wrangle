@@ -8,6 +8,7 @@ class VoiceCommandTest < Minitest::Test
     @command = Object.new.extend(Wrangle::VoiceCommand)
     @command.singleton_class.send(:public, :run)
     @command.define_singleton_method(:mac?) { true }
+    @command.define_singleton_method(:linux?) { false }
     @command.define_singleton_method(:macos_version) { "26.0" }
     @command.define_singleton_method(:bundle) { "/tmp/Wrangle Voice.app" }
     @command.define_singleton_method(:exec) { |*args| args }

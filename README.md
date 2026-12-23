@@ -860,6 +860,45 @@ where it clicked, so a dialog the click opened keeps the keys.
 On Omarchy the layer that draws notifications covers the whole screen, so while one is up every click by name is
 refused, wherever the notification is.
 
+### Voice on Linux (Hyprland)
+
+`wrangle voice` on Omarchy is the Mac's push-to-talk for plain requests: tap a key, speak, tap it again to send
+(a recording left open is dropped after a minute), and Esc cancels. It understands what `wrangle do` does here,
+clicking by name included, and runs it in the window that was in front when you sent it, only if that window is
+still in front. A click on Send, Delete, Archive, Log Out and the like, and Ctrl–Q, Alt–F4, Super–W or
+Super–Q, ask first: the panel names the app, a tap within eight seconds is yes, Esc or waiting is no. Everything
+else runs at once. A request it does not understand is not sent anywhere: the agent fallback is macOS only for now,
+and the panel says so.
+
+Speech is [voxtype](https://voxtype.io) 1.3 with Parakeet Ultra (Q8_0 GGUF), on this machine. Install voxtype
+(on your `PATH`, under `~/.local/opt/voxtype-*/bin`, or named by `WRANGLE_VOXTYPE`) and fetch the model with
+`voxtype setup model`; `wrangle doctor` says what is missing. Wrangle runs a voxtype daemon of its own, with its
+own config and runtime directory in `$XDG_RUNTIME_DIR/wrangle-voice`: no hotkey, tray, notifications, on-screen
+display or history, and the words go to a file only it reads, deleted when it quits. Your voxtype and its config
+are never touched, and both can run at once.
+
+```sh
+wrangle voice --bind        # start in the background; binds Ctrl+Alt+Space until it quits or Hyprland restarts
+wrangle voice quit          # stop it (also: wrangle voice status)
+wrangle voice --dry-run     # show the steps, send nothing
+```
+
+Without `--bind` it binds nothing, and prints the line that keeps the key, for `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("CTRL + ALT + SPACE", "Wrangle Voice", "/usr/bin/ruby /path/to/exe/wrangle voice toggle")
+```
+
+(`bind = CTRL ALT, SPACE, exec, …` in an older `hyprland.conf`; `--key CHORD` picks another key.) Ctrl+Alt+Space is
+free in Omarchy's bindings. The key starts Wrangle Voice if it is not running. Wrangle never edits your Hyprland
+config: Esc is bound only while it listens or asks, so it reaches your apps the rest of the time, and a key it
+bound is unbound when it quits.
+
+The panel is a layer-shell surface of its own at the top of the screen (GTK 4 and `gtk4-layer-shell` through
+Python, which Omarchy ships), in the colours of the current Omarchy theme, with a level meter while it listens. It
+is never a notification, never takes the keyboard and lets clicks through, and it is off the screen while a request
+reads it (clicks by name and scrolls). Its log is `~/.local/state/wrangle/voice.log`.
+
 Not there yet: `wrangle vnc`, page screenshots and the agent pointer. They need Swift and Apple's frameworks, and
 say so.
 

@@ -208,9 +208,8 @@ module Wrangle
       steps = rules.steps(request)
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
-      return Wrangle::HereCommand.new.steps(steps, argv) if linux
-
       return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
+      return Wrangle::HereCommand.new.steps(steps, argv) if linux
 
       exec(Wrangle::VncTool.binary, *(here ? ["this-mac"] : ["steps", "--watch-clicks"]), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e

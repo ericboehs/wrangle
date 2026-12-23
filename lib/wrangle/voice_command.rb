@@ -68,6 +68,8 @@ module Wrangle
     module_function
 
     def run(argv)
+      return LinuxVoiceCommand.run(argv) if linux?
+
       options = {}
       parser = OptionParser.new do |p|
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
@@ -101,6 +103,7 @@ module Wrangle
     end
 
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
+    def linux? = Platform.linux?
 
     # The app uses macOS 26's speech recognizer; an older Mac would only show compiler errors.
     def macos_version

@@ -12,8 +12,9 @@ class LinuxDoctorTest < Minitest::Test
     def check = answer
   end
 
-  def report(reply, cdp: nil, ocr: ["off", "set it up"])
-    Wrangle::LinuxDoctor.new(cdp:, atspi: Desktop.new(reply), ocr: Reader.new(ocr)).report
+  def report(reply, cdp: nil, ocr: ["off", "set it up"], speech: %w[off voxtype], panel: %w[ok gtk])
+    Wrangle::LinuxDoctor.new(cdp:, atspi: Desktop.new(reply), ocr: Reader.new(ocr), speech: -> { speech },
+                             panel: -> { panel }).report
   end
 
   def test_readable_apps_are_enough
@@ -35,16 +36,25 @@ class LinuxDoctorTest < Minitest::Test
     found = report(Wrangle::DriverUnavailable.new("no bindings"), cdp: "/nowhere/chromium.sock")
 
     refute found["ready"]
-    assert_equal(%w[no no no off], found["checks"].map { _1["state"] })
+    assert_equal(%w[no no no off off ok], found["checks"].map { _1["state"] })
     assert_equal "no bindings", found["checks"].first["note"]
   end
 
   def test_it_says_how_to_set_up_the_text_reader
     found = report({ "enabled" => true, "apps" => [] })
-    assert_equal ["click by name", "off", "set it up"], found["checks"].last.values_at("name", "state", "note")
+    assert_equal ["click by name", "off", "set it up"], found["checks"][3].values_at("name", "state", "note")
 
     found = report({ "enabled" => true, "apps" => [] }, ocr: ["ok", "can click by name"])
-    assert_equal "ok", found["checks"].last["state"]
+    assert_equal "ok", found["checks"][3]["state"]
+  end
+
+  def test_voice_is_optional_and_says_what_is_missing
+    found = report({ "enabled" => true, "apps" => [{}] }, speech: ["off", Wrangle::Voxtype::SETUP])
+
+    assert found["ready"]
+    assert_equal ["voice speech", "off"], found["checks"][4].values_at("name", "state")
+    assert_match(/voxtype setup model/, found["checks"][4]["note"])
+    assert_equal "voice panel", found["checks"][5]["name"]
   end
 
   def test_the_text_reader_names_what_to_run_when_it_is_missing

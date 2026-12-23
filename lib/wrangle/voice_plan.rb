@@ -1,0 +1,77 @@
+# frozen_string_literal: true
+
+require "json"
+
+module Wrangle
+  # A plain request's steps, as the voice panel shows them before they happen, and whether it asks first. The same
+  # rules as Plan in the Mac app's Voice.swift (keep them together): a click on a word that destroys, sends or pays,
+  # and a key that quits or deletes, ask; nothing else does. Linux adds its own ways to quit and close.
+  class VoicePlan
+    RISKY_WORDS = /\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|
+                    restart|check\s*out|clear|archive|discard|reset|trash)\b/ix
+    # [modifiers, key]: Command-Q, Command-Delete and Command-Backspace on the Mac; Ctrl-Q, Alt-F4 and Omarchy's
+    # Super-W (close the window) here.
+    RISKY_KEYS = [[%w[super], %w[q delete backspace]], [%w[ctrl], %w[q]], [%w[alt], %w[f4]], [%w[super], %w[w]]].freeze
+    NAMES = { "super" => "Super", "ctrl" => "Ctrl", "alt" => "Alt", "shift" => "Shift", "space" => "Space",
+              "BackSpace" => "Backspace", "Delete" => "Delete", "Page_Down" => "Page Down", "Page_Up" => "Page Up",
+              "bracketleft" => "[", "bracketright" => "]", "plus" => "+", "minus" => "-" }.freeze
+
+    attr_reader :request, :batch, :app, :steps
+
+    def initialize(request:, batch:, app:)
+      @steps = JSON.parse(batch)
+      raise ArgumentError, "no steps" unless @steps.is_a?(Array) && @steps.any? && !app.to_s.empty?
+
+      @request = request
+      @batch = batch
+      @app = app
+    rescue JSON::ParserError
+      raise ArgumentError, "the preview was not steps"
+    end
+
+    def summary = steps.map { words(_1) }.join("\n")
+    def risky? = steps.any? { risky_step?(_1) }
+
+    # Whether a step reads the screen: the panel must not be in the picture.
+    def looks? = steps.any? { %w[click wheel].include?(_1["action"]) }
+
+    # What the panel says afterwards: the steps in words, unless the tool had something to add.
+    def report(output)
+      lines = output.to_s.split("\n")
+      lines.all? { _1.match?(/ ok(?: at \S+)?\z/) } ? "✓ #{summary}" : output
+    end
+
+    private
+
+    def words(step)
+      case step["action"]
+      when "click"
+        verb = if step["button"] == "right" then "Right-click"
+               elsif step["count"] == 2 then "Double-click"
+               else "Click"
+               end
+        "#{verb} “#{step["says"]}”"
+      when "key" then "Press #{spelled(step["key"].to_s)}"
+      when "hide" then "Hide #{step["app"]}"
+      when "type" then "Type “#{step["text"].to_s.gsub("\n", "⏎")}”"
+      when "wheel" then %w[top bottom].include?(step["to"]) ? "Scroll to the #{step["to"]}" : "Scroll #{step["to"]}"
+      when "open" then "Open #{step["app"] || step["url"]}"
+      else step["action"].to_s
+      end
+    end
+
+    def spelled(combo)
+      combo.split("+").map { |part| NAMES[part] || (part.length == 1 ? part.upcase : part) }.join("-")
+    end
+
+    def risky_step?(step)
+      case step["action"]
+      when "click" then step["says"].to_s.match?(RISKY_WORDS)
+      when "key"
+        *held, key = step["key"].to_s.downcase.split("+")
+        RISKY_KEYS.any? { |mods, keys| (mods - held).empty? && keys.include?(key) }
+      else false
+      end
+    end
+  end
+end

@@ -6,12 +6,20 @@ app follows.
 As built, differing from this plan:
 
 - Esc on a question is a no, as planned; "stop" on a question is a no and stops the action.
-- A sentence begun before a question appeared is neither a yes nor a no for it (it is dropped, unless it is "stop").
+- A sentence begun before a question appeared is neither a yes nor a no for it. "Stop" always is a no and a stop.
 - On the agent's question, a sentence that is not yes or no is a no and a correction.
 - "Ask the agent?" is still asked for every sentence with `--agent`, unless the agent's last reply asked a question:
   then the next sentence goes straight to it.
 - Answers from agent sessions are shown but not read aloud during a session (they would reach the microphone).
-- Audio files (`--audio`) count as free of the Mac's own sound, so a "yes" in one is accepted.
+- Audio files (`--audio`) count as free of the Mac's own sound, so a "yes" in one is accepted. Only the separate test
+  build (`wrangle voice --test-build`) takes them, or starts a session by itself.
+- A yes begun too soon, or not just "yes", is neither yes nor no: the question stays and asks for "yes" again.
+- "Stopped" is said once the tool has exited. The agent's tool leads its own process group; a stop goes to that group.
+- Reasons to hold the agent (a call, the user's mouse or keyboard, speech) are kept apart; it goes on when none is left.
+- During a call no sound reaches the voice detector, so only ⌃⌥Space and Esc work. A process with input running but
+  no input device (Rogue Amoeba's arkaudiod) is no call.
+- One sentence said during a local command waits and runs next.
+- Local plans ask for the agent guard's click words, Return in chat and mail apps, and ⌘Return outside TextEdit/Notes.
 - Mouse or keyboard pauses only the agent; a local command runs in one go.
 
 ## What it feels like
@@ -41,7 +49,7 @@ idle ◀── ⌃⌥Space, "stop listening", or 2 quiet minutes ── from any
 | "Stop", or Esc while it acts | Stops that action; the session stays |
 | Esc on a question | No |
 | ⌃⌥Space | Ends the session and stops everything |
-| Moving the mouse or typing | Actions pause until you speak again |
+| Moving the mouse or typing | The agent pauses until you say something |
 
 Esc is taken only while something is running or a question is up, so it stays yours in other apps.
 
@@ -89,6 +97,7 @@ without speaking; screen actions only in the VM. Security review before it is tu
 ## To check early
 
 - Voice processing on macOS can lower other apps' volume.
-- Finding which other process is using the mic (CoreAudio process objects).
+- Finding which other process is using the mic (CoreAudio process objects). Built; try it with a real call.
+- AirPods connecting and leaving mid-session, and a recorded "yes" on built-in speakers, HDMI and AirPods.
 - How well Parakeet hears "Wrangle" at the start of a sentence; pick another phrase if it is poor.
 - Whether 0.8 s of quiet cuts off natural pauses.

@@ -572,16 +572,23 @@ Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–
 starts, the microphone stays open and a “Listening” panel stays up at the top of the screen. Each sentence is acted on
 when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), with nothing to send; what happened
 shows under the panel. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
-are dropped, unless the agent just asked you something. Say **“stop”** (or press Esc) to stop only what is running;
+are dropped, unless the agent just asked you something. A sentence said while a local command still runs waits and
+runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
+now”, “no, stop”, “please stop”… but not “stop the music”), or press Esc, to stop only what is running, even in the
+middle of typing: the panel says “Stopped” once it really has;
 say **“stop listening”**, tap Control–Option–Space again, or say nothing for two minutes (while nothing runs) to end
 the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs
 or a question is up. If another app starts using a microphone (a call), the session pauses and says so until it
-lets go.
+lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only Control–Option–Space and Esc work.
+Background audio helpers that use no input device do not count as a call. When headphones come or go, or no sound
+arrives for two seconds, the microphone is opened again, and a question that was up is a no.
 
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
-your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and begun at least 1.2 s after
+your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and spoken at least 1.2 s after
 the question appeared, so nothing said before it (a sentence already under way, a late transcript, an earlier
-answer, the half second kept before speech) can approve it. “No”, anything else, Esc, or 30 s of quiet is no. The
+answer, the half second kept before speech) can approve it. A yes that came too soon, or as “yeah” or “yes please”,
+allows nothing but leaves the question up, and the panel asks for a plain “yes” again. “No”, anything else, Esc, or 30 s
+of quiet is no. The
 microphone uses macOS voice processing, which takes the Mac's own sound out of it, so a video or a reply read
 aloud cannot answer (other apps are ducked as little as macOS allows); if voice processing cannot be turned on, the
 panel says so and spoken yes is off: every question is then a no. Someone else in the room saying “yes” while a
@@ -597,18 +604,24 @@ made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they c
 `--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
 compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
 `--keep DIR` saves each sentence as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
-`--audio FILE` (repeatable) feeds audio files in place of the microphone and starts a session by itself, for tests;
+`--heard TEXT` acts on TEXT as one sentence, once you press the shortcut, and ends the session.
+
+**Test build.** `wrangle voice --test-build` builds and starts a second app, “Wrangle Voice Test”, with its own folder,
+build cache and bundle identifier; it never replaces the real one. Only it takes `--audio`, because a “yes” in an audio
+file counts there: the real app has no such code and refuses the flag. `--audio FILE` (repeatable) feeds audio files in
+place of the microphone and starts a session by itself (as does `--heard` in this build);
 between files `--audio question`, `idle` or `working` waits (in silence) until a question is up (then 2 s more),
 nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. Only your own files that no one
 else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
-counts. `--heard TEXT` acts on TEXT as one sentence and ends the session. With `WRANGLE_VOICE_TRACE=1` the app writes what
-it heard and did to stderr (spoken words included), for such tests.
+counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included).
 
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
-front; it is settled again for every sentence. Clicks like Send, Delete, Empty or Log Out and Command–Delete or
-Command–Backspace need a spoken yes; the question names the app. Everything else runs at once, typing and pressing
-Return included, so mind what is in front. Say “stop”, press Esc, or end the session to interrupt a request; it
+front; it is settled again for every sentence. A spoken yes is needed, and the question names the app, for clicks on the
+words the agent asks about (Send, Delete, Reply, Publish, Place order…, listed below) and Sign Out or Log Out; for
+Command–Delete and Command–Backspace; for Return, or a typed newline, in Messages, Slack, Teams, Mail, Outlook,
+Discord, WhatsApp, Signal and Telegram; and for Command–Return anywhere but TextEdit and Notes. Everything else runs at
+once, so mind what is in front: Return in a chat on a web page is not recognised. Say “stop”, press Esc, or end the session to interrupt a request; it
 can't undo steps already sent. Stopping lets go of any key or button the request was holding.
 
 **Ask your agents.** If you run named [pi](https://github.com/earendil-works/pi) sessions with pi-agent-link,
@@ -646,7 +659,7 @@ While the agent works:
 - **Correct it by talking.** As soon as you start speaking it holds at its next step; what you said reaches it before
   its next move and counts as said (it may type it and open sites it names). If nothing was heard after all, it goes
   on. “Stop” stops it; the session stays.
-- **Using the mouse or keyboard pauses it** until you speak again (input this app's own tools send does not count;
+- **Using the mouse or keyboard pauses it** until you say something (a cough does not count; input this app's own tools send does not count;
   only that you used them is noticed, never what you typed, and nothing is kept).
 - **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the
   whole text it will type or the whole address it will open. A spoken yes allows **exactly that one step, once**;
@@ -676,8 +689,9 @@ input is not a terminal it refuses those steps instead. `--protocol` is the voic
 `step`, `ask {id, question, detail}`, `draw {marks: [{shape, x, y, w, h, label}]}` (top-left screen points),
 `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
 `resume` and `stop`. `wrangle agent --session [--model M]` is the same for a whole voice session: in, also
-`request {text, app}` for each sentence (`stop` ends only the current one; end of input ends the session); out,
-one `done` (with `silent: true` and no text when the sentence was not for the agent) or `failed` per request.
+`request {id, text, app}` for each sentence (`stop` ends only the current one; end of input ends the session); out,
+one `done` (with `silent: true` and no text when the sentence was not for the agent) or `failed` per request, once
+everything it ran has exited. Every line about a request carries its id as `request`.
 The model's words travel only in `step` and `done` texts; a question's words are composed by
 Wrangle from the checked step.
 

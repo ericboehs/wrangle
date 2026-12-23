@@ -12,7 +12,14 @@
   without voice processing spoken yes is off. One pi runs for the whole session (`wrangle agent --session`), so
   follow-ups like "no, the other one" work and the agent can ask; each sentence keeps its own guard, pinned app,
   typed-words limit and time limits. Speaking while the agent acts holds it and corrects it; your own mouse or
-  keyboard pauses it until you speak. `--audio` feeds audio files in place of the microphone for tests.
+  keyboard pauses it until you say something. A sentence said during a local command runs next. "Stop", "stop now",
+  "no, stop" and the like, or Esc, end the step in progress, typing included, and "Stopped" shows once it has exited.
+  A yes that comes too soon leaves the question up. During a call nothing is transcribed or kept. The microphone is
+  opened again when headphones come or go or its sound stops.
+- Plain voice commands also ask about Reply, Publish, Order and the agent's other risky labels, about Return in chat
+  and mail apps, and about Command–Return outside TextEdit and Notes.
+- `wrangle voice --test-build` builds a separate app that takes audio files (`--audio`) in place of the microphone; the
+  real app refuses them.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with
   on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
 - `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`

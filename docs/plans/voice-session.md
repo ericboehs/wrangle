@@ -1,0 +1,82 @@
+# Voice sessions, and "Hey Wrangle"
+
+Status: plan, not built. Mac first; the Omarchy app follows.
+
+## What it feels like
+
+Tap ⌃⌥Space once. A session starts: the mic stays open, each sentence is acted on when you stop talking, and
+replies appear as text under the HUD. Nothing needs "sending". Tap ⌃⌥Space again and everything stops: actions,
+the agent and the mic.
+
+"Hey Wrangle" (off by default) is a second way into the same session, not a second mode.
+
+```
+idle ── ⌃⌥Space, or "Hey Wrangle …" ──▶ session: listening ◀──────────────┐
+                                          │ 0.8 s of quiet                 │
+                                          ▼                                │
+                                   local command ── done ──────────────────┤
+                                          │ no match                       │
+                                          ▼                                │
+                                   agent (keeps the conversation) ─ reply ─┘
+idle ◀── ⌃⌥Space, "stop listening", or 2 quiet minutes ── from anywhere
+```
+
+## Controls
+
+| While in a session | Does |
+|---|---|
+| Talking while it acts | It holds at the next step; what you said is a correction |
+| "Stop", or Esc while it acts | Stops that action; the session stays |
+| Esc on a question | No |
+| ⌃⌥Space | Ends the session and stops everything |
+| Moving the mouse or typing | Actions pause until you speak again |
+
+Esc is taken only while something is running or a question is up, so it stays yours in other apps.
+
+## Risky steps
+
+Only the really risky ones still ask (send, delete, buy). Since the hotkey now means "stop", the yes is **spoken**:
+
+- only a short, exact "yes" / "yes do it", starting at least 1.2 s after the question appeared;
+- the Mac's own sound is removed from the mic (`setVoiceProcessingEnabled`), so a video cannot answer;
+- one yes covers one checked step, as now; 30 s without one is a no.
+
+Left over: someone else in the room saying "yes" while a question is up. Alternative, if that is not good enough:
+a clickable button on the HUD.
+
+## Not acting on talk that wasn't for it
+
+- Another app using the mic (a call) pauses the session and says so.
+- The agent is told to answer nothing when a sentence is clearly not meant for it.
+- The session ends after 2 minutes with nothing said.
+- The mic indicator and a "Listening" HUD stay up the whole time.
+
+Privacy: speech is turned into text on the Mac. In a session, a sentence no local command matches goes to the
+agent's model, including talk that wasn't meant for it. That is the cost of not pressing send.
+
+## "Hey Wrangle"
+
+- Menu bar item "Listen for Hey Wrangle", off by default, remembered.
+- A voice detector runs all the time; Parakeet transcribes only when someone speaks, on the Mac.
+- A sentence must **start** with "hey wrangle" (with likely mishearings: "rangle", "wrangel", "wrangler").
+  Anything else is dropped at once: not shown, not kept, not sent anywhere.
+- "Hey Wrangle, open Safari" starts a session and runs "open Safari" as its first sentence.
+
+## How to build it
+
+| Step | Work | Done when |
+|---|---|---|
+| 1. Session | Hotkey toggles; continuous mic; end of sentence from FluidAudio's `VadManager` (already a dependency); local commands run without sending | Several commands in a row by voice in the test VM; hotkey stops a running one |
+| 2. Conversation | Keep one `pi --mode rpc` process for the session and send each sentence to it; re-pin the front app per sentence; new prompt (it can now ask and be answered); replies under the HUD | "No, the other one" works |
+| 3. Safety | Spoken yes, speaking to hold and correct, call pause, idle end, mouse/keyboard pause | Recorded "yes" from a video is ignored; risky step waits |
+| 4. Hey Wrangle | Wake phrase on top of 1–3 | An hour of podcast audio starts nothing |
+
+Testing: the app takes audio files in place of the mic so sentence endings and the wake phrase can be tested
+without speaking; screen actions only in the VM. Security review before it is turned on by default.
+
+## To check early
+
+- Voice processing on macOS can lower other apps' volume.
+- Finding which other process is using the mic (CoreAudio process objects).
+- How well Parakeet hears "Wrangle" at the start of a sentence; pick another phrase if it is poor.
+- Whether 0.8 s of quiet cuts off natural pauses.

@@ -42,6 +42,7 @@ module Wrangle
       parser.on("--no-vocabulary", "Do not bias Parakeet towards app names and command words") do
         options[:plain] = true
       end
+      parser.on("--no-speak", "Show agents' answers without reading them aloud") { options[:quiet] = true }
       parser.on("--keep DIR", "Save each recording (WAV) and what each recognizer heard") { |v| options[:keep] = v }
     end
 
@@ -100,6 +101,7 @@ module Wrangle
       launch(bundle, options)
     end
 
+    def relay = AgentLink.locate.to_s
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
 
     # The app uses macOS 26's speech recognizer; an older Mac would only show compiler errors.
@@ -114,7 +116,7 @@ module Wrangle
       return puts(app) || 0 if options[:build]
       return exec(File.join(app, BINARY), *hearing(options), "--transcribe", options[:file]) if options[:file]
 
-      args = [*hearing(options, keep: true), "--ruby", RbConfig.ruby, "--wrangle", EXE,
+      args = [*hearing(options, keep: true), *agents(options), "--ruby", RbConfig.ruby, "--wrangle", EXE,
               "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--dry-run" if options[:dry]
       if options[:agent] && !options[:dry]
@@ -122,6 +124,11 @@ module Wrangle
       end
       args.push("--heard", options[:heard]) if options[:heard]
       exec("/usr/bin/open", "-n", app, "--args", *args)
+    end
+
+    # The relay to the user's agent sessions (found now, with the shell's PATH) and that PATH, for node.
+    def agents(options)
+      ["--agents", relay, ENV.fetch("PATH", ""), *("--no-speak" if options[:quiet])]
     end
 
     def bundle(dir = File.expand_path("../voice", SwiftTool.cache_dir))

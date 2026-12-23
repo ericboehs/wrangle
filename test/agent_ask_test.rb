@@ -1,0 +1,75 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class AgentAskTest < Minitest::Test
+  SESSIONS = [
+    { "name" => "Botsun Builder", "pid" => 11, "status" => "idle" },
+    { "name" => "Wrangler", "pid" => 22, "status" => "tool:bash" },
+    { "name" => "Chicken Door Tamer", "pid" => 33, "status" => "idle" }
+  ].freeze
+
+  def parse(text, sessions = SESSIONS) = Wrangle::AgentAsk.parse(text, sessions)
+
+  def asked(text, sessions = SESSIONS)
+    kind, row, words = parse(text, sessions)
+    [kind, row && row["name"], words]
+  end
+
+  def test_names_match_whole_in_part_in_any_case_and_with_one_slip
+    assert_equal [:ask, "Botsun Builder", "what broke the build"], asked("ask Builder what broke the build")
+    assert_equal [:ask, "Botsun Builder", "what broke the build"], asked("Ask botsun builder what broke the build?")
+    assert_equal [:ask, "Botsun Builder", "what broke"], asked("ask Botson Builder what broke")
+    assert_equal [:ask, "Botsun Builder", "what broke"], asked("ask Bilder what broke")
+    assert_equal [:ask, "Botsun Builder", "what broke"], asked("ask the builder what broke")
+    assert_equal [:ask, "Wrangler", "run the tests"], asked("tell Wrangler to run the tests.")
+    assert_equal [:ask, "Wrangler", "run the tests"], asked("tell wrangler, to run the tests")
+    assert_equal [:ask, "Wrangler", "Run the tests"], asked("tell Wrangler: Run the tests")
+    assert_equal [:ask, "Wrangler", "how it is going"], asked("ask Wrangle how it is going")
+    assert_equal [:ask, "Chicken Door Tamer", "close the door"], asked("tell chicken door to close the door")
+    assert_equal [:ask, "Botsun Builder", "hi"], asked("ask BotsunBuilder hi")
+    assert_equal [:ask, "Wrangler", "anything"], asked("ask agent Wrangler anything")
+  end
+
+  def test_several_or_none_are_said_never_guessed
+    two = SESSIONS + [{ "name" => "Builder Bot", "pid" => 44, "status" => "idle" }]
+    kind, message = parse("ask Builder what broke", two)
+    assert_equal :unclear, kind
+    assert_match(/“Builder” could be one of these\nAgents: Botsun Builder, Builder Bot; say the full name/, message)
+    same = SESSIONS + [{ "name" => "Wrangler", "pid" => 55, "status" => "idle" }]
+    assert_equal :unclear, parse("ask Wrangler hi", same).first
+    assert_equal [:ask, "Botsun Builder", "hi"], asked("ask Botsun Builder hi", two)
+    kind, message = parse("ask my agent Zebra what is up")
+    assert_equal :unclear, kind
+    assert_match(/“Zebra what” is not a live agent\nAgents: Botsun Builder, Wrangler/, message)
+    assert_match(/No agents are running/, parse("ask agent Zebra hi", []).last)
+  end
+
+  def test_plain_requests_that_name_no_agent_are_left_alone
+    assert_nil parse("ask Safari to open github")
+    assert_nil parse("tell me a joke")
+    assert_nil parse("ask the weather for tomorrow")
+    assert_nil parse("ask what time it is")
+    assert_nil parse("ask Wrangler")
+    assert_nil parse("next tab")
+    assert_nil parse("ask Builder what broke", [])
+  end
+
+  def test_listing_and_broadcasts
+    ["ask my agents who is busy", "which agents are running", "Which agents are running?", "list my agents",
+     "what are my agents doing", "show the agents", "are any of my agents busy"].each do |text|
+      assert_equal [:list], parse(text), text
+      assert Wrangle::AgentAsk.candidate?(text), text
+    end
+    assert_equal [:broadcast], parse("ask my agents to run the tests")
+    refute Wrangle::AgentAsk.candidate?("next tab")
+    assert Wrangle::AgentAsk.candidate?("ask Builder hi")
+  end
+
+  def test_one_slip_at_most
+    assert Wrangle::AgentAsk.close?("wrangler", "wrangle")
+    assert Wrangle::AgentAsk.close?("builder", "biulder")
+    refute Wrangle::AgentAsk.close?("builder", "bolder2")
+    refute Wrangle::AgentAsk.close?("bot", "bat")
+  end
+end

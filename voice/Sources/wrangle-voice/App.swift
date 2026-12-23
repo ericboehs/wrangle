@@ -22,8 +22,12 @@ final class App: NSObject {
     private let heard: String?
     private let dry: Bool
     private let agent: (pi: String, path: String, model: String)?
+    /// Questions to the user's named agent sessions (AgentDesk.swift).
+    private let desk: AgentDesk
 
     init(_ args: [String]) throws {
+        var options = Agents.Options()
+        let args = try options.take(args)
         guard args.count >= 6, args[0] == "--ruby", args[2] == "--wrangle", args[4] == "--key" else {
             throw Problem("Start with wrangle voice")
         }
@@ -37,6 +41,7 @@ final class App: NSObject {
         } else { agent = nil }
         guard rest.isEmpty || (rest.count == 2 && rest.first == "--heard") else { throw Problem("Invalid voice arguments") }
         heard = rest.last
+        desk = AgentDesk(ruby: ruby, wrangle: wrangle, chord: chord, dry: dry, options: options)
         super.init()
     }
 
@@ -56,6 +61,7 @@ final class App: NSObject {
             if self?.session == .idle { self?.finish(message, as: style) }
         }
         if heard == nil { Hearing.shared.warm() }
+        connectDesk()
         if !dry { askToControl() }
         NSApp.run()
     }
@@ -81,7 +87,24 @@ final class App: NSObject {
         finish("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
     }
 
-    @objc private func quit() { stop(); NSApp.terminate(nil) }
+    @objc private func quit() { desk.stop(); stop(); NSApp.terminate(nil) }
+
+    private func connectDesk() {
+        desk.present = { [weak self] style, heading, detail, hint, seconds in
+            guard let self else { return }
+            timer?.cancel()
+            panel.show(style, heading, detail: detail, hint: hint)
+            guard let seconds else { return }
+            timer = Task { [panel] in
+                try? await Task.sleep(for: seconds)
+                if !Task.isCancelled { panel.hide() }
+            }
+        }
+        desk.dismiss = { [weak self] in self?.finish("") }
+        desk.idle = { [weak self] in self?.session == .idle }
+        desk.escapeKey = { [weak self] on in try? self?.hotKeys.enableEscape(on) }
+        desk.warm()
+    }
 
     @objc private func stop() {
         tell(.stop)
@@ -133,6 +156,7 @@ final class App: NSObject {
     }
 
     private func escape() {
+        if session == .idle, desk.escape() { return }
         switch session.escape() {
         case .stop: stop()
         case .resume:
@@ -161,6 +185,7 @@ final class App: NSObject {
     private func key(_ down: Bool) {
         let now = ContinuousClock.now
         if down {
+            if session == .idle, desk.press() { return }
             let before = session
             switch session.press(now: now) {
             case .listen: timer?.cancel(); listen()
@@ -256,6 +281,7 @@ final class App: NSObject {
                 try Task.checkCancellation()
                 let request = clean(text)
                 guard !request.isEmpty else { finish(""); return }
+                if try await desk.take(request) { session.cancel(); return }
                 // Settled now and named in any question: the run happens there, or not at all.
                 guard let app = NSWorkspace.shared.frontmostApplication?.localizedName, !app.isEmpty else {
                     throw Problem("Cannot tell which app is in front.")

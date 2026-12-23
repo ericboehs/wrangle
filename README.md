@@ -590,6 +590,19 @@ recording, so retrying never approves. Esc cancels listening or confirmation. Ev
 and pressing Return included, so mind what is in front. Tap the talk key or use **Stop** in the menu to interrupt
 a request; it can't undo steps already sent. Stopping lets go of any key or button the request was holding.
 
+**Ask your agents.** If you run named [pi](https://github.com/earendil-works/pi) sessions with pi-agent-link,
+say “ask Builder what broke the build”, “tell Wrangler to run the tests”, or “ask my agents who is busy” /
+“which agents are running”. The spoken name is matched against the live sessions (any case, part of the name, one
+letter wrong); when none or several match, the panel says so and names them instead of guessing. A request that
+starts with “ask” or “tell” but names no live agent is handled as before. Before anything is sent the panel shows
+`Ask <full name>: “<exact words>”`; tap the talk key to send (a tap in the first 0.6 s does not count) or press
+Esc. Listing needs no tap. While it waits you can keep using the app; the answer appears in the panel marked `›`,
+and its first sentence or two are read aloud (Esc stops the voice; `--no-speak` turns it off). Long answers are cut,
+and no answer in two minutes says so. Answers are only shown and spoken: control, bidi and zero-width characters
+are removed and nothing in them is run. The message goes as from `Wrangle Voice` and says you spoke it. The relay
+is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the panel says agents are not set up.
+`wrangle agents list|parse|ask` is the same from a terminal.
+
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
 request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
 Esc to cancel; holding the key drops it. What the agent says shows marked `Agent ›`, so it cannot pass for one of

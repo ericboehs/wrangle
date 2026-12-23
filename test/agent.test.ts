@@ -54,6 +54,10 @@ test("only screen and act, one at a time, with a hard limit on act", async () =>
   await assert.rejects(act, /20 actions/);
   // Each picture is made smaller, then measured.
   assert.equal(calls.length, 63);
+  // In a voice session each request (a new "turn") has 20 actions of its own, and no more.
+  files.set("/run/turn", "2");
+  for (let i = 0; i < 20; i++) await act();
+  await assert.rejects(act, /20 actions/);
 });
 
 // The question is the one the guard wrote; a yes goes on from that very step, a no stops there and says so.

@@ -29,6 +29,11 @@ module Wrangle
     # After a stop, pi has this long to settle before it is ended.
     SETTLE = 5
 
+    def initialize(settle: SETTLE, **)
+      super(**)
+      @settle = settle
+    end
+
     def run(argv)
       @protocol = true
       @asks = true
@@ -121,7 +126,10 @@ module Wrangle
       answered(@asked[:id], false) if @asked
       hold(false)
       to_pi(type: "abort")
-      Thread.new(@request) { |request| sleep SETTLE and @queue << [:wedged] if @request.equal?(request) }
+      Thread.new(@request) do |request|
+        sleep @settle
+        @queue << [:wedged] if @request.equal?(request)
+      end
     end
 
     def start(text, app)

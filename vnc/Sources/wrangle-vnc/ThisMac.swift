@@ -106,9 +106,9 @@ enum ThisMac {
             // Looking must never launch or activate an app.
             expected = frontmost()
             if let app, name(of: expected).caseInsensitiveCompare(app) != .orderedSame {
-                guard !pinned, let running = NSWorkspace.shared.runningApplications.first(where: {
-                    $0.localizedName?.caseInsensitiveCompare(app) == .orderedSame
-                }) else { throw VNCTransportError("\(app) is not in front") }
+                guard !pinned, let running = try find(app, among: NSWorkspace.shared.runningApplications) else {
+                    throw VNCTransportError("\(app) is not in front")
+                }
                 expected = running.processIdentifier
             }
             guard expected != 0 else { throw VNCTransportError("no front app") }
@@ -133,8 +133,10 @@ enum ThisMac {
         // Everything that can be wrong is found before anything is opened or sent.
         for case .openApp(let name) in parts {
             let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
-            if aliasRefused(asked: name, fileName: bundle.deletingPathExtension().lastPathComponent, strict: strict) {
-                throw VNCUsageError("use the app's full name, not an alias")
+            let fileName = bundle.deletingPathExtension().lastPathComponent
+            // The agent's guard judged the name asked for, so it must ask again with the app's own.
+            if aliasRefused(asked: name, fileName: fileName, strict: strict) {
+                throw VNCUsageError("use the app's full name, \(fileName), not \"\(name)\"")
             }
         }
         if let app, !pinned { _ = try path(of: app) }
@@ -201,10 +203,41 @@ enum ThisMac {
     // MARK: Apps
 
     private static func path(of name: String) throws -> String {
-        guard let path = NSWorkspace.shared.fullPath(forApplication: name) else {
-            throw VNCUsageError("there is no app named \"\(name)\"")
+        // The exact name wins; only when there is none do spaces and hyphens stop counting.
+        if let path = NSWorkspace.shared.fullPath(forApplication: name) { return path }
+        if let app = try AppNames.match(name, in: installed(), identity: { Bundle(path: $0.path)?.bundleIdentifier ?? $0.path }) {
+            return app.path
         }
-        return path
+        throw VNCUsageError("there is no app named \"\(name)\"")
+    }
+
+    /// The apps in the usual folders and one folder down (such as /Applications/Utilities), each by its file name
+    /// and by the name macOS shows.
+    private static func installed() -> [NamedApp] {
+        let files = FileManager.default
+        let folders = ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications",
+                       files.homeDirectoryForCurrentUser.path + "/Applications"]
+        func inside(_ folder: String) -> [String] {
+            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).sorted().map { "\(folder)/\($0)" }
+        }
+        let paths = folders.flatMap(inside).flatMap { $0.hasSuffix(".app") ? [$0] : inside($0) }
+        return paths.filter { $0.hasSuffix(".app") }.flatMap { path in
+            [URL(fileURLWithPath: path).lastPathComponent, files.displayName(atPath: path)].map {
+                NamedApp(name: $0.hasSuffix(".app") ? String($0.dropLast(4)) : $0, path: path)
+            }
+        }
+    }
+
+    /// The running app of that name, by the same rule: the exact name first.
+    private static func find(_ name: String, among running: [NSRunningApplication]) throws -> NSRunningApplication? {
+        if let exact = running.first(where: { $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame }) {
+            return exact
+        }
+        // An installed app has exactly this name: it is the one meant, and it is not running.
+        guard NSWorkspace.shared.fullPath(forApplication: name) == nil else { return nil }
+        let names = running.map { NamedApp(name: $0.localizedName ?? "", path: $0.bundleURL?.path ?? "pid \($0.processIdentifier)") }
+        guard let app = try AppNames.match(name, in: names) else { return nil }
+        return names.firstIndex(of: app).map { running[$0] }
     }
 
     /// The app that has the keyboard. NSWorkspace only learns of a switch when the run loop turns.
@@ -227,14 +260,13 @@ enum ThisMac {
             throw VNCTransportError("opened app does not match \(app)")
         }
         try await settle(on: running.processIdentifier, named: app)
-        if announced { print("open \"\(app)\" ok") }
+        if announced { print("open \"\(running.localizedName ?? app)\" ok") }
     }
 
     private static func running(named name: String) throws -> NSRunningApplication {
         CFRunLoopRunInMode(.defaultMode, 0.005, false)
-        guard let found = NSWorkspace.shared.runningApplications.first(where: {
-            $0.activationPolicy == .regular && $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame
-        }) else { throw VNCUsageError("\(name) is not running") }
+        let regular = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        guard let found = try find(name, among: regular) else { throw VNCUsageError("\(name) is not running") }
         return found
     }
 
@@ -253,7 +285,7 @@ enum ThisMac {
         try await pause(0.4)
         guard isHidden(target) else { throw VNCTransportError("could not hide \(name)") }
         if !pinned, expected == target.processIdentifier { expected = frontmost() }
-        print("hide \"\(name)\" ok")
+        print("hide \"\(target.localizedName ?? name)\" ok")
     }
 
     private static func open(url: URL) async throws {

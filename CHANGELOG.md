@@ -61,6 +61,11 @@
   agent as “What's your status?”, with the usual confirmation; anything naming no live session routes as before.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 
+### Fixed
+- On this Mac, “open text edit” opens TextEdit: an app's name matches when it differs only in spaces, hyphens or letter
+  case, for open, switch to and hide. The exact name wins, and a name that fits two apps is refused. The agent must
+  still use the app's own name, and its blocked apps are blocked however they are spaced.
+
 ## [0.10.0] - 2026-12-22
 
 Wrangle now runs on a Linux desktop too, in part. On Omarchy (Hyprland) it reads and presses apps, drives Chromium,

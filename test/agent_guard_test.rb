@@ -55,6 +55,15 @@ class AgentGuardTest < Minitest::Test
     blocked("open Slack then open example.com then press enter")
   end
 
+  # The Mac tool matches app names without spaces and hyphens, so the lists must too.
+  def test_blocked_apps_however_they_are_spaced
+    ["i term", "I-Term 2", "key chain access", "Key-Chain Access", "1 password", "system-settings",
+     "x code", "visual studio-code", "pass words", "ghos tty"].each { blocked("open #{_1}", "Notes") }
+    arguments("open text edit", "Notes")
+    # Nothing is allowed by a loose match: Return is free only in the app's own name.
+    blocked('open text edit then type "hi\n"', "Notes")
+  end
+
   def test_blocked_apps_and_looks
     ["Terminal", "iTerm", "iTerm2", "Ghostty", "kitty", "Alacritty", "WezTerm", "Warp", "Rex", "1Password",
      "Passwords", "Keychain Access", "System Settings", "Script Editor", "Automator", "Shortcuts"].each do |app|

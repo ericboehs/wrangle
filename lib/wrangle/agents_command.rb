@@ -56,7 +56,7 @@ module Wrangle
       sessions = @link.sessions
       names = { "names" => sessions.map { |row| row["name"] } }
       kind, *rest = AgentAsk.parse(text, sessions)
-      return names.merge(unaddressed(text) || { "kind" => "none" }) if kind.nil?
+      return names.merge(unaddressed(text, sessions: sessions) || { "kind" => "none" }) if kind.nil?
 
       names.merge(planned(kind, rest, sessions))
     rescue AgentLink::Unavailable => e
@@ -97,10 +97,13 @@ module Wrangle
       end
     end
 
-    # Words meant for a named agent that is not there never go on to `wrangle do` or its agent instead.
-    def unaddressed(text, problem = nil)
+    # Words meant for a named agent that is not there never go on to `wrangle do` or its agent instead: when the
+    # agent was named as one ("ask agent Zebra …"), the relay failed, or the name is a slip of a live one. Anything
+    # else ("ask Google …", "tell Mom …") goes on as a plain request.
+    def unaddressed(text, problem = nil, sessions: nil)
       name = AgentAsk.addressee(text)
       return unless name
+      return unless problem || AgentNames.explicit?(text) || AgentNames.near?(name, sessions || [])
 
       say("No agent named #{name}", "Nothing was sent.#{" #{problem}" if problem}")
     end

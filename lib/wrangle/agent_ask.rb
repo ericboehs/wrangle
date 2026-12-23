@@ -8,7 +8,7 @@ module Wrangle
   module AgentAsk
     VERB = /\A(ask|tell)\s+(.+)\z/im
     EXPLICIT = /\A(?:(?:my|the)\s+)?agent(?:\s+(?:called|named))?\s+/i
-    LIST = /\A(?:(?:ask|list|show)\s+(?:me\s+)?(?:all\s+)?(?:of\s+)?(?:my|the)\s+agents|(?:which|what)\s+agents|
+    LIST = /\A(?:(?:ask|tell|list|show)\s+(?:me\s+)?(?:all\s+)?(?:of\s+)?(?:my|the)\s+agents|(?:which|what)\s+agents|
             what\s+are\s+(?:all\s+)?my\s+agents|(?:are\s+)?any\s+(?:of\s+)?my\s+agents|my\s+agents)\b(.*)\z/ix
     STATUS = /\A\W*(?:(?:who|which\s+ones?|what|doing|up\s+to|working|busy|running|idle|free)\b.*|
               (?:are|is)\s+(?:you\s+)?(?:running|busy|idle|working|free|there|up|around).*)?\z/ix
@@ -29,7 +29,9 @@ module Wrangle
     def list?(text) = text.to_s.strip.match?(LIST)
 
     # nil (not for an agent), [:list], [:broadcast], [:ask, session, words] or [:unclear, message].
-    def parse(text, sessions)
+    # `app` says whether a single word is an installed app: "tell Safari to …" with only part of a session's name
+    # is for Safari, not for "Safari Notes". The whole name ("tell Safari Notes to …") still reaches the session.
+    def parse(text, sessions, app: AgentNames.method(:app?))
       text = text.to_s.strip.sub(/[.!?]+\z/, "")
       if (rest = text[LIST, 1])
         return [:list] if rest.match?(STATUS)
@@ -42,7 +44,7 @@ module Wrangle
       return unless verb
 
       explicit = rest.match?(EXPLICIT)
-      addressed(verb.downcase, rest.sub(EXPLICIT, "").sub(/\Athe\s+/i, ""), sessions, explicit)
+      addressed(verb.downcase, rest.sub(EXPLICIT, "").sub(/\Athe\s+/i, ""), sessions, explicit, app)
     end
 
     # The name in a request shaped like one to an agent ("ask Builder …", "tell the agent Zed to …"), else nil.
@@ -61,7 +63,13 @@ module Wrangle
       name if explicit || name.match?(/\A\p{Lu}/)
     end
 
-    def addressed(verb, rest, sessions, explicit)
+    # "tell Safari to …" when Safari is an installed app and only part of a session's name: for the app.
+    def app_command?(verb, spoken, rest, row, app)
+      verb == "tell" && spoken.length == 1 && rest.first&.match?(/\Ato\z/i) &&
+        words(row["name"]).join != words(spoken.first).join && app.call(spoken.first.sub(/[,:;.!?]+\z/, ""))
+    end
+
+    def addressed(verb, rest, sessions, explicit, app = ->(_) { false })
       words = rest.split
       [MOST_WORDS, words.length - 1].min.downto(1) do |count|
         spoken = words.first(count)
@@ -70,6 +78,8 @@ module Wrangle
         return unclear(spoken.join(" "), found, "could be") if found.length > 1
 
         said = words.drop(count)
+        return nil if !explicit && app_command?(verb, spoken, said, found.first, app)
+
         said = said.drop(1) if verb == "tell" && said.first&.match?(/\A(?:to|that)\z/i)
         return said.empty? ? nil : [:ask, found.first, said.join(" ").sub(/\A[,:;]\s*/, "")]
       end

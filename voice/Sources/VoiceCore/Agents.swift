@@ -157,6 +157,8 @@ public enum Agents {
         public private(set) var pending: Question?
         private var shown = ContinuousClock.now
         private var down: ContinuousClock.Instant?
+        /// A press before arming: never a tap, but holding it on still drops the question and listens.
+        private var early: ContinuousClock.Instant?
 
         public init() {}
 
@@ -164,19 +166,28 @@ public enum Agents {
             pending = question
             shown = now
             down = nil
+            early = nil
+        }
+
+        /// The question's time is up and no key is on it: it is dropped. True when it was.
+        @discardableResult
+        public mutating func expire(now: ContinuousClock.Instant = .now) -> Bool {
+            guard pending != nil, down == nil, early == nil, now - shown >= Confirm.wait else { return false }
+            return cancel()
         }
 
         /// The key went down. Nothing is sent until it comes up.
         public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
             guard pending != nil else { return .none }
             guard now - shown < Confirm.wait else { cancel(); return .none }
-            guard now - shown >= Confirm.arming else { return .early }
+            guard now - shown >= Confirm.arming else { early = now; return .early }
             down = now
             return .down
         }
 
         /// The key came up: a short tap sends, anything longer drops the question.
         public mutating func release(now: ContinuousClock.Instant = .now) -> Release {
+            early = nil
             guard let since = down else { return .none }
             down = nil
             guard let question = pending, now - since < Session.tap, since - shown < Confirm.wait else {
@@ -189,7 +200,7 @@ public enum Agents {
 
         /// Still held after a tap's time: the question is dropped, and the user is speaking again.
         public mutating func hold(now: ContinuousClock.Instant = .now) -> Bool {
-            guard let since = down, pending != nil, now - since >= Session.tap else { return false }
+            guard let since = down ?? early, pending != nil, now - since >= Session.tap else { return false }
             cancel()
             return true
         }
@@ -197,7 +208,7 @@ public enum Agents {
         /// True when there was one to drop.
         @discardableResult
         public mutating func cancel() -> Bool {
-            defer { pending = nil; down = nil }
+            defer { pending = nil; down = nil; early = nil }
             return pending != nil
         }
     }

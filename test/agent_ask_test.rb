@@ -62,6 +62,8 @@ class AgentAskTest < Minitest::Test
       assert Wrangle::AgentAsk.candidate?(text), text
     end
     assert_equal [:broadcast], parse("ask my agents to run the tests")
+    assert_equal [:broadcast], parse("tell my agents to stop")
+    assert_equal [:broadcast], parse("tell all of my agents to stop")
     assert_nil parse("show me the agents tab")
     assert_nil parse("open my agents folder in Finder")
     assert_nil parse("my agents folder in Finder")
@@ -79,6 +81,27 @@ class AgentAskTest < Minitest::Test
     assert_equal "Zed", Wrangle::AgentAsk.addressee("tell the agent Zed to stop")
     assert_nil Wrangle::AgentAsk.addressee("ask Zebra")
     assert_nil Wrangle::AgentAsk.addressee("next tab")
+  end
+
+  def test_tell_an_app_to_do_something_is_not_for_a_session_named_in_part_after_it
+    sessions = SESSIONS + [{ "name" => "Safari Notes", "pid" => 55, "status" => "idle" }]
+    app = ->(name) { name == "Safari" }
+    assert_nil Wrangle::AgentAsk.parse("tell Safari to open apple.com", sessions, app: app)
+    kind, row, words = Wrangle::AgentAsk.parse("tell Safari Notes to open apple.com", sessions, app: app)
+    assert_equal [:ask, "Safari Notes", "open apple.com"], [kind, row["name"], words]
+    assert_equal "Safari Notes", Wrangle::AgentAsk.parse("ask Safari what is open", sessions, app: app)[1]["name"]
+    assert_equal "Safari Notes", Wrangle::AgentAsk.parse("tell agent Safari to stop", sessions, app: app)[1]["name"]
+    builder = Wrangle::AgentAsk.parse("tell Builder to run the tests", sessions, app: app)
+    assert_equal "Botsun Builder", builder[1]["name"]
+    assert_equal [:ask, "Botsun Builder", "run the tests"], asked("tell Builder to run the tests")
+  end
+
+  def test_a_near_name_is_a_slip_of_a_live_one
+    assert Wrangle::AgentNames.near?("Wrnglrr", SESSIONS)
+    refute Wrangle::AgentNames.near?("Google", SESSIONS)
+    refute Wrangle::AgentNames.near?("Mom", SESSIONS)
+    assert Wrangle::AgentNames.explicit?("ask agent Zebra hi")
+    refute Wrangle::AgentNames.explicit?("ask Zebra hi")
   end
 
   def test_one_slip_at_most

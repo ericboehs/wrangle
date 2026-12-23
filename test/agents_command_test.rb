@@ -60,13 +60,25 @@ class AgentsCommandTest < Minitest::Test
   end
 
   def test_words_for_a_missing_agent_never_fall_through_to_wrangle_do
-    plan = @command.interpret("ask Zebra what broke the build")
-    assert_equal ["say", "No agent named Zebra", "Nothing was sent."], plan.values_at("kind", "heading", "text")
+    plan = @command.interpret("ask agent Zebra what broke the build")
+    assert_equal "say", plan["kind"]
+    plan = @command.interpret("ask Wrnglrr what broke the build")
+    assert_equal ["say", "No agent named Wrnglrr", "Nothing was sent."], plan.values_at("kind", "heading", "text")
     @link.sessions_error = "relay died"
     plan = @command.interpret("ask Builder what broke")
     assert_equal ["say", "No agent named Builder"], plan.values_at("kind", "heading")
     assert_match(/relay died/, plan["text"])
     assert_equal "none", @command.interpret("tell me a joke")["kind"]
+    assert_empty @link.asked
+  end
+
+  def test_other_names_pass_through_when_no_session_is_close
+    ["ask Google how tall is Everest", "ask Claude what's on my screen", "ask Siri what time it is",
+     "Tell Mom I'll be late", "ask Zebra what broke the build"].each do |text|
+      assert_equal "none", @command.interpret(text)["kind"], text
+    end
+    plan = @command.interpret("tell my agents to stop")
+    assert_equal ["say", "Ask one agent at a time"], plan.values_at("kind", "heading")
     assert_empty @link.asked
   end
 

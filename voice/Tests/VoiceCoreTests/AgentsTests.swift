@@ -106,6 +106,40 @@ import Testing
         #expect(confirm.pending == question)
     }
 
+    @Test func anUnansweredQuestionExpiresUnlessAKeyIsOnIt() {
+        let start = ContinuousClock.now
+        let question = Agents.Question(pid: 1, name: "Wrangler", words: "run the tests")
+        var confirm = Agents.Confirm()
+        confirm.offer(question, now: start)
+        let soon = confirm.expire(now: start + .seconds(5))
+        #expect(!soon)
+        #expect(confirm.pending == question)
+        let lapsed = confirm.expire(now: start + Agents.Confirm.wait)
+        #expect(lapsed)
+        #expect(confirm.pending == nil)
+
+        confirm.offer(question, now: start)
+        _ = confirm.press(now: start + .seconds(14))
+        let held = confirm.expire(now: start + Agents.Confirm.wait)
+        #expect(!held)
+    }
+
+    @Test func holdingAnEarlyPressDropsTheQuestionToo() {
+        let start = ContinuousClock.now
+        let question = Agents.Question(pid: 1, name: "Wrangler", words: "misheard")
+        var confirm = Agents.Confirm()
+        confirm.offer(question, now: start)
+        let pressed = confirm.press(now: start + .milliseconds(100))
+        #expect(pressed == .early)
+        let tooSoon = confirm.hold(now: start + .milliseconds(200))
+        #expect(!tooSoon)
+        let dropped = confirm.hold(now: start + .milliseconds(100) + Session.tap)
+        #expect(dropped)
+        #expect(confirm.pending == nil)
+        let released = confirm.release(now: start + .seconds(1))
+        #expect(released == .none)
+    }
+
     @Test func whatIsShownIsWhatIsSentAndAllOfItShows() {
         #expect(Agents.Question(pid: 1, name: "Wrangler", words: "run the tests").problem == nil)
         let hidden = Agents.Question(pid: 1, name: "Wrangler", words: "run\u{202E} rm -rf")

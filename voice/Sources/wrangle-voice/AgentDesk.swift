@@ -67,6 +67,12 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
             if dry { present(.done, "Dry run, would " + heading.prefix(1).lowercased() + heading.dropFirst(), "", "", .seconds(7)); return true }
             confirm.offer(question)
             show(.ask, heading, detail, "Tap \(keys(chord)) to send  ·  esc to cancel", for: Agents.Confirm.wait)
+            // Unanswered in time: dropped, so queued answers can show and Esc is let go.
+            Task {
+                try? await Task.sleep(for: Agents.Confirm.wait)
+                if confirm.pending == question, confirm.expire() { dismiss() }
+                letEscapeGo()
+            }
         }
         return true
     }

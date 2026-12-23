@@ -12,7 +12,8 @@
 - Voice and the agent ask less often. Plain voice commands no longer ask about Clear, Archive or Command–Q. The
   agent no longer asks about clear, replace, archive, comment, share, follow, like, leave, run, execute, commit,
   push, log out, sign out, paste or auto-fill labels. OK, Yes, Continue, Confirm, Accept, Agree and Approve ask only
-  when the dialog around the button says a risky word, or cannot be read.
+  when the dialog around the button says a risky word, or cannot be read (as are Proceed, Sure, I understand and
+  Got it). A paste or auto-fill menu item still asks.
 - `wrangle voice --agent-direct` sends a request it does not understand straight to the agent, without the offer.
 - The voice agent asks instead of refusing, and takes corrections. Before a risky step (a Send or Delete label,
   Return in a chat, text or a site you did not say, Command–Q or –Return) the panel shows the app and exactly

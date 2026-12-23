@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 
@@ -249,24 +250,40 @@ extension FocusGuard {
 /// only a risky word there asks. A dialog that cannot be read asks too: fail closed.
 extension FocusGuard {
     public static let generic = try! NSRegularExpression(
-        pattern: #"(?i)\b(?:ok|okay|yes|continue|confirm|accept|agree|approve)\b"#)
+        pattern: #"(?i)\b(?:ok|okay|yes|continue|confirm|accept|agree|approve|proceed|sure|i\s+understand|got\s+it)\b"#)
 
     public static func isGeneric(_ texts: [String]) -> Bool {
         texts.contains { generic.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
     }
 
+    public static func nonBlank(_ texts: [String]) -> [String] {
+        texts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// What a control says: its accessibility text that is not blank, and always the OCR lines where it is, so a
+    /// blank title and description never hide an "OK" drawn on screen.
+    public static func controlWords(said: [String], lines: [String]) -> [String] {
+        nonBlank(said) + nonBlank(lines)
+    }
+
     /// Nil when the control is not generic, is risky by itself (its own reason covers it) or its dialog says
-    /// nothing risky. `dialog` is nil, or holds no text, when it could not be read. The tag is made from the
-    /// control and the risky words alone, so OCR reading the rest a little differently does not ask again.
-    public static func dialogReason(_ prefix: String, control: [String], dialog: [String]?,
+    /// nothing risky. `dialog` is read only when needed; nil, or no text, when it could not be read. The tag is
+    /// made from the control and the risky words alone, so OCR reading the rest a little differently does not ask again.
+    public static func dialogReason(_ prefix: String, control: [String], dialog: () -> [String]?,
                                     refused: NSRegularExpression) -> String?
     {
         guard isGeneric(control), risky(control, refused: refused) == nil else { return nil }
         let button = risky(control, refused: generic) ?? "\"?\""
-        guard let dialog, dialog.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        guard let dialog = dialog(), !nonBlank(dialog).isEmpty
         else { return "\(prefix) \(button) in a dialog that cannot be read (#\(tag(control)))" }
         guard let words = risky(dialog, refused: refused) else { return nil }
         return "\(prefix) \(button) in a dialog that reads \(words) (#\(tag(control + [words.lowercased()])))"
+    }
+
+    public static func dialogReason(_ prefix: String, control: [String], dialog: [String]?,
+                                    refused: NSRegularExpression) -> String?
+    {
+        dialogReason(prefix, control: control, dialog: { dialog }, refused: refused)
     }
 
     public static let dialogSubroles: Set<String> = ["AXDialog", "AXSystemDialog", "AXFloatingWindow",
@@ -274,8 +291,8 @@ extension FocusGuard {
     public static let groupRoles: Set<String> = ["AXGroup", "AXForm"]
 
     /// Which of a control's ancestors (nearest first) is its dialog: the nearest sheet, dialog or alert. On a web
-    /// page, whose window always holds risky words somewhere, the nearest group with text of its own before the
-    /// web area; else the web area. Else the window. Nil when none is found (unreadable: ask).
+    /// page, whose window always holds risky words somewhere, the nearest group with a message of its own (see
+    /// `messages`) before the web area; else the web area. Else the window. Nil when none is found (unreadable: ask).
     public static func dialogIndex(_ ancestors: [(role: String?, subrole: String?)], hasText: (Int) -> Bool) -> Int? {
         var group: Int?
         for (index, node) in ancestors.enumerated() {
@@ -287,6 +304,75 @@ extension FocusGuard {
         return nil
     }
 
+    /// One element read inside a dialog: its role, what it says, and whether it sits inside a control.
+    public struct DialogItem: Equatable, Sendable {
+        public var role: String?
+        public var texts: [String]
+        public var inControl: Bool
+        public init(role: String?, texts: [String], inControl: Bool = false) {
+            self.role = role
+            self.texts = texts
+            self.inControl = inControl
+        }
+    }
+
+    public static let controlRoles: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton",
+                                                   "AXPopUpButton", "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
+    public static let messageRoles: Set<String> = ["AXStaticText", "AXHeading", "AXTextArea", "AXTextField"]
+
+    /// The message of a group: static text, headings and text areas not inside a button or link. A sibling
+    /// "Cancel" is a button, not a message, so a footer row of buttons is never taken for the dialog.
+    public static func messages(_ items: [DialogItem]) -> [String] {
+        items.filter { !$0.inControl && messageRoles.contains($0.role ?? "") }.flatMap { nonBlank($0.texts) }
+    }
+
+    /// Which attributes are read of an element. In a dialog, a text role's value is read too: a read-only text
+    /// area may hold the message (it only ever over-asks). Elsewhere a text field's value is the user's own text.
+    public static func textAttributes(role: String?, inDialog: Bool) -> [String] {
+        let names = ["AXTitle", "AXDescription", "AXHelp"]
+        return inDialog || !textRoles.contains(role ?? "") ? names + ["AXValue"] : names
+    }
+
+    /// A breadth-first walk of at most `limit` elements that stops when `expired`. `complete` is false when
+    /// anything was left unread, which the caller treats as unreadable.
+    public static func walk<Node>(_ root: Node, limit: Int, children: (Node) -> [Node], read: (Node, Bool) -> DialogItem,
+                                  expired: () -> Bool) -> (items: [DialogItem], complete: Bool)
+    {
+        var queue: [(node: Node, inControl: Bool)] = [(root, false)]
+        var items: [DialogItem] = []
+        var index = 0
+        while index < queue.count {
+            if index >= limit || expired() { return (items, false) }
+            let (node, inControl) = queue[index]
+            index += 1
+            let item = read(node, inControl)
+            items.append(item)
+            let below = inControl || controlRoles.contains(item.role ?? "")
+            queue += children(node).map { ($0, below) }
+        }
+        return (items, true)
+    }
+
+    /// What a dialog says, from accessibility and the OCR lines inside it together, or nil when unreadable: a
+    /// walk left incomplete, or nothing beyond the dialog's title and its buttons' labels (the message is drawn).
+    public static func dialogText(items: [DialogItem], complete: Bool, lines: [String], title: [String] = []) -> [String]? {
+        guard complete else { return nil }
+        let all = items.flatMap { nonBlank($0.texts) } + nonBlank(lines)
+        let fixed = Set((items.filter { controlRoles.contains($0.role ?? "") || $0.inControl }.flatMap(\.texts) + title)
+            .map(normal))
+        let content = all.filter { !fixed.contains(normal($0)) && !buttonWords.contains(normal($0)) }
+        return content.isEmpty ? nil : all
+    }
+
+    private static func normal(_ text: String) -> String {
+        text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Labels a button row is made of: OCR reading only these has not read the message.
+    static let buttonWords: Set<String> = ["ok", "okay", "yes", "continue", "confirm", "accept", "agree", "approve",
+                                           "proceed", "sure", "i understand", "got it", "cancel", "close", "no",
+                                           "not now", "dismiss"]
+
     /// OCR lines wholly inside a rectangle of the picture: the fallback text of a dialog.
     public static func lines(_ lines: [OCRLine], inside rect: CGRect) -> [String] {
         let outer = rect.insetBy(dx: -2, dy: -2)
@@ -294,4 +380,29 @@ extension FocusGuard {
             outer.contains(CGRect(x: Double(line.x), y: Double(line.y), width: Double(line.w), height: Double(line.h)))
         }.map(\.text)
     }
+}
+
+/// Command-V is never allowed: it pastes a clipboard nobody can see. A menu item that pastes or auto-fills does
+/// the same, so it asks with its own reason. Ordinary buttons and links that say paste are not menu items.
+extension FocusGuard {
+    public static let pasteTitle = try! NSRegularExpression(pattern: #"(?i)\b(?:paste|auto-?\s?fill)\b"#)
+    /// kAXMenuItemModifierNoCommand: the item's shortcut has no Command.
+    public static let noCommandModifier = 8
+
+    public static func pasteMenuReason(role: String?, title: String?, commandChar: String?,
+                                       modifiers: Int?) -> String?
+    {
+        guard role == "AXMenuItem" else { return nil }
+        let title = title ?? ""
+        let titled = pasteTitle.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)) != nil
+        let commandV = commandChar?.lowercased() == "v" && (modifiers ?? 0) & noCommandModifier == 0
+        guard titled || commandV else { return nil }
+        return "the menu item \"\(quote(title))\" pastes or auto-fills what nobody can see (#\(tag([title, commandV ? "cmd-v" : ""])))"
+    }
+}
+
+/// An accessibility attribute is whatever the app returns: only a real AXValue is read as a point or size.
+public func axValue(_ value: CFTypeRef?) -> AXValue? {
+    guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    return (value as! AXValue)
 }

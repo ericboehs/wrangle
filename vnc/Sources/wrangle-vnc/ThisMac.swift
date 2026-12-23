@@ -401,15 +401,18 @@ enum ThisMac {
     private static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
 
     /// What an element says of itself. A text field's value is the user's own text, not a command.
-    private static func texts(of element: AXUIElement) -> [String] {
-        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
-        if !FocusGuard.textRoles.contains(role(element) ?? "") { names.append(kAXValueAttribute) }
-        return names.compactMap { attribute(element, $0) as? String }
+    /// In a dialog a text role's value is read too: a read-only text area may hold the message.
+    private static func texts(of element: AXUIElement, inDialog: Bool = false) -> [String] {
+        FocusGuard.textAttributes(role: role(element), inDialog: inDialog).compactMap { attribute(element, $0) as? String }
     }
 
     /// The item highlighted in an open menu of the app's menu bar, submenus included.
     private static func highlightedMenuItem(in app: AXUIElement) -> AXUIElement? {
         let selected = { (item: AXUIElement) in attribute(item, kAXSelectedAttribute) as? Bool == true }
+        // A context menu is a menu of the app's own, outside the menu bar.
+        for menu in children(app) where role(menu) == "AXMenu" {
+            if let item = children(menu).first(where: selected) { return item }
+        }
         guard let bar = element(attribute(app, kAXMenuBarAttribute)) else { return nil }
         var open = children(bar).first(where: selected)
         var found: AXUIElement?
@@ -436,13 +439,13 @@ enum ThisMac {
 
     /// The default buttons of the focused window and its sheets, each as what it says of itself, with the text of
     /// the window or sheet it belongs to (nil when unreadable).
-    private static func defaultButtons(in app: AXUIElement) -> [(texts: [String], dialog: [String]?)] {
+    private static func defaultButtons(in app: AXUIElement) -> [(texts: [String], owner: AXUIElement)] {
         guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return [] }
         let sheets = children(window).filter { role($0) == "AXSheet" }
         return ([window] + sheets).compactMap { owner in
             element(attribute(owner, kAXDefaultButtonAttribute)).map { button in
                 let said = texts(of: button)
-                return (said, FocusGuard.isGeneric(said) ? dialogTexts(of: owner) : nil)
+                return (said, owner)
             }
         }
     }
@@ -452,62 +455,88 @@ enum ThisMac {
         let buttons = defaultButtons(in: app)
         let prefix = "Return would press the default button"
         return [FocusGuard.defaultButtonRefusal(buttons.map(\.texts), refused: refused)]
-            + buttons.map { FocusGuard.dialogReason(prefix, control: $0.texts, dialog: $0.dialog, refused: refused) }
+            + buttons.map { button in
+                FocusGuard.dialogReason(prefix, control: button.texts, dialog: { dialogTexts(of: button.owner, fresh: true) },
+                                        refused: refused)
+            }
     }
 
     // MARK: The dialog around a generic button
 
-    private static func ancestors(of control: AXUIElement) -> [AXUIElement] {
+    /// A slow or hung app must not stall a check: each accessibility call gives up after a moment, and a
+    /// dialog read gives up after a wall-clock budget. Either reads as unreadable, which asks.
+    private static var timeoutSet = false
+    private static func limitAccessibility() {
+        guard !timeoutSet else { return }
+        timeoutSet = true
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    }
+
+    private static let readBudget: TimeInterval = 1.5
+    private static var readDeadline = Date.distantFuture
+    private static var expired: Bool { Date() > readDeadline }
+
+    private static func ancestors(of control: AXUIElement) -> [AXUIElement]? {
         var found: [AXUIElement] = []
         var node = control
         while found.count < 40, let parent = element(attribute(node, kAXParentAttribute)) {
+            if expired { return nil }
             found.append(parent)
             node = parent
         }
         return found
     }
 
-    /// The texts an element and what is inside it say of themselves, a bounded number of elements.
-    private static func gather(_ root: AXUIElement, limit: Int = 300) -> [String] {
-        var queue = [root]
-        var said: [String] = []
-        var index = 0
-        while index < queue.count, index < limit {
-            let node = queue[index]
-            index += 1
-            said += texts(of: node)
-            queue += children(node).prefix(limit - queue.count)
-        }
-        return said.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What an element and what is inside it say, a bounded number of elements within the budget.
+    private static func walk(_ root: AXUIElement, limit: Int) -> (items: [FocusGuard.DialogItem], complete: Bool) {
+        FocusGuard.walk(root, limit: limit, children: children, read: { node, inControl in
+            FocusGuard.DialogItem(role: role(node), texts: texts(of: node, inDialog: true), inControl: inControl)
+        }, expired: { expired })
     }
 
     private static func frame(of node: AXUIElement) -> CGRect? {
         var point = CGPoint.zero
         var size = CGSize.zero
-        guard let position = attribute(node, kAXPositionAttribute), let extent = attribute(node, kAXSizeAttribute),
-            AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(extent as! AXValue, .cgSize, &size)
+        guard let position = axValue(attribute(node, kAXPositionAttribute)),
+            let extent = axValue(attribute(node, kAXSizeAttribute)),
+            AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(extent, .cgSize, &size)
         else { return nil }
         return CGRect(origin: point, size: size)
     }
 
-    /// What a dialog says: by accessibility, else the OCR lines inside it. Nil when neither reads anything.
-    private static func dialogTexts(of dialog: AXUIElement) -> [String]? {
-        let said = gather(dialog)
-        if !said.isEmpty { return said }
-        guard let box = frame(of: dialog) else { return nil }
-        let rect = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
-                          width: box.width * scale, height: box.height * scale)
-        let seen = FocusGuard.lines(onScreen, inside: rect)
-        return seen.isEmpty ? nil : seen
+    /// What a dialog says: accessibility and the OCR lines inside it together. Nil when unreadable: the walk
+    /// was cut short, or nothing but its title and buttons reads.
+    private static func dialogTexts(of dialog: AXUIElement, fresh: Bool = false) -> [String]? {
+        limitAccessibility()
+        if fresh { readDeadline = Date().addingTimeInterval(readBudget) }
+        let (items, complete) = walk(dialog, limit: 300)
+        var seen: [String] = []
+        if let box = frame(of: dialog) {
+            let rect = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
+                              width: box.width * scale, height: box.height * scale)
+            seen = FocusGuard.lines(onScreen, inside: rect)
+        }
+        let title = [attribute(dialog, kAXTitleAttribute) as? String].compactMap { $0 }
+        return FocusGuard.dialogText(items: items, complete: complete && !expired, lines: seen, title: title)
     }
 
     /// The text of the dialog a control belongs to: see FocusGuard.dialogIndex for which ancestor that is.
     private static func dialogTexts(around control: AXUIElement?) -> [String]? {
         guard let control else { return nil }
-        let own = Set(texts(of: control))
-        let chain = ancestors(of: control)
+        limitAccessibility()
+        readDeadline = Date().addingTimeInterval(readBudget)
+        defer { readDeadline = .distantFuture }
+        guard let chain = ancestors(of: control) else { return nil }
         let kinds = chain.map { (role: role($0), subrole: attribute($0, kAXSubroleAttribute) as? String) }
-        let index = FocusGuard.dialogIndex(kinds) { gather(chain[$0], limit: 60).contains { !own.contains($0) } }
+        var cut = false
+        let index = FocusGuard.dialogIndex(kinds) { at in
+            let (items, complete) = walk(chain[at], limit: 60)
+            if !complete { cut = true }
+            return !FocusGuard.messages(items).isEmpty
+        }
+        // A group cut short may have hidden the message: fail closed rather than climb past it.
+        let modal = index.map { kinds[$0].role == "AXSheet" || FocusGuard.dialogSubroles.contains(kinds[$0].subrole ?? "") }
+        guard !cut || modal == true, !expired else { return nil }
         return index.flatMap { dialogTexts(of: chain[$0]) }
     }
 
@@ -532,18 +561,20 @@ enum ThisMac {
         guard let refused else { return ([], true) }
         let app = AXUIElementCreateApplication(expected)
         wake(app)
+        limitAccessibility()
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
         let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
-        if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map(texts) ?? [],
+        if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map { texts(of: $0) } ?? [],
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
         // Both are read: a yes to the focused field's word never skips the dialog's default button.
         let reasons = [
-            FocusGuard.reason("what has the keyboard reads", texts: focused.map(texts) ?? [], refused: refused),
+            FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
         ] + (enter ? defaultButtonReasons(in: app, refused: refused) : []) + [
-            input == .press ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map(texts) ?? [],
-                                                      dialog: dialogTexts(around: focused), refused: refused) : nil,
+            input == .press ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map { texts(of: $0) } ?? [],
+                                                      dialog: { dialogTexts(around: focused) }, refused: refused) : nil,
+            input == .press ? focused.flatMap(pasteMenuReason) : nil,
         ]
         if askable { checkedFocus = focused }
         let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
@@ -629,13 +660,26 @@ enum ThisMac {
     private static func controlReasons(at point: CGPoint, target: VNCBatchPoint, refused: NSRegularExpression)
         -> [String?]
     {
+        limitAccessibility()
+        let hit = hitElement(at: point)
         let said = controlTexts(at: point)
-        let control = said.isEmpty ? linesAt(target) : said
+        let control = FocusGuard.controlWords(said: said, lines: linesAt(target))
+        let menuItem = hit.flatMap { hit in
+            [hit] + [element(attribute(hit, kAXParentAttribute))].compactMap { $0 }
+        }?.first { role($0) == "AXMenuItem" }
         return [
             FocusGuard.reason("the control there reads", texts: said, refused: refused),
             FocusGuard.dialogReason("the control there reads", control: control,
-                                    dialog: dialogTexts(around: hitElement(at: point)), refused: refused),
+                                    dialog: { dialogTexts(around: hit) }, refused: refused),
+            menuItem.flatMap(pasteMenuReason),
         ]
+    }
+
+    /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks: Command-V never goes.
+    private static func pasteMenuReason(_ item: AXUIElement) -> String? {
+        FocusGuard.pasteMenuReason(role: role(item), title: attribute(item, kAXTitleAttribute) as? String,
+                                   commandChar: attribute(item, kAXMenuItemCmdCharAttribute) as? String,
+                                   modifiers: (attribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue)
     }
 
     private static func linesAt(_ target: VNCBatchPoint) -> [String] {

@@ -628,10 +628,13 @@ words in click labels, and again reads the line of text a click lands on and the
 before the button goes down. The words: delete, remove, erase, empty, trash, discard, reset, don't save, send,
 submit, post, reply, publish, repost, retweet, buy, pay, purchase, order, check out, subscribe, unsubscribe,
 transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge and deploy. A generic
-button (OK, Yes, Continue, Confirm, Accept, Agree, Approve) is judged by its dialog: clicking it, pressing it with
-Space or Return, or Return when it is the default button asks only when the nearest sheet or dialog around it
-(on a web page, the nearest group with text of its own, not the whole page) says one of those words, read by
-accessibility or else by OCR inside it, and asks when that dialog cannot be read at all.
+button (OK, Yes, Continue, Confirm, Accept, Agree, Approve, Proceed, Sure, I understand, Got it), by its label or
+the OCR line where it is, is judged by its dialog: clicking it, pressing it with Space or Return, or Return when it
+is the default button asks only when the nearest sheet or dialog around it (on a web page, the nearest group with a
+message of its own outside its buttons and links, not the whole page) says one of those words, read by
+accessibility and OCR inside it together, and asks when that dialog cannot be read: nothing but its title and
+buttons, a read cut short at 300 elements, or a slow app past its time budget. A menu item (menu bar or context
+menu) titled paste or auto-fill, or with the Command–V shortcut, always asks: Command–V itself is never allowed.
 
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
 the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's

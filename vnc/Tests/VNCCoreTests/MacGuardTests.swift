@@ -1,3 +1,4 @@
+import ApplicationServices
 import XCTest
 
 @testable import VNCCore
@@ -284,5 +285,107 @@ final class MacGuardTests: XCTestCase {
         let line = { (text: String, x: Int, y: Int) in OCRLine(text: text, confidence: 1, x: x, y: y, w: 50, h: 10, words: []) }
         XCTAssertEqual(FocusGuard.lines([line("Delete?", 110, 110), line("Inbox", 0, 0)],
                                         inside: CGRect(x: 100, y: 100, width: 200, height: 100)), ["Delete?"])
+    }
+
+    // Review finding 1: blank accessibility labels never hide an "OK" drawn on screen.
+    func testBlankLabelsStillReadTheLineOnScreen() {
+        let control = FocusGuard.controlWords(said: ["", " "], lines: ["OK"])
+        XCTAssertEqual(control, ["OK"])
+        XCTAssertTrue(FocusGuard.isGeneric(control))
+        XCTAssertEqual(FocusGuard.controlWords(said: ["Save"], lines: ["OK"]), ["Save", "OK"])
+    }
+
+    // Review finding 2: a footer row of buttons is not the dialog; the group with the message is.
+    func testButtonRowIsNotTheDialog() {
+        let footer = [FocusGuard.DialogItem(role: "AXGroup", texts: []),
+                      FocusGuard.DialogItem(role: "AXButton", texts: ["Cancel"]),
+                      FocusGuard.DialogItem(role: "AXStaticText", texts: ["Cancel"], inControl: true),
+                      FocusGuard.DialogItem(role: "AXButton", texts: ["OK"])]
+        let modal = footer + [FocusGuard.DialogItem(role: "AXHeading", texts: ["Delete this repository?"])]
+        let subtrees = [footer, modal, [FocusGuard.DialogItem(role: "AXStaticText", texts: ["page"])]]
+        XCTAssertTrue(FocusGuard.messages(footer).isEmpty)
+        let index = FocusGuard.dialogIndex([("AXGroup", nil), ("AXGroup", nil), ("AXWebArea", nil)]) {
+            !FocusGuard.messages(subtrees[$0]).isEmpty
+        }
+        XCTAssertEqual(index, 1)
+    }
+
+    // Review findings 3 and 6: a walk cut short by the cap or the clock reads as unreadable.
+    func testCutShortWalkIsUnreadable() {
+        let children = { (n: Int) in n < 1000 ? [n * 2 + 1, n * 2 + 2] : [] }
+        let read = { (n: Int, inControl: Bool) in FocusGuard.DialogItem(role: "AXStaticText", texts: ["\(n)"], inControl: inControl) }
+        let capped = FocusGuard.walk(0, limit: 300, children: children, read: read, expired: { false })
+        XCTAssertFalse(capped.complete)
+        XCTAssertNil(FocusGuard.dialogText(items: capped.items, complete: capped.complete, lines: []))
+        let timed = FocusGuard.walk(0, limit: 300, children: children, read: read, expired: { true })
+        XCTAssertFalse(timed.complete)
+        XCTAssertTrue(timed.items.isEmpty)
+        let small = FocusGuard.walk(0, limit: 300, children: { $0 < 2 ? [$0 + 1] : [] }, read: read, expired: { false })
+        XCTAssertTrue(small.complete)
+        XCTAssertEqual(small.items.count, 3)
+        // Below a button, everything is inside a control.
+        let nested = FocusGuard.walk(0, limit: 10, children: { $0 < 2 ? [$0 + 1] : [] },
+                                     read: { n, c in FocusGuard.DialogItem(role: n == 0 ? "AXButton" : "AXStaticText",
+                                                                           texts: [], inControl: c) },
+                                     expired: { false })
+        XCTAssertEqual(nested.items.map(\.inControl), [false, true, true])
+    }
+
+    // Review finding 4: OCR adds to accessibility; only a title and buttons reads as unreadable.
+    func testDialogOfOnlyButtonsAndTitleIsUnreadable() {
+        let items = [FocusGuard.DialogItem(role: "AXButton", texts: ["Cancel"]),
+                     FocusGuard.DialogItem(role: "AXButton", texts: ["OK"])]
+        XCTAssertNil(FocusGuard.dialogText(items: items, complete: true, lines: ["Cancel", "OK."], title: ["Untitled"]))
+        XCTAssertNil(FocusGuard.dialogText(items: [], complete: true, lines: ["Untitled"], title: ["Untitled"]))
+        let drawn = FocusGuard.dialogText(items: items, complete: true, lines: ["Delete everything?"], title: [])
+        XCTAssertEqual(drawn, ["Cancel", "OK", "Delete everything?"])
+        let risk = try! NSRegularExpression(pattern: #"(?i)\bdelete\b"#)
+        XCTAssertNotNil(FocusGuard.dialogReason("p", control: ["OK"], dialog: drawn, refused: risk))
+    }
+
+    // Review finding 5: a menu item that pastes asks; ordinary buttons and links that say paste do not.
+    func testPasteMenuItemAsks() {
+        XCTAssertNotNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "Paste", commandChar: "V", modifiers: 0))
+        XCTAssertNotNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "Paste and Match Style", commandChar: "V",
+                                                   modifiers: 3))
+        XCTAssertNotNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "AutoFill", commandChar: nil, modifiers: nil))
+        XCTAssertNotNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "Auto-fill", commandChar: nil, modifiers: nil))
+        XCTAssertNotNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "Insert Clip", commandChar: "v", modifiers: 0))
+        XCTAssertNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "View", commandChar: "V", modifiers: 8))
+        XCTAssertNil(FocusGuard.pasteMenuReason(role: "AXMenuItem", title: "Copy", commandChar: "C", modifiers: 0))
+        XCTAssertNil(FocusGuard.pasteMenuReason(role: "AXButton", title: "Paste", commandChar: nil, modifiers: nil))
+        XCTAssertNil(FocusGuard.pasteMenuReason(role: "AXLink", title: "Paste", commandChar: nil, modifiers: nil))
+    }
+
+    // Review finding 6: the dialog is read only for a generic control that is not risky by itself.
+    func testDialogReadOnlyWhenNeeded() {
+        let risk = try! NSRegularExpression(pattern: #"(?i)\bdelete\b"#)
+        var reads = 0
+        let read = { () -> [String]? in reads += 1; return ["Delete?"] }
+        XCTAssertNil(FocusGuard.dialogReason("p", control: ["Save"], dialog: read, refused: risk))
+        XCTAssertNil(FocusGuard.dialogReason("p", control: ["OK, delete"], dialog: read, refused: risk))
+        XCTAssertEqual(reads, 0)
+        XCTAssertNotNil(FocusGuard.dialogReason("p", control: ["OK"], dialog: read, refused: risk))
+        XCTAssertEqual(reads, 1)
+    }
+
+    // Review finding 7: in a dialog a text area's value is read; elsewhere a text field's is the user's.
+    func testDialogReadsTextValues() {
+        XCTAssertTrue(FocusGuard.textAttributes(role: "AXTextArea", inDialog: true).contains("AXValue"))
+        XCTAssertFalse(FocusGuard.textAttributes(role: "AXTextArea", inDialog: false).contains("AXValue"))
+        XCTAssertTrue(FocusGuard.textAttributes(role: "AXButton", inDialog: false).contains("AXValue"))
+    }
+
+    // Review finding 8: only a real AXValue is read as a point or size.
+    func testOnlyRealAXValues() {
+        XCTAssertNil(axValue("not a value" as CFString))
+        XCTAssertNil(axValue(nil))
+        var point = CGPoint(x: 1, y: 2)
+        XCTAssertNotNil(axValue(AXValueCreate(.cgPoint, &point)))
+    }
+
+    // Review finding 10.
+    func testMoreGenericLabels() {
+        for word in ["Proceed", "Sure", "I understand", "Got it"] { XCTAssertTrue(FocusGuard.isGeneric([word]), word) }
     }
 }

@@ -110,4 +110,54 @@ class AgentAskTest < Minitest::Test
     refute Wrangle::AgentAsk.close?("builder", "bolder2")
     refute Wrangle::AgentAsk.close?("bot", "bat")
   end
+
+  STATUS = "What's your status?"
+
+  def natural(text, sessions = SESSIONS, app: ->(_) { false })
+    kind, row, words = Wrangle::AgentAsk.parse(text, sessions, app: app)
+    [kind, row && row["name"], words]
+  end
+
+  def test_fillers_before_ask_or_tell
+    assert_equal [:ask, "Botsun Builder", "what broke"], natural("hey, ask Builder what broke")
+    assert_equal [:ask, "Wrangler", "run the tests"], natural("could you tell Wrangler to run the tests")
+    assert_equal [:ask, "Wrangler", "hi"], natural("ok so um ask Wrangler hi")
+    assert_equal [:ask, "Botsun Builder", "hi"], natural("Wrangler, ask Builder hi")
+    ["please ask Builder hi", "Can you ask Builder hi", "would you ask Builder hi", "okay ask Builder hi"].each do |t|
+      assert_equal [:ask, "Botsun Builder", "hi"], natural(t), t
+      assert Wrangle::AgentAsk.candidate?(t), t
+    end
+    assert_nil parse("hey ask Zebra hi")
+    assert_nil parse("hey tell me a joke")
+  end
+
+  def test_status_forms_naming_a_live_session_ask_it
+    ["what's Builder's status?", "what is Botsun Builder status", "what is Wrangler doing", "what's Builder up to",
+     "what's Builder working on", "status of Wrangler", "what's the status of Builder", "Wrangler status",
+     "Builder's status update", "how's Builder doing", "how is Wrangler going", "check on Wrangler",
+     "check in with Builder", "get a status update from Wrangler", "give me a status on Builder",
+     "go to Botsun Builder and ask it for a status update", "open Wrangler and ask for a status",
+     "switch to Builder and ask it for its status", "hey, what's Wrangler doing", "ask Builder for a status update",
+     "tell Wrangler for a status update", "ask Builder for status"].each do |text|
+      kind, _name, words = natural(text)
+      assert_equal [:ask, STATUS], [kind, words], text
+      assert Wrangle::AgentAsk.candidate?(text), text
+    end
+    assert_equal [:ask, "Wrangler", "what broke"], natural("switch to Wrangler and ask it what broke")
+  end
+
+  def test_status_forms_that_name_no_live_session_route_as_before
+    notes = SESSIONS + [{ "name" => "Safari Notes", "pid" => 44 }]
+    safari = ->(name) { name.casecmp?("safari") }
+    assert_nil natural("check on Safari", notes, app: safari).first
+    assert_nil natural("what's Safari doing", notes, app: safari).first
+    assert_equal [:ask, "Safari Notes", STATUS], natural("what's Safari Notes doing", notes, app: safari)
+    two = SESSIONS + [{ "name" => "Builder Bot", "pid" => 55 }]
+    assert_nil natural("what's Builder doing", two).first
+    ["open Botsun Builder", "what's the status of my build", "git status", "how's it going", "check on the oven",
+     "what is the weather doing", "status of my order", "go to Safari and ask for a status"].each do |text|
+      assert_nil natural(text).first, text
+    end
+    refute Wrangle::AgentAsk.candidate?("open Botsun Builder")
+  end
 end

@@ -593,8 +593,11 @@ a request; it can't undo steps already sent. Stopping lets go of any key or butt
 **Ask your agents.** If you run named [pi](https://github.com/earendil-works/pi) sessions with pi-agent-link,
 say “ask Builder what broke the build”, “tell Wrangler to run the tests”, or “ask my agents who is busy” /
 “which agents are running”. The spoken name is matched against the live sessions (any case, part of the name, one
-letter wrong); when none or several match, the panel says so and names them instead of guessing. A request that
-starts with “ask” or “tell” but names no live agent is handled as before. Before anything is sent the panel shows
+letter wrong); when none or several match, the panel says so and names them instead of guessing. Status questions
+that name exactly one live session go to it too, as “What's your status?”: “what's Builder doing”, “Wrangler
+status”, “check on Builder”, “how's Wrangler going”, “go to Builder and ask it for a status update”; a leading
+“hey”, “ok”, “please” or “could you” before ask/tell is fine. A request that names no live agent (“check on
+Safari”, “what's the status of my build”) is handled as before. Before anything is sent the panel shows
 `Ask <full name>: “<exact words>”`; tap the talk key to send (a tap in the first 0.6 s does not count) or press
 Esc. Listing needs no tap. While it waits you can keep using the app; the answer appears in the panel marked `›`,
 and its first sentence or two are read aloud (Esc stops the voice; `--no-speak` turns it off). Long answers are cut,

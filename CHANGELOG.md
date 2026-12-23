@@ -32,6 +32,9 @@
   confirms the exact words and the full session name; the answer shows in the panel and its first sentences are
   spoken (`--no-speak`), cleaned of control, bidi and zero-width characters and never acted on. `wrangle agents
   list|parse|ask` does the same from a terminal; without the relay, agents are simply not set up.
+- Natural status questions that name one live session (“what's Builder doing”, “Wrangler status”, “check on
+  Builder”, “go to Builder and ask it for a status update”) and fillers before ask/tell (“hey, ask …”) reach that
+  agent as “What's your status?”, with the usual confirmation; anything naming no live session routes as before.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 
 ## [0.10.0] - 2026-12-22

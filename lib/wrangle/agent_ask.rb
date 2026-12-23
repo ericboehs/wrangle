@@ -23,7 +23,7 @@ module Wrangle
     # Anything worth listing the sessions for. Cheap, so a plain request costs nothing.
     def candidate?(text)
       words = text.to_s.strip
-      words.match?(VERB) || words.match?(LIST)
+      words.match?(VERB) || words.match?(LIST) || AgentStatus.candidate?(words)
     end
 
     def list?(text) = text.to_s.strip.match?(LIST)
@@ -40,6 +40,10 @@ module Wrangle
         return text.match?(BROADCAST) ? [:broadcast] : nil
       end
 
+      verb_request(text, sessions, app) || AgentStatus.route(text, sessions, app)
+    end
+
+    def verb_request(text, sessions, app)
       verb, rest = text.match(VERB)&.captures
       return unless verb
 
@@ -81,7 +85,7 @@ module Wrangle
         return nil if !explicit && app_command?(verb, spoken, said, found.first, app)
 
         said = said.drop(1) if verb == "tell" && said.first&.match?(/\A(?:to|that)\z/i)
-        return said.empty? ? nil : [:ask, found.first, said.join(" ").sub(/\A[,:;]\s*/, "")]
+        return said.empty? ? nil : [:ask, found.first, AgentStatus.sentence(said.join(" ").sub(/\A[,:;]\s*/, ""))]
       end
       return unless explicit
 

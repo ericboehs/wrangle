@@ -59,6 +59,16 @@ class AgentsCommandTest < Minitest::Test
     assert_equal "none", @command.interpret("ask the weather for tomorrow")["kind"]
   end
 
+  def test_status_requests_for_a_live_session_plan_an_ask_and_others_do_not
+    plan = @command.interpret("what's Wrangler doing?")
+    assert_equal({ "kind" => "ask", "pid" => 22, "name" => "Wrangler", "words" => "What's your status?",
+                   "names" => ["Botsun Builder", "Wrangler"] }, plan)
+    assert_equal "ask", @command.interpret("hey, check on Builder")["kind"]
+    assert_equal "none", @command.interpret("what's the status of my build")["kind"]
+    assert_equal "none", @command.interpret("open Botsun Builder")["kind"]
+    assert_empty @link.asked
+  end
+
   def test_words_for_a_missing_agent_never_fall_through_to_wrangle_do
     plan = @command.interpret("ask agent Zebra what broke the build")
     assert_equal "say", plan["kind"]

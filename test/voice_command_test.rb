@@ -11,14 +11,24 @@ class VoiceCommandTest < Minitest::Test
     @command.define_singleton_method(:macos_version) { "26.0" }
     @command.define_singleton_method(:bundle) { "/tmp/Wrangle Voice.app" }
     @command.define_singleton_method(:exec) { |*args| args }
+    @command.define_singleton_method(:relay) { "/fake/relay" }
   end
 
   def test_launch_passes_the_interpreter_and_options_literally
     text = 'type "--dry-run; $foo"'
-    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--speech", "parakeet", "--ruby", RbConfig.ruby,
+    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--speech", "parakeet", *agents,
+                  "--ruby", RbConfig.ruby,
                   "--wrangle", Wrangle::VoiceCommand::EXE, "--key", "ctrl+option+space", "--dry-run", "--heard", text],
                  @command.run(["--heard", text, "--dry-run"])
     assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
+  end
+
+  # Stubbed: the test must not depend on whether this machine has the relay.
+  def agents = ["--agents", "/fake/relay", ENV.fetch("PATH", "")]
+
+  def test_agents_relay_and_quiet_answers_are_passed_ahead_of_the_interpreter
+    assert_equal [*agents, "--no-speak", "--ruby"], @command.run(%w[--no-speak])[6, 5]
+    refute_includes @command.run([]), "--no-speak"
   end
 
   def test_only_opted_in_live_runs_pass_pi_and_the_shell_path
@@ -39,7 +49,7 @@ class VoiceCommandTest < Minitest::Test
   end
 
   def test_speech_engine_and_kept_recordings
-    assert_equal ["--args", "--speech", "apple", "--keep", File.expand_path("~/voice-kept"), "--ruby"],
+    assert_equal ["--args", "--speech", "apple", "--keep", File.expand_path("~/voice-kept"), "--agents"],
                  @command.run(%w[--speech apple --keep ~/voice-kept])[3, 6]
     assert_output(nil, /invalid argument: --speech whisper/) { assert_equal 2, @command.run(%w[--speech whisper]) }
   end

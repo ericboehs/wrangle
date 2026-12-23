@@ -37,6 +37,7 @@ enum ThisMac {
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
     private static var origin = CGPoint.zero
+    private static var displaySize = CGSize.zero
     /// Kept here because the capture configuration does not hold on to its colour.
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
@@ -69,6 +70,7 @@ enum ThisMac {
         var batch: String?
         var shot: String?
         var front = false
+        var locate: String?
         while let first = args.first {
             args.removeFirst()
             let (flag, inline) = WrangleVNC.splitOption(first)
@@ -76,7 +78,7 @@ enum ThisMac {
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
-            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask"].contains(flag), !args.isEmpty else {
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
             let value = args.removeFirst()
@@ -85,11 +87,18 @@ enum ThisMac {
             case "--allow-ask": allowedAsks.append(value)
             case "--app": app = value
             case "--batch": batch = value
+            case "--locate": locate = value
             default: shot = value
             }
         }
         guard app == nil || !front, !pinned || app != nil, allowedAsks.isEmpty || refused != nil else {
             throw VNCUsageError(usage)
+        }
+        if let locate {
+            guard batch == nil, shot == nil, let app, pinned, let queries = DrawLocate.queries(locate) else {
+                throw VNCUsageError("usage: this-mac --app NAME --require-front --locate JSON")
+            }
+            return try await find(queries, in: app)
         }
         guard let batch else {
             guard let shot, app != nil || front else { throw VNCUsageError(usage) }
@@ -1045,6 +1054,7 @@ enum ThisMac {
         let configuration = SCStreamConfiguration()
         scale = Double(filter.pointPixelScale)
         origin = display.frame.origin
+        displaySize = display.frame.size
         // Without this macOS crops to what it draws and moves it to the corner: with no menu bar in the
         // picture, a window halfway down the display showed at the top, and every click landed above its text.
         configuration.sourceRect = CGRect(origin: .zero, size: display.frame.size)
@@ -1074,11 +1084,27 @@ enum ThisMac {
         return frame
     }
 
+    /// For the agent's drawing: where each text is, in screen points. Looks only; sends nothing.
+    private static func find(_ queries: [String], in app: String) async throws -> Int32 {
+        try checkAllowed(looks: true)
+        expected = frontmost()
+        guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
+            throw VNCTransportError("\(app) is no longer in front")
+        }
+        let lines = try await WrangleVNC.recognizeText(try await capture())
+        try checkFront()
+        print(DrawLocate.report(display: CGRect(origin: origin, size: displaySize),
+                                found: queries.map { DrawLocate.find($0, in: lines, scale: scale, origin: origin) },
+                                lines: lines, scale: scale, origin: origin))
+        return 0
+    }
+
     private static func save(to path: String) async throws {
         if pinned { try checkFront() }
         let image = try await picture()
         if pinned { try checkFront() }
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
+        print(DrawLocate.displayLine(CGRect(origin: origin, size: displaySize)))
     }
 }

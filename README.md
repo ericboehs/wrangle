@@ -590,6 +590,22 @@ recording, so retrying never approves. Esc cancels listening or confirmation. Ev
 and pressing Return included, so mind what is in front. Tap the talk key or use **Stop** in the menu to interrupt
 a request; it can't undo steps already sent. Stopping lets go of any key or button the request was holding.
 
+**Ask your agents.** If you run named [pi](https://github.com/earendil-works/pi) sessions with pi-agent-link,
+say “ask Builder what broke the build”, “tell Wrangler to run the tests”, or “ask my agents who is busy” /
+“which agents are running”. The spoken name is matched against the live sessions (any case, part of the name, one
+letter wrong); when none or several match, the panel says so and names them instead of guessing. Status questions
+that name exactly one live session go to it too, as “What's your status?”: “what's Builder doing”, “Wrangler
+status”, “check on Builder”, “how's Wrangler going”, “go to Builder and ask it for a status update”; a leading
+“hey”, “ok”, “please” or “could you” before ask/tell is fine. A request that names no live agent (“check on
+Safari”, “what's the status of my build”) is handled as before. Before anything is sent the panel shows
+`Ask <full name>: “<exact words>”`; tap the talk key to send (a tap in the first 0.6 s does not count) or press
+Esc. Listing needs no tap. While it waits you can keep using the app; the answer appears in the panel marked `›`,
+and its first sentence or two are read aloud (Esc stops the voice; `--no-speak` turns it off). Long answers are cut,
+and no answer in two minutes says so. Answers are only shown and spoken: control, bidi and zero-width characters
+are removed and nothing in them is run. The message goes as from `Wrangle Voice` and says you spoke it. The relay
+is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the panel says agents are not set up.
+`wrangle agents list|parse|ask` is the same from a terminal.
+
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
 request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
 Esc to cancel; holding the key drops it. What the agent says shows marked `Agent ›`, so it cannot pass for one of
@@ -612,10 +628,27 @@ While the agent works:
   and an unanswered question is a no after 30 s. Time spent on questions and corrections does not count against the
   agent's five minutes.
 
+**Show me, not do it.** Ask where something is or how to do something ("where is the search bar?", "circle the
+Save button", "show me how to change the font") and the agent draws on the screen instead of clicking: a
+hand-drawn circle, box, arrow or short label, a few numbered for steps, on text it reads on the screen or on a
+point of the picture it saw (mapped to screen points, Retina included). Drawing sends no input, so it is never
+asked about. The drawing is click-through, never takes the keyboard, shows on every space, and goes on your
+next request, before each step the agent acts in, whenever a question is up, and 15 s after the last mark (Esc
+stays yours once the agent is done). It never appears in the agent's own
+pictures, which hold only the app in front and the menu bar. Because the agent reads pages that may be hostile, a
+drawing cannot pass for the panel: it is always below the panel's window level and kept out of its area (labels
+60 points away, so no words sit beside it; a mark the panel grows over goes at once), outlines only with no filled
+areas, at most five marks, no outline bigger than 480×320 points, labels only a step number or at most 24 letters,
+digits and plain punctuation with no risky word (send, delete, OK…) and no control or bidi characters, placed beside
+their target and never over other text on the screen. A point of the picture is the centre of its mark, and is
+refused once the app has moved to another display. Only the voice app draws: the
+`draw` tool and its words are offered with `--protocol` alone.
+
 From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immediately, without confirmation, in the
 app in front (which must be NAME, if given). At a terminal it asks the same questions as `Allow? [y/N]`; when its
 input is not a terminal it refuses those steps instead. `--protocol` is the voice app's line-JSON interface: out
-`step`, `ask {id, question, detail}`, `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
+`step`, `ask {id, question, detail}`, `draw {marks: [{shape, x, y, w, h, label}]}` (top-left screen points),
+`done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
 `resume` and `stop`. The model's words travel only in `step` and `done` texts; a question's words are composed by
 Wrangle from the checked step.
 

@@ -25,6 +25,15 @@
   The agent now has five minutes, not counting time waiting for you (a correction pauses it for two minutes at
   most). An approved step still gets every screen check and waives only the exact question asked
   (`this-mac --allow-ask`); questions quote only the risky word and show hidden characters as codes.
+- The voice agent shows instead of doing when asked where something is or how to do something: a `draw` tool
+  puts a hand-drawn circle, box, arrow or short label (a few numbered for steps) on text it finds on the screen or
+  on a point of its last picture, Retina mapped. The app draws them in a click-through overlay below its panel,
+  never in the panel's area or the agent's pictures, gone on the next request, before each act step, on any question and after 15 s
+  (Esc is not taken once the agent is done); at most five outlines, no fills, labels only a step number or 24
+  plain characters with no risky word, beside their target and never over other text on the screen. A point is
+  the centre of its mark, in a picture of at most 1280 pixels, and refused once the app is on another display. No input is
+  sent, so nothing is asked. `wrangle agent --protocol` sends them as `draw` lines; `this-mac --locate JSON` finds
+  text in screen points.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.
 - `wrangle voice` acts on what Parakeet Ultra (FluidAudio 0.18.8) hears in the whole recording, with Apple's live
   transcript in the panel while you speak. The first start downloads the model (~630 MB, once); until then, or if it
@@ -32,6 +41,14 @@
   ordinary words. `--speech parakeet|apple` chooses, `--no-vocabulary` drops the names, `--transcribe FILE` uses the
   chosen one, and `--keep DIR` saves each recording and what both heard. Parakeet's punctuation ("Command-Shift-T.",
   "Double-click", "github dot com", two sentences) is rewritten so `wrangle do` reads it.
+- Ask your named pi sessions by voice through pi-agent-link's relay: “ask Builder what broke the build”, “tell
+  Wrangler to run the tests”, “ask my agents who is busy”. Names are matched forgivingly but never guessed; a tap
+  confirms the exact words and the full session name; the answer shows in the panel and its first sentences are
+  spoken (`--no-speak`), cleaned of control, bidi and zero-width characters and never acted on. `wrangle agents
+  list|parse|ask` does the same from a terminal; without the relay, agents are simply not set up.
+- Natural status questions that name one live session (“what's Builder doing”, “Wrangler status”, “check on
+  Builder”, “go to Builder and ask it for a status update”) and fillers before ask/tell (“hey, ask …”) reach that
+  agent as “What's your status?”, with the usual confirmation; anything naming no live session routes as before.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 
 ## [0.10.0] - 2026-12-22

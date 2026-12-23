@@ -47,7 +47,7 @@ actor Parakeet {
             ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
                 .map { String($0.dropLast(4)) }.sorted()
         }
-        return running + installed
+        return AgentDesk.names + running + installed
     }
 }
 

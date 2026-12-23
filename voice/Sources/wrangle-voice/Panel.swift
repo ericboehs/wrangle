@@ -51,6 +51,8 @@ final class Panel: NSPanel {
     private let glass = NSGlassEffectView()
     private var style: Style?
     private var showing = 0
+    /// Where the panel now is, each time it is shown: the agent's drawing gives way to it.
+    var placed: (NSRect) -> Void = { _ in }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
@@ -172,6 +174,8 @@ final class Panel: NSPanel {
             orderFrontRegardless()
         }
         invalidateShadow()
+        // With where it slides in from.
+        placed(place.union(place.offsetBy(dx: 0, dy: 12)))
     }
 
     /// How loud the microphone is now, from 0 to 1.

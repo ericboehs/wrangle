@@ -22,6 +22,12 @@ module Wrangle
       stop and say so. The user may correct you while you work: follow the latest correction. Answer in one or
       two short sentences.
     TEXT
+    # Only the voice app can show a drawing.
+    DRAWING = <<~TEXT
+      When the user asks where something is, or how to do something, show them instead of doing it: look, then
+      draw a circle, box, arrow or short label on the text you see (or on x, y in the picture), a few numbered
+      labels for steps, and say in a few words what to do. Do not click or type for such a question.
+    TEXT
 
     def self.binary
       name = ENV.fetch("WRANGLE_PI", "pi")
@@ -34,6 +40,7 @@ module Wrangle
     def self.tool(argv)
       return 5 unless VoiceCommand.mac?
       return exec(VncTool.binary, *AgentGuard.new.look, "--shot", ENV.fetch("WRANGLE_AGENT_SHOT")) if argv == ["look"]
+      return AgentDraw.tool(argv) if argv.first == "draw"
 
       from = argv.size == 4 && argv[2] == "--from" && argv[3].match?(/\A\d+\z/)
       return 2 unless argv.first == "act" && (argv.size == 2 || from)
@@ -83,7 +90,7 @@ module Wrangle
         env = { "WRANGLE_AGENT_RUBY" => RbConfig.ruby, "WRANGLE_AGENT_SCRIPT" => EXE,
                 "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_PINS" => pins,
                 "WRANGLE_AGENT_REQUEST" => request, "WRANGLE_AGENT_DIR" => dir, "WRANGLE_AGENT_SAID" => path("said"),
-                "WRANGLE_AGENT_ASKS" => @asks ? "1" : "0" }
+                "WRANGLE_AGENT_ASKS" => @asks ? "1" : "0", "WRANGLE_AGENT_DRAWS" => @protocol ? "1" : "0" }
         converse(env, command(options["--model"]), "Spoken request: #{request}")
       end
     rescue Errno::ENOENT, Errno::EACCES
@@ -115,8 +122,9 @@ module Wrangle
 
     def command(model)
       args = %w[--mode rpc --no-session --no-extensions --no-builtin-tools --no-skills --no-context-files
-                --no-mcp --no-prompt-templates --no-approve --tools screen,act]
-      args.push("-e", EXTENSION, "--system-prompt", PROMPT, "--thinking", "low")
+                --no-mcp --no-prompt-templates --no-approve --tools]
+      args.push(@protocol ? "screen,act,draw" : "screen,act")
+      args.push("-e", EXTENSION, "--system-prompt", @protocol ? PROMPT + DRAWING : PROMPT, "--thinking", "low")
       model ? args.push("--model", model) : args
     end
 
@@ -240,10 +248,13 @@ module Wrangle
     def pi_event(data)
       case data["type"]
       when "tool_execution_start"
-        step = data["toolName"] == "screen" ? "Looking…" : "Act: #{data.dig("args", "request")}"
+        step = { "screen" => "Looking…", "draw" => "Drawing…" }.fetch(data["toolName"]) do
+          "Act: #{data.dig("args", "request")}"
+        end
         step = step.gsub(/[[:space:]]+/, " ")[0, 120]
         @protocol ? emit("step", text: step) : puts(step)
         $stdout.flush
+      when "tool_execution_end" then drawn if data["toolName"] == "draw" && @protocol
       when "message_end"
         @message = data["message"] if data.dig("message", "role") == "assistant"
       when "response"
@@ -251,6 +262,19 @@ module Wrangle
       when "extension_ui_request" then ui_request(data)
       when "agent_settled" then settle(data)
       end
+    end
+
+    # What the draw tool placed goes to the app once, checked again here; the file is gone afterwards.
+    def drawn
+      file = path("drawing.json")
+      return unless File.exist?(file)
+
+      drawing = JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub)
+      File.delete(file)
+      marks = AgentDraw.clean(drawing["marks"])
+      emit("draw", marks:, avoid: AgentDraw.boxes(drawing["avoid"])) if marks.any?
+    rescue JSON::ParserError, EncodingError, NoMethodError, TypeError
+      FileUtils.rm_f(file)
     end
 
     # The run is over: pi has nothing more to do.

@@ -118,6 +118,7 @@ module Wrangle
                                           ask pi to look and act on this Mac, pinned to the app in front
         wrangle voice [--dry-run] [--agent [--agent-model M]]
                                           hold ctrl+option+space to speak; optionally confirm a pi fallback
+        wrangle agents list|parse|ask     ask your named pi sessions through pi-agent-link's relay
         wrangle here ARGS...              on a Linux desktop: its windows, a screenshot, keys, text, clicks
                                           and scrolling; see wrangle here --help
         wrangle atspi ARGS...             read and act on one app of a Linux desktop, here or over ssh (apps,
@@ -138,6 +139,7 @@ module Wrangle
       return VoiceCommand.run(argv) if command == "voice"
       return AgentCommand.new.run(argv) if command == "agent"
       return AgentCommand.tool(argv) if command == "agent-tool"
+      return AgentsCommand.new.run(argv) if command == "agents"
       return AtspiCommand.run(argv) if command == "atspi"
       return here_command(argv) if command == "here"
       return instant(argv) if command == "do"

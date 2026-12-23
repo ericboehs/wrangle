@@ -6,6 +6,8 @@ import VoiceCore
 final class App: NSObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let panel = Panel()
+    /// The agent's drawing, gone on the next request, when the agent acts and whenever a question is up.
+    private let overlay = Overlay()
     private let hotKeys = HotKeys()
     private var session = Session.idle
     private var mic: Microphone?
@@ -23,8 +25,12 @@ final class App: NSObject {
     private let dry: Bool
     private let direct: Bool
     private let agent: (pi: String, path: String, model: String)?
+    /// Questions to the user's named agent sessions (AgentDesk.swift).
+    private let desk: AgentDesk
 
     init(_ args: [String]) throws {
+        var options = Agents.Options()
+        let args = try options.take(args)
         guard args.count >= 6, args[0] == "--ruby", args[2] == "--wrangle", args[4] == "--key" else {
             throw Problem("Start with wrangle voice")
         }
@@ -40,6 +46,7 @@ final class App: NSObject {
         if direct { rest.removeFirst() }
         guard rest.isEmpty || (rest.count == 2 && rest.first == "--heard") else { throw Problem("Invalid voice arguments") }
         heard = rest.last
+        desk = AgentDesk(ruby: ruby, wrangle: wrangle, chord: chord, dry: dry, options: options)
         super.init()
     }
 
@@ -54,11 +61,14 @@ final class App: NSObject {
         status.menu = menu
         hotKeys.change = { [weak self] down in self?.key(down) }
         hotKeys.cancel = { [weak self] in self?.escape() }
+        panel.placed = { [weak self] frame in self?.overlay.avoid(panel: frame) }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         Hearing.shared.announce = { [weak self] message, style in
-            if self?.session == .idle { self?.finish(message, as: style) }
+            guard let self, Agents.mayAnnounce(session, asking: desk.asking) else { return }
+            finish(message, as: style)
         }
         if heard == nil { Hearing.shared.warm() }
+        connectDesk()
         if !dry { askToControl() }
         NSApp.run()
     }
@@ -84,9 +94,27 @@ final class App: NSObject {
         finish("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
     }
 
-    @objc private func quit() { stop(); NSApp.terminate(nil) }
+    @objc private func quit() { desk.stop(); stop(); NSApp.terminate(nil) }
+
+    private func connectDesk() {
+        desk.present = { [weak self] style, heading, detail, hint, seconds in
+            guard let self else { return }
+            timer?.cancel()
+            panel.show(style, heading, detail: detail, hint: hint)
+            guard let seconds else { return }
+            timer = Task { [panel] in
+                try? await Task.sleep(for: seconds)
+                if !Task.isCancelled { panel.hide() }
+            }
+        }
+        desk.dismiss = { [weak self] in self?.finish("") }
+        desk.state = { [weak self] in (self?.session ?? .idle, self?.process != nil) }
+        desk.escapeKey = { [weak self] on in try? self?.hotKeys.enableEscape(on) }
+        desk.warm()
+    }
 
     @objc private func stop() {
+        overlay.clear()
         tell(.stop)
         agentInput = nil
         question?.cancel()
@@ -125,6 +153,8 @@ final class App: NSObject {
         // The check mark is already the badge.
         if style == .done, heading.hasPrefix("✓ ") { heading.removeFirst(2) }
         panel.show(style, heading, detail: parts.count > 1 ? parts[1] : "")
+        // The answer stays with the drawing it explains; Esc stays the user's: the drawing goes by itself.
+        if Drawing.holdsEscape(session) { try? hotKeys.enableEscape(true) }
         timer = Task {
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { panel.hide() }
@@ -136,6 +166,7 @@ final class App: NSObject {
     }
 
     private func escape() {
+        if session == .idle, desk.escape() { return }
         switch session.escape() {
         case .stop: stop()
         case .resume:
@@ -164,6 +195,17 @@ final class App: NSObject {
     private func key(_ down: Bool) {
         let now = ContinuousClock.now
         if down {
+            desk.hush()
+            if session == .idle, desk.press() {
+                // A tap sends on release; holding on drops the question and listens instead.
+                holding = Task {
+                    try? await Task.sleep(for: Session.tap)
+                    guard !Task.isCancelled, desk.hold() else { return }
+                    timer?.cancel()
+                    if session.press(now: .now) == .listen { listen() }
+                }
+                return
+            }
             let before = session
             switch session.press(now: now) {
             case .listen: timer?.cancel(); listen()
@@ -200,6 +242,7 @@ final class App: NSObject {
             return
         }
         holding?.cancel()
+        if desk.release() { return }
         switch session.release(now: now) {
         case .confirmed(let plan):
             timer?.cancel()
@@ -219,6 +262,8 @@ final class App: NSObject {
     }
 
      private func listen() {
+        overlay.clear()
+        desk.hush()
         do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, as: .failure); return }
         let correcting = session != .listening
         let hint = correcting ? correctionHint(chord) : "Tap \(keys(chord)) to send  ·  esc to cancel"
@@ -259,6 +304,7 @@ final class App: NSObject {
                 try Task.checkCancellation()
                 let request = clean(text)
                 guard !request.isEmpty else { finish(""); return }
+                if try await desk.take(request) { session.cancel(); return }
                 // Settled now and named in any question: the run happens there, or not at all.
                 guard let app = NSWorkspace.shared.frontmostApplication?.localizedName, !app.isEmpty else {
                     throw Problem("Cannot tell which app is in front.")
@@ -297,6 +343,7 @@ final class App: NSObject {
 
     private func confirm(_ question: String, detail: String, until deadline: ContinuousClock.Instant) throws {
         try hotKeys.enableEscape(true)
+        overlay.clear()
         panel.show(.ask, question, detail: detail, hint: answers(chord))
         timer = Task {
             try? await Task.sleep(until: deadline, clock: .continuous)
@@ -337,12 +384,15 @@ final class App: NSObject {
     private func hear(_ message: AgentMessage) -> (String, Int32)? {
         switch message {
         case .step(let text), .other(let text):
+            // Never up while the agent clicks: it could stand in the way of the click.
+            if Drawing.clears(step: text) { overlay.clear() }
             steps.append(brief(text, characters: 440))
             while steps.count > 3 || steps.joined(separator: "\n").count > 450 { steps.removeFirst() }
             showAgent()
         case let .ask(id, question, detail):
             guard session.ask(id) else { tell(.answer(id, yes: false)); return nil }
             timer?.cancel()
+            overlay.clear()
             panel.show(.ask, question, detail: detail, hint: questionHint(chord))
             self.question = Task {
                 try? await Task.sleep(for: Session.answerWait)
@@ -350,6 +400,9 @@ final class App: NSObject {
                 tell(.answer(id, yes: false))
                 showAgent()
             }
+        case let .draw(marks, avoid):
+            // Only while the agent plainly works: never with a question or a correction up.
+            if case .agent = session { overlay.show(marks, avoiding: avoid, panel: panel.isVisible ? panel.frame : .zero) }
         case .done(let text): return (text, 0)
         case .failed(let text): return (text, 1)
         }

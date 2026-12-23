@@ -126,4 +126,14 @@ class InstantTest < Minitest::Test
     end
     assert_equal "key", here.steps("switch to next tab").first["action"]
   end
+
+  # Recognition writes TextEdit as two words. They go on as heard: the Mac tool knows which apps there are.
+  def test_an_app_name_heard_as_two_words_reaches_the_mac_tool_whole
+    here = Wrangle::Instant.new(here: true)
+    ["open text edit", "Open text edit.", "switch to text edit", "launch text edit"].each do |request|
+      assert_equal [{ "action" => "open", "app" => "text edit" }], here.steps(request), request
+    end
+    assert_equal [{ "action" => "hide", "app" => "face time" }], here.steps("hide face time")
+    assert_equal [{ "action" => "open", "app" => "text-edit" }], here.steps("open text-edit")
+  end
 end

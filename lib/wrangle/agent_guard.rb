@@ -200,9 +200,12 @@ module Wrangle
 
     def normalize(name) = name.to_s.downcase.delete_suffix(".app").squeeze(" ").strip
 
+    # The Mac tool finds iTerm for "i term": such a spelling is on a list too. Only for lists that refuse.
     def listed?(list, name, bundle = nil)
-      list.include?(normalize(name)) || (!bundle.to_s.empty? && list.include?(normalize(bundle)))
+      list.any? { collapse(_1) == collapse(name) } || (!bundle.to_s.empty? && list.include?(normalize(bundle)))
     end
+
+    def collapse(name) = normalize(name).gsub(/[[:space:]\p{Pd}]+/, "")
 
     def store?(name, bundle = nil) = listed?(STORES, name, bundle)
 

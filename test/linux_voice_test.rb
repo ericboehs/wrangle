@@ -45,7 +45,10 @@ class LinuxVoiceTest < Minitest::Test
       @stopped = 0
     end
 
-    def call(args, expected: nil)
+    # As LinuxVoiceRunner: nothing starts once the run is no longer wanted.
+    def call(args, expected: nil, live: -> { true })
+      return ["stopped", 1] unless live.call
+
       @calls << [args, expected]
       reply = @replies.shift
       reply.respond_to?(:call) ? reply.call : reply
@@ -97,7 +100,8 @@ class LinuxVoiceTest < Minitest::Test
     @runner.replies = [[NEW_TAB, 0], ["step 1 key \"ctrl+t\" ok", 0]]
     tap_key
 
-    assert_equal [%w[record heard], [["New tab", "--front", "--dry-run"], nil], [["New tab", "--front"], NEW_TAB]],
+    assert_equal [%w[record heard], [["New tab", "--front", "--dry-run"], nil],
+                  [["New tab", "--front", "--window", "0x1"], NEW_TAB]],
                  [@ears.calls.map(&:to_s), *@runner.calls]
     assert_includes @hud.said, [:working, "New tab", "Running…", ""]
     assert_equal [:done, "Press Ctrl-T", "", ""], @hud.last
@@ -119,7 +123,7 @@ class LinuxVoiceTest < Minitest::Test
 
     @now += 3
     tap_key
-    assert_equal [["Click delete", "--front"], DELETE], @runner.calls.last
+    assert_equal [["Click delete", "--front", "--window", "0x1"], DELETE], @runner.calls.last
     assert_includes @hud.said, [:hide, true], "the panel is out of the picture a click reads"
     assert_equal [:done, "Click “Delete”", "", ""], @hud.last
   end
@@ -147,6 +151,59 @@ class LinuxVoiceTest < Minitest::Test
     @now += 9
     tap_key
     assert_equal 3, @runner.calls.length, "a tap after the question expired does nothing"
+  end
+
+  # A tap that comes right after the question was meant to talk again, not to say yes.
+  def test_a_tap_right_after_the_question_is_not_a_yes
+    @ears.text = "Click delete."
+    @runner.replies = [[DELETE, 0], ["step 1 click \"Delete\" ok at 10,20", 0]]
+    tap_key
+    tap_key
+    @now += 0.3
+    tap_key
+    assert_equal :confirming, @voice.state
+    assert_equal 1, @runner.calls.length
+    @now += 0.5
+    tap_key
+    assert_equal 2, @runner.calls.length
+  end
+
+  def queued_jobs
+    @jobs = []
+    @voice = voice(job: ->(work) { @jobs << work })
+  end
+
+  def run_job
+    @jobs.shift.call
+    @voice.drain
+  end
+
+  # Stopped while voxtype still transcribes: that is cancelled too, so its words never come back.
+  def test_a_stop_while_hearing_cancels_the_transcription
+    queued_jobs
+    tap_key
+    tap_key
+    assert_equal :running, @voice.state
+    @voice.handle(:toggle)
+    assert_equal %i[record cancel], @ears.calls
+    @ears.text = "new tab"
+    run_job
+    assert_empty @runner.calls
+  end
+
+  # A stop before `wrangle do` has started, while there is no process yet to end, is not lost.
+  def test_a_stop_before_the_run_starts_is_kept
+    queued_jobs
+    @ears.text = "new tab"
+    @runner.replies = [[NEW_TAB, 0], ["step 1 ok", 0]]
+    tap_key
+    tap_key
+    run_job # heard
+    run_job # previewed; the run is next
+    assert_equal 1, @jobs.length
+    @voice.handle(:stop)
+    run_job
+    assert_equal 1, @runner.calls.length, "only the preview ran"
   end
 
   def test_esc_while_listening_cancels_the_recording

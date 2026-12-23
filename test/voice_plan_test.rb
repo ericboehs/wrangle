@@ -23,7 +23,10 @@ class VoicePlanTest < Minitest::Test
              { action: "click", says: "Empty Trash" }, { action: "key", key: "super+q" },
              { action: "key", key: "super+BackSpace" }, { action: "key", key: "ctrl+q" },
              { action: "key", key: "alt+F4" }, { action: "key", key: "super+w" },
-             { action: "key", key: "super+shift+q" }]
+             { action: "key", key: "super+shift+q" },
+             # Linux: the desktop takes Super chords (a terminal, another workspace); Delete trashes files.
+             { action: "key", key: "super+Return" }, { action: "key", key: "super+1" },
+             { action: "key", key: "Delete" }, { action: "key", key: "shift+Delete" }]
     risky.each { assert plan([{ action: "key", key: "ctrl+t" }, _1]).risky?, _1.inspect }
 
     safe = [{ action: "click", says: "Save" }, { action: "click", says: "Sender" }, { action: "key", key: "ctrl+w" },

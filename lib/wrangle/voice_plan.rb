@@ -9,9 +9,10 @@ module Wrangle
   class VoicePlan
     RISKY_WORDS = /\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|
                     restart|check\s*out|clear|archive|discard|reset|trash)\b/ix
-    # [modifiers, key]: Command-Q, Command-Delete and Command-Backspace on the Mac; Ctrl-Q, Alt-F4 and Omarchy's
-    # Super-W (close the window) here.
-    RISKY_KEYS = [[%w[super], %w[q delete backspace]], [%w[ctrl], %w[q]], [%w[alt], %w[f4]], [%w[super], %w[w]]].freeze
+    # [modifiers, key]: Command-Q, Command-Delete and Command-Backspace on the Mac; Ctrl-Q, Alt-F4 and Delete here,
+    # which in a file manager moves to the trash (Shift-Delete deletes for good). Any Super chord asks too: the
+    # desktop takes those, to open a terminal, close a window or change workspace, and the steps after it go there.
+    RISKY_KEYS = [[%w[super], %w[q delete backspace]], [%w[ctrl], %w[q]], [%w[alt], %w[f4]], [[], %w[delete]]].freeze
     NAMES = { "super" => "Super", "ctrl" => "Ctrl", "alt" => "Alt", "shift" => "Shift", "space" => "Space",
               "BackSpace" => "Backspace", "Delete" => "Delete", "Page_Down" => "Page Down", "Page_Up" => "Page Up",
               "bracketleft" => "[", "bracketright" => "]", "plus" => "+", "minus" => "-" }.freeze
@@ -69,7 +70,7 @@ module Wrangle
       when "click" then step["says"].to_s.match?(RISKY_WORDS)
       when "key"
         *held, key = step["key"].to_s.downcase.split("+")
-        RISKY_KEYS.any? { |mods, keys| (mods - held).empty? && keys.include?(key) }
+        held.include?("super") || RISKY_KEYS.any? { |mods, keys| (mods - held).empty? && keys.include?(key) }
       else false
       end
     end

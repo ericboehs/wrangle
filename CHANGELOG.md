@@ -12,9 +12,11 @@
   own (Parakeet Ultra Q8_0; its own config and runtime directory, nothing of the user's voxtype or Omarchy's
   touched). The panel is wrangle's own layer-shell surface (GTK 4, gtk4-layer-shell), in the Omarchy theme's
   colours, never a notification, never with the keyboard, and off the screen while a request reads it. Risky clicks
-  and keys ask first, as on the Mac, plus Ctrl–Q, Alt–F4 and Super–W; requests it does not understand say the agent
+  and keys ask first, as on the Mac, plus Ctrl–Q, Alt–F4, Delete and any Super chord; requests it does not understand say the agent
   is not on Linux yet. `--bind` binds the key until it quits; otherwise it prints the line for `bindings.lua`.
-  `wrangle doctor` says whether voxtype, the model and the panel are there.
+  `wrangle doctor` says whether voxtype, the model and the panel are there. One runs at a time; the run is pinned
+  to the confirmed window (`wrangle do --front --window ADDRESS`); a stop is never lost, and a cancelled
+  transcription never becomes the next request's words.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with
   on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
 - `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`

@@ -8,7 +8,48 @@ class LinuxVoiceCommandTest < Minitest::Test
 
   def test_its_directory_is_in_the_runtime_dir
     assert_equal "/run/user/7/wrangle-voice", Command.dir({ "XDG_RUNTIME_DIR" => "/run/user/7" })
-    assert_equal File.join(Dir.tmpdir, "wrangle-voice"), Command.dir({})
+    # Not in a shared /tmp, where anyone could make it first.
+    assert_raises(Wrangle::DriverUnavailable) { Command.dir({}) }
+  end
+
+  def test_its_directory_must_be_its_own
+    Dir.mktmpdir("wv", "/tmp") do |base|
+      with_env("XDG_RUNTIME_DIR" => base) do
+        assert_equal File.join(base, "wrangle-voice"), Wrangle::LinuxVoiceDaemon.made_dir
+        File.chmod(0o755, File.join(base, "wrangle-voice"))
+        assert_raises(Wrangle::DriverUnavailable) { Wrangle::LinuxVoiceDaemon.made_dir }
+        FileUtils.rm_rf(File.join(base, "wrangle-voice"))
+        File.symlink(Dir.mktmpdir("other", "/tmp"), File.join(base, "wrangle-voice"))
+        assert_raises(Wrangle::DriverUnavailable) { Wrangle::LinuxVoiceDaemon.made_dir }
+      end
+    end
+  end
+
+  # Two quick taps while it loads its model: the second sees it starting and starts no other.
+  def test_a_tap_while_it_starts_starts_no_second_one
+    Dir.mktmpdir("wv", "/tmp") do |base|
+      with_env("XDG_RUNTIME_DIR" => base) do
+        held = Wrangle::LinuxVoiceDaemon.lock(Wrangle::LinuxVoiceDaemon.made_dir)
+        launched = []
+        daemon = Wrangle::LinuxVoiceDaemon.singleton_class
+        daemon.alias_method(:real_launched?, :launched?)
+        daemon.define_method(:launched?) { |options, **| (launched << options) && false }
+        assert Wrangle::LinuxVoiceDaemon.starting?
+        assert_equal 0, Command.tap("toggle", { key: "ctrl+alt+space" })
+        assert_output(/already running/) { assert_equal 0, Command.run(%w[start]) }
+        assert_empty launched
+        held.close
+        refute Wrangle::LinuxVoiceDaemon.starting?
+      ensure
+        daemon.alias_method(:launched?, :real_launched?)
+      end
+    end
+  end
+
+  def test_a_tap_that_starts_it_again_keeps_a_dry_run
+    command = Command.toggle_command({ dry: true, heard: "new tab" })
+    assert command.end_with?("voice toggle --dry-run --heard new\\ tab"), command
+    assert_equal Command.toggle_command, Command.toggle_command({ key: "ctrl+alt+j", bind: true })
   end
 
   def test_usage
@@ -84,7 +125,48 @@ class LinuxVoiceCommandTest < Minitest::Test
     end
   end
 
+  def runner_script(dir, body)
+    exe = File.join(dir, "wrangle")
+    File.write(exe, body)
+    exe
+  end
+
+  # A stop that came before the run had a process is kept: the run does not start.
+  def test_the_runner_starts_nothing_once_stopped
+    Dir.mktmpdir do |dir|
+      exe = runner_script(dir, "File.write(#{File.join(dir, "ran").inspect}, 'yes')")
+      runner = Wrangle::LinuxVoiceRunner.new(exe:)
+      assert_equal Wrangle::LinuxVoiceRunner::STOPPED, runner.call(["new tab"], live: -> { false })
+      refute File.exist?(File.join(dir, "ran"))
+    end
+  end
+
+  # KILL follows TERM only for a run that is still going: never at a pid that ended, perhaps someone else's now.
+  def test_the_runner_kills_only_what_is_still_running
+    Dir.mktmpdir do |dir|
+      exe = runner_script(dir, "trap('TERM') { exit 0 }; puts 'up'; $stdout.flush; sleep 5")
+      sent = []
+      kill = ->(signal, pid) { (sent << signal) && Process.kill(signal, pid) }
+      runner = Wrangle::LinuxVoiceRunner.new(exe:, grace: 0.3, kill:)
+      thread = Thread.new { runner.call([]) }
+      sleep 0.05 until runner.instance_variable_get(:@pid)
+      sleep 0.3 # its TERM trap is set
+      runner.stop
+      assert_equal 0, thread.value.last
+      sleep 0.5
+      assert_equal ["TERM"], sent
+    end
+  end
+
   private
+
+  def with_env(values)
+    saved = values.keys.to_h { [_1, ENV.fetch(_1, nil)] }
+    values.each { |name, value| ENV[name] = value }
+    yield
+  ensure
+    saved.each { |name, value| ENV[name] = value }
+  end
 
   def with_socket(path)
     Command.instance_variable_set(:@socket_path, path)

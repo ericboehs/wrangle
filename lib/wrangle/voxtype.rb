@@ -56,11 +56,14 @@ module Wrangle
       @sleeper = sleeper
       @clock = clock
       @pid = nil
+      @take = 0
     end
 
     def config_path = File.join(dir, "voxtype.toml")
     def state_path = File.join(dir, "state")
-    def heard_path = File.join(dir, "heard.txt")
+    # Each recording's words go to a file of its own: voxtype takes the file of a start it ignores, as it does
+    # while it transcribes, for the transcript it is working on.
+    def heard_path = File.join(dir, "heard-#{@take}.txt")
     def runtime = File.join(dir, "run")
     # The daemon's microphone level, 16-byte records; the panel reads it.
     def levels = File.join(runtime, "voxtype/audio.sock")
@@ -83,7 +86,7 @@ module Wrangle
 
         [output]
         mode = "file"
-        file_path = #{quoted(heard_path)}
+        file_path = #{quoted(File.join(dir, "heard.txt"))}
         file_mode = "overwrite"
         fallback_to_clipboard = false
         keep_undelivered_text = false
@@ -120,10 +123,11 @@ module Wrangle
       FileUtils.mkdir_p(runtime, mode: 0o700)
       File.chmod(0o700, dir, runtime)
       File.write(config_path, config)
-      FileUtils.rm_f([state_path, heard_path])
-      @pid = Process.spawn(daemon_env, @binary, "-c", config_path, "--tray=false",
-                           "--omarchy-link-settings-plugin=false", "daemon",
-                           in: File::NULL, out: log, err: log, pgroup: true)
+      FileUtils.rm_f([state_path, *transcripts])
+      # Quiet: errors only, so no transcript reaches the log whatever RUST_LOG says. Appended, as the app's own.
+      @pid = Process.spawn(daemon_env.merge("RUST_LOG" => nil), @binary, "-c", config_path, "--tray=false",
+                           "--omarchy-link-settings-plugin=false", "-q", "daemon",
+                           in: File::NULL, out: [log, "a"], err: [log, "a"], pgroup: true)
       wait_for(READY, "voxtype did not load its model; see #{log}") do
         raise DriverUnavailable, "voxtype stopped; see #{log}" if gone?
 
@@ -133,7 +137,7 @@ module Wrangle
 
     # Ends the daemon. What was heard last is not kept.
     def stop
-      FileUtils.rm_f([heard_path, "#{heard_path}.done"])
+      FileUtils.rm_f(transcripts)
       return unless @pid
 
       Process.kill("TERM", @pid)
@@ -161,8 +165,12 @@ module Wrangle
       ""
     end
 
+    # A transcription still going (of a recording that was cancelled meanwhile) is cancelled first: voxtype would
+    # ignore the start and write that one's words where this one's go.
     def record
-      FileUtils.rm_f([heard_path, "#{heard_path}.done"])
+      settle
+      FileUtils.rm_f(transcripts)
+      @take += 1
       command("start", "--file=#{heard_path}", "--no-osd")
     end
 
@@ -180,9 +188,20 @@ module Wrangle
         idle_since && @clock.call - idle_since > 1
       end
       File.file?(heard_path) ? File.read(heard_path, encoding: Encoding::UTF_8).scrub.strip : ""
+    ensure
+      FileUtils.rm_f(transcripts) # read once, not kept
     end
 
     private
+
+    def transcripts = Dir.glob(File.join(dir, "heard*.txt{,.done}"))
+
+    def settle
+      return if ["idle", ""].include?(state)
+
+      command("cancel")
+      wait_for(5, "voxtype did not stop transcribing") { state == "idle" }
+    end
 
     # A daemon of this app's that outlived it (killed, so it could not stop it) holds the lock: it goes first. Only
     # one started with this config, as its command line shows.

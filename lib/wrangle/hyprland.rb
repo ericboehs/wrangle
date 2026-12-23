@@ -65,6 +65,15 @@ module Wrangle
       expect(now)
     end
 
+    # Keys go to this window, which must be the one in front now: the one a caller confirmed.
+    def pin(address)
+      now = front
+      raise Moved, "#{now ? now["class"] : "nothing"} is in front now, not the window it was for" unless
+        now && now["address"] == address
+
+      expect(now)
+    end
+
     # The browser that opens an address, as its desktop entry's id, or nil.
     def default_browser
       output, ok = @run.call("xdg-settings", "get", "default-web-browser")

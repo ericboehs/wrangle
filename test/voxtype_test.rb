@@ -9,15 +9,21 @@ class VoxtypeTest < Minitest::Test
     config=$2
     shift 2
     state=$(sed -n 's/^state_file = "\\(.*\\)"/\\1/p' "$config")
-    heard=$(sed -n 's/^file_path = "\\(.*\\)"/\\1/p' "$config")
+    now=$(cat "$state" 2>/dev/null)
     case "$*" in
       *daemon)
         echo "$XDG_RUNTIME_DIR $PIPEWIRE_RUNTIME_DIR" > "$state.env"; echo idle > "$state"
         mkdir -p "$XDG_RUNTIME_DIR/voxtype"; echo $$ > "$XDG_RUNTIME_DIR/voxtype/pid"
         trap 'kill $!; exit 0' TERM; sleep 30 & wait ;;
-      "record start"*) echo recording > "$state"; echo "$*" >> "$state.log" ;;
-      "record stop") echo idle > "$state"; if [ -f "$state.say" ]; then mv "$state.say" "$heard"; fi ;;
-      "record cancel") echo idle > "$state" ;;
+      # As voxtype does: a start while it transcribes is ignored, but the words go to the file it names.
+      "record start"*)
+        echo "${3#--file=}" > "$state.file"; echo "$*" >> "$state.log"
+        if [ "$now" = transcribing ]; then mv "$state.late" "$(cat "$state.file")"; echo idle > "$state"
+        else echo recording > "$state"; fi ;;
+      "record stop")
+        [ "$now" = recording ] || exit 0
+        echo idle > "$state"; if [ -f "$state.say" ]; then mv "$state.say" "$(cat "$state.file")"; fi ;;
+      "record cancel") echo idle > "$state"; rm -f "$state.late" ;;
     esac
   SH
 
@@ -80,7 +86,7 @@ class VoxtypeTest < Minitest::Test
       assert_equal "40700", format("%o", File.stat(File.join(dir, "voice/run")).mode)
       ears.record
       assert_equal "recording", ears.state
-      assert_match(/start --file=.*heard.txt --no-osd/, File.read(File.join(dir, "voice/state.log")))
+      assert_match(/start --file=.*heard-1.txt --no-osd/, File.read(File.join(dir, "voice/state.log")))
       File.write(File.join(dir, "voice/state.say"), "Open Ghosty.\n")
       assert_equal "Open Ghosty.", ears.heard
       ears.record
@@ -89,7 +95,52 @@ class VoxtypeTest < Minitest::Test
       refute ears.gone?
       ears.stop
       assert ears.gone?
-      refute File.exist?(File.join(dir, "voice/heard.txt")), "what was heard is not kept"
+      assert_empty Dir.glob(File.join(dir, "voice/heard*")), "what was heard is not kept"
+    ensure
+      ears&.stop
+    end
+  end
+
+  def test_words_are_deleted_once_read
+    with_fake do |binary, dir|
+      ears = Wrangle::Voxtype.new(binary:, dir: File.join(dir, "voice"))
+      ears.start
+      ears.record
+      File.write(File.join(dir, "voice/state.say"), "New tab.\n")
+      assert_equal "New tab.", ears.heard
+      assert_empty Dir.glob(File.join(dir, "voice/heard*"))
+    ensure
+      ears&.stop
+    end
+  end
+
+  # A request stopped while it was transcribed, then a new one at once: the late words of the first are not
+  # taken for the second's.
+  def test_a_transcription_still_going_is_cancelled_before_the_next_recording
+    with_fake do |binary, dir|
+      ears = Wrangle::Voxtype.new(binary:, dir: File.join(dir, "voice"))
+      ears.start
+      ears.record
+      File.write(File.join(dir, "voice/state"), "transcribing\n")
+      File.write(File.join(dir, "voice/state.late"), "Click delete.\n")
+      ears.record
+      File.write(File.join(dir, "voice/state.say"), "New tab.\n")
+      assert_equal "New tab.", ears.heard
+    ensure
+      ears&.stop
+    end
+  end
+
+  def test_it_logs_quietly_and_appends
+    with_fake do |binary, dir|
+      log = File.join(dir, "voice.log")
+      File.write(log, "before\n")
+      File.write(binary, File.read(binary).sub("case", "echo \"args $* RUST_LOG=${RUST_LOG-unset}\"\ncase"))
+      ears = Wrangle::Voxtype.new(binary:, dir: File.join(dir, "voice"), env: { "RUST_LOG" => "debug" })
+      ears.start(log:)
+      text = File.read(log)
+      assert text.start_with?("before\n"), "the app's log is kept"
+      assert_match(/args .* -q daemon RUST_LOG=unset/, text)
     ensure
       ears&.stop
     end

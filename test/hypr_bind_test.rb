@@ -27,7 +27,8 @@ class HyprBindTest < Minitest::Test
     key.unbind
     assert_equal [%w[hyprctl binds -j],
                   ["hyprctl", "eval",
-                   'hl.bind("CTRL + ALT + SPACE", hl.dsp.exec_cmd("/usr/bin/ruby /x/wrangle voice toggle"))'],
+                   'hl.bind("CTRL + ALT + SPACE", hl.dsp.exec_cmd("/usr/bin/ruby /x/wrangle voice toggle")' \
+                   ', { description = "Wrangle Voice: /usr/bin/ruby /x/wrangle voice toggle" })'],
                   ["hyprctl", "eval", 'hl.unbind("CTRL + ALT + SPACE")']], calls
   end
 
@@ -52,6 +53,41 @@ class HyprBindTest < Minitest::Test
                                { "modmask" => 64, "key" => "SPACE", "submap" => "" }])
     run, = hyprctl(binds: in_submap)
     assert Wrangle::HyprBind.new("ctrl+alt+space", "x", run:).bind
+  end
+
+  # Left by an app that was killed: taken over, so it is let go of at the end instead of swallowing Esc for good.
+  def test_its_own_bind_left_from_before_is_taken_over
+    lua = JSON.generate([{ "modmask" => 0, "key" => "ESCAPE", "submap" => "", "dispatcher" => "__lua",
+                           "arg" => "200", "description" => "Wrangle Voice: ruby wrangle voice escape" }])
+    hyprlang = JSON.generate([{ "modmask" => 0, "key" => "Escape", "submap" => "", "dispatcher" => "exec",
+                                "arg" => "ruby wrangle voice escape", "description" => "" }])
+    [lua, hyprlang].each do |binds|
+      run, calls = hyprctl(binds:)
+      key = Wrangle::HyprBind.new("escape", "ruby wrangle voice escape", run:)
+      refute key.taken?
+      assert key.bind
+      key.unbind
+      assert_equal ["hyprctl", "eval", 'hl.unbind("ESCAPE")'], calls.last
+
+      run, calls = hyprctl(binds:)
+      Wrangle::HyprBind.new("escape", "ruby wrangle voice escape", run:).reclaim
+      assert_equal ["hyprctl", "eval", 'hl.unbind("ESCAPE")'], calls.last
+      run, calls = hyprctl(binds:)
+      Wrangle::HyprBind.new("escape", "someone else's", run:).reclaim
+      assert_equal 1, calls.length
+    end
+  end
+
+  def test_when_hyprland_cannot_say_the_key_counts_as_taken
+    [["", false], ["not json", true]].each do |answer|
+      calls = []
+      run = ->(*command, **) { (calls << command) && answer }
+      key = Wrangle::HyprBind.new("escape", "x", run:)
+      assert key.taken?
+      refute key.bind
+      key.unbind
+      assert_equal 2, calls.length, "nothing bound, so nothing let go of"
+    end
   end
 
   def test_the_line_for_the_users_config

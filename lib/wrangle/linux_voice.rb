@@ -12,6 +12,8 @@ module Wrangle
     DONE = 4          # seconds a result stays
     FAILED = 7
     NOT_UNDERSTOOD = 2
+    # A tap this soon after a question was meant for what came before it (to talk again), not as a yes.
+    SETTLE = 0.6
 
     THREAD_JOB = ->(work) { Thread.new(&work) }
     THREAD_TIMER = ->(seconds, fire) { Thread.new { sleep(seconds) || fire.call } }
@@ -74,9 +76,15 @@ module Wrangle
       case @state
       when :idle then listen
       when :listening then submit
-      when :confirming then @clock.call < @deadline ? execute(@plan, @front) : stop
+      when :confirming then confirm
       else stop # a tap while it works stops it
       end
+    end
+
+    def confirm
+      return if @clock.call < @deadline - CONFIRM + SETTLE
+
+      @clock.call < @deadline ? execute(@plan, @front) : stop
     end
 
     def listen
@@ -94,10 +102,12 @@ module Wrangle
       cancel_timer
       escape_off
       @hud.show(:working, "Hearing…")
+      @hearing = true
       start(:heard) { @heard || @ears.heard }
     end
 
     def heard(text)
+      @hearing = false
       request = Spoken.request(text)
       return finish("") if request.empty?
 
@@ -139,11 +149,13 @@ module Wrangle
       escape_off
       # A click reads the screen, and a scroll compares pictures of it: the panel must not be in them.
       plan.looks? ? @hud.hide(wait: true) : @hud.show(:working, plan.request, detail: "Running…")
-      start(:ran, plan) do
+      # The run is pinned to that window: `wrangle do` checks it is still in front before its first step.
+      start(:ran, plan) do |ticket|
         now = @desktop.front
         next ["#{plan.app} is no longer in front; nothing was sent", 1] unless now&.fetch("address") == front["address"]
 
-        @runner.call([plan.request, "--front"], expected: plan.batch)
+        @runner.call([plan.request, "--front", "--window", front["address"]], expected: plan.batch,
+                                                                              live: -> { ticket == @ticket })
       end
     end
 
@@ -156,6 +168,7 @@ module Wrangle
       cancel_timer
       escape_off
       @state = :idle
+      @hearing = false
       @ticket += 1
       return @hud.hide if message.to_s.strip.empty?
 
@@ -165,8 +178,10 @@ module Wrangle
       later(style == :done ? DONE : FAILED)
     end
 
+    # The ticket moves on first, so a run about to start sees it was stopped.
     def stop
-      @ears.cancel if @state == :listening && !@heard
+      @ticket += 1
+      @ears.cancel if (@state == :listening || @hearing) && !@heard
       @runner.stop if @state == :running
       finish("")
     rescue Error
@@ -184,7 +199,7 @@ module Wrangle
       ticket = @ticket += 1
       @job.call(lambda do
         value = begin
-          work.call
+          work.call(ticket)
         rescue Error, SystemCallError => e
           e
         end

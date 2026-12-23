@@ -221,6 +221,17 @@ class HereCommandTest < Minitest::Test
     assert_match(/step 1 STOPPED: chromium is in front now/, @out.string)
   end
 
+  # Wrangle Voice confirmed the request for one window; a run that starts with another one in front sends nothing.
+  def test_a_run_pinned_to_a_window_sends_nothing_when_another_is_in_front
+    assert_equal 1, ask("new tab", "--front", "--window", "0xa")
+    assert_empty @fake.sent
+    assert_equal "STOPPED: foot is in front now, not the window it was for; nothing was sent\n", @out.string
+
+    assert_equal 0, ask("new tab", "--front", "--window", "0xb")
+    assert_equal [["tap", ["ctrl"], 20]], @fake.sent
+    assert_equal 2, ask("new tab", "--window", "0xb")
+  end
+
   def test_another_window_of_the_same_app_that_was_there_is_refused
     @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
     @fake.thief = "0xd"

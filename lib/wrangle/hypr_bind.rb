@@ -38,25 +38,24 @@ module Wrangle
 
     def bound? = @bound
 
-    # Someone else's bind on this key, which binding it here would replace.
-    def taken?
-      output, ok = @run.call("hyprctl", "binds", "-j")
-      return false unless ok
+    # Someone else's bind on this key, which binding it here would replace. When Hyprland cannot say, it may be.
+    def taken? = holder == :taken
 
-      mask = @mods.sum { MASKS.fetch(_1) }
-      JSON.parse(output).any? do |bound|
-        bound["modmask"] == mask && bound["key"].to_s.casecmp?(@key) && bound["submap"].to_s.empty?
-      end
-    rescue JSON::ParserError, DriverUnavailable
-      false
-    end
-
+    # This very command's bind, left by an app of this kind that was killed, is taken over, so it is let go of
+    # when this one ends. Hyprland's Lua binds show their description, hyprlang ones their command.
     def bind
       return true if @bound
-      return false if taken?
 
-      @bound = lua(%(hl.bind(#{self.class.lua_string(keys)}, hl.dsp.exec_cmd(#{self.class.lua_string(@command)})))) ||
-               keyword("bind", "#{@mods.join(" ")}, #{@key}, exec, #{@command}")
+      case holder
+      when :ours then @bound = true
+      when :free then @bound = add
+      else false
+      end
+    end
+
+    # Lets go of this very command's bind if one is left from an app that was killed.
+    def reclaim
+      release if holder == :ours
     end
 
     def unbind
@@ -74,6 +73,30 @@ module Wrangle
     private
 
     def keys = [*@mods, @key].join(" + ")
+    def description = "Wrangle Voice: #{@command}"
+
+    def add
+      quote = self.class.method(:lua_string)
+      code = "hl.bind(#{quote.call(keys)}, hl.dsp.exec_cmd(#{quote.call(@command)}), " \
+             "{ description = #{quote.call(description)} })"
+      lua(code) || keyword("bind", "#{@mods.join(" ")}, #{@key}, exec, #{@command}")
+    end
+
+    # :free, :ours, or :taken (someone else's, or unknown).
+    def holder
+      output, ok = @run.call("hyprctl", "binds", "-j")
+      return :taken unless ok
+
+      mask = @mods.sum { MASKS.fetch(_1) }
+      found = JSON.parse(output).select do |bound|
+        bound["modmask"] == mask && bound["key"].to_s.casecmp?(@key) && bound["submap"].to_s.empty?
+      end
+      return :free if found.empty?
+
+      found.all? { _1["description"] == description || _1["arg"] == @command } ? :ours : :taken
+    rescue JSON::ParserError, DriverUnavailable
+      :taken
+    end
 
     # `hyprctl eval` answers "ok" or nothing when the code ran; older versions do not know eval.
     def lua(code)

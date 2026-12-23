@@ -5,7 +5,6 @@ require "optparse"
 require "shellwords"
 require "socket"
 require "timeout"
-require "tmpdir"
 
 module Wrangle
   # `wrangle voice` on Linux: starts Wrangle Voice in the background, and `wrangle voice toggle`, which the user's
@@ -17,9 +16,11 @@ module Wrangle
 
     module_function
 
+    # Only in the user's own runtime directory: a shared one such as /tmp is not safe for its socket.
     def dir(env = ENV)
       base = env["XDG_RUNTIME_DIR"].to_s
-      base = Dir.tmpdir if base.empty?
+      raise DriverUnavailable, "XDG_RUNTIME_DIR is not set; Wrangle Voice needs a desktop session" if base.empty?
+
       File.join(base, "wrangle-voice")
     end
 
@@ -42,9 +43,9 @@ module Wrangle
       when "__serve" then serve(options)
       else warn(parser) || 2
       end
-    rescue OptionParser::ParseError, ArgumentError => e
-      warn e.message
-      2
+    rescue OptionParser::ParseError, ArgumentError, Error => e
+      warn(e.is_a?(Error) ? "Wrangle Voice: #{e.message}" : e.message)
+      e.is_a?(Error) ? 5 : 2
     end
 
     def parser(options)
@@ -77,7 +78,7 @@ module Wrangle
     end
 
     def start(options)
-      if running?
+      if running? || LinuxVoiceDaemon.starting?
         puts "Wrangle Voice is already running. Stop it with: wrangle voice quit"
         return 0
       end
@@ -88,12 +89,18 @@ module Wrangle
       0
     end
 
-    # Absolute paths: Hyprland runs it without the shell's PATH.
-    def toggle_command = Shellwords.join([RbConfig.ruby, EXE, "voice", "toggle"])
+    # Absolute paths: Hyprland runs it without the shell's PATH. A tap that starts it again (after a crash) starts
+    # it as it was: a dry run stays one.
+    def toggle_command(options = {})
+      flags = [*("--dry-run" if options[:dry]), *(["--heard", options[:heard]] if options[:heard])]
+      Shellwords.join([RbConfig.ruby, EXE, "voice", "toggle", *flags])
+    end
 
     # A tap before it runs starts it first.
     def tap(word, options, run: Hyprland::RUN)
       unless running?
+        return 0 if LinuxVoiceDaemon.starting? # a second tap while it loads its model
+
         # Esc ran this, so Esc is still bound to it, by an app that ended without letting go: let go of it now.
         HyprBind.new("escape", "", run:).release if word == "escape"
         return 0 unless word == "toggle"

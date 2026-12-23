@@ -43,6 +43,22 @@ class LinuxVoiceDaemonTest < Minitest::Test
     end
   end
 
+  # A second one, started while the first loads its model, leaves at once and leaves the first's socket alone.
+  def test_a_second_one_leaves_the_first_alone
+    Dir.mktmpdir("wv", "/tmp") do |dir|
+      with_env("XDG_RUNTIME_DIR" => dir, "XDG_STATE_HOME" => dir, "WRANGLE_VOXTYPE" => "/nowhere/voxtype") do
+        first = Wrangle::LinuxVoiceDaemon.lock(Wrangle::LinuxVoiceDaemon.made_dir)
+        socket = File.join(dir, "wrangle-voice/control.sock")
+        File.write(socket, "")
+        run = ->(*) { flunk "the second one asked Hyprland" }
+        assert_output(nil, /already running/) { Wrangle::LinuxVoiceDaemon.new({ key: "x" }, run:).serve }
+        assert File.exist?(socket)
+      ensure
+        first&.close
+      end
+    end
+  end
+
   def test_without_voxtype_it_says_how_to_set_it_up
     Dir.mktmpdir("wv", "/tmp") do |dir|
       with_env("XDG_RUNTIME_DIR" => dir, "WRANGLE_VOXTYPE" => "/nowhere/voxtype") do

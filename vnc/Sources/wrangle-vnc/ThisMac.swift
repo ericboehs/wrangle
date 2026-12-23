@@ -349,7 +349,7 @@ enum ThisMac {
                 send: { step, targets in
                     number += 1
                     remark = nil
-                    if checkOnly { throw CheckedOnly(reasons: try preInput(step, to: targets.first)) }
+                    if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
                 },
                 refresh: { try await capture() },
@@ -546,14 +546,56 @@ enum ThisMac {
         // A group cut short may have hidden the message: fail closed rather than climb past it.
         let modal = index.map { kinds[$0].role == "AXSheet" || FocusGuard.dialogSubroles.contains(kinds[$0].subrole ?? "") }
         guard !cut || modal == true, !expired else { return nil }
-        return index.flatMap { dialogTexts(of: chain[$0]) }
+        guard let index else { return nil }
+        if let read = dialogTexts(of: chain[index]) { return read }
+        // A web page too big to read whole, its modal no group of its own: what shows of the page instead.
+        guard kinds[index].role == "AXWebArea" else { return nil }
+        return pageOnScreen(chain[index], outer: Array(chain[(index + 1)...]))
+    }
+
+    /// Set when a web page needed reading from the screen and there was no picture yet: the check takes one.
+    private static var wantsPicture = false
+
+    /// The OCR lines in the visible part of a web area, as a dialog's text: nil when there is no picture or
+    /// nothing but buttons reads there.
+    private static func pageOnScreen(_ page: AXUIElement, outer: [AXUIElement]) -> [String]? {
+        guard !onScreen.isEmpty else {
+            wantsPicture = true
+            return nil
+        }
+        guard let box = frame(of: page), let shown = FocusGuard.visible(box, within: outer.compactMap(frame(of:)))
+        else { return nil }
+        let rect = CGRect(x: (shown.minX - origin.x) * scale, y: (shown.minY - origin.y) * scale,
+                          width: shown.width * scale, height: shown.height * scale)
+        return FocusGuard.dialogText(items: [], complete: true, lines: FocusGuard.lines(onScreen, inside: rect))
+    }
+
+    /// Return in a true dialog that names no default button (Safari's confirm()): every button in it may be the
+    /// one pressed, so a risky one, or a generic one in a risky or unreadable dialog, asks.
+    private static func modalButtonReasons(around control: AXUIElement?, refused: NSRegularExpression) -> [String?] {
+        guard let control else { return [] }
+        limitAccessibility()
+        readDeadline = Date().addingTimeInterval(readBudget)
+        defer { readDeadline = .distantFuture }
+        guard let chain = ancestors(of: control) else { return ["Return would press a button in a dialog that cannot be read"] }
+        let kinds = chain.map { (role: role($0), subrole: attribute($0, kAXSubroleAttribute) as? String) }
+        guard let index = FocusGuard.modalIndex(kinds) else { return [] }
+        let (items, complete) = walk(chain[index], limit: 300)
+        let buttons = FocusGuard.buttons(items)
+        let prefix = "Return would press a button that reads"
+        return [FocusGuard.defaultButtonRefusal(buttons, refused: refused)] + buttons.map { button in
+            FocusGuard.dialogReason(prefix, control: button, dialog: {
+                complete ? FocusGuard.dialogText(items: items, complete: !expired, lines: []) : nil
+            }, refused: refused)
+        }
     }
 
     /// With --refuse-text, before every key without Command or Control and every typed character. `enter`: the
     /// key is Return, which also presses the dialog's default button.
     /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
-    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, askable: Bool = true) throws {
-        let (reasons, same) = try focusReasons(input, enter: enter, askable: askable)
+    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, activates: Bool = false,
+                                   askable: Bool = true) throws {
+        let (reasons, same) = try focusReasons(input, enter: enter, activates: activates, askable: askable)
         switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
         case .proceed: return
         case .ask(let reason): throw AskFirst(reason)
@@ -564,7 +606,7 @@ enum ThisMac {
 
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
-    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, askable: Bool) throws
+    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false, askable: Bool) throws
         -> (reasons: [String?], same: Bool)
     {
         guard let refused else { return ([], true) }
@@ -580,8 +622,9 @@ enum ThisMac {
         // Both are read: a yes to the focused field's word never skips the dialog's default button.
         let reasons = [
             FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
-        ] + (enter ? defaultButtonReasons(in: app, refused: refused) : []) + [
-            input == .press ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map { texts(of: $0) } ?? [],
+        ] + (enter ? defaultButtonReasons(in: app, refused: refused) + modalButtonReasons(around: focused, refused: refused) : [])
+            + [
+            activates ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map { texts(of: $0) } ?? [],
                                                       dialog: { dialogTexts(around: focused) }, refused: refused) : nil,
             input == .press ? focused.flatMap(pasteMenuReason) : nil,
         ]
@@ -592,7 +635,7 @@ enum ThisMac {
 
     /// Every check that can be made before anything of the step is sent, all of them run: a never-allowed refusal
     /// throws, and every reason to ask is returned, so the user is asked once about all of them. Sends nothing.
-    private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) throws -> [String] {
+    private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws -> [String] {
         try checkFront()
         var reasons: [String?] = []
         switch step.action {
@@ -604,7 +647,17 @@ enum ThisMac {
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if let input = FocusGuard.input(forKey: keysyms) {
-                reasons += try focusReasons(input, enter: keysyms.last == Keysyms.return, askable: true).reasons
+                let activates = FocusGuard.activates(keysyms)
+                wantsPicture = false
+                var found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
+                                             askable: true).reasons
+                // A big page is read from the screen: a picture only when one was needed, then checked again.
+                if wantsPicture, CGPreflightScreenCaptureAccess(), let lines = try? await read(try await capture()) {
+                    onScreen = lines
+                    found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
+                                             askable: true).reasons
+                }
+                reasons += found
             }
         case .type(_, let runs):
             let characters = runs.flatMap { run -> [String] in
@@ -746,13 +799,13 @@ enum ThisMac {
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         precondition(!checkOnly, "--check-only never sends")
-        try askAll(try preInput(step, to: target))
+        try askAll(try await preInput(step, to: target))
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if let input = FocusGuard.input(forKey: keysyms) {
-                try checkFocus(input, enter: keysyms.last == Keysyms.return)
+                try checkFocus(input, enter: keysyms.last == Keysyms.return, activates: FocusGuard.activates(keysyms))
             }
             try press(keysyms, combo: combo)
             if FocusGuard.rereadsFront(strict: strict, keysyms: keysyms) {

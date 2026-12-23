@@ -304,6 +304,32 @@ extension FocusGuard {
         return nil
     }
 
+    /// Only Return and Space press a focused button: Tab, arrows and the rest move the focus and are not judged by
+    /// the dialog around it.
+    public static func activates(_ keysyms: [UInt32]) -> Bool {
+        guard let last = keysyms.last, !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control)
+        else { return false }
+        return last == Keysyms.return || last == 0x20
+    }
+
+    /// The nearest true dialog among a control's ancestors (nearest first): a sheet or a dialog subrole, not a
+    /// window and not a web page's group. Safari's confirm() is such a group inside the tab, with no default button
+    /// that accessibility names, so Return is judged by every button in it.
+    public static func modalIndex(_ ancestors: [(role: String?, subrole: String?)]) -> Int? {
+        ancestors.firstIndex { $0.role == "AXSheet" || ($0.role != "AXWindow" && dialogSubroles.contains($0.subrole ?? "")) }
+    }
+
+    /// What each button in a dialog says, from a walk of it: the texts of every button, one list per button.
+    public static func buttons(_ items: [DialogItem]) -> [[String]] {
+        items.filter { $0.role == "AXButton" }.map { nonBlank($0.texts) }.filter { !$0.isEmpty }
+    }
+
+    /// The visible part of a web area: its frame cut to every ancestor's (the scroll area shows only a part).
+    public static func visible(_ frame: CGRect, within outer: [CGRect]) -> CGRect? {
+        let cut = outer.reduce(frame) { $0.intersection($1) }
+        return cut.isNull || cut.isEmpty ? nil : cut
+    }
+
     /// One element read inside a dialog: its role, what it says, and whether it sits inside a control.
     public struct DialogItem: Equatable, Sendable {
         public var role: String?

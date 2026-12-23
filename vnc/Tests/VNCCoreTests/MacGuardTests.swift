@@ -388,4 +388,43 @@ final class MacGuardTests: XCTestCase {
     func testMoreGenericLabels() {
         for word in ["Proceed", "Sure", "I understand", "Got it"] { XCTAssertTrue(FocusGuard.isGeneric([word]), word) }
     }
+
+    // Live in Safari: Tab and arrows move the focus; only Return and Space press the focused button.
+    func testOnlyReturnAndSpaceActivate() {
+        XCTAssertTrue(FocusGuard.activates([Keysyms.return]))
+        XCTAssertTrue(FocusGuard.activates([0x20]))
+        XCTAssertFalse(FocusGuard.activates([Keysyms.tab]))
+        XCTAssertFalse(FocusGuard.activates([0xFF52]))
+        XCTAssertFalse(FocusGuard.activates([Keysyms.meta, Keysyms.return]))
+        XCTAssertFalse(FocusGuard.activates([]))
+    }
+
+    // Live in Safari: confirm() is an AXGroup with subrole AXDialog inside the tab, focus on Cancel, and no
+    // AXDefaultButton anywhere; a native alert's own window is left to its default button.
+    func testTheNearestTrueDialog() {
+        XCTAssertEqual(FocusGuard.modalIndex([("AXGroup", "AXDialog"), ("AXTabGroup", nil), ("AXWindow", "AXStandardWindow")]), 0)
+        XCTAssertEqual(FocusGuard.modalIndex([("AXGroup", nil), ("AXSheet", nil), ("AXWindow", nil)]), 1)
+        XCTAssertNil(FocusGuard.modalIndex([("AXWindow", "AXDialog")]))
+        XCTAssertNil(FocusGuard.modalIndex([("AXWebArea", nil), ("AXScrollArea", nil), ("AXWindow", "AXStandardWindow")]))
+    }
+
+    func testEveryButtonOfADialog() {
+        let items = [FocusGuard.DialogItem(role: "AXGroup", texts: ["Delete this repository?"]),
+                     FocusGuard.DialogItem(role: "AXButton", texts: ["Cancel", ""]),
+                     FocusGuard.DialogItem(role: "AXButton", texts: ["", " "]),
+                     FocusGuard.DialogItem(role: "AXButton", texts: ["OK"])]
+        XCTAssertEqual(FocusGuard.buttons(items), [["Cancel"], ["OK"]])
+        let refused = try! NSRegularExpression(pattern: "(?i)\\bdelete\\b")
+        let text = FocusGuard.dialogText(items: items, complete: true, lines: [])
+        XCTAssertNotNil(FocusGuard.dialogReason("Return would press a button that reads", control: ["OK"], dialog: text,
+                                                refused: refused))
+    }
+
+    // Live in Safari: a page of thousands of rows cannot be walked; what shows of it is read instead.
+    func testTheVisiblePartOfAPage() {
+        let page = CGRect(x: 0, y: -5000, width: 1000, height: 90000)
+        XCTAssertEqual(FocusGuard.visible(page, within: [CGRect(x: 0, y: 100, width: 1000, height: 800)]),
+                       CGRect(x: 0, y: 100, width: 1000, height: 800))
+        XCTAssertNil(FocusGuard.visible(page, within: [CGRect(x: 2000, y: 0, width: 10, height: 10)]))
+    }
 }

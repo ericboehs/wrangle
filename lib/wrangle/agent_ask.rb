@@ -46,7 +46,8 @@ module Wrangle
     end
 
     # The name in a request shaped like one to an agent ("ask Builder …", "tell the agent Zed to …"), else nil.
-    # Speech writes a name capitalized, so "ask the weather …" is not one; "ask Safari …" is.
+    # Speech writes a name capitalized, so "ask the weather …" is not one. "tell Safari to …" is a command for an
+    # app, not words for an agent, so a "to" after the name leaves the request alone.
     def addressee(text)
       _verb, rest = text.to_s.strip.match(VERB)&.captures
       return unless rest
@@ -55,6 +56,7 @@ module Wrangle
       words = rest.sub(EXPLICIT, "").sub(/\Athe\s+/i, "").split
       name = words.first.to_s.sub(/[,:;.!?]+\z/, "")
       return if words.length < 2 || name.empty? || NOT_NAMES.include?(name.downcase)
+      return if !explicit && words[1].casecmp?("to")
 
       name if explicit || name.match?(/\A\p{Lu}/)
     end

@@ -75,6 +75,8 @@ class AgentAskTest < Minitest::Test
     assert_equal "zed", Wrangle::AgentAsk.addressee("tell the agent zed to stop")
     assert_nil Wrangle::AgentAsk.addressee("ask the weather for tomorrow")
     assert_nil Wrangle::AgentAsk.addressee("tell me a joke")
+    assert_nil Wrangle::AgentAsk.addressee("tell Safari to open apple.com")
+    assert_equal "Zed", Wrangle::AgentAsk.addressee("tell the agent Zed to stop")
     assert_nil Wrangle::AgentAsk.addressee("ask Zebra")
     assert_nil Wrangle::AgentAsk.addressee("next tab")
   end

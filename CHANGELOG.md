@@ -15,6 +15,9 @@
   the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
 
 ### Fixed
+- macOS apps: long lists such as Mail's messages are listed by the rows on screen (sender, date, subject), which can
+  be selected; "look closer" on the list reads further. Before, reading rows that were scrolled away used up the
+  time. A snapshot now stops after 15 s, and a control that did not answer is reported as cut short, not as empty.
 - On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
 
 ## [0.10.0] - 2026-12-22

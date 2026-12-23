@@ -7,6 +7,9 @@ let protocolVersion = "1.2"
 let maxSnapshotNodes = 1_500
 let maxChildrenPerNode = 120
 let maxTextCharacters = 500
+// A list longer than this is read by the rows on screen; "look closer" (a drill) reads further.
+let maxUnscrolledRows = 40
+let maxSnapshotSeconds = 15.0
 
 enum HelperFailure: Error {
     case refused(String, String, String?, [String: Any]?)
@@ -216,6 +219,67 @@ func verifyCGWindow(pid: pid_t, identifier: String, expectedBounds: CGRect) thro
 
 func axChildren(_ element: AXUIElement) -> [AXUIElement] {
     attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+}
+
+// Which children of a long list to read, on-screen rows first. Many lists (Mail's messages) build a
+// row only when it is asked for, so reading those scrolled away costs tens of times more per row.
+// `visible` holds child indexes, `rows` how many of the children are rows: what follows them (column
+// headers) is kept. Asked for the list itself (`closer`), the rows from the top fill up the limit.
+func childIndexes(total: Int, rows: Int, visible: [Int]?, closer: Bool, limit: Int, unscrolled: Int) -> [Int] {
+    let first = Array(0..<min(total, limit))
+    guard total > unscrolled, let visible else { return first }
+    let shown = visible.filter { $0 >= 0 && $0 < total }.sorted()
+    let rest = Array(min(max(rows, 0), total)..<total).prefix(12)
+    var seen = Set<Int>()
+    return Array((shown + rest + (closer ? first : [])).filter { seen.insert($0).inserted }.prefix(limit))
+}
+// end childIndexes
+
+func children(_ element: AXUIElement, from start: Int, count: Int) -> [AXUIElement]? {
+    var values: CFArray?
+    guard AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, start, count, &values) == .success
+    else { return nil }
+    return values as? [AXUIElement]
+}
+
+func attributeCount(_ element: AXUIElement, _ name: String) -> Int? {
+    var count: CFIndex = 0
+    return AXUIElementGetAttributeValueCount(element, name as CFString, &count) == .success ? count : nil
+}
+
+// The child indexes of the rows on screen, or nil when the element does not say which those are.
+// A row's own AXIndex is used only when the child there is that very row.
+func visibleChildIndexes(_ element: AXUIElement) -> [Int]? {
+    for name in [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute] {
+        guard let visible = attribute(element, name) as? [AXUIElement], !visible.isEmpty else { continue }
+        var all: [AXUIElement]?
+        return visible.prefix(maxChildrenPerNode).compactMap { row in
+            if let index = attribute(row, kAXIndexAttribute) as? Int, index >= 0,
+               let child = children(element, from: index, count: 1)?.first, CFEqual(child, row) { return index }
+            if all == nil { all = axChildren(element) }
+            return all?.firstIndex { CFEqual($0, row) }
+        }
+    }
+    return nil
+}
+
+// The children to read with their indexes, and how many there are. An element that failed to answer
+// is not one without children: `total` is then at least 1, so the snapshot says something is missing.
+func listedChildren(_ element: AXUIElement, closer: Bool) -> (listed: [(Int, AXUIElement)], total: Int) {
+    if let total = attributeCount(element, kAXChildrenAttribute), total > maxUnscrolledRows {
+        let indexes = childIndexes(total: total, rows: attributeCount(element, kAXRowsAttribute) ?? total,
+                                   visible: visibleChildIndexes(element), closer: closer,
+                                   limit: maxChildrenPerNode, unscrolled: maxUnscrolledRows)
+        if let all = children(element, from: 0, count: total) {
+            return (indexes.filter { $0 < all.count }.map { ($0, all[$0]) }, max(total, all.count))
+        }
+        return ([], total)
+    }
+    var value: CFTypeRef?
+    let result = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
+    let all = value as? [AXUIElement] ?? []
+    return (Array(all.enumerated().prefix(maxChildrenPerNode)).map { ($0.offset, $0.element) },
+            result == .cannotComplete ? 1 : all.count)
 }
 
 func sessionLocked() -> Bool {
@@ -638,6 +702,7 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
     var sequence = 0
     var nodeCount = 0
     var complete = true
+    let deadline = ProcessInfo.processInfo.systemUptime + maxSnapshotSeconds
 
     // OPEN on a plain folder only navigates; anything else (an app, a script, a package, a document)
     // runs or launches something, so policy treats it as consequential. AXURL is the only real signal.
@@ -666,21 +731,14 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
         if operations["OPEN"] != nil, isPlainFolder(element) { node["folder"] = true }
         if let value = scalarValue(element, secure: secure) { node["value"] = value }
 
-        let children = axChildren(element)
+        let (children, total) = listedChildren(element, closer: rootTarget != nil && depth == 0)
         var included: [[String: Any]] = []
-        var omitted = 0
-        if depth >= maxDepth {
-            omitted = children.count
-        } else {
-            for (index, child) in children.enumerated() {
-                if index >= maxChildrenPerNode || nodeCount >= maxSnapshotNodes {
-                    omitted = children.count - index
-                    break
-                }
-                if ancestors.contains(where: { CFEqual($0, child) }) {
-                    omitted += 1
-                    continue
-                }
+        var omitted = total
+        if depth < maxDepth {
+            for (index, child) in children {
+                if nodeCount >= maxSnapshotNodes || ProcessInfo.processInfo.systemUptime > deadline { break }
+                if ancestors.contains(where: { CFEqual($0, child) }) { continue }
+                omitted -= 1
                 included.append(visit(child, path: path + [index], depth: depth + 1,
                                       ancestors: ancestors + [element]))
             }

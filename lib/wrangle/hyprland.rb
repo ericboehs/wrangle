@@ -3,6 +3,7 @@
 require "json"
 require "open3"
 require_relative "errors"
+require_relative "hypr_layers"
 
 module Wrangle
   # This Linux desktop, when it is Hyprland: its windows from hyprctl, pictures from grim, text
@@ -149,10 +150,23 @@ module Wrangle
       over = covering(window, area)
       raise Moved, "#{over["class"]} lies over #{window["class"]}; nothing was clicked" if over
 
-      layer = overlay(window, area)
-      raise Moved, "#{layer["namespace"]} lies over #{window["class"]}; nothing was clicked" if layer
+      uncovered!(window, area)
+      # Once more with the pointer there: a toast may have come, or a dock slid out.
+      press_at(*spot, button:, count:, window:) { uncovered!(window, area, drawn: true) }
+    end
 
-      press_at(*spot, button:, count:, window:)
+    # Closes the window keys go to, as Omarchy's Super+W does, but by its address, so never another one. Whether
+    # it is gone: an app may ask about unsaved work first.
+    def close?
+      check!
+      address = @expected
+      dispatch("hl.dsp.window.close({ window = \"address:#{address}\" })", "closewindow", "address:#{address}")
+      20.times do
+        return true if windows.none? { _1["address"] == address }
+
+        @sleeper.call(0.05)
+      end
+      false
     end
 
     # x and y of the desktop as pixels of the focused monitor's picture, as `click` takes them.
@@ -313,12 +327,34 @@ module Wrangle
       end
     end
 
-    # A notification, launcher or on-screen display over area: a layer on top, or an overlay one over a
-    # fullscreen window.
-    def overlay(window, area)
+    # Raises when a notification, launcher or on-screen display lies over area. With drawn: also when one that is
+    # larger than what it shows (HyprLayers) draws something there.
+    def uncovered!(window, area, drawn: false)
+      layers = overlays(window, area)
+      return if layers.empty?
+
+      layer = HyprLayers.solid(layers, area, monitors.map { [_1.values_at("x", "y"), layout_size(_1)] })
+      layer ||= layers.first if drawn && !bare?(window, area)
+      raise Moved, "#{layer["namespace"]} lies over #{window["class"]}; nothing was clicked" if layer
+    end
+
+    # The layers on top at area, or only the overlay ones over a fullscreen window.
+    def overlays(window, area)
       levels = fullscreen?(window) ? %w[3] : %w[2 3]
       ask("layers").values.flat_map { |screen| screen["levels"].values_at(*levels).compact.flatten }
-                   .find { |layer| overlap?(area, layer.values_at("x", "y", "w", "h")) }
+                   .select { |layer| overlap?(area, layer.values_at("x", "y", "w", "h")) }
+    end
+
+    # Whether the screen shows only the window around area, now or in a moment: the page may move between the two
+    # pictures. A grim that cannot take the window's own picture (before 1.5) proves nothing, so the answer is no.
+    def bare?(window, area)
+      3.times do |turn|
+        @sleeper.call(0.2) if turn.positive?
+        alone, ok = @run.call("grim", "-t", "ppm", "-T", window["stableId"].to_s, "-")
+        return false unless ok
+        return true if HyprLayers.bare?(window, area, Hyprland.ppm(alone), detail(window))
+      end
+      false
     end
 
     # Two [x, y, w, h].
@@ -330,9 +366,10 @@ module Wrangle
       spot.zip(window["at"], window["size"]).all? { |at, start, size| at.between?(start, start + size - 1) }
     end
 
-    # With window: nothing is pressed unless it is in front once the pointer is there.
+    # With window: nothing is pressed unless it is in front once the pointer is there. The block may refuse then too.
     def press_at(*spot, button:, count:, window: nil)
       with_pointer(*spot) do |pointer|
+        yield if block_given?
         if window && front&.fetch("address") != window["address"]
           raise Moved, "#{front&.fetch("class") || "nothing"} came in front under the pointer; nothing was clicked"
         end
@@ -356,6 +393,8 @@ module Wrangle
     # A monitor turned a quarter shows its width as height, as its screenshot does.
     def span(screen) = screen.values_at("width", "height").then { screen["transform"].to_i.odd? ? _1.reverse : _1 }
 
+    def layout_size(screen) = span(screen).map { _1 / screen["scale"] }
+
     def on_desktop(x, y)
       screen = monitor
       width, height = span(screen)
@@ -366,7 +405,7 @@ module Wrangle
     end
 
     def extent
-      monitors.map { |m| span(m).then { |w, h| [m["x"] + (w / m["scale"]), m["y"] + (h / m["scale"])] } }
+      monitors.map { |m| layout_size(m).then { |w, h| [m["x"] + w, m["y"] + h] } }
               .transpose.map { |ends| ends.max.round }
     end
 

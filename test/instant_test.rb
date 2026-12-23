@@ -39,6 +39,29 @@ class InstantTest < Minitest::Test
                  linux("click File then click Save As, type report and press enter")
   end
 
+  def test_a_full_stop_that_ends_the_sentence_is_not_part_of_a_name
+    assert_equal [%w[click Save]], linux("Click Save.")
+    assert_equal [["click", "Open Settings", 2]], linux("Double click Open Settings.")
+    assert_equal [%w[click Save], %w[type hi.]], linux("Click Save. Then type hi.")
+    assert_equal [%w[click Save]], linux('click "Save".')
+    assert_equal [%w[click Save.]], linux('click "Save."'), "a quoted name is kept as said"
+    assert_equal [["click", "Save As..."]], linux("click Save As...")
+    refused("click .")
+  end
+
+  def test_close_the_window
+    requests = ["close window", "Close the window.", "close this window", "please close the window"]
+    here = ->(options, request) { Wrangle::Instant.new(here: true, **options).steps(request).map { short(_1) } }
+    requests.each do |request|
+      assert_equal [%w[key super+w]], here.call({}, request), request
+      assert_equal [%w[key super+w]], mac(request), request
+      assert_equal [%w[key super+w]], linux(request), request
+      assert_equal [%w[close]], here.call({ linux: true }, request), request
+    end
+    assert_equal [["click", "close window"]], linux("click close window")
+    refused("close all windows")
+  end
+
   def test_quoted_text_is_kept_whole
     assert_equal [["type", "Salt and pepper, then Tea"]], linux('type "Salt and pepper, then Tea"')
     assert_equal [["click", "Find and Replace"]], linux('click "Find and Replace"')

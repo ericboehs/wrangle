@@ -857,8 +857,16 @@ the picture and the click, or when the pixels around the name still differ a mom
 waited out once). Without a reader that starts, a request that clicks by name is refused before anything is sent.
 Places are given as pixels of `wrangle here screenshot`, as `wrangle here click X Y` takes them. The pointer stays
 where it clicked, so a dialog the click opened keeps the keys.
-On Omarchy the layer that draws notifications covers the whole screen, so while one is up every click by name is
-refused, wherever the notification is.
+A full stop that ends the request is not part of the name (`Click Save.`); put a name in quotes to keep one.
+Omarchy's notifications and its dock are drawn on layers far larger than what they show, which let clicks through
+elsewhere. For those two, wrangle compares the window's own picture with the screen once the pointer is there, and
+refuses when anything is drawn within 48 (layout) pixels of the name, or when the name is along the screen edge that
+brings back an auto-hidden dock. Any other layer over the name (a launcher, a menu, a dialog, another notification
+daemon) refuses the click wherever it draws. The comparison needs `grim` 1.5; without it these two refuse as well.
+`wrangle here click X Y` checks none of this.
+
+"Close the window" closes the window in front, as Super–W does on Omarchy, without asking first; an app with unsaved
+work may ask. The rest of the request does not go on to the window behind it.
 
 ### Voice on Linux (Hyprland)
 
@@ -867,13 +875,14 @@ refused, wherever the notification is.
 clicking by name included, and runs it in the window that was in front when you sent it, only if that window is
 still in front. A click on Send, Delete, Archive, Log Out and the like, Ctrl–Q, Alt–F4, Delete (which moves files
 to the trash in a file manager) and any Super chord (the desktop takes those: a terminal, another workspace) ask
-first: the panel names the app, a tap within eight seconds is yes (one in the first half second is ignored, as
-meant for what came before), Esc or waiting is no. Everything else runs at once. A request it does not understand is not sent anywhere: the agent fallback is macOS only for now,
+first ("close the window" does not): the panel names the app, a tap within eight seconds is yes (one in the first
+half second is ignored, as meant for what came before), Esc or waiting is no. Everything else runs at once. A request it does not understand is not sent anywhere: the agent fallback is macOS only for now,
 and the panel says so.
 
 Speech is [voxtype](https://voxtype.io) 1.3 with Parakeet Ultra (Q8_0 GGUF), on this machine. Install voxtype
 (on your `PATH`, under `~/.local/opt/voxtype-*/bin`, or named by `WRANGLE_VOXTYPE`) and fetch the model with
-`voxtype setup model`; `wrangle doctor` says what is missing. Wrangle runs a voxtype daemon of its own, with its
+`voxtype setup model`; `wrangle doctor` says what is missing. A release download
+comes as two files, voxtype and the same name with `.gguf-worker`: keep them side by side. Wrangle runs a voxtype daemon of its own, with its
 own config and runtime directory in `$XDG_RUNTIME_DIR/wrangle-voice`: no hotkey, tray, notifications, on-screen
 display or history, and the words go to a file only it reads, deleted once read. It needs `XDG_RUNTIME_DIR`
 (never a shared `/tmp`), and only one runs at a time. Your voxtype and its config

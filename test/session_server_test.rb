@@ -264,6 +264,16 @@ class SessionServerTest < Minitest::Test
     assert_equal 1, client.call("status").dig("value", "actions_taken")
   end
 
+  def test_a_page_that_only_changed_its_title_says_so
+    report = Object.new.extend(Wrangle::SessionReport)
+    page = { "actions" => [], "fingerprint" => "f", "url" => "u", "text" => "", "scroll" => { "y" => 0 } }
+    changed = report.send(:change, page.merge("title" => "a"), page.merge("title" => "b"))
+
+    assert changed["same_page"]
+    assert changed["title_changed"]
+    refute report.send(:change, page, page)["title_changed"]
+  end
+
   def test_selection_uses_a_fill_ref_and_reports_the_range
     client = serving
     client.call("observe")

@@ -176,6 +176,16 @@ class AtspiTest < Minitest::Test
                   "limit: table 'S': read 400 visible cells; scroll for the rest"], out.lines(chomp: true).drop(2)
   end
 
+  # GTK 4's menu button: a toggle button that can be pressed, in a button of the same name that cannot.
+  def test_a_menu_button_is_listed_once
+    answer(seen(node("/m", "View", ops: []), node("/t", "View", role: "toggle button", parent: "/m", depth: 2),
+                node("/o", "Other", ops: []), node("/u", "Else", role: "toggle button", parent: "/o", depth: 2)))
+    _, out, = run_command("observe", "files")
+
+    assert_equal ['   1  toggle button  "View"  (press)', '      button  "Other"  (no AT-SPI action; use VNC)',
+                  '   2  toggle button  "Else"  (press)'], out.lines(chomp: true).drop(2)
+  end
+
   def test_menu_items_show_their_menus_once
     menus = [node("/d", "Data", role: "menu"), node("/s", "Sort", role: "menu", parent: "/d", depth: 2),
              node("/i", "Descending", role: "menu item", parent: "/s", depth: 3),

@@ -14,6 +14,7 @@ module Wrangle
     KEYS = {
       "next tab" => %w[ctrl+Tab ctrl+Tab], "previous tab" => %w[ctrl+shift+Tab ctrl+shift+Tab],
       "new tab" => %w[ctrl+t super+t], "close tab" => %w[ctrl+w super+w],
+      "close window" => %w[super+w super+w],
       "reopen tab" => %w[ctrl+shift+t super+shift+t],
       "reload" => %w[ctrl+r super+r], "back" => %w[alt+Left super+bracketleft],
       "forward" => %w[alt+Right super+bracketright],
@@ -28,7 +29,8 @@ module Wrangle
     ALSO = {
       "prev tab" => "previous tab", "last tab" => "previous tab", "refresh" => "reload",
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
-      "scroll to end" => "scroll to bottom"
+      "scroll to end" => "scroll to bottom",
+      "close the window" => "close window", "close this window" => "close window"
     }.freeze
     # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
     # keyboard, which a browser that has just opened often has not given it.
@@ -60,6 +62,7 @@ module Wrangle
     def initialize(mac: false, launcher: nil, here: false, linux: false)
       @here = here
       @mac = (mac || here) && !linux
+      @linux = linux
       @launcher = launcher || ("super+space" if mac)
     end
 
@@ -98,6 +101,8 @@ module Wrangle
       [phrase, phrase.sub(FILLER, "")].each do |words|
         words = ALSO.fetch(words, words)
         return [{ "action" => "wheel", "to" => WHEEL[words] }] if @here && WHEEL.key?(words)
+        # By its address, so no desktop shortcut that may be bound to something else.
+        return [{ "action" => "close", "wait" => 0.3 }] if @here && @linux && words == "close window"
 
         keys = KEYS[words]
         return [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }] if keys
@@ -130,7 +135,10 @@ module Wrangle
       verb, target = part.match(/\A((?:double |right )?click)\s+(?:on\s+)?(.+)\z/i)&.captures
       return unless verb
 
-      label = unquote(target)
+      # Speech ends a sentence with a full stop; one inside quotes, or an ellipsis, belongs to the name.
+      label = unquote(target.sub(/(?<!\.)\.\z/, ""))
+      return if label.empty?
+
       [{ "action" => "click", "says" => label, **CLICKS.fetch(verb.downcase), "wait" => 0.2 }]
     end
 

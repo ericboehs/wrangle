@@ -218,6 +218,7 @@ module Wrangle
       when "type" then @desktop.type(step["text"])
       when "wheel" then note = wheel(step["to"])
       when "click" then note = " at #{click_text(step["says"], step)}"
+      when "close" then note = ", but it is still open; it may be asking something" unless @desktop.close?
       end
       @out.puts("step #{number} #{describe(step)} ok#{note}") unless step["quiet"]
       @sleeper.call(step["wait"] || 0.2)
@@ -228,6 +229,7 @@ module Wrangle
       when "open" then "open #{step["app"] || step["url"]}"
       when "key" then "key #{step["key"].inspect}"
       when "type" then "type #{step["text"].length} characters"
+      when "close" then "close the window"
       when "click" then "#{"double " if step["count"] == 2}#{"right " if step["button"]}click #{step["says"].inspect}"
       else "scroll #{step["to"]}"
       end

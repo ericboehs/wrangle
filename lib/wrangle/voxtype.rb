@@ -13,6 +13,7 @@ module Wrangle
     MODEL = "parakeet-ultra-Q8_0.gguf"
     SETUP = "install voxtype 1.3 or later (https://voxtype.io), then run: voxtype setup model " \
             "(choose Parakeet Ultra Q8_0), or set WRANGLE_VOXTYPE to its binary"
+    WORKER_SETUP = "reinstall voxtype, or set VOXTYPE_GGUF_WORKER to it"
     # The daemon loads the model at start; a recording is transcribed in about a second.
     READY = 60
     HEARD = 30
@@ -42,7 +43,24 @@ module Wrangle
       model = File.join(models(env:, home:), MODEL)
       return ["off", "#{found} has no #{MODEL}; run: #{found} setup model"] unless File.file?(model)
 
+      return ["off", "#{found} needs voxtype-gguf-worker, which is not there; #{WORKER_SETUP}"] unless
+        worker(found, env:)
+
       ["ok", "#{found} with Parakeet Ultra"]
+    end
+
+    # The program voxtype runs a GGUF model in. voxtype looks for that name beside itself and on PATH; the files of
+    # a release download keep the release's name, voxtype-VERSION-SYSTEM.gguf-worker, which it does not find.
+    def self.worker(binary, env: ENV)
+      chosen = env["VOXTYPE_GGUF_WORKER"].to_s
+      return (File.executable?(chosen) ? chosen : nil) unless chosen.empty?
+
+      # Its own first, so another voxtype's worker on PATH is not taken instead.
+      own = [binary, File.realpath(binary)].flat_map do |path|
+        [File.join(File.dirname(path), "voxtype-gguf-worker"), "#{path}.gguf-worker"]
+      end
+      folders = [*env["PATH"].to_s.split(File::PATH_SEPARATOR), "/usr/lib/voxtype", "/usr/local/lib/voxtype"]
+      [*own, *folders.map { File.join(_1, "voxtype-gguf-worker") }].find { File.file?(_1) && File.executable?(_1) }
     end
 
     attr_reader :dir
@@ -232,7 +250,7 @@ module Wrangle
     # user's voxtype uses. PipeWire and PulseAudio are still found in the real one.
     def daemon_env
       real = @env["XDG_RUNTIME_DIR"].to_s
-      env = { "XDG_RUNTIME_DIR" => runtime }
+      env = { "XDG_RUNTIME_DIR" => runtime, "VOXTYPE_GGUF_WORKER" => Voxtype.worker(@binary, env: @env) }.compact
       return env if real.empty?
 
       env.merge("PIPEWIRE_RUNTIME_DIR" => @env["PIPEWIRE_RUNTIME_DIR"] || real,

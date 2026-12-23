@@ -54,6 +54,7 @@ module Wrangle
         "#{verb} “#{step["says"]}”"
       when "key" then "Press #{spelled(step["key"].to_s)}"
       when "hide" then "Hide #{step["app"]}"
+      when "close" then "Close the window"
       when "type" then "Type “#{step["text"].to_s.gsub("\n", "⏎")}”"
       when "wheel" then %w[top bottom].include?(step["to"]) ? "Scroll to the #{step["to"]}" : "Scroll #{step["to"]}"
       when "open" then "Open #{step["app"] || step["url"]}"

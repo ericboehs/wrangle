@@ -90,13 +90,21 @@ module Wrangle
     def point(node) = node["screen"] && "at #{node["screen"].join(",")}"
 
     def control?(node)
-      node["ref"] || node["protected"] || (CONTROLS.include?(node["role"]) && !node["name"].empty?)
+      node["ref"] || node["protected"] ||
+        (CONTROLS.include?(node["role"]) && !node["name"].empty? && !wrapper?(node))
     end
 
     def wordy?(node) = node["text"] || (WORDS.include?(node["role"]) && !node["name"].empty?)
 
     def inert?(node)
       CONTROLS.include?(node["role"]) && node["ops"].empty? && !node["states"].intersect?(%w[disabled hidden])
+    end
+
+    # GTK 4 puts a menu button's toggle button, which can be pressed, in a button of the same name, which cannot.
+    def wrapper?(node)
+      @pressable ||= @parents.values.select { _1["ref"] && _1["ops"].include?("press") }
+                             .to_h { [[_1["parent"], _1["name"]], true] }
+      inert?(node) && @pressable.key?([node["path"], node["name"]])
     end
 
     # "Format > Text > Strikethrough": a closed menu's item means little without the menus around it.

@@ -62,7 +62,41 @@ class VoxtypeTest < Minitest::Test
       assert_match(/no parakeet-ultra-Q8_0.gguf/, Wrangle::Voxtype.check(env:, home: dir).last)
       FileUtils.mkdir_p(File.join(dir, "data/voxtype/models"))
       FileUtils.touch(File.join(dir, "data/voxtype/models/parakeet-ultra-Q8_0.gguf"))
+      env["PATH"] = "/nowhere"
+      state, note = Wrangle::Voxtype.check(env:, home: dir)
+      assert_equal "off", state
+      assert_match(/needs voxtype-gguf-worker, which is not there; .*VOXTYPE_GGUF_WORKER/, note)
+      program(dir, "bin/voxtype-gguf-worker")
       assert_equal "ok", Wrangle::Voxtype.check(env:, home: dir).first
+    end
+  end
+
+  def program(dir, name)
+    File.join(dir, name).tap do |path|
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, "#!/bin/sh\n")
+      File.chmod(0o755, path)
+    end
+  end
+
+  # A release download keeps its long names, and voxtype does not look for its worker under that one.
+  def test_the_worker_of_a_release_download_is_found_and_named_to_voxtype
+    with_fake do |binary, dir|
+      env = { "PATH" => "/nowhere" }
+      assert_nil Wrangle::Voxtype.worker(binary, env:)
+      worker = program(dir, "bin/voxtype.gguf-worker")
+      assert_equal worker, Wrangle::Voxtype.worker(binary, env:)
+      told = Wrangle::Voxtype.new(binary:, dir:, env:).send(:daemon_env)
+      assert_equal worker, told["VOXTYPE_GGUF_WORKER"]
+
+      mine = program(dir, "mine")
+      assert_equal mine, Wrangle::Voxtype.worker(binary, env: { "VOXTYPE_GGUF_WORKER" => mine })
+      assert_nil Wrangle::Voxtype.worker(binary, env: { "VOXTYPE_GGUF_WORKER" => "/nowhere" })
+      on_path = program(dir, "elsewhere/voxtype-gguf-worker")
+      path = { "PATH" => File.dirname(on_path) }
+      assert_equal worker, Wrangle::Voxtype.worker(binary, env: path), "its own before another voxtype's"
+      File.delete(worker)
+      assert_equal on_path, Wrangle::Voxtype.worker(binary, env: path)
     end
   end
 

@@ -53,6 +53,17 @@
   the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
 
 ### Fixed
+- Clicking by name on Omarchy works in the bottom third of the screen, where its hidden dock's layer lies, and while
+  a notification shows elsewhere. For those two layers wrangle now checks what is really drawn around the name (the
+  window's own picture against the screen, with `grim` 1.5) and still refuses under or near a toast or the dock, and
+  along the edge of an auto-hidden dock. Any other layer refuses the click as before.
+- "Click Save." with the full stop speech ends a sentence with clicks Save. A name in quotes is kept as said.
+- "Close the window", "close this window" and "close window" are understood: Command–W on the Mac, and on Hyprland the
+  front window is closed by its address. Voice does not ask first.
+- `wrangle doctor` no longer says speech is ready when voxtype's `voxtype-gguf-worker` is missing, and
+  `wrangle voice` finds the worker of a release download, which keeps a longer name.
+- `wrangle act` says when only the page's title changed, instead of "changed nothing".
+- `wrangle atspi observe` lists a GTK 4 menu button once.
 - On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
 
 ## [0.10.0] - 2026-12-22

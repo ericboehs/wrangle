@@ -11,10 +11,11 @@ class VoicePlanTest < Minitest::Test
                   { action: "key", key: "ctrl+shift+Page_Down" }, { action: "type", text: "hi\nthere" },
                   { action: "wheel", to: "top" }, { action: "wheel", to: "down" },
                   { action: "open", url: "github.com" }, { action: "open", app: "Ghostty" },
-                  { action: "hide", app: "Slack" }]).summary
+                  { action: "hide", app: "Slack" }, { action: "close" }]).summary
 
     assert_equal ["Double-click “Save”", "Right-click “File”", "Press Ctrl-Shift-Page Down", "Type “hi⏎there”",
-                  "Scroll to the top", "Scroll down", "Open github.com", "Open Ghostty", "Hide Slack"],
+                  "Scroll to the top", "Scroll down", "Open github.com", "Open Ghostty", "Hide Slack",
+                  "Close the window"],
                  words.split("\n")
   end
 
@@ -31,7 +32,9 @@ class VoicePlanTest < Minitest::Test
 
     safe = [{ action: "click", says: "Save" }, { action: "click", says: "Sender" }, { action: "key", key: "ctrl+w" },
             { action: "key", key: "q" }, { action: "type", text: "delete everything" },
-            { action: "open", url: "pay.com" }]
+            { action: "open", url: "pay.com" },
+            # Asked for in so many words, and the app itself asks about unsaved work.
+            { action: "close" }]
     safe.each { refute plan([_1]).risky?, _1.inspect }
   end
 

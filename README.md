@@ -606,7 +606,10 @@ is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the pane
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
 request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
 Esc to cancel; holding the key drops it. What the agent says shows marked `Agent ›`, so it cannot pass for one of
-these questions. `--dry-run` never starts pi. Use `--agent-model M` to override pi's model. Install and configure pi
+these questions. `--dry-run` never starts pi.
+`--agent-direct` skips that offer: a request of two words or more that `wrangle do` cannot parse goes to pi at once,
+with what was heard on the panel and Esc to stop it. Risky steps are still asked about, but pi does get a picture of
+the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
 on your PATH or set `WRANGLE_PI` to its executable.
 
 While the agent works:

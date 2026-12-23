@@ -201,6 +201,15 @@ public enum Session: Equatable {
         return deadline
     }
 
+    /// With `--agent-direct` the offer is taken at once. One word is more likely a mishearing than a request, so
+    /// it is still offered. True when the agent is now at work.
+    public mutating func delegate() -> Bool {
+        guard case let .asking(request, app, _) = self,
+              request.split(whereSeparator: \.isWhitespace).count > 1 else { return false }
+        self = .agent(request, app: app)
+        return true
+    }
+
     public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
         switch self {
         // A tap starts listening, and the next one sends what was heard.

@@ -35,6 +35,8 @@ class VoiceCommandTest < Minitest::Test
     assert_equal ["--agent", Wrangle::AgentCommand.binary, ENV.fetch("PATH"), "test/model"],
                  @command.run(%w[--agent --agent-model test/model]).last(4)
     refute_includes @command.run(%w[--dry-run --agent]), "--agent"
+    assert_equal ["--agent", Wrangle::AgentCommand.binary, ENV.fetch("PATH"), "", "--agent-direct"],
+                 @command.run(%w[--agent-direct]).last(5)
     assert_output(nil, /usage/) { assert_equal 2, @command.run(%w[--agent-model test/model]) }
   end
 

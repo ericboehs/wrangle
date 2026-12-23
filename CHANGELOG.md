@@ -9,6 +9,7 @@
   runs it directly on macOS. It is opt-in and guarded: it stays in the apps confirmed or opened, types only whole
   words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
   and password stores. The README says what the guard does not cover.
+- `wrangle voice --agent-direct` sends a request it does not understand straight to the agent, without the offer.
 - The voice agent asks instead of refusing, and takes corrections. Before a risky step (a Send or Delete label,
   Return in a chat, text or a site you did not say, Command–Q or –Return) the panel shows the app and exactly
   what will happen; a tap allows that one step once, Esc says no, holding speaks a correction instead. A tap begun

@@ -46,6 +46,14 @@ module Wrangle
       parser.on("--keep DIR", "Save each recording (WAV) and what each recognizer heard") { |v| options[:keep] = v }
     end
 
+    def agent_options(parser, options)
+      parser.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
+      parser.on("--agent-direct", "Like --agent, but without asking first") do
+        options[:agent] = options[:direct] = true
+      end
+      parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
+    end
+
     # Ahead of the app's own arguments.
     def hearing(options, keep: false)
       args = ["--speech", options.fetch(:speech, "parakeet")]
@@ -74,8 +82,7 @@ module Wrangle
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
         p.on("--key CHORD", "Tap to talk, tap again to send (default ctrl+option+space)") { |v| options[:key] = v }
         p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
-        p.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
-        p.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
+        agent_options(p, options)
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
@@ -121,6 +128,7 @@ module Wrangle
       args << "--dry-run" if options[:dry]
       if options[:agent] && !options[:dry]
         args.push("--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s)
+        args << "--agent-direct" if options[:direct]
       end
       args.push("--heard", options[:heard]) if options[:heard]
       exec("/usr/bin/open", "-n", app, "--args", *args)

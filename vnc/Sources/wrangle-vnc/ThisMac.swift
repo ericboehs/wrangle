@@ -948,7 +948,8 @@ enum ThisMac {
         let lines = try await WrangleVNC.recognizeText(try await capture())
         try checkFront()
         print(DrawLocate.report(display: CGRect(origin: origin, size: displaySize),
-                                found: queries.map { DrawLocate.find($0, in: lines, scale: scale, origin: origin) }))
+                                found: queries.map { DrawLocate.find($0, in: lines, scale: scale, origin: origin) },
+                                lines: lines, scale: scale, origin: origin))
         return 0
     }
 
@@ -958,5 +959,6 @@ enum ThisMac {
         if pinned { try checkFront() }
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
+        print(DrawLocate.displayLine(CGRect(origin: origin, size: displaySize)))
     }
 }

@@ -27,7 +27,19 @@ final class DrawLocateTests: XCTestCase {
     func testReportIsOneJSONLine() {
         let report = DrawLocate.report(display: CGRect(x: 0, y: 0, width: 1440, height: 900),
                                        found: [DrawLocate.Found(x: 1.25, y: 2, w: 3, h: 4, count: 1), nil])
-        XCTAssertEqual(report, #"{"display":[0,0,1440,900],"found":[{"count":1,"h":4,"w":3,"x":1.3,"y":2},null]}"#)
+        XCTAssertEqual(report, #"{"display":[0,0,1440,900],"found":[{"count":1,"h":4,"w":3,"x":1.3,"y":2},null],"lines":[]}"#)
+    }
+
+    /// Every line read goes too, in points, for the drawing's labels to keep off.
+    func testReportHasTheLinesOfTextInPoints() {
+        let report = DrawLocate.report(display: CGRect(x: -1440, y: 0, width: 1440, height: 900), found: [],
+                                       lines: [line("Delete", x: 200, y: 100, w: 81, h: 30)], scale: 2,
+                                       origin: CGPoint(x: -1440, y: 0))
+        XCTAssertEqual(report, #"{"display":[-1440,0,1440,900],"found":[],"lines":[[-1340,50,40.5,15]]}"#)
+    }
+
+    func testEachPictureSaysItsDisplay() {
+        XCTAssertEqual(DrawLocate.displayLine(CGRect(x: -1440, y: 0, width: 1440, height: 900)), "display -1440,0,1440,900")
     }
 
     func testQueriesAreAShortListOfShortText() {

@@ -613,13 +613,16 @@ While the agent works:
 Save button", "show me how to change the font") and the agent draws on the screen instead of clicking: a
 hand-drawn circle, box, arrow or short label, a few numbered for steps, on text it reads on the screen or on a
 point of the picture it saw (mapped to screen points, Retina included). Drawing sends no input, so it is never
-asked about. The drawing is click-through, never takes the keyboard, shows on every space, and goes on Esc, on
-your next request, whenever a question is up, and 15 s after the last mark. It never appears in the agent's own
+asked about. The drawing is click-through, never takes the keyboard, shows on every space, and goes on your
+next request, before each step the agent acts in, whenever a question is up, and 15 s after the last mark (Esc
+stays yours once the agent is done). It never appears in the agent's own
 pictures, which hold only the app in front and the menu bar. Because the agent reads pages that may be hostile, a
 drawing cannot pass for the panel: it is always below the panel's window level and kept out of its area (labels
 60 points away, so no words sit beside it; a mark the panel grows over goes at once), outlines only with no filled
-areas, at most five marks, no outline bigger than 480×320 points, labels one line of at most 32 characters with
-control and bidi characters removed (shown as codes in what the agent is told). Only the voice app draws: the
+areas, at most five marks, no outline bigger than 480×320 points, labels only a step number or at most 24 letters,
+digits and plain punctuation with no risky word (send, delete, OK…) and no control or bidi characters, placed beside
+their target and never over other text on the screen. A point of the picture is the centre of its mark, and is
+refused once the app has moved to another display. Only the voice app draws: the
 `draw` tool and its words are offered with `--protocol` alone.
 
 From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immediately, without confirmation, in the

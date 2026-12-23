@@ -14,14 +14,62 @@ private let panel = CGRect(x: 520, y: 34, width: 400, height: 90)
                                          Mark(shape: .arrow, target: CGRect(x: 5, y: 5, width: 5, height: 5))]))
     #expect(AgentMessage(#"{"type":"draw"}"#) == .draw([]))
     let many = (0..<9).map { _ in #"{"shape":"box","x":1,"y":1,"w":1,"h":1}"# }.joined(separator: ",")
-    guard case let .draw(marks) = AgentMessage(#"{"type":"draw","marks":[\#(many)]}"#) else { Issue.record(); return }
+    guard case let .draw(marks, _) = AgentMessage(#"{"type":"draw","marks":[\#(many)]}"#) else { Issue.record(); return }
     #expect(marks.count == Drawing.most)
 }
 
-@Test func drawLabelsArePlainAndShort() {
-    #expect(Drawing.label("1\u{202E}lave\u{200B}\nline\u{0007}") == "1lave line")
-    #expect(Drawing.label(String(repeating: "x", count: 40)).count == Drawing.labelLength)
-    #expect(Drawing.label("  Font menu  ") == "Font menu")
+@Test func drawLabelsAreAStepNumberOrAFewPlainWords() {
+    #expect(Drawing.label(" 2 ") == "2")
+    #expect(Drawing.label("  Font\nmenu  ") == "Font menu")
+    #expect(Drawing.label("Réglages, puis 2.") == "Réglages, puis 2.")
+    #expect(Drawing.label(String(repeating: "x", count: Drawing.labelLength)).count == Drawing.labelLength)
+    for bad in ["1\u{202E}lave", "a\u{200B}b", "bell\u{0007}", String(repeating: "x", count: Drawing.labelLength + 1),
+                "☠ here", "here →", "✓ Allow", "<b>", ""] {
+        #expect(Drawing.label(bad) == "", "\(bad)")
+    }
+}
+
+@Test func drawLinesCarryTheTextToAvoid() {
+    let line = #"{"type":"draw","marks":[{"shape":"box","x":1,"y":1,"w":1,"h":1}],"avoid":[[1,2,3,4],[1,"x",3,4],[5]]}"#
+    #expect(AgentMessage(line) == .draw([Mark(shape: .box, target: CGRect(x: 1, y: 1, width: 1, height: 1))],
+                                        avoid: [CGRect(x: 1, y: 2, width: 3, height: 4)]))
+}
+
+/// A label never lands on other text on the screen, so it cannot relabel a neighbouring control.
+@Test func drawLabelsKeepOffOtherText() {
+    let save = Mark(shape: .box, target: CGRect(x: 600, y: 460, width: 50, height: 20), label: "Cancel")
+    let free = Drawing.placed([save], screens: [screen], keepOut: panel)
+    guard let spot = free.first?.labelFrame else { Issue.record(); return }
+    // A button right where the label would go: the label goes elsewhere.
+    let delete = spot.insetBy(dx: 10, dy: 5)
+    let placed = Drawing.placed([save], screens: [screen], keepOut: panel, text: [delete])
+    #expect(placed.first?.labelFrame.map { !$0.intersects(delete) } == true)
+    // Text all around: the box is drawn without its words.
+    let around = CGRect(x: 400, y: 380, width: 450, height: 180)
+    let crowded = Drawing.placed([save], screens: [screen], keepOut: panel,
+                                 text: [CGRect(x: around.minX, y: around.minY, width: around.width, height: 70),
+                                        CGRect(x: around.minX, y: 490, width: around.width, height: 70),
+                                        CGRect(x: around.minX, y: 450, width: 190, height: 40),
+                                        CGRect(x: 660, y: 450, width: 190, height: 40)])
+    #expect(crowded.count == 1)
+    #expect(crowded.first?.labelFrame == nil)
+}
+
+/// A label mark is drawn beside its target, not dropped for overlapping it.
+@Test func drawLabelMarksGoBesideTheirTarget() {
+    let target = CGRect(x: 100, y: 400, width: 60, height: 20)
+    let placed = Drawing.placed([Mark(shape: .label, target: target, label: "2")], screens: [screen], keepOut: panel)
+    #expect(placed.count == 1)
+    #expect(placed.first?.labelFrame.map { !$0.intersects(target) && $0.minX >= target.maxX } == true)
+}
+
+/// The drawing goes before the agent acts, so it never stands in the way of a click; Esc stays the user's when idle.
+@Test func drawGoesWhenTheAgentActsAndLeavesEscWhenIdle() {
+    #expect(Drawing.clears(step: "Act: click Save"))
+    #expect(!Drawing.clears(step: "Looking…"))
+    #expect(!Drawing.clears(step: "Drawing…"))
+    #expect(!Drawing.holdsEscape(.idle))
+    #expect(Drawing.holdsEscape(.listening))
 }
 
 @Test func drawStaysClearOfThePanel() {

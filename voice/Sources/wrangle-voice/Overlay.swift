@@ -3,16 +3,14 @@ import VoiceCore
 
 /// The agent's drawing: circles, boxes, arrows and short labels over the screen, to show the user where something
 /// is. A see-through window on each screen that clicks pass through, never key, on every space, below the panel's
-/// level and kept out of the panel's area, and never in the agent's own pictures. It goes on Esc, on the next request,
-/// whenever a question is up, and `Drawing.seconds` after the last mark.
+/// level and kept out of the panel's area, and never in the agent's own pictures. It goes on the next request, when
+/// the agent acts, whenever a question is up, and `Drawing.seconds` after the last mark.
 @MainActor
 final class Overlay {
     private var windows: [NSWindow] = []
     /// Each mark drawn, with all it covers in top-left screen points and the layers that draw it.
     private var drawn: [(mark: Drawing.Placed, layers: [CALayer])] = []
     private var timer: Task<Void, Never>?
-    /// Called when the drawing goes by itself, so the app can let go of Esc.
-    var cleared: () -> Void = {}
     var showing: Bool { !windows.isEmpty }
 
     /// Ink: a warm red that reads on light and dark windows, with a pale edge.
@@ -46,11 +44,12 @@ final class Overlay {
     }
 
     /// Adds to what is drawn, for a run that shows a few steps one call at a time: at most `Drawing.most` in all.
-    func show(_ marks: [Mark], panel: NSRect) {
+    func show(_ marks: [Mark], avoiding text: [CGRect] = [], panel: NSRect) {
         let screens = NSScreen.screens
         let placed = Drawing.placed(Array(marks.prefix(max(0, Drawing.most - drawn.count))),
                                     screens: screens.map { Self.flipped($0.frame) }, keepOut: Self.keepOut(panel: panel),
-                                    taken: drawn.flatMap { [$0.mark.outline] + [$0.mark.labelFrame].compactMap { $0 } })
+                                    taken: drawn.flatMap { [$0.mark.outline] + [$0.mark.labelFrame].compactMap { $0 } },
+                                    text: text)
         guard !placed.isEmpty else { return }
         var delay: CFTimeInterval = 0
         for screen in screens {
@@ -70,7 +69,6 @@ final class Overlay {
             try? await Task.sleep(for: .seconds(Drawing.seconds))
             guard !Task.isCancelled, let self else { return }
             self.clear()
-            self.cleared()
         }
     }
 

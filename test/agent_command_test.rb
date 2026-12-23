@@ -83,7 +83,8 @@ class AgentCommandTest < Minitest::Test
   end
 
   # Only the voice app can show a drawing: the tool and its words are offered there alone. What the tool placed
-  # reaches the app once, checked again, with labels made short and visible.
+  # reaches the app once, checked again, with labels only a step number or a few plain words, and
+  # the text lines a label keeps off.
   def test_protocol_draws_what_the_tool_placed
     fake(<<~'RUBY')
       File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV['WRANGLE_AGENT_DRAWS']]))
@@ -91,8 +92,10 @@ class AgentCommandTest < Minitest::Test
       $stdin.gets
       puts JSON.generate(type: 'tool_execution_start', toolName: 'draw', args: {marks: []})
       marks = [{shape: 'circle', x: 10, y: 20, w: 60, h: 24, label: "1 \u202Eévil\nline", count: 2},
+               {shape: 'box', x: 5, y: 6, w: 7, h: 8, label: 'Étape 2'},
                {shape: 'blob', x: 1, y: 1, w: 1, h: 1}, {shape: 'box', x: 0, y: 0, w: 2000, h: 900}]
-      File.write(File.join(dir, 'drawing.json'), JSON.generate(marks))
+      avoid = [[1, 2, 3, 4], [1, 'x', 3, 4], 'y']
+      File.write(File.join(dir, 'drawing.json'), JSON.generate(marks:, avoid:))
       puts JSON.generate(type: 'tool_execution_end', toolName: 'draw')
       puts JSON.generate(type: 'tool_execution_end', toolName: 'draw')
       puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'There.'}]})
@@ -107,10 +110,16 @@ class AgentCommandTest < Minitest::Test
       end
     end
     assert_equal({ "type" => "step", "text" => "Drawing…" }, lines[0])
-    assert_equal({ "type" => "draw", "marks" => [{ "shape" => "circle", "x" => 10, "y" => 20, "w" => 60, "h" => 24,
-                                                   "label" => "1 \\u{202E}évil line" }] }, lines[1])
+    circle, box = lines[1]["marks"]
+    assert_equal({ "shape" => "circle", "x" => 10, "y" => 20, "w" => 60, "h" => 24, "label" => "" }, circle)
+    assert_equal [5, 6, 7, 8, "Étape 2"], box.values_at("x", "y", "w", "h", "label")
+    assert_equal [[[1, 2, 3, 4]], 2], [lines[1]["avoid"], lines[1]["marks"].size]
     assert_equal "done", lines[2]["type"]
     assert_equal 3, lines.size
+    assert_draw_offered
+  end
+
+  def assert_draw_offered
     args, draws = JSON.parse(File.read("#{@fake}.args"))
     assert_equal "1", draws
     assert_equal "screen,act,draw", args[args.index("--tools") + 1]

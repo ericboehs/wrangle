@@ -12,7 +12,12 @@ module Wrangle
   class AgentDraw
     SHAPES = %w[circle box arrow label].freeze
     MARKS = 5
-    LABEL = 32
+    # A step number, or a few plain words: no symbols, nothing risky, so it cannot relabel a control.
+    LABEL = 24
+    STEP = /\A\d{1,2}\z/
+    WORDS = /\A[\p{L}\p{N}](?:[\p{L}\p{N} .,:'’-]*[\p{L}\p{N}.])?\z/
+    # Text lines on the screen that a label keeps off, in screen points.
+    LINES = 400
     TEXT = 80
     # Points: an outline as big as a window could pass for a frame of the app's own.
     LARGEST = [480, 320].freeze
@@ -36,14 +41,16 @@ module Wrangle
     def run(json)
       request = parse(json)
       marks = request.fetch("marks")
-      display, found = locate(marks.filter_map { _1["text"] })
-      placed = marks.map { |mark| place(mark, display, request["image"], found) }
+      display, found, lines = locate(marks.filter_map { _1["text"] })
+      placed = marks.map { |mark| place(mark, display, request, found) }
       drawn = placed.grep(Hash)
       puts(placed.zip(marks).map { |result, mark| result.is_a?(Hash) ? said(result, mark) : result })
       return puts("Nothing was drawn.") || 1 if drawn.empty?
 
-      File.write(File.join(@dir, "drawing.json"), JSON.generate(drawn), perm: 0o600, encoding: Encoding::UTF_8)
-      puts("The user sees this now. Do not click for them; say in a few words what to do.")
+      File.write(File.join(@dir, "drawing.json"), JSON.generate({ "marks" => drawn, "avoid" => lines }),
+                 perm: 0o600, encoding: Encoding::UTF_8)
+      puts("The app shows what fits clear of its panel and of other text, for a few seconds; it may leave some " \
+           "out. Do not click for them; say in a few words what to do.")
       0
     rescue AgentGuard::Refused => e
       warn e.message
@@ -66,10 +73,22 @@ module Wrangle
       end
     end
 
-    # One line, control and direction characters shown as codes, at most LABEL characters.
+    # Boxes of text on the screen, as `wrangle agent` sends them: at most LINES, each four finite numbers.
+    def self.boxes(list)
+      return [] unless list.is_a?(Array)
+
+      list.first(LINES).select do |box|
+        box.is_a?(Array) && box.size == 4 && box.all? { _1.is_a?(Numeric) && _1.to_f.finite? }
+      end
+    end
+
+    # A step number, or up to LABEL letters, digits and plain punctuation with no risky word; otherwise none.
     def self.label(text)
-      words = AgentGuard.visible(text.to_s.gsub(/[[:space:]]+/, " ").strip)
-      words.length > LABEL ? "#{words[0, LABEL - 1]}…" : words
+      words = text.to_s.gsub(/[[:space:]]+/, " ").strip
+      return words if words.match?(STEP)
+      return "" if words.length > LABEL || !words.match?(WORDS) || words.match?(/#{AgentGuard::RISK}/io)
+
+      words
     end
 
     private
@@ -89,7 +108,7 @@ module Wrangle
     def locate(texts)
       texts = texts.grep(String).map(&:strip).select { _1.length.between?(1, TEXT) }.uniq.first(8)
       report = JSON.parse(utf8(mac(["--locate", JSON.generate(texts)])).lines.last.to_s)
-      [report.fetch("display"), texts.zip(report.fetch("found")).to_h]
+      [report.fetch("display"), texts.zip(report.fetch("found")).to_h, self.class.boxes(report["lines"])]
     rescue JSON::ParserError, KeyError
       refuse("cannot see the screen")
     end
@@ -103,11 +122,12 @@ module Wrangle
     def utf8(text) = text.dup.force_encoding(Encoding::UTF_8).scrub
 
     # A mark in screen points, or the words saying why it was not drawn.
-    def place(mark, display, image, found)
+    def place(mark, display, request, found)
       shape = mark["shape"]
       return "Not drawn: shape must be one of #{SHAPES.join(", ")}." unless SHAPES.include?(shape)
+      return "Not drawn: a label is a step number or a few plain words." if shape == "label" && no_label?(mark)
 
-      box = mark["text"] ? by_text(mark["text"], found) : by_point(mark, display, image)
+      box = mark["text"] ? by_text(mark["text"], found) : by_point(mark, display, request)
       return box if box.is_a?(String)
 
       too_big = box[2] > LARGEST[0] || box[3] > LARGEST[1]
@@ -127,10 +147,15 @@ module Wrangle
       [box["x"], box["y"], box["w"], box["h"], box["count"]]
     end
 
-    # x and y (and w, h) in the pixels of the last picture, which shows the whole display.
-    def by_point(mark, display, image)
+    def no_label?(mark) = self.class.label(mark["label"]).empty?
+
+    # x and y (and w, h) in the pixels of the last picture, which shows the whole display; x and y are the middle.
+    def by_point(mark, display, request)
+      image = request["image"]
       return "Not drawn: give text, or x and y in the picture." unless %w[x y].all? { mark[_1].is_a?(Numeric) }
       return "Not drawn: there is no picture to place it in; look first." unless picture?(image)
+      return "Not drawn: the app is on another display than in the last picture; look again." unless
+        request["display"] == display
 
       # Picture pixels per screen point, across and down.
       scale = [image[0] / display[2].to_f, image[1] / display[3].to_f]
@@ -154,18 +179,19 @@ module Wrangle
       [display[0] + (x / scale[0]), display[1] + (y / scale[1]), w / scale[0], h / scale[1]].map { _1.round(1) } + [1]
     end
 
-    # Where a box starts and how long it is, in picture pixels: a point alone is the middle of a SPOT.
-    def span(start, length, scale)
-      return [start, length] if length.is_a?(Numeric)
-
-      [start - (SPOT * scale / 2), SPOT * scale]
+    # Where a box starts and how long it is, in picture pixels: the point is always its middle, of a SPOT if no
+    # length is given.
+    def span(middle, length, scale)
+      length = SPOT * scale unless length.is_a?(Numeric)
+      [middle - (length / 2.0), length]
     end
 
     def said(mark, asked)
       where = asked["text"] ? "“#{AgentGuard.visible(asked["text"].strip)}”" : "the point"
       many = mark["count"].to_i > 1 ? " (#{mark["count"]} places read so; the first is marked)" : ""
       label = mark["label"].empty? ? "" : " labelled “#{mark["label"]}”"
-      "Drew a #{mark["shape"]} on #{where}#{many}#{label}."
+      left = asked["label"].to_s.strip.empty? || !mark["label"].empty? ? "" : " (its label was left off)"
+      "Asked the app to draw a #{mark["shape"]} on #{where}#{many}#{label}#{left}."
     end
 
     def refuse(reason)

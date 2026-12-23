@@ -269,10 +269,11 @@ module Wrangle
       file = path("drawing.json")
       return unless File.exist?(file)
 
-      marks = AgentDraw.clean(JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub))
+      drawing = JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub)
       File.delete(file)
-      emit("draw", marks:) if marks.any?
-    rescue JSON::ParserError, EncodingError
+      marks = AgentDraw.clean(drawing["marks"])
+      emit("draw", marks:, avoid: AgentDraw.boxes(drawing["avoid"])) if marks.any?
+    rescue JSON::ParserError, EncodingError, NoMethodError, TypeError
       FileUtils.rm_f(file)
     end
 

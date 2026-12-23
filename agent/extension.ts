@@ -19,6 +19,8 @@ export default function (pi: ExtensionAPI) {
   let actions = 0;
   // The size of the last picture the model saw, for marks it places by x and y in it.
   let image: [number, number] | undefined;
+  // The display that picture showed, in points: a mark placed in it is refused once the app is on another.
+  let display: number[] | undefined;
 
   const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "");
   const sleep = (ms: number, signal?: AbortSignal) =>
@@ -36,12 +38,16 @@ export default function (pi: ExtensionAPI) {
   }
 
   async function result(text: string, signal?: AbortSignal) {
-    const content: any[] = [{ type: "text" as const, text: text.replace(/^shot .*$/gm, "").trim() || "Front app" }];
+    const content: any[] = [{ type: "text" as const, text: text.replace(/^(shot|display) .*$/gm, "").trim() || "Front app" }];
+    const shown = text.match(/^display (-?\d+),(-?\d+),(\d+),(\d+)$/m);
     try {
-      await run("/usr/bin/sips", ["--resampleWidth", "1400", shot], { signal });
+      // At most 1280 on the long side, about 1 MP for 16:10, so the API does not scale it again and the pixels
+      // the model gives back are the ones measured here.
+      await run("/usr/bin/sips", ["-Z", "1280", shot], { signal });
       const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", shot], { signal });
       const size = (name: string) => Number(stdout.match(new RegExp(`${name}: (\\d+)`))?.[1]);
       image = size("pixelWidth") && size("pixelHeight") ? [size("pixelWidth"), size("pixelHeight")] : undefined;
+      display = shown ? shown.slice(1).map(Number) : undefined;
       content.push({ type: "image" as const, data: (await readFile(shot)).toString("base64"), mimeType: "image/jpeg" });
     } catch {
       // No step ran, so there is no new picture.
@@ -103,11 +109,11 @@ export default function (pi: ExtensionAPI) {
         text: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: "Text on screen to mark" })),
         x: Type.Optional(Type.Number()), y: Type.Optional(Type.Number()),
         w: Type.Optional(Type.Number()), h: Type.Optional(Type.Number()),
-        label: Type.Optional(Type.String({ maxLength: 32, description: "A few words or a step number" })),
+        label: Type.Optional(Type.String({ maxLength: 24, description: "A step number (1, 2, 3) or a few plain words" })),
       }), { minItems: 1, maxItems: 5 }),
     }),
     async execute(_, { marks }, signal) {
-      const { stdout } = await call(["draw", JSON.stringify({ marks, image })], signal);
+      const { stdout } = await call(["draw", JSON.stringify({ marks, image, display })], signal);
       return { content: [{ type: "text" as const, text: stdout.trim() || "Nothing was drawn." }], details: {} };
     },
   });

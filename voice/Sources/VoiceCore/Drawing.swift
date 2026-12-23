@@ -20,7 +20,8 @@ public struct Mark: Equatable, Sendable {
 /// panel or its questions: few marks, outlines only, short labels of plain visible text, and nothing near the panel.
 public enum Drawing {
     public static let most = 5
-    public static let labelLength = 32
+    /// A label is a step number, or at most this many letters, digits and plain punctuation.
+    public static let labelLength = 24
     /// Points: bigger than a control, the outline could frame a window as if it were the app's own.
     public static let largest = CGSize(width: 480, height: 320)
     /// How long a drawing stays.
@@ -42,18 +43,25 @@ public enum Drawing {
         }
     }
 
-    /// One line of plain text: control, format (bidi) and unassigned characters go, at most `labelLength` long.
+    /// A label that cannot pass for a control's own: a step number, or one line of at most `labelLength` letters,
+    /// digits, spaces and plain punctuation. Anything else, control and direction characters, symbols or emoji
+    /// included, is no label at all. (`wrangle agent` also drops risky words before it gets here.)
     public static func label(_ text: String) -> String {
-        let kept = text.unicodeScalars.filter { scalar in
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse, .unassigned, .surrogate:
-                return scalar == "\n" || scalar == "\t"
-            default: return true
-            }
-        }
-        let line = String(String.UnicodeScalarView(kept)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return line.count > labelLength ? String(line.prefix(labelLength - 1)) + "…" : line
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let plain = CharacterSet.letters.union(.decimalDigits).union(CharacterSet(charactersIn: " .,:'’-"))
+        guard let first = line.unicodeScalars.first, line.count <= labelLength,
+              CharacterSet.letters.union(.decimalDigits).contains(first),
+              line.unicodeScalars.allSatisfy({ plain.contains($0) && $0.properties.generalCategory != .format })
+        else { return "" }
+        return line
     }
+
+    /// A step the agent acts in: the drawing goes first, so it is never up while the agent clicks.
+    public static func clears(step: String) -> Bool { step.hasPrefix("Act: ") }
+
+    /// Esc stays the user's while nothing runs, even with a drawing up: the drawing goes by itself, or with the
+    /// next request.
+    public static func holdsEscape(_ session: Session) -> Bool { session != .idle }
 
     /// A mark as drawn: the outline around its target, where an arrow starts, and where its label goes.
     public struct Placed: Equatable, Sendable {
@@ -71,9 +79,11 @@ public enum Drawing {
 
     /// Each mark placed on the screen that holds it, clear of `keepOut` (the panel and its margin). A mark that
     /// would touch it, or leave its screen, is dropped whole: never moved over the panel, never half drawn.
-    /// `taken`: what is drawn already; a label goes clear of it, and of the marks before it.
-    public static func placed(_ marks: [Mark], screens: [CGRect], keepOut: CGRect, taken: [CGRect] = []) -> [Placed] {
-        var taken = taken + marks.map(\.target)
+    /// `taken`: what is drawn already; a label goes clear of it, and of the marks before it. `text`: the lines of
+    /// text on the screen; a label never goes over one, so it cannot relabel a control.
+    public static func placed(_ marks: [Mark], screens: [CGRect], keepOut: CGRect, taken: [CGRect] = [],
+                              text: [CGRect] = []) -> [Placed] {
+        var taken = taken + text + marks.map(\.target)
         let wordsOut = keepOut.insetBy(dx: -labelMargin, dy: -labelMargin)
         let keepOut = keepOut.insetBy(dx: -margin, dy: -margin)
         return marks.prefix(most).compactMap { mark in
@@ -108,14 +118,14 @@ public enum Drawing {
             if !mark.label.isEmpty {
                 let size = labelSize(mark.label)
                 let anchor = tail ?? CGPoint(x: outline.midX, y: outline.maxY)
-                let options = mark.shape == .label
-                    ? [CGRect(x: outline.midX - size.width / 2, y: outline.midY - size.height / 2, width: size.width, height: size.height)]
-                    : [CGRect(x: anchor.x - size.width / 2, y: anchor.y < outline.minY ? anchor.y - size.height - 4 : anchor.y + 4,
-                              width: size.width, height: size.height),
-                       CGRect(x: outline.midX - size.width / 2, y: outline.minY - size.height - 4, width: size.width, height: size.height),
-                       CGRect(x: outline.maxX + 6, y: outline.midY - size.height / 2, width: size.width, height: size.height),
-                       CGRect(x: outline.minX - size.width - 6, y: outline.midY - size.height / 2, width: size.width, height: size.height),
-                       CGRect(x: outline.minX, y: outline.maxY + 4 + size.height, width: size.width, height: size.height)]
+                // Beside the target: below, above, right, left; a label alone sits right of its target first.
+                let below = CGRect(x: anchor.x - size.width / 2, y: anchor.y < outline.minY ? anchor.y - size.height - 4 : anchor.y + 4,
+                                   width: size.width, height: size.height)
+                let above = CGRect(x: outline.midX - size.width / 2, y: outline.minY - size.height - 4, width: size.width, height: size.height)
+                let right = CGRect(x: outline.maxX + 6, y: outline.midY - size.height / 2, width: size.width, height: size.height)
+                let left = CGRect(x: outline.minX - size.width - 6, y: outline.midY - size.height / 2, width: size.width, height: size.height)
+                let further = CGRect(x: outline.minX, y: outline.maxY + 4 + size.height, width: size.width, height: size.height)
+                let options = mark.shape == .label ? [right, left, below, above] : [below, above, right, left, further]
                 // With no room clear of the panel the mark goes without its words.
                 labelFrame = options.first(where: fitsWords)
             }

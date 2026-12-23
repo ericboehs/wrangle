@@ -22,8 +22,10 @@
 - The voice agent shows instead of doing when asked where something is or how to do something: a `draw` tool
   puts a hand-drawn circle, box, arrow or short label (a few numbered for steps) on text it finds on the screen or
   on a point of its last picture, Retina mapped. The app draws them in a click-through overlay below its panel,
-  never in the panel's area or the agent's pictures, gone on Esc, the next request, any question and after 15 s;
-  at most five outlines, no fills, labels of 32 characters with control and bidi characters removed. No input is
+  never in the panel's area or the agent's pictures, gone on the next request, before each act step, on any question and after 15 s
+  (Esc is not taken once the agent is done); at most five outlines, no fills, labels only a step number or 24
+  plain characters with no risky word, beside their target and never over other text on the screen. A point is
+  the centre of its mark, in a picture of at most 1280 pixels, and refused once the app is on another display. No input is
   sent, so nothing is asked. `wrangle agent --protocol` sends them as `draw` lines; `this-mac --locate JSON` finds
   text in screen points.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.

@@ -24,9 +24,16 @@ public enum DrawLocate {
                      w: Double(best.w) / scale, h: Double(best.h) / scale, count: found.count)
     }
 
-    /// One line of JSON: the display in points, and for each query its box or null.
-    public static func report(display: CGRect, found: [Found?]) -> String {
+    /// One line of JSON: the display in points, for each query its box or null, and every line of text read, in
+    /// points, so that a label of the drawing keeps off them.
+    public static func report(display: CGRect, found: [Found?], lines: [OCRLine] = [], scale: Double = 1,
+                              origin: CGPoint = .zero) -> String {
         func rounded(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+        let scale = max(1, scale)
+        let text: [[Double]] = lines.prefix(400).map { line in
+            [origin.x + Double(line.x) / scale, origin.y + Double(line.y) / scale,
+             Double(line.w) / scale, Double(line.h) / scale].map(rounded)
+        }
         let boxes: [Any] = found.map { box in
             guard let box else { return NSNull() }
             return ["x": rounded(box.x), "y": rounded(box.y), "w": rounded(box.w), "h": rounded(box.h), "count": box.count]
@@ -34,9 +41,17 @@ public enum DrawLocate {
         let object: [String: Any] = [
             "display": [rounded(display.minX), rounded(display.minY), rounded(display.size.width), rounded(display.size.height)],
             "found": boxes,
+            "lines": text,
         ]
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// After each picture: the display it shows, in points, so a mark placed in the picture can be refused when the
+    /// app has since moved to another display.
+    public static func displayLine(_ display: CGRect) -> String {
+        let parts = [display.minX, display.minY, display.width, display.height].map { String(Int($0.rounded())) }
+        return "display " + parts.joined(separator: ",")
     }
 
     /// The queries from `--locate`: a JSON array of up to `limit` short strings.

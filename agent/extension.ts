@@ -1,12 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-// Keep subprocesses in pi's process group so Stop reaches the Mac helper too.
 const run = promisify(execFile);
+// A stopped tool has this long to let go of what it holds before it is killed.
+const GRACE = 1500;
 // From `wrangle agent-tool`: a question is waiting in the run's folder, or the user is speaking.
 const ASK = 4;
 const PAUSED = 6;
@@ -30,12 +31,44 @@ export default function (pi: ExtensionAPI) {
 
   // Runs the tool; a question or a pause comes back as its exit code, anything else that fails throws.
   async function call(args: string[], signal?: AbortSignal) {
+    const { stdout, stderr, code } = await tool([script, "agent-tool", ...args], signal);
+    if (code === 0 || code === ASK || code === PAUSED) return { stdout, code };
+    throw new Error(stderr.trim() || stdout.trim() || `Exit ${code}`);
+  }
+
+  // The tool leads a process group of its own, whose number it leaves in the run's folder for `wrangle agent`. A stop
+  // goes to the whole group, so it reaches the Mac tool, which lets go of any key or button; the call returns only
+  // once every process of the group is gone.
+  async function tool(args: string[], signal?: AbortSignal) {
+    if (signal?.aborted) throw new Error("Stopped");
+    const child = spawn(ruby, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const group = (name: NodeJS.Signals | 0) => { try { return process.kill(-child.pid!, name); } catch { return false; } };
+    let deadline = 0;
+    let kill: NodeJS.Timeout | undefined;
+    const stop = () => {
+      deadline = Date.now() + GRACE;
+      group("SIGTERM");
+      kill = setTimeout(() => group("SIGKILL"), GRACE);
+    };
+    signal?.addEventListener("abort", stop, { once: true });
     try {
-      const { stdout } = await run(ruby, [script, "agent-tool", ...args], { signal });
-      return { stdout, code: 0 };
-    } catch (error: any) {
-      if (error.code === ASK || error.code === PAUSED) return { stdout: error.stdout ?? "", code: error.code };
-      throw new Error(error.stderr?.trim() || error.stdout?.trim() || error.message);
+      const out = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve, reject) => {
+        let stdout = "", stderr = "";
+        child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });
+        child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
+        child.on("error", reject);
+        child.on("close", (code) => resolve({ stdout, stderr, code }));
+      });
+      if (!deadline) return out;
+      while (group(0)) {
+        if (Date.now() > deadline) group("SIGKILL");
+        await sleep(20);
+      }
+      throw new Error("Stopped");
+    } finally {
+      clearTimeout(kill);
+      signal?.removeEventListener("abort", stop);
+      await rm(join(dir, "tool"), { force: true });
     }
   }
 

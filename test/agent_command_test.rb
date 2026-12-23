@@ -251,7 +251,7 @@ class AgentCommandTest < Minitest::Test
       puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'ok'}]})
       puts JSON.generate(type: 'agent_settled')
     RUBY
-    reader, = IO.pipe
+    reader, app = IO.pipe
     command = Wrangle::AgentCommand.new(binary: @fake, limit: 0.3, wait: 0.6, input: reader,
                                         front: -> { %w[Notes com.apple.Notes] })
     out, = capture_io { assert_equal 0, command.run(["test", "--protocol"]) }
@@ -259,6 +259,7 @@ class AgentCommandTest < Minitest::Test
     assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => false },
                  JSON.parse(File.read("#{@fake}.reply")))
     assert_equal "false", File.read("#{@fake}.approved")
+    app.close
   end
 
   def bare_command(**)

@@ -35,6 +35,7 @@ class AgentSessionTest < Minitest::Test
       File.write(__FILE__ + '.args', JSON.generate(ARGV))
       while (line = $stdin.gets)
         message = JSON.parse(line)
+        File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
         case message['type']
         when 'prompt'
           text = message['message']
@@ -72,6 +73,7 @@ class AgentSessionTest < Minitest::Test
     end
   end
 
+  def types = File.readlines("#{@fake}.types", chomp: true)
   def seen = File.readlines("#{@fake}.seen").map { JSON.parse(_1) }
 
   # One pi for every sentence; each request starts clean: pinned anew, only its own words, its own count.
@@ -105,6 +107,54 @@ class AgentSessionTest < Minitest::Test
                   { "type" => "done", "text" => "Did Spoken request: type hello?" }], replies
     assert_equal ["steer", "The user corrects you (spoken, may be misheard): the blue one"], seen[1]
     assert_equal "type hello", seen[2][1]
+  end
+
+  # pi keeps queued corrections after an abort: they are dropped on a stop and before each request.
+  def test_corrections_never_reach_the_next_request
+    session({ type: "request", text: "wait for it", app: "Notes" }, { type: "say", text: "delete the old one" },
+            { type: "stop" }, { type: "say", text: "too late" }, { type: "request", text: "hello", app: "Notes" })
+    assert_equal %w[clear_queue prompt steer clear_queue abort clear_queue prompt], types
+  end
+
+  # A stop reaches the Mac tool even though it is not in pi's group, and is said only once that has exited. No
+  # further step may start meanwhile, so the hold stays until then.
+  def test_a_stop_ends_the_tool_before_it_is_said
+    released = File.join(@dir, "released")
+    script = "trap 'sleep 0.4; echo > \"#{released}\"; exit 143' TERM; while :; do sleep 0.02; done"
+    tool = Process.spawn("/bin/bash", "-c", script, pgroup: true)
+    Process.detach(tool)
+    File.write(@fake, File.read(@fake).sub("next if text.include?('wait')", <<~RUBY))
+      File.delete(File.join(dir, 'hold'))
+      File.write(File.join(dir, 'tool'), '#{tool}')
+      next if text.include?('wait')
+    RUBY
+    File.write(@fake, File.read(@fake).sub("when 'abort' then", <<~RUBY))
+      when 'abort'
+        File.write(__FILE__ + '.held', File.exist?(File.join(dir, 'hold')))
+    RUBY
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, err, _|
+      Timeout.timeout(20) do
+        input.puts(JSON.generate(type: "request", id: 7, text: "wait", app: "Notes"))
+        sleep 0.05 until File.exist?("#{@fake}.seen")
+        sleep 0.2
+        input.puts(JSON.generate(type: "stop"))
+        line = output.gets or flunk(err.read)
+        assert_equal({ "type" => "failed", "request" => 7, "text" => "Stopped" }, JSON.parse(line))
+        assert_path_exists released
+        assert_raises(Errno::ESRCH, Errno::EPERM) { Process.kill(0, -tool) }
+      end
+    end
+    assert_equal "true", File.read("#{@fake}.held")
+  end
+
+  def test_every_line_names_its_request
+    replies, = session({ type: "request", id: 3, text: "hello", app: "Notes" },
+                       { type: "request", id: 4, text: "hi there", app: "Safari" })
+    assert_equal [["done", 3], ["failed", 4]], replies.map { |reply| reply.values_at("type", "request") }
+    # One that arrives while another is at work fails under its own name.
+    replies, = session({ type: "request", id: 5, text: "wait", app: "Notes" },
+                       { type: "request", id: 6, text: "hello", app: "Notes" }, { type: "stop" })
+    assert_equal [["failed", 6], ["failed", 5]], replies.map { |reply| reply.values_at("type", "request") }
   end
 
   # A stopped request is over once pi settles: the session's pi lives on for the next sentences.

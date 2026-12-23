@@ -17,6 +17,13 @@ const stubs = new Map([
       calls.push([cmd, ...args]);
       const answer = globalThis.respond?.(cmd, args) ?? {stdout: 'done\\nshot test.jpg 1920x1080'};
       if (answer.code) cb(Object.assign(new Error('exit'), answer)); else cb(null, answer);
+    }
+    export function spawn(cmd, args) {
+      calls.push([cmd, ...args]);
+      const answer = globalThis.respond?.(cmd, args) ?? {stdout: 'done\\nshot test.jpg 1920x1080'};
+      const stream = (text) => ({ setEncoding() { return this }, on(_, take) { if (text) take(text); return this } });
+      return { pid: 0, stdout: stream(answer.stdout), stderr: stream(answer.stderr),
+               on(name, take) { if (name === 'close') queueMicrotask(() => take(answer.code ?? 0)); return this } };
     }`],
 ]);
 registerHooks({

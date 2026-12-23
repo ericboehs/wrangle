@@ -11,9 +11,10 @@ module Wrangle
   # and it has its own time and hold limits. A request that times out ends the session's pi; the app starts a new
   # one for the next sentence.
   #
-  # In (one JSON object a line): `request {text, app}`, and as for --protocol `answer`, `say`, `hold`, `resume`,
+  # In (one JSON object a line): `request {id, text, app}`, and as for --protocol `answer`, `say`, `hold`, `resume`,
   # `stop` (only the current request). End of input ends the session. Out: as for --protocol, and `done` or
-  # `failed` once per request; a `done` with `silent: true` and no text means the sentence was not for the agent.
+  # `failed` once per request, after everything it ran has exited; every line about a request carries its id as
+  # `request`. A `done` with `silent: true` and no text means the sentence was not for the agent.
   class AgentSession < AgentCommand
     SILENT = "(silent)"
     PROMPT = <<~TEXT
@@ -79,6 +80,8 @@ module Wrangle
       threads = [Thread.new { watch_requests }, Thread.new { relay(reader, :pi) },
                  Thread.new { relay(@input, :app) and @queue << [:quit] }]
       status = serve
+      # Said only now: until pi and its tools have gone, something may still be typing.
+      clean_up(threads, traps, [reader, writer, @to_pi])
       @request ? failed(@failure || "The agent stopped") : status
     ensure
       clean_up(threads, traps, [reader, writer, @to_pi])
@@ -94,8 +97,8 @@ module Wrangle
         when :pi then pi_event(JSON.parse(value))
         when :app then session_event(parse_line(value))
         when :timeout then answered(value, false)
-        when :limit then return give_up("Agent timed out after #{@limit} seconds")
-        when :wedged then return give_up("The agent did not stop")
+        when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
+        when :wedged then return give_up("The agent did not stop") if @request.equal?(value)
         end
       end
     rescue JSON::ParserError
@@ -110,12 +113,15 @@ module Wrangle
     def session_event(data)
       return app_event(data) unless data["type"] == "request"
 
-      start(data["text"].to_s.strip, data["app"].to_s)
+      start(data["id"], data["text"].to_s.strip, data["app"].to_s)
     end
 
-    # Answers, holds and corrections belong to the request at work; a stop ends only it.
+    # Whatever is said about a request names it, so the app never takes an old one's end for the new one's.
+    def emit(type, **fields) = super(type, **{ request: @request&.dig(:id) }.compact, **fields)
+
+    # Answers, holds and corrections belong to the request at work; a stop ends only it, and nothing after it counts.
     def app_event(data)
-      return unless @request
+      return if !@request || @request[:halted]
       return super unless data["type"] == "stop"
 
       halt("Stopped")
@@ -123,24 +129,36 @@ module Wrangle
 
     def halt(reason)
       @failure ||= reason
+      @request[:halted] = true
+      # Held until the request is over, so that no further step starts while pi takes in the abort.
+      hold(true)
+      abort_pi
+      group("TERM", tool_group)
       answered(@asked[:id], false) if @asked
-      hold(false)
-      to_pi(type: "abort")
       Thread.new(@request) do |request|
         sleep @settle
-        @queue << [:wedged] if @request.equal?(request)
+        @queue << [:wedged, request]
       end
     end
 
-    def start(text, app)
-      return emit("failed", text: "The agent is still at work") if @request
-      return emit("failed", text: "Nothing was said") if text.empty? || app.empty?
+    # What the user said to steer the stopped request must not reach the next one.
+    def abort_pi
+      to_pi(type: "clear_queue")
+      to_pi(type: "abort")
+    end
+
+    def start(id, text, app)
+      refused = ->(reason) { emit("failed", **{ request: id }.compact, text: reason) }
+      return refused.call("The agent is still at work") if @request
+      return refused.call("Nothing was said") if text.empty? || app.empty?
 
       front = pinned_front(app)
-      return emit("failed", text: "#{app} is no longer in front; nothing was sent") unless front
+      return refused.call("#{app} is no longer in front; nothing was sent") unless front
 
       fresh(front, text)
-      @request = { used: 0.0, held: 0.0 }
+      @request = { id:, used: 0.0, held: 0.0 }
+      # A correction that arrived just as pi finished would otherwise be read after this request.
+      to_pi(type: "clear_queue")
       to_pi(type: "prompt", message: "Spoken request: #{text}")
     end
 
@@ -171,7 +189,7 @@ module Wrangle
 
         request[:held] += passed if @held
         request[:used] += passed unless @asked || (@held && request[:held] <= @hold_limit)
-        @queue << [:limit] if request[:used] > @limit && !request[:over] && (request[:over] = true)
+        @queue << [:limit, request] if request[:used] > @limit && !request[:over] && (request[:over] = true)
       end
     end
 
@@ -184,11 +202,10 @@ module Wrangle
     def finish
       return unless @request
 
-      @request = nil
+      end_tool if @request[:halted]
       hold(false)
-      return failed(@failure) if @failure
-
-      reply
+      @failure ? failed(@failure) : reply
+      @request = nil
     end
 
     def reply
@@ -217,8 +234,9 @@ module Wrangle
       super
     end
 
-    # A prompt pi refused ends that request only.
+    # A prompt pi refused ends that request only. One stopped before pi began it is stopped again when it begins.
     def pi_event(data)
+      abort_pi if @request&.dig(:halted) && %w[agent_start tool_execution_start].include?(data["type"])
       if data["type"] == "response" && data["command"] == "prompt" && !data["success"]
         @failure ||= data["error"] || "pi refused the request"
         return finish

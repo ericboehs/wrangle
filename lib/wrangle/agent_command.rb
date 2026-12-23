@@ -5,7 +5,50 @@ require "tmpdir"
 require "fileutils"
 
 module Wrangle
+  # Stops reach every process of a run. The tool pi runs leads a group of its own, whose number it leaves in the
+  # run's folder, so that a stop can end it and wait for it without ending pi.
+  module AgentGroups
+    # Seconds between asking pi and its helpers to stop and making them.
+    GRACE = 1
+
+    private
+
+    # pi's group, and the group of the tool it is running, if any.
+    def signal(name)
+      group(name, @pid)
+      group(name, tool_group)
+    end
+
+    # False once the group is gone.
+    def group(name, id)
+      id ? Process.kill(name, -id) && true : false
+    rescue Errno::ESRCH, Errno::EPERM
+      false
+    end
+
+    def tool_group
+      id = Integer(File.read(path("tool")), 10, exception: false) if @dir
+      id if id && id > 1
+    rescue Errno::ENOENT
+      nil
+    end
+
+    # Returns once the tool has exited: TERM lets it release keys and buttons, KILL if it is still there after GRACE.
+    def end_tool
+      id = tool_group or return
+      group("TERM", id)
+      deadline = clock + GRACE
+      while group(0, id)
+        group("KILL", id) if clock > deadline
+        sleep 0.02
+      end
+      FileUtils.rm_f(path("tool"))
+    end
+  end
+
   class AgentCommand
+    include AgentGroups
+
     EXE = File.expand_path("../../exe/wrangle", __dir__)
     EXTENSION = File.expand_path("../../agent/extension.ts", __dir__)
     PROMPT = <<~TEXT
@@ -39,6 +82,8 @@ module Wrangle
 
     def self.tool(argv)
       return 5 unless VoiceCommand.mac?
+
+      leave_group
       return exec(VncTool.binary, *AgentGuard.new.look, "--shot", ENV.fetch("WRANGLE_AGENT_SHOT")) if argv == ["look"]
       return AgentDraw.tool(argv) if argv.first == "draw"
 
@@ -51,9 +96,12 @@ module Wrangle
       2
     end
 
+    # Before anything is sent: the group a stop must reach, since it is not pi's own (agent/extension.ts).
+    def self.leave_group(dir = ENV.fetch("WRANGLE_AGENT_DIR", nil))
+      File.write(File.join(dir, "tool"), Process.pid.to_s, perm: 0o600) if dir && Process.getpgrp == Process.pid
+    end
+
     USAGE = 'usage: wrangle agent "REQUEST" [--app NAME] [--model M] [--protocol]'
-    # Seconds between asking pi and its helpers to stop and making them.
-    GRACE = 1
     # An unanswered question is a no after this long.
     ANSWER_WAIT = 30
     # Held for a correction this long in all, and held time counts against the limit again: no run hangs.
@@ -173,6 +221,7 @@ module Wrangle
         stop("Agent stopped")
         Process.wait(@pid)
       end
+      end_tool
       [*threads, @terminal_reader].compact.each(&:kill)
       traps&.each { |sig, previous| Signal.trap(sig, previous) }
       pipes.each { _1&.close unless _1&.closed? }
@@ -238,12 +287,6 @@ module Wrangle
     end
 
     def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-
-    def signal(name)
-      Process.kill(name, -@pid) if @pid
-    rescue Errno::ESRCH
-      nil
-    end
 
     def pi_event(data)
       case data["type"]

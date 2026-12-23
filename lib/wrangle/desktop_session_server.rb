@@ -201,7 +201,7 @@ module Wrangle
     def preview(request)
       ensure_usable!
       current
-      if @observation.dig("coverage", "truncated")
+      unless DesktopObservation.actionable?(@observation)
         raise PartialObservation, "Observation has unresolved branches; DRILL before proposing an action"
       end
 

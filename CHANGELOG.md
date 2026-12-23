@@ -15,9 +15,16 @@
   the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
 
 ### Fixed
-- macOS apps: long lists such as Mail's messages are listed by the rows on screen (sender, date, subject), which can
-  be selected; "look closer" on the list reads further. Before, reading rows that were scrolled away used up the
-  time. A snapshot now stops after 15 s, and a control that did not answer is reported as cut short, not as empty.
+- macOS apps: a list of more than 40 rows, such as Mail's messages, is listed by the rows on screen (sender, date,
+  subject), and those can be selected; before, reading rows that were scrolled away used up the time. The other
+  controls of the window work too. "Look closer" on the list reads further, but in Mail it can run out of time, and
+  then nothing in that closer view can be acted on. A label in `steps` is matched against the rows on screen only.
+- A row of such a list is acted on only while it is the same element with the same text, in a list of the same
+  length, and unlike the rows next to it; otherwise the action is refused and nothing is sent. This needs the kept
+  helper: with `WRANGLE_MACOS_HELPER` or `WRANGLE_MACOS_HELPER_ONESHOT=1` a window with such a list is read-only.
+- A macOS snapshot stops reading after 15 s, and one read may take 3 s. What was not read by then, or did not answer
+  (a timeout, a control that went away), makes the view incomplete, and actions are refused. An app that twice
+  answers a plain failure for a detail such as a description or an action list is taken to have none.
 - On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
 
 ## [0.10.0] - 2026-12-22

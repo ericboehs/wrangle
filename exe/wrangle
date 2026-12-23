@@ -1316,9 +1316,11 @@ module Wrangle
       puts receipt_summary(value["receipt"]) if value["receipt"]
       puts "window  #{value.dig("scope", "app")}"
       coverage = value["coverage"]
-      if value["complete"]
+      off_screen = coverage["only_rows_off_screen"]
+      if value["complete"] || off_screen
         count = coverage["candidate_count"]
         puts "ready   found #{count} possible #{count == 1 ? "action" : "actions"}"
+        puts "more    #{off_screen} rows are off screen; look closer at their list or scroll it" if off_screen
       else
         puts "more    part of the window needs a closer look before Wrangle can act"
       end

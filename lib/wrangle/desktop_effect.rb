@@ -40,6 +40,8 @@ module Wrangle
           keyed = elements.select do |element|
             element["target_key"] == target_key && element["role"].to_s == candidate["role"].to_s
           end
+          # Another row may have moved into the acted-on row's place: its state proves nothing.
+          return [:ambiguous, nil] if keyed.one? && keyed.first["row_id"] != candidate["row_id"]
           return [:found, keyed.first] if keyed.one?
           return [:ambiguous, nil] if keyed.length > 1
         end
@@ -69,7 +71,8 @@ module Wrangle
         {
           "role" => node["role"], "subrole" => node["subrole"], "label" => node["name"],
           "value" => node["value"], "states" => node["states"], "operations" => node["operations"],
-          "children_count" => node["children_count"], "target_key" => node["target_key"]
+          "children_count" => node["children_count"], "target_key" => node["target_key"],
+          "row_id" => node["row_id"]
         }
       end
 

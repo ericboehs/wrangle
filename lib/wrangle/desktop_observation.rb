@@ -61,6 +61,13 @@ module Wrangle
         end
       end
 
+      # Whether the view may back an action: everything was read, or all that is missing is rows a list
+      # has scrolled away. Listed rows are then bound to their identity (`row_id`), here and in the helper.
+      def actionable?(observation)
+        coverage = observation["coverage"] || {}
+        !coverage["truncated"] || coverage["only_rows_off_screen"].to_i.positive?
+      end
+
       def reject_ambiguous_actions(candidates)
         ambiguities = action_ambiguities(candidates)
         ambiguous = ambiguities.to_h { |descriptor| [descriptor.except("matches"), true] }
@@ -182,7 +189,7 @@ module Wrangle
         "label" => node["name"].to_s,
         "value" => scalar(node["value"]), "states" => Array(node["states"]).map(&:to_s),
         "operations" => operations, "children_count" => node["children_count"],
-        "target_key" => node["target_key"]
+        "target_key" => node["target_key"], "row_id" => node["row_id"]
       }.compact
     end
 
@@ -222,7 +229,23 @@ module Wrangle
       { "provenance" => provenance, "truncated" => truncated,
         "candidate_count" => candidates.length,
         "ambiguous_action_count" => ambiguous_actions.sum { |action| action.fetch("matches") },
-        "ocr" => "not_used" }
+        "ocr" => "not_used", "only_rows_off_screen" => only_rows_off_screen }.compact
+    end
+
+    # How many rows are off screen when nothing else is missing, else nil. The helper must say that
+    # nothing was cut short, and every gap in the tree must be such rows.
+    def only_rows_off_screen
+      return nil unless @snapshot["complete"] == false && @snapshot["cut_short"] == false
+
+      gaps = gaps(@snapshot["tree"])
+      return nil if gaps.empty? || gaps.any? { |missing, off_screen| missing != off_screen }
+
+      gaps.sum(&:first)
+    end
+
+    def gaps(node)
+      own = node["children_count"].to_i.positive? ? [[node["children_count"], node["rows_off_screen"]]] : []
+      own + Array(node["children"]).grep(Hash).flat_map { |child| gaps(child) }
     end
 
     def truncated?(node)

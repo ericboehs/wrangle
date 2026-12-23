@@ -418,11 +418,11 @@ module Wrangle
     end
 
     def escalate_partial_task_observation?
-      return false unless @observation.dig("coverage", "truncated")
+      return false if DesktopObservation.actionable?(@observation)
       unless escalate_observation?
         raise PartialObservation, "Selected action remains inside an unresolved progressive view"
       end
-      if @observation.dig("coverage", "truncated")
+      unless DesktopObservation.actionable?(@observation)
         raise PartialObservation, "Full desktop observation still has unresolved branches"
       end
 

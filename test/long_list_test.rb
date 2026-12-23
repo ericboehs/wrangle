@@ -10,24 +10,49 @@ require "open3"
 class LongListTest < Minitest::Test
   HELPER = File.expand_path("../lib/wrangle/macos/helper.swift", __dir__)
 
+  # Swift expression => what it gives.
   CASES = {
-    "on screen, then the column" => ["total: 301, rows: 300, visible: [0, 1, 2, 3, 4, 5], closer: false",
-                                     [0, 1, 2, 3, 4, 5, 300]],
-    "scrolled to the middle" => ["total: 301, rows: 300, visible: [151, 150], closer: false", [150, 151, 300]],
-    "an index that is not a child" => ["total: 301, rows: 300, visible: [-1, 7, 900], closer: false", [7, 300]],
-    "looking closer fills up from the top" => ["total: 301, rows: 300, visible: [150], closer: true",
-                                               [150, 300, *0..117]],
-    "a short list is read whole" => ["total: 11, rows: 10, visible: [4, 5], closer: false", [*0..10]],
-    "no word on what is visible" => ["total: 301, rows: 300, visible: nil, closer: false", [*0..119]]
+    "on screen, then the column" =>
+      ["childIndexes(total: 301, visible: [0, 1, 2, 3, 4, 5], others: [300], closer: false, limit: 120)",
+       [0, 1, 2, 3, 4, 5, 300]],
+    "scrolled to the middle" =>
+      ["childIndexes(total: 301, visible: [151, 150], others: [300], closer: false, limit: 120)", [150, 151, 300]],
+    "an index that is not a child" =>
+      ["childIndexes(total: 301, visible: [-1, 7, 900], others: [300], closer: false, limit: 120)", [7, 300]],
+    "looking closer fills up from the top" =>
+      ["childIndexes(total: 301, visible: [150], others: [300], closer: true, limit: 120)", [150, 300, *0..117]],
+    "no word on what is visible" =>
+      ["childIndexes(total: 301, visible: nil, others: [], closer: false, limit: 120)", [*0..119]],
+    "rows left out are off screen" =>
+      ["rowsOffScreen(total: 301, listed: [4, 5, 300], visible: [4, 5], others: [300])", 298],
+    "a visible row left out is a gap" =>
+      ["rowsOffScreen(total: 301, listed: [4, 300], visible: [4, 5], others: [300])", 298],
+    "nothing known is off screen" => ["rowsOffScreen(total: 301, listed: [0], visible: nil, others: [])", 0],
+    "answers that settle a read" =>
+      ["[0, -25212, -25205].map { settles($0, structure: true, again: false) }", [true] * 3],
+    "a timeout, a dead element or no such call do not" =>
+      ["[-25204, -25202, -25208].map { settles($0, structure: false, again: true) }", [false] * 3],
+    "a plain failure settles only a repeated detail" =>
+      ["[settles(-25200, structure: false, again: true), settles(-25200, structure: false, again: false), " \
+       "settles(-25200, structure: true, again: true)]", [true, false, false]],
+    "the listed row" => [%{#{refusal = "rowRefusal(expected: \"a\", now: \"a\", total: 9, totalNow: 9, text: \"x\", " \
+                                       "neighbours: [\"y\"])"} == nil}, true],
+    "another row" => ["#{refusal.sub('now: "a"', 'now: "b"')} != nil", true],
+    "a row never seen" => ["#{refusal.sub('now: "a"', "now: nil")} != nil", true],
+    "a longer list" => ["#{refusal.sub("totalNow: 9", "totalNow: 10")} != nil", true],
+    "a list that does not answer" => ["#{refusal.sub("totalNow: 9", "totalNow: nil")} != nil", true],
+    "a row without text" => ["#{refusal.sub('text: "x"', 'text: ""')} != nil", true],
+    "a twin next to it" => ["#{refusal.sub('["y"]', '["y", "x"]')} != nil", true],
+    "a neighbour that cannot be read" => ["#{refusal.sub('["y"]', "[nil]")} != nil", true]
   }.freeze
 
-  def test_the_rows_on_screen_are_read_first
+  def test_which_rows_are_read_and_which_may_be_acted_on
     needs_swift
-    function = File.read(HELPER)[/^func childIndexes.*?^}\n(?=\/\/ end childIndexes)/m]
-    refute_nil function, "childIndexes moved: update this test"
-    calls = CASES.values.map { |arguments, _| "print(childIndexes(#{arguments}, limit: 120, unscrolled: 40))" }
+    functions = File.read(HELPER)[%r{^// pure:.*?(?=^// end pure)}m]
+    refute_nil functions, "the pure functions moved: update this test"
+    calls = CASES.values.map { |expression, _| "print(#{expression})" }
     output, status = Dir.mktmpdir do |dir|
-      File.write(File.join(dir, "main.swift"), [function, *calls].join("\n"))
+      File.write(File.join(dir, "main.swift"), [functions, *calls].join("\n"))
       Open3.capture2e("/usr/bin/swift", File.join(dir, "main.swift"))
     end
     assert_predicate status, :success?, output

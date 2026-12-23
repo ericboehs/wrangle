@@ -10,6 +10,9 @@ let maxTextCharacters = 500
 // A list longer than this is read by the rows on screen; "look closer" (a drill) reads further.
 let maxUnscrolledRows = 40
 let maxSnapshotSeconds = 15.0
+// How long one accessibility read may take during a snapshot, so a hung app cannot outlast the
+// request (30 s): the snapshot ends at most this long after its own limit.
+let maxReadSeconds: Float = 3
 
 enum HelperFailure: Error {
     case refused(String, String, String?, [String: Any]?)
@@ -105,10 +108,75 @@ func displays() -> [[String: Any]] {
     }
 }
 
+// Set while a snapshot runs. Every accessibility read goes through `answered`, which reads nothing
+// once the time is up and remembers that something was not read, so an app that failed to answer is
+// never shown as a window without that control.
+var snapshotDeadline: Double?
+var snapshotCutShort = false
+
+func outOfTime() -> Bool {
+    snapshotDeadline.map { ProcessInfo.processInfo.systemUptime > $0 } ?? false
+}
+
+// pure: these take and give plain values only; test/long_list_test.rb runs them.
+// Whether an AXError settles what was asked: success, no value, or no such attribute. Healthy controls
+// (Finder, Mail, Calculator) also answer a plain failure (-25200), each time, when asked for a
+// description or subrole they lack; that counts as "none" when it came twice (`again`), but never
+// for `structure` (role and children), where it would hide controls.
+func settles(_ code: Int32, structure: Bool, again: Bool) -> Bool {
+    [0, -25212, -25205].contains(code) || (code == -25200 && again && !structure)
+}
+
+// Which children of a long list to read, on-screen rows first. Many lists (Mail's messages) build a
+// row only when it is asked for, so reading those scrolled away costs tens of times more per row.
+// `visible` holds child indexes, `others` those that are not rows (column headers). Asked for the
+// list itself (`closer`), the rows from the top fill up the limit.
+func childIndexes(total: Int, visible: [Int]?, others: [Int], closer: Bool, limit: Int) -> [Int] {
+    let first = Array(0..<min(total, limit))
+    guard let visible else { return first }
+    var seen = Set<Int>()
+    return Array((visible.sorted() + others.prefix(12) + (closer ? first : []))
+        .filter { $0 >= 0 && $0 < total && seen.insert($0).inserted }.prefix(limit))
+}
+
+// How many children were left out only because they are rows scrolled away. Anything else left out (a
+// row on screen, a header) is not counted, so it stays a gap that stops every action.
+func rowsOffScreen(total: Int, listed: [Int], visible: [Int]?, others: [Int]) -> Int {
+    guard let visible else { return 0 }
+    return total - Set(listed).union(visible).union(others).count
+}
+
+// Why a row of a partly read list may not be acted on, or nil. Rows that were not read can move into
+// the listed row's place, so it must be the same element with the same text (`now`), in a list of the
+// same length, and tell itself apart from the rows next to it, which may be off screen.
+func rowRefusal(expected: String, now: String?, total: Int, totalNow: Int?, text: String,
+                neighbours: [String?]) -> String? {
+    guard now == expected else { return "Another row is now in the listed row's place" }
+    guard total == totalNow else { return "Rows were added to or removed from the list" }
+    guard !text.isEmpty else { return "The row has no text to tell it apart" }
+    guard neighbours.contains(where: { $0 == nil || $0 == text }) else { return nil }
+    return "The row next to it is the same or cannot be read; scroll it further into view"
+}
+// end pure
+
+func answered(structure: Bool = false, _ read: () -> AXError) -> Bool {
+    if outOfTime() {
+        snapshotCutShort = true
+        return false
+    }
+    var result = read()
+    let again = result == .failure && !structure
+    if again { result = read() }
+    if !settles(result.rawValue, structure: structure, again: again) { snapshotCutShort = true }
+    return result == .success
+}
+
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-    return value
+    let structure = [kAXChildrenAttribute, kAXRoleAttribute, kAXRowsAttribute].contains(name)
+    return answered(structure: structure) {
+        AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    } ? value : nil
 }
 
 func boolean(_ element: AXUIElement, _ name: String) -> Bool? {
@@ -221,65 +289,99 @@ func axChildren(_ element: AXUIElement) -> [AXUIElement] {
     attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 
-// Which children of a long list to read, on-screen rows first. Many lists (Mail's messages) build a
-// row only when it is asked for, so reading those scrolled away costs tens of times more per row.
-// `visible` holds child indexes, `rows` how many of the children are rows: what follows them (column
-// headers) is kept. Asked for the list itself (`closer`), the rows from the top fill up the limit.
-func childIndexes(total: Int, rows: Int, visible: [Int]?, closer: Bool, limit: Int, unscrolled: Int) -> [Int] {
-    let first = Array(0..<min(total, limit))
-    guard total > unscrolled, let visible else { return first }
-    let shown = visible.filter { $0 >= 0 && $0 < total }.sorted()
-    let rest = Array(min(max(rows, 0), total)..<total).prefix(12)
-    var seen = Set<Int>()
-    return Array((shown + rest + (closer ? first : [])).filter { seen.insert($0).inserted }.prefix(limit))
-}
-// end childIndexes
-
-func children(_ element: AXUIElement, from start: Int, count: Int) -> [AXUIElement]? {
+func child(_ element: AXUIElement, at index: Int) -> AXUIElement? {
     var values: CFArray?
-    guard AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, start, count, &values) == .success
-    else { return nil }
-    return values as? [AXUIElement]
+    guard answered(structure: true, {
+        AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString, index, 1, &values)
+    }) else { return nil }
+    return (values as? [AXUIElement])?.first
 }
 
 func attributeCount(_ element: AXUIElement, _ name: String) -> Int? {
     var count: CFIndex = 0
-    return AXUIElementGetAttributeValueCount(element, name as CFString, &count) == .success ? count : nil
+    return answered(structure: true) {
+        AXUIElementGetAttributeValueCount(element, name as CFString, &count)
+    } ? count : nil
 }
 
-// The child indexes of the rows on screen, or nil when the element does not say which those are.
-// A row's own AXIndex is used only when the child there is that very row.
-func visibleChildIndexes(_ element: AXUIElement) -> [Int]? {
+struct ElementKey: Hashable {
+    let element: AXUIElement
+    static func == (one: ElementKey, two: ElementKey) -> Bool { CFEqual(one.element, two.element) }
+    func hash(into hasher: inout Hasher) { hasher.combine(CFHash(element)) }
+}
+
+// `total` counts every child; `offScreen` those left out only because they are rows scrolled away.
+struct Listing {
+    var listed: [(Int, AXUIElement)]
+    var total: Int
+    var offScreen = 0
+    var others = Set<Int>()
+}
+
+// The children to read with their indexes. A list that does not say which rows are on screen, or
+// names one that is not among its children, is read from the top and the rest counts as missing.
+// Some lists (Finder's icons) count every child but hand out only those on screen.
+func listedChildren(_ element: AXUIElement, closer: Bool) -> Listing {
+    let count = attributeCount(element, kAXChildrenAttribute) ?? 0
+    let all = axChildren(element)
+    let total = max(count, all.count)
+    guard total > maxUnscrolledRows || all.count < count else {
+        return Listing(listed: all.enumerated().prefix(maxChildrenPerNode).map { ($0.offset, $0.element) },
+                       total: total)
+    }
+    let places = Dictionary(all.enumerated().map { (ElementKey(element: $0.element), $0.offset) },
+                            uniquingKeysWith: { first, _ in first })
+    var visible: [Int]?
+    var unplaced = false
     for name in [kAXVisibleRowsAttribute, kAXVisibleChildrenAttribute] {
-        guard let visible = attribute(element, name) as? [AXUIElement], !visible.isEmpty else { continue }
-        var all: [AXUIElement]?
-        return visible.prefix(maxChildrenPerNode).compactMap { row in
-            if let index = attribute(row, kAXIndexAttribute) as? Int, index >= 0,
-               let child = children(element, from: index, count: 1)?.first, CFEqual(child, row) { return index }
-            if all == nil { all = axChildren(element) }
-            return all?.firstIndex { CFEqual($0, row) }
-        }
+        let shown = attribute(element, name) as? [AXUIElement] ?? []
+        let placed = shown.compactMap { places[ElementKey(element: $0)] }
+        guard !placed.isEmpty else { continue }
+        visible = placed
+        unplaced = placed.count < shown.count
+        break
     }
-    return nil
+    var others: [Int] = []
+    if let rows = attribute(element, kAXRowsAttribute) as? [AXUIElement], !rows.isEmpty {
+        others = Array(Set(all.indices).subtracting(rows.compactMap { places[ElementKey(element: $0)] })).sorted()
+    }
+    let indexes = childIndexes(total: all.count, visible: visible, others: others, closer: closer,
+                               limit: maxChildrenPerNode)
+    let settled = !unplaced && places.count == all.count &&
+        (all.count == total || Set(visible ?? []).count == all.count) &&
+        attributeCount(element, kAXChildrenAttribute) == total
+    if !settled { snapshotCutShort = true }
+    return Listing(listed: indexes.map { ($0, all[$0]) }, total: total,
+                   offScreen: settled ? rowsOffScreen(total: total, listed: indexes, visible: visible,
+                                                      others: others) : 0,
+                   others: Set(others))
 }
 
-// The children to read with their indexes, and how many there are. An element that failed to answer
-// is not one without children: `total` is then at least 1, so the snapshot says something is missing.
-func listedChildren(_ element: AXUIElement, closer: Bool) -> (listed: [(Int, AXUIElement)], total: Int) {
-    if let total = attributeCount(element, kAXChildrenAttribute), total > maxUnscrolledRows {
-        let indexes = childIndexes(total: total, rows: attributeCount(element, kAXRowsAttribute) ?? total,
-                                   visible: visibleChildIndexes(element), closer: closer,
-                                   limit: maxChildrenPerNode, unscrolled: maxUnscrolledRows)
-        if let all = children(element, from: 0, count: total) {
-            return (indexes.filter { $0 < all.count }.map { ($0, all[$0]) }, max(total, all.count))
-        }
-        return ([], total)
-    }
-    var value: CFTypeRef?
-    let result = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
-    let all = value as? [AXUIElement] ?? []
-    return (Array(all.enumerated().prefix(maxChildrenPerNode)).map { ($0.offset, $0.element) },
-            result == .cannotComplete ? 1 : all.count)
+// Rows of partly read lists, named for as long as this helper runs: the same name is the same
+// element with the same text. Forgetting them all only makes earlier refs stale.
+struct RowKey: Hashable {
+    let element: ElementKey
+    let text: String
+}
+var rowNames: [RowKey: String] = [:]
+var rowSequence = 0
+let rowNonce = UUID().uuidString.prefix(8).lowercased()
+
+func rowKey(_ row: AXUIElement) -> RowKey {
+    var texts = rowTexts(row, parts: 16, values: true)
+    // An icon view names its items by their pictures. Elsewhere a picture is a mark ("unread") that may
+    // change while the row stays the same.
+    if texts.isEmpty { texts = rowTexts(row, parts: 16, values: true, images: true) }
+    return RowKey(element: ElementKey(element: row), text: texts.joined(separator: "\n"))
+}
+
+func rowName(_ row: AXUIElement) -> String {
+    let key = rowKey(row)
+    if let known = rowNames[key] { return known }
+    if rowNames.count >= 5_000 { rowNames.removeAll() }
+    rowSequence += 1
+    rowNames[key] = "\(rowNonce)-\(rowSequence)"
+    return rowNames[key]!
 }
 
 func sessionLocked() -> Bool {
@@ -351,28 +453,33 @@ func elementName(_ element: AXUIElement, role: String) -> String {
         if !name.isEmpty { return name }
         if depth < 2 { queue.append(contentsOf: axChildren(child).map { ($0, depth + 1) }) }
     }
-    let contents = deepRowName(element)
+    let contents = rowTexts(element, parts: 4).joined(separator: " · ")
     return contents.isEmpty ? directElementName(element, role: role) : contents
 }
 
 // Some lists put a row's text deeper than the shallow search above: a Notes note is
 // row > cell > row > text. Read a few levels further and join the first distinct texts
 // (in Notes: preview, time, folder, title), so rows with the same title still read differently.
-func deepRowName(_ element: AXUIElement) -> String {
+// `values` also reads what text fields hold (Finder's file names), to tell rows apart, not to name them.
+func rowTexts(_ element: AXUIElement, parts limit: Int, values: Bool = false,
+              images: Bool = false) -> [String] {
     var queue = axChildren(element).map { ($0, 1) }
     var visited = 0
     var parts: [String] = []
-    while !queue.isEmpty && visited < 48 && parts.count < 4 {
+    while !queue.isEmpty && visited < 48 && parts.count < limit {
         let (child, depth) = queue.removeFirst()
         visited += 1
         let childRole = normalizedRole(string(child, kAXRoleAttribute))
         // Text only: an icon's description ("move", "pinned") is not part of what the row says.
-        let name = childRole == "image" ? "" :
+        var name = childRole == "image" && !images ? "" :
             directElementName(child, role: childRole, help: false).trimmingCharacters(in: .whitespacesAndNewlines)
+        if values, childRole == "textfield",
+           normalizedSubrole(string(child, kAXSubroleAttribute)) != "securetextfield",
+           let value = string(child, kAXValueAttribute) { name += " " + value.prefix(maxTextCharacters) }
         if !name.isEmpty && !parts.contains(name) && !name.hasPrefix("_NS:") { parts.append(name) }
         if depth < 4 { queue.append(contentsOf: axChildren(child).map { ($0, depth + 1) }) }
     }
-    return parts.joined(separator: " · ")
+    return parts
 }
 
 func scalarValue(_ element: AXUIElement, secure: Bool) -> Any? {
@@ -385,12 +492,12 @@ func scalarValue(_ element: AXUIElement, secure: Bool) -> Any? {
 
 func isSettable(_ element: AXUIElement, _ name: String) -> Bool {
     var settable = DarwinBoolean(false)
-    return AXUIElementIsAttributeSettable(element, name as CFString, &settable) == .success && settable.boolValue
+    return answered { AXUIElementIsAttributeSettable(element, name as CFString, &settable) } && settable.boolValue
 }
 
 func actionNames(_ element: AXUIElement) -> [String] {
     var names: CFArray?
-    guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
+    guard answered({ AXUIElementCopyActionNames(element, &names) }) else { return [] }
     return names as? [String] ?? []
 }
 
@@ -440,6 +547,7 @@ func operationMap(_ element: AXUIElement, role: String, subrole: String?) -> [St
     return operations
 }
 
+let serving = CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--serve"
 let clickMode = ProcessInfo.processInfo.environment["WRANGLE_CLICK"] == "1"
 
 // Keys go where the keyboard is: the app's focused element, or a selected item inside it (a
@@ -521,7 +629,7 @@ func overlayClick(_ bounds: CGRect?) {
 
 // A real click at the centre of the target's own frame, only if a hit-test at that point reaches the
 // target (or something inside it): a click must never land on whatever happens to be drawn on top.
-func realClick(_ element: AXUIElement, pid: pid_t) throws {
+func realClick(_ element: AXUIElement, pid: pid_t, recheck: () throws -> Void) throws {
     guard let bounds = elementBounds(element), bounds.width > 0, bounds.height > 0 else {
         throw HelperFailure.refused("action_not_supported", "Target has no frame to click", nil, nil)
     }
@@ -542,7 +650,8 @@ func realClick(_ element: AXUIElement, pid: pid_t) throws {
     showPointer(at: bounds)
     overlayClick(bounds)
     CGWarpMouseCursorPosition(point)
-    // A popup may have appeared during the glide. Check again before mouse-down.
+    // A popup may have appeared, or the list moved, during the glide. Check again before mouse-down.
+    try recheck()
     try requireUncoveredTarget()
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
         CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
@@ -682,9 +791,48 @@ func validateTarget(_ element: AXUIElement, target: [String: Any]) throws {
     }
 }
 
+// A target in a partly read list is still inside the very row that was listed.
+func validateRows(_ element: AXUIElement, window: AXUIElement, target: [String: Any]) throws {
+    guard let rows = target["rows"] as? [[String: Any]], !rows.isEmpty else { return }
+    let stale = { (message: String) in HelperFailure.refused("stale_ref", message, "Observe again", nil) }
+    guard let path = target["path"] as? [Int], CFEqual(try resolvePath(root: window, path: path), element) else {
+        throw stale("Another element is now in the listed one's place")
+    }
+    for row in rows {
+        guard let place = row["path"] as? [Int], let index = place.last, let name = row["id"] as? String,
+              let total = row["total"] as? Int, path.starts(with: place) else {
+            throw stale("The listed row cannot be checked")
+        }
+        let list = try resolvePath(root: window, path: Array(place.dropLast()))
+        let key = rowKey(try resolvePath(root: window, path: place))
+        let shown = axChildren(list)
+        var neighbours: [String?] = []
+        for next in [index - 1, index + 1] {
+            if shown.indices.contains(next) {
+                neighbours.append(rowKey(shown[next]).text)
+            } else if shown.count < total, shown.indices.contains(index),
+                      child(list, at: next < 0 ? 0 : total - 1).map({ CFEqual($0, shown[index]) }) != true {
+                neighbours.append(nil)  // the next row is one the list does not hand out
+            }
+        }
+        if let refusal = rowRefusal(expected: name, now: rowNames[key], total: total,
+                                    totalNow: attributeCount(list, kAXChildrenAttribute), text: key.text,
+                                    neighbours: neighbours) { throw stale(refusal) }
+    }
+}
+
 func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bounds: CGRect,
               rootTarget: [String: Any]?, maxDepth: Int) throws -> [String: Any] {
     _ = try application(pid, expected: expected)
+    // On the system-wide element the limit holds for every element; 0 puts back the default, since an
+    // action may rightly take longer than a read.
+    let everyElement = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(everyElement, maxReadSeconds)
+    snapshotDeadline = ProcessInfo.processInfo.systemUptime + maxSnapshotSeconds
+    defer {
+        snapshotDeadline = nil
+        AXUIElementSetMessagingTimeout(everyElement, 0)
+    }
     let window = try exactAXWindow(pid: pid, identifier: windowID, expectedBounds: bounds)
     let root: AXUIElement
     let rootPath: [Int]
@@ -692,6 +840,7 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
         rootPath = rootTarget["path"] as? [Int] ?? []
         root = try resolvePath(root: window, path: rootPath)
         try validateTarget(root, target: rootTarget)
+        try validateRows(root, window: window, target: rootTarget)
     } else {
         root = window
         rootPath = []
@@ -702,7 +851,7 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
     var sequence = 0
     var nodeCount = 0
     var complete = true
-    let deadline = ProcessInfo.processInfo.systemUptime + maxSnapshotSeconds
+    snapshotCutShort = false
 
     // OPEN on a plain folder only navigates; anything else (an app, a script, a package, a document)
     // runs or launches something, so policy treats it as consequential. AXURL is the only real signal.
@@ -718,7 +867,9 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
         return values.isDirectory == true && values.isPackage != true && values.isSymbolicLink != true
     }
 
-    func visit(_ element: AXUIElement, path: [Int], depth: Int, ancestors: [AXUIElement]) -> [String: Any] {
+    // `rows` are the rows of partly read lists this element is in, outermost first.
+    func visit(_ element: AXUIElement, path: [Int], depth: Int, ancestors: [AXUIElement],
+               rows: [[String: Any]]) -> [String: Any] {
         nodeCount += 1
         let role = normalizedRole(string(element, kAXRoleAttribute))
         let subrole = normalizedSubrole(string(element, kAXSubroleAttribute))
@@ -731,21 +882,31 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
         if operations["OPEN"] != nil, isPlainFolder(element) { node["folder"] = true }
         if let value = scalarValue(element, secure: secure) { node["value"] = value }
 
-        let (children, total) = listedChildren(element, closer: rootTarget != nil && depth == 0)
+        let listing = listedChildren(element, closer: rootTarget != nil && depth == 0)
         var included: [[String: Any]] = []
-        var omitted = total
+        var omitted = listing.total
         if depth < maxDepth {
-            for (index, child) in children {
-                if nodeCount >= maxSnapshotNodes || ProcessInfo.processInfo.systemUptime > deadline { break }
+            for (index, child) in listing.listed {
+                if nodeCount >= maxSnapshotNodes || outOfTime() { break }
                 if ancestors.contains(where: { CFEqual($0, child) }) { continue }
                 omitted -= 1
+                var within = rows
+                if listing.offScreen > 0 && !listing.others.contains(index) {
+                    within.append(["path": path + [index], "id": rowName(child), "total": listing.total])
+                }
                 included.append(visit(child, path: path + [index], depth: depth + 1,
-                                      ancestors: ancestors + [element]))
+                                      ancestors: ancestors + [element], rows: within))
             }
         }
         if omitted > 0 {
             complete = false
             node["children_count"] = omitted
+            // Only a helper that keeps running can tell later that a row is still the same one.
+            if serving && depth < maxDepth && omitted == listing.offScreen {
+                node["rows_off_screen"] = omitted
+            } else {
+                snapshotCutShort = true
+            }
         }
         if !included.isEmpty { node["children"] = included }
         if !operations.isEmpty || omitted > 0 {
@@ -754,23 +915,30 @@ func snapshot(pid: pid_t, processInstance expected: String, windowID: String, bo
             node["ref_id"] = reference
             node["operations"] = Array(operations.keys).sorted()
             node["target_key"] = targetKey(path: path, role: role)
-            targets[reference] = targetSignature(element, path: path, role: role, subrole: subrole,
-                                                 name: name, operations: operations)
+            var target = targetSignature(element, path: path, role: role, subrole: subrole,
+                                         name: name, operations: operations)
+            if !rows.isEmpty {
+                node["row_id"] = rows.compactMap { $0["id"] as? String }.joined(separator: "/")
+                target["rows"] = rows
+            }
+            targets[reference] = target
         }
         return node
     }
 
-    var tree = visit(root, path: rootPath, depth: 0, ancestors: [])
+    var tree = visit(root, path: rootPath, depth: 0, ancestors: [],
+                     rows: rootTarget?["rows"] as? [[String: Any]] ?? [])
     if rootTarget == nil, let editor = detachedEditor(window: window) {
         var children = tree["children"] as? [[String: Any]] ?? []
-        var node = visit(editor, path: detachedEditorPath, depth: maxDepth, ancestors: [])
+        var node = visit(editor, path: detachedEditorPath, depth: maxDepth, ancestors: [], rows: [])
         // Display only (identity still uses the element's own name): an unnamed in-place editor
         // reads as what it is, so a model can find it.
         if (node["name"] as? String ?? "").isEmpty { node["name"] = "In-place editor" }
         children.insert(node, at: 0)  // the control being edited is the most relevant one
         tree["children"] = children
     }
-    return ["snapshot_id": String(snapshotID), "complete": complete,
+    return ["snapshot_id": String(snapshotID), "complete": complete && !snapshotCutShort,
+            "cut_short": snapshotCutShort,
             "window": ["id": windowID], "tree": tree, "targets": targets,
             "provenance": ["ax", "macos_helper_native"]]
 }
@@ -816,7 +984,14 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
         throw HelperFailure.refused("bad_request", "Native action target has no path", nil, nil)
     }
     let element = try resolvePath(root: window, path: path)
+    // Again right before the action too: raising the window and moving the pointer take time.
+    let recheck = {
+        guard target["rows"] != nil else { return }
+        try validateTarget(element, target: target)
+        try validateRows(element, window: window, target: target)
+    }
     try validateTarget(element, target: target)
+    try recheck()
     bringForward(window, pid: pid)
     let role = normalizedRole(string(element, kAXRoleAttribute))
     let subrole = normalizedSubrole(string(element, kAXSubroleAttribute))
@@ -827,7 +1002,7 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
     }
 
     if native == "click" {
-        try realClick(element, pid: pid)
+        try realClick(element, pid: pid, recheck: recheck)
         return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_click"]
     }
     if native == "type" {
@@ -837,12 +1012,14 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
         }
         showPointer(at: elementBounds(element))
         overlaySignal("keys " + typedCaption(value, element: element))
+        try recheck()
         typeText(value, pid: pid)
         return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_type"]
     }
     if native.hasPrefix("key:"), let code = CGKeyCode(native.dropFirst(4)), [36, 53].contains(code) {
         showPointer(at: elementBounds(element))
         overlaySignal(code == 36 ? "keys ⏎ Return" : "keys ⎋ Escape")
+        try recheck()
         pressKey(code, pid: pid)
         return ["dispatch": "delivered", "effect": "pending_verification", "driver": "macos_helper_key"]
     }
@@ -852,6 +1029,7 @@ func executeNative(pid: pid_t, processInstance expected: String, windowID: Strin
     } else {
         overlayClick(elementBounds(element))
     }
+    try recheck()
     let result: AXError
     if native == "AXSetValue" {
         let value = operation == "CLEAR" ? "" : text
@@ -975,7 +1153,7 @@ func respond(_ text: String) -> Bool {
 // `helper --serve` stays running and answers one JSON request per line, so a session pays for
 // starting the process once instead of on every look and action. Each request is still data, never
 // code, and is validated exactly as a one-shot request is. It exits when its input closes.
-if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--serve" {
+if serving {
     while let line = readLine(strippingNewline: true) {
         if line.isEmpty { continue }
         _ = respond(line)

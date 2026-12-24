@@ -12,11 +12,78 @@ public enum Microphone {
         return now - .seconds(max(0, ago))
     }
 
-    /// Opens with voice processing, or without it when that fails. `echoFree`: a spoken yes may count.
-    public static func open<Opened>(_ attempt: (_ voiceProcessing: Bool) throws -> (Opened, processed: Bool)) throws
-        -> (Opened, echoFree: Bool) {
-        if let (opened, processed) = try? attempt(true) { return (opened, processed) }
-        return (try attempt(false).0, false)
+    /// Which microphone to open, use or close next. The one with voice processing is wanted, as only it allows a
+    /// spoken yes, but macOS may take many seconds over it: a plain one then listens until it is there.
+    public struct Opening: Equatable, Sendable {
+        public enum Kind: Sendable { case processed, plain }
+        public enum State: Equatable, Sendable {
+            case none, opening(since: Instant)
+            /// It runs, but no sound has come yet.
+            case silent(since: Instant)
+            case sounding, failed
+        }
+        /// `again`: nothing opened, or nothing is heard from what did.
+        public enum Step: Equatable, Sendable { case open(Kind), use(Kind), close(Kind), again }
+
+        /// Voice processing has this long until its first sound before a plain microphone fills in.
+        public static let patience = Duration.seconds(2)
+        /// An opening that takes longer than this is given up.
+        public static let longest = Duration.seconds(30)
+
+        private var began: Instant
+        private let voiceProcessing: Bool
+        private var tried = false
+
+        /// `began`: nothing is opened before it.
+        public init(began: Instant = .now, voiceProcessing: Bool = true) {
+            self.began = began; self.voiceProcessing = voiceProcessing
+        }
+
+        /// The one in use is being started again: it has the same time as at first.
+        public mutating func again(now: Instant = .now) { began = now }
+
+        /// Nothing will come of it any more.
+        public static func hopeless(_ state: State, now: Instant = .now) -> Bool {
+            switch state {
+            case .none, .failed: true
+            case let .opening(since): now - since > longest
+            case let .silent(since): now - since > Health.settle
+            case .sounding: false
+            }
+        }
+
+        /// `settled`: nobody speaks and no question is up, so nothing is lost by changing over.
+        public mutating func step(processed: State, plain: State, using: Kind?, settled: Bool,
+                                  now: Instant = .now) -> Step? {
+            switch using {
+            case .processed:
+                return plain == .none ? nil : .close(.plain)
+            case .plain:
+                if processed == .sounding { return settled ? .use(.processed) : nil }
+                return processed != .none && Opening.hopeless(processed, now: now) ? .close(.processed) : nil
+            case nil:
+                guard now >= began else { return nil }
+                if processed == .sounding { return .use(.processed) }
+                if plain == .sounding { return .use(.plain) }
+                if voiceProcessing, !tried {
+                    tried = true
+                    return .open(.processed)
+                }
+                let lost = Opening.hopeless(processed, now: now)
+                if plain == .none { return lost || now - began > Opening.patience ? .open(.plain) : nil }
+                return lost && Opening.hopeless(plain, now: now) ? .again : nil
+            }
+        }
+    }
+
+    public enum AfterChange: Equatable, Sendable { case keep, restart, reopen }
+
+    /// What to do when macOS says an engine's configuration changed. Voice processing causes that itself while it
+    /// sets up: an engine that still runs as it was made is kept, and one that was only stopped, with the same devices,
+    /// is started again rather than made anew, which would set voice processing up all over. Twice at most.
+    public static func afterChange(running: Bool, unchanged: Bool, sameDevices: Bool, restarts: Int) -> AfterChange {
+        if running, unchanged { return .keep }
+        return sameDevices && restarts < 2 ? .restart : .reopen
     }
 
     /// A process taking audio input, as CoreAudio lists it. `devices`: how many input devices it uses. Some
@@ -88,12 +155,6 @@ public enum Microphone {
         /// Opening took a while itself: the time for its first sound counts from here.
         public mutating func started(now: Instant = .now) { opened = now }
 
-        /// Whether the open engine stays: it runs, as it was made, and is not silent. A device that is only slow is
-        /// never opened again.
-        public func keeps(running: Bool, unchanged: Bool, last: Instant?, now: Instant = .now) -> Bool {
-            running && unchanged && !silent(last: last, now: now)
-        }
-
         /// Opened three times or more lately.
         public var struggling: Bool { reopened.count >= 3 }
 
@@ -107,11 +168,17 @@ public enum Microphone {
         }
     }
 
-    /// When the last buffer came, written on the audio thread.
+    /// When buffers came, written on the audio thread.
     public final class Beat: Sendable {
-        private let at = Mutex<Instant?>(nil)
+        private let at = Mutex<(first: Instant, last: Instant)?>(nil)
         public init() {}
-        public func beat(_ now: Instant = .now) { at.withLock { $0 = now } }
-        public var last: Instant? { at.withLock { $0 } }
+        public func beat(_ now: Instant = .now) { at.withLock { $0 = ($0?.first ?? now, now) } }
+        public func clear() { at.withLock { $0 = nil } }
+        public var last: Instant? { at.withLock { $0?.last } }
+        /// Sound really arrives: for a moment by now, and still. One buffer may come from an engine about to stop.
+        public func steady(now: Instant = .now) -> Bool {
+            guard let (first, last) = at.withLock({ $0 }) else { return false }
+            return last - first >= .milliseconds(200) && now - last < .milliseconds(500)
+        }
     }
 }

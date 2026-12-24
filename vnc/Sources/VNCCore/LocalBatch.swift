@@ -7,6 +7,7 @@ public enum LocalPart: Equatable, Sendable {
     case openURL(URL)
     case hideApp(String)
     case wheel(WheelMove, number: Int)
+    case select(TextSelection, number: Int)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -16,6 +17,23 @@ public enum WheelMove: String, Sendable {
 }
 
 public enum LocalBatch {
+    /// After a selection nobody could check, only another selection or a plain copy may follow: a cut, a paste,
+    /// typing or anything else would act on what may be the wrong text. `single`: the agent's runs, one step at a
+    /// time, cannot see what comes next, so they always stop and the agent looks at the picture first.
+    public static func stopsAfterUnchecked(_ rest: [LocalPart], single: Bool) -> Bool {
+        single || rest.contains { part in
+            switch part {
+            case .select: return false
+            case .steps(let steps, _):
+                return steps.contains { step in
+                    if case .key(_, let keysyms) = step.action { return ClipboardKey(keysyms) != .copy }
+                    return true
+                }
+            default: return true
+            }
+        }
+    }
+
     public static func parse(_ json: String) throws -> [LocalPart] {
         guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
         else { throw VNCUsageError("--batch must be a JSON list of steps") }
@@ -45,6 +63,14 @@ public enum LocalBatch {
                     throw VNCUsageError("step \(index + 1): wheel goes down, up, top or bottom")
                 }
                 parts.append(.wheel(to, number: index + 1))
+                continue
+            }
+            if item["action"] as? String == "select" {
+                try flush(before: index + 1)
+                guard let text = TextSelection(fields: item) else {
+                    throw VNCUsageError("step \(index + 1): select takes says (and to), or a unit with its number or words")
+                }
+                parts.append(.select(text, number: index + 1))
                 continue
             }
             if item["action"] as? String == "hide" {

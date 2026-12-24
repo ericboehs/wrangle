@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "errors"
+require_relative "select_phrase"
 
 module Wrangle
   # Plain requests that need no model: "next tab", "press ctrl+s", "click Save", "type \"hi\" then press
@@ -29,8 +30,11 @@ module Wrangle
     ALSO = {
       "prev tab" => "previous tab", "last tab" => "previous tab", "refresh" => "reload",
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
-      "scroll to end" => "scroll to bottom",
-      "close the window" => "close window", "close this window" => "close window"
+      "scroll to end" => "scroll to bottom", "select everything" => "select all",
+      "close the window" => "close window", "close this window" => "close window",
+      **%w[copy cut paste].flat_map { |verb| %w[it this that].map { |what| ["#{verb} #{what}", verb] } }.to_h,
+      "copy the selection" => "copy", "cut the selection" => "cut", "paste here" => "paste",
+      "paste it here" => "paste", "paste that here" => "paste"
     }.freeze
     # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
     # keyboard, which a browser that has just opened often has not given it.
@@ -94,8 +98,8 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || hidden(part) ||
-        opened(part.delete_suffix(".")) || raise(NotUnderstood,
+      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || selected(part) ||
+        hidden(part) || opened(part.delete_suffix(".")) || raise(NotUnderstood,
                                                  "#{part.inspect} is not something wrangle does without a model")
     end
 
@@ -142,6 +146,11 @@ module Wrangle
       return if label.empty?
 
       [{ "action" => "click", "says" => label, **CLICKS.fetch(verb.downcase), "wait" => 0.2 }]
+    end
+
+    # Only on this Mac, which finds the text by accessibility or on the screen.
+    def selected(part)
+      [SelectPhrase.step(part)].compact.then { _1 if _1.any? } if @here && @mac
     end
 
     # Only on this Mac, which can hide an app by name without opening it; "hide" alone is Command-H.

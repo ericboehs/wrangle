@@ -7,6 +7,12 @@ import VoiceCore
 final class App: NSObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let panel = Panel()
+    /// What the agent said and what came of a request, below the panel. Never a question, and never up while
+    /// something clicks.
+    private let bubble = Bubble()
+    private var bubbleTimer: Task<Void, Never>?
+    /// Until then Esc puts the card away.
+    private var bubbleEscape = ContinuousClock.now
     /// The agent's drawing, gone on the next request, when the agent acts and whenever a question is up.
     private let overlay = Overlay()
     private let hotKeys = HotKeys()
@@ -15,6 +21,8 @@ final class App: NSObject {
     private let inputWatch = InputWatch()
     /// Which other process has the microphone.
     private var otherMic: String?
+    /// A plain request pasted, and nothing has moved on since: Return would send it.
+    private var pasted = false
     private var session = Session()
     private var ticker, timer: Task<Void, Never>?
     /// The agent's run and any other job, apart, so a stop reaches both.
@@ -34,11 +42,14 @@ final class App: NSObject {
     /// The request now being worked on. Whatever reports for an older one is ignored.
     private var current = 0
     private var steps = [String]()
+    /// The microphone is not heard yet: just started, or being opened again.
+    private var micOpening = false
     /// The question on the panel, to show it again.
     private var questionShown = (heading: "", detail: "")
-    /// The last thing done or said, shown under "Listening".
-    private var lastResult = ""
-    private var lastStyle = Panel.Style.listening
+    /// The app's own note ("Skipped: …", no spoken yes), shown under "Listening". Results go to the bubble.
+    private var appNote = ""
+    /// Fed words end their session by themselves: what came of them stays in view.
+    private var lastSaid: Said?
     private var deskQuestions = [Int: Agents.Question]()
     private var deskAsked = 0
     private let ruby, wrangle, chord: String
@@ -122,7 +133,12 @@ final class App: NSObject {
         status.menu = menu
         hotKeys.change = { [weak self] down in if down { self?.toggle() } }
         hotKeys.cancel = { [weak self] in self?.escape() }
-        panel.placed = { [weak self] frame in self?.overlay.avoid(panel: frame) }
+        panel.placed = { [weak self] frame in
+            guard let self else { return }
+            overlay.avoid(panel: frame)
+            bubble.follow(panel.place)
+        }
+        bubble.placed = { [weak self] frame in self?.overlay.avoid(panel: frame) }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         Hearing.shared.announce = { [weak self] message, style in
             guard let self, Agents.mayAnnounce(session, asking: !deskQuestions.isEmpty) else { return }
@@ -175,9 +191,9 @@ final class App: NSObject {
         desk.present = { [weak self] style, heading, detail, hint, seconds in
             guard let self else { return }
             timer?.cancel()
-            // Still there once "Listening" takes the panel back.
-            if session.active { lastResult = heading + "\n" + detail; lastStyle = style }
-            panel.show(style, heading, detail: detail, hint: hint)
+            // An agent's words go below the panel, and in a session stay once "Listening" takes it back.
+            panel.show(style, heading, hint: hint)
+            say(Said(agent: detail, heading: heading, failed: style == .failure), for: seconds)
             guard let seconds else { return }
             timer = Task { [weak self] in
                 try? await Task.sleep(for: seconds)
@@ -187,6 +203,7 @@ final class App: NSObject {
         }
         desk.dismiss = { [weak self] in
             guard let self else { return }
+            bubble.hide()
             if session.active { showListening() } else { panel.hide() }
         }
         desk.state = { [weak self] in (self?.session ?? Session(), self?.local != nil || self?.agentProcess != nil) }
@@ -224,21 +241,24 @@ final class App: NSObject {
             panel.show(.listening, text, hint: Hint.listening(chord))
         }
         ear.level = { [weak self] value in
-            guard let self, session.active, session.phase == .listening else { return }
+            guard let self, session.active, session.phase == .listening, !micOpening else { return }
             panel.level(value)
         }
         ear.sentence = { [weak self] heard in self?.hear(heard) }
         ear.lost = { [weak self] in
             guard let self, session.active else { return }
             trace("the microphone changed")
+            micOpening = true
             apply(session.soundLost())
+            refreshPanel()
         }
-        ear.reopened = { [weak self] processed in
+        ear.opened = { [weak self] processed in
             guard let self, session.active else { return }
-            trace("microphone open again, voice processing \(processed)")
+            trace("microphone open, voice processing \(processed)")
             opened(processed)
             refreshPanel()
         }
+        ear.settled = { [weak self] in self?.session.question == nil }
         ear.failed = { [weak self] message in
             guard let self, session.active else { return }
             endSession()
@@ -262,10 +282,21 @@ final class App: NSObject {
         overlay.clear()
         desk.hush()
         timer?.cancel()
-        lastResult = ""
+        bubble.hide(now: true)
+        appNote = ""
+        lastSaid = nil
+        pasted = false
         otherMic = nil
         ear.muted = false
-        panel.show(.listening, "Listening…", hint: Hint.listening(chord))
+        // Fed words and files need no microphone.
+        #if WRANGLE_VOICE_TEST
+        micOpening = heard == nil && feed == nil
+        #else
+        micOpening = heard == nil
+        #endif
+        // Until voice processing is known to be on.
+        session.echoFree = false
+        showListening()
         micWatch.start()
         inputWatch.start()
         ticker = Task { [weak self] in
@@ -288,30 +319,18 @@ final class App: NSObject {
             return
         }
         #endif
-        Task {
-            do {
-                let processed = try await ear.microphone()
-                guard session.active else { ear.stop(); return }
-                trace("microphone open, voice processing \(processed)")
-                opened(processed)
-                if !processed { refreshPanel() }
-            } catch {
-                guard session.active else { return }
-                endSession()
-                note(error.localizedDescription, as: .failure)
-            }
-        }
+        ear.microphone()
     }
 
-    private static let noYes = "Voice processing is unavailable, so a spoken yes is off: questions can only be no."
+    private static let noYes = "Voice processing is not on, so a spoken yes is off: questions can only be no."
 
-    /// The microphone is open. Only what takes the Mac's own sound out of it may say yes.
+    /// The microphone hears. Only what takes the Mac's own sound out of it may say yes.
     private func opened(_ processed: Bool) {
+        micOpening = false
         session.echoFree = processed
         if !processed {
-            lastResult = Self.noYes
-            lastStyle = .failure
-        } else if lastResult == Self.noYes { lastResult = "" }
+            appNote = Self.noYes
+        } else if appNote == Self.noYes { appNote = "" }
     }
 
     /// Ends the session and stops everything: actions, the agent, the microphone.
@@ -331,8 +350,12 @@ final class App: NSObject {
         deskQuestions = [:]
         overlay.clear()
         refreshEscape()
+        guard was else { return }
+        note("Session ended", as: .done)
+        bubble.hide()
+        refreshEscape()
         // Fed words: what came of them stays in view.
-        if was { heard != nil && !lastResult.isEmpty ? note(lastResult, as: lastStyle) : note("Session ended", as: .done) }
+        if heard != nil { say(lastSaid) }
     }
 
     /// WRANGLE_VOICE_TRACE=1: what the session heard and did, on stderr, for tests with --audio.
@@ -350,8 +373,7 @@ final class App: NSObject {
         trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
         // Nothing made of it because the speech model is not ready, or failed: said, not swallowed.
         if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
-            lastResult = note
-            lastStyle = .failure
+            appNote = note
         }
         apply(effects)
         if effects.isEmpty { refreshPanel() }
@@ -373,23 +395,24 @@ final class App: NSObject {
             case let .say(text): tell(.say(text)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
             case .sayAgain: showQuestion(hint: Hint.again)
             case let .skipped(text):
-                lastResult = "Skipped: “\(brief(text, lines: 2, characters: 200))”"
-                lastStyle = .failure
+                appNote = "Skipped: “\(brief(text, lines: 2, characters: 200))”"
             case let .answer(ask, yes): resolve(ask, yes: yes)
             }
         }
         refreshEscape()
     }
 
-    /// Esc is taken only while something runs or a question is up, or the desk needs it.
+    /// Esc is taken only while something runs or a question is up, the desk needs it, or a card is being read.
     private func refreshEscape() {
-        try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session))
+        try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session)
+            || Said.holdsEscape(up: bubble.place != nil, until: bubbleEscape))
     }
 
     private func escape() {
         let effects = session.escape()
         guard effects.isEmpty else { apply(effects); return }
         _ = desk.escape()
+        bubble.hide()
         refreshEscape()
     }
 
@@ -407,7 +430,12 @@ final class App: NSObject {
     /// Stops only what runs now, and says so once it has really exited: until then keys may still go out.
     private func stopAction() {
         let work = stopWork()
-        guard case .stopping = session.phase else { return refreshPanel() }
+        guard case .stopping = session.phase else {
+            // Nothing ran: "stop" puts the card away.
+            bubble.hide()
+            refreshEscape()
+            return refreshPanel()
+        }
         panel.show(.working, "Stopping…", hint: Hint.working(chord))
         let number = current
         finishedAnyway = nil
@@ -418,7 +446,10 @@ final class App: NSObject {
             while agentRequest?.number == number, .now < until { try? await Task.sleep(for: .milliseconds(30)) }
             guard number == current else { return }
             if agentRequest?.number == number { endAgent() }
-            done(finishedAnyway.map { "Already finished\n" + fromAgent($0) } ?? "Stopped", as: .done, number: number)
+            guard let text = finishedAnyway else { done("Stopped", as: .done, number: number); return }
+            done(Said(agent: text), number: number)
+            appNote = "Already finished"
+            refreshPanel()
         }
     }
 
@@ -467,8 +498,12 @@ final class App: NSObject {
 
     private func showListening() {
         guard session.active else { return }
+        if micOpening, !session.micBusy {
+            panel.show(.working, "Opening microphone…", detail: appNote, hint: Hint.opening(chord))
+            return
+        }
         panel.show(session.micBusy ? .failure : .listening, session.micBusy ? callHeading : "Listening…",
-                   detail: lastResult, hint: session.micBusy ? Hint.paused(chord, esc: false) : Hint.listening(chord))
+                   detail: appNote, hint: session.micBusy ? Hint.paused(chord, esc: false) : Hint.listening(chord))
     }
 
     /// Something to say outside a session.
@@ -478,8 +513,7 @@ final class App: NSObject {
         var heading = parts.first ?? message
         if style == .done, heading.hasPrefix("✓ ") { heading.removeFirst(2) }
         if session.active {
-            lastResult = message
-            lastStyle = style
+            appNote = message
             showListening()
             return
         }
@@ -490,14 +524,36 @@ final class App: NSObject {
         }
     }
 
-    /// A request has ended: what came of it shows under "Listening".
-    private func done(_ message: String, as style: Panel.Style, number: Int, reply: String? = nil) {
+    /// Shows it below the panel. In a session it stays until the next one, a question, a click or the end; outside
+    /// one, long enough to read.
+    private func say(_ said: Said?, for time: Duration? = nil) {
+        guard let said else { return }
+        bubbleTimer?.cancel()
+        bubble.show(said, below: panel.place)
+        let time = time ?? .seconds(said.seconds)
+        bubbleEscape = .now + time
+        refreshEscape()
+        bubbleTimer = Task { [weak self] in
+            try? await Task.sleep(for: time)
+            guard let self, !Task.isCancelled else { return }
+            if !session.active { bubble.hide() }
+            refreshEscape()
+        }
+    }
+
+    /// A request has ended, in the app's own words.
+    private func done(_ message: String, as style: Panel.Style, number: Int) {
+        done(Said(result: message, failed: style == .failure), number: number)
+    }
+
+    /// A request has ended: what came of it shows in the bubble, nothing when there is nothing to say.
+    private func done(_ said: Said?, number: Int, reply: String? = nil) {
         guard number == current, session.active else { return }
-        trace("done \(style): \(message)")
+        trace("done \(said.map { "\($0.title): \($0.text)" } ?? "")")
         session.finished(reply: reply)
-        let note = Hearing.shared.take()
-        lastResult = [message, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
-        lastStyle = style
+        appNote = Hearing.shared.take() ?? ""
+        lastSaid = said
+        if session.question == nil { say(said) }
         if session.question == nil { showListening() }
         refreshEscape()
         if let next = session.next() { apply([next]); return }
@@ -513,6 +569,8 @@ final class App: NSObject {
     private func putQuestion(_ question: String, detail: String) {
         trace("ask \(question) / \(detail)")
         overlay.clear()
+        // No words of an agent beside a question.
+        bubble.hide(now: true)
         questionShown = (question, detail)
         showQuestion()
         refreshEscape()
@@ -582,9 +640,11 @@ final class App: NSObject {
             guard status == 0 else { throw Problem(batch) }
             let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
-            if plan.risky {
+            // Only the kinds of data on the clipboard are looked at, never what it holds.
+            let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
+            if plan.asks(secretClipboard: secret, pasted: pasted) {
                 guard session.ask(.plan(plan)) else { return }
-                putQuestion(plan.summary, detail: "In \(app)")
+                putQuestion(plan.summary, detail: secret ? "In \(app). The clipboard holds something marked secret, such as a password." : "In \(app)")
                 return
             }
             await run(plan, number: number)
@@ -594,10 +654,13 @@ final class App: NSObject {
     }
 
     private func run(_ plan: Plan, number: Int) async {
+        // Never in the way of a click.
+        bubble.hide(now: true)
         panel.show(.working, plan.request, detail: "Running…", hint: Hint.working(chord))
         do {
             let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
             guard status == 0 else { throw Problem(output) }
+            pasted = plan.leavesPaste(pasted)
             done(plan.report(output), as: .done, number: number)
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
@@ -711,10 +774,9 @@ final class App: NSObject {
             if status == 0, !text.isEmpty { finishedAnyway = text }
             return
         }
-        if status == 0, text.isEmpty { done("", as: .done, number: number, reply: ""); return }
+        if status == 0, text.isEmpty { done(nil, number: number, reply: ""); return }
         let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
-        done("Agent\n" + fromAgent(said), as: status == 0 ? .agent : .failure, number: number,
-             reply: status == 0 ? text : nil)
+        done(Said(agent: said, failed: status != 0), number: number, reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
@@ -723,7 +785,7 @@ final class App: NSObject {
         switch message {
         case .step(let text), .other(let text):
             // Never up while the agent clicks: it could stand in the way of the click.
-            if Drawing.clears(step: text) { overlay.clear() }
+            if Drawing.clears(step: text) { overlay.clear(); bubble.hide(now: true) }
             steps.append(brief(text, characters: 440))
             while steps.count > 3 || steps.joined(separator: "\n").count > 450 { steps.removeFirst() }
             showAgent()
@@ -733,7 +795,8 @@ final class App: NSObject {
         case let .draw(marks, avoid):
             // Only while the agent plainly works: never with a question or a correction up.
             if session.phase == .working(.agent) {
-                overlay.show(marks, avoiding: avoid, panel: panel.isVisible ? panel.frame : .zero)
+                let hud = panel.isVisible ? panel.frame : .zero
+                overlay.show(marks, avoiding: avoid, panel: bubble.place.map { hud.isEmpty ? $0 : hud.union($0) } ?? hud)
             }
         case .done(let text): return (text, 0)
         case .failed(let text): return (text, 1)

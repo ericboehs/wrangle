@@ -408,8 +408,8 @@ extension FocusGuard {
     }
 }
 
-/// Command-V is never allowed: it pastes a clipboard nobody can see. A menu item that pastes or auto-fills does
-/// the same, so it asks with its own reason. Ordinary buttons and links that say paste are not menu items.
+/// The agent presses Command-V only when the user said to paste (its guard) and the clipboard is not marked secret
+/// (`ClipboardKey`). A menu item that pastes or auto-fills passes neither check, so it asks with its own reason. Ordinary buttons and links that say paste are not menu items.
 extension FocusGuard {
     public static let pasteTitle = try! NSRegularExpression(pattern: #"(?i)\b(?:paste|auto-?\s?fill)\b"#)
     /// kAXMenuItemModifierNoCommand: the item's shortcut has no Command.

@@ -53,6 +53,8 @@ final class Panel: NSPanel {
     private var showing = 0
     /// Where the panel now is, each time it is shown: the agent's drawing gives way to it.
     var placed: (NSRect) -> Void = { _ in }
+    /// Where it last came to rest: the bubble goes below it.
+    private(set) var place = NSRect.zero
 
     init() {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
@@ -159,6 +161,7 @@ final class Panel: NSPanel {
         // Under the menu bar, clear of the middle of the screen, where macOS asks its own questions.
         let place = NSRect(x: (area.midX - size.width / 2).rounded(), y: area.maxY - size.height - 10,
                            width: size.width, height: size.height)
+        self.place = place
         let appearing = !isVisible || alphaValue < 1
         if appearing {
             if !isVisible { alphaValue = 0 }

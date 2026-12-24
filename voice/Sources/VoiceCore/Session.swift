@@ -368,8 +368,13 @@ public struct Session: Equatable, Sendable {
         return sync()
     }
 
-    /// Two words or more, and not a leftover yes or a "hold on".
-    private static func request(_ words: String) -> Bool { words.contains(" ") && !isYes(words) && !isWait(words) }
+    /// Whole requests of one word; any other single word is more likely noise.
+    static let single: Set<String> = ["copy", "cut", "paste"]
+
+    /// Two words or more, or one of `single`, and not a leftover yes or a "hold on".
+    private static func request(_ words: String) -> Bool {
+        single.contains(words) || (words.contains(" ") && !isYes(words) && !isWait(words))
+    }
 
     /// "Stop" (or "cancel"), alone or with the small words people put around it, never "stop the music".
     public static func isStop(_ words: String) -> Bool {

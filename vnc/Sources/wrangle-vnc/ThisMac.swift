@@ -124,7 +124,7 @@ enum ThisMac {
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
         }
         switch parts[0] {
-        case .steps, .wheel:
+        case .steps, .wheel, .select:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -152,15 +152,15 @@ enum ThisMac {
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
-        for part in parts {
+        for (index, part) in parts.enumerated() {
             if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url): try await open(url: url)
             case .hideApp(let name): try await hide(app: name)
-            case .wheel, .steps:
+            case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
-                if try await run(part) == false {
+                if try await run(part, before: Array(parts[(index + 1)...])) == false {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
@@ -346,13 +346,27 @@ enum ThisMac {
         var covers = false
     }
 
-    private static func run(_ part: LocalPart) async throws -> Bool {
+    private static func run(_ part: LocalPart, before rest: [LocalPart]) async throws -> Bool {
         switch part {
         case .steps(let steps, let first): return try await run(steps, first: first)
         case .wheel(let to, let number):
             do {
                 let moved = try await wheel(to)
                 print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
+                return true
+            } catch let moved as Moved {
+                stopped(at: number, by: moved)
+                return false
+            }
+        case .select(let wanted, let number):
+            do {
+                let note = try await select(wanted)
+                if let note, LocalBatch.stopsAfterUnchecked(rest, single: strict) {
+                    print("step \(number) select \(wanted.words) STOPPED: selected, \(note)")
+                    return false
+                }
+                print("step \(number) select \(wanted.words) ok" + (note.map { ", \($0)" } ?? ""))
+                try await pause(0.1)
                 return true
             } catch let moved as Moved {
                 stopped(at: number, by: moved)
@@ -678,6 +692,8 @@ enum ThisMac {
             reasons += controlReasons(at: point, target: target, refused: refused)
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
+            if strict, let clip = ClipboardKey(keysyms) { reasons += try clipboardReasons(clip) }
+            if !strict, ClipboardKey(keysyms) == .paste { try checkPasteTarget() }
             if let input = FocusGuard.input(forKey: keysyms) {
                 let activates = FocusGuard.activates(keysyms)
                 wantsPicture = false
@@ -705,6 +721,46 @@ enum ThisMac {
         default: break
         }
         return FocusGuard.unwaived(reasons, allowed: [])
+    }
+
+    /// The agent's copy, cut or paste: never in a password field, a cut or a paste only in a text field that is not
+    /// the address field, and a paste of a clipboard marked secret only after a yes to just that.
+    private static func clipboardReasons(_ clip: ClipboardKey) throws -> [String?] {
+        try checkNoPassword()
+        let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
+        if focused.map(isPassword) == true {
+            throw VNCTransportError("a password field has the keyboard; wrangle does not copy or paste there")
+        }
+        guard clip != .copy else { return [] }
+        let reasons = try focusReasons(.type, enter: false, askable: true).reasons
+        guard clip == .paste else { return reasons }
+        let board = NSPasteboard.general
+        return reasons + [ClipboardKey.secretReason((board.types ?? []).map(\.rawValue), change: board.changeCount)]
+    }
+
+    /// A plain paste never goes into a password field either.
+    private static func checkPasteTarget() throws {
+        try checkNoPassword()
+        let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
+        if focused.map(isPassword) == true {
+            throw VNCTransportError("a password field has the keyboard; wrangle does not paste there")
+        }
+    }
+
+    private static func isPassword(_ field: AXUIElement) -> Bool {
+        attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
+    }
+
+    /// A copy that copied nothing stops here: a paste after it would paste whatever was on the clipboard before.
+    /// Only the clipboard's count of changes is read.
+    private static func copied(since change: Int) async throws {
+        let deadline = Date().addingTimeInterval(1.5)
+        while NSPasteboard.general.changeCount == change {
+            guard Date() < deadline else {
+                throw VNCTransportError("nothing was copied: no text is selected, or the app does not copy it")
+            }
+            try await pause(0.03)
+        }
     }
 
     /// Asks once about every reason not already said yes to.
@@ -769,7 +825,7 @@ enum ThisMac {
         ]
     }
 
-    /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks: Command-V never goes.
+    /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks.
     private static func pasteMenuReason(_ item: AXUIElement) -> String? {
         FocusGuard.pasteMenuReason(role: role(item), title: attribute(item, kAXTitleAttribute) as? String,
                                    commandChar: attribute(item, kAXMenuItemCmdCharAttribute) as? String,
@@ -839,7 +895,10 @@ enum ThisMac {
             if let input = FocusGuard.input(forKey: keysyms) {
                 try checkFocus(input, enter: keysyms.last == Keysyms.return, activates: FocusGuard.activates(keysyms))
             }
+            let copies = [.copy, .cut].contains(ClipboardKey(keysyms))
+            let change = NSPasteboard.general.changeCount
             try press(keysyms, combo: combo)
+            if copies { try await copied(since: change) }
             if FocusGuard.rereadsFront(strict: strict, keysyms: keysyms) {
                 try await pause(0.4)
                 expected = frontmost()
@@ -1023,6 +1082,152 @@ enum ThisMac {
                 try await pause(0.02)
             }
         }
+    }
+
+    // MARK: Selecting text
+
+    /// Selects text by accessibility where the app gives it, and checks it; else by a click before it and a
+    /// Shift-click after it, where the screen reads so. Returns what to add to the line about the step.
+    private static func select(_ wanted: TextSelection) async throws -> String? {
+        precondition(!checkOnly, "--check-only never sends")
+        try checkFront()
+        try checkNoPassword()
+        let app = AXUIElementCreateApplication(expected)
+        wake(app)
+        limitAccessibility()
+        for fields in [[element(attribute(app, kAXFocusedUIElementAttribute))].compactMap { $0 }, textFields(in: app)] {
+            var several = 0
+            var found: [(field: AXUIElement, range: NSRange, text: String)] = []
+            for field in fields where FocusGuard.textRoles.contains(role(field) ?? "") && !isPassword(field)
+                && !FocusGuard.isAddressField(identifier: attribute(field, kAXIdentifierAttribute) as? String, texts: texts(of: field))
+            {
+                guard let text = attribute(field, kAXValueAttribute) as? String, text.utf16.count <= 2_000_000 else { continue }
+                switch wanted.range(in: text) {
+                case .range(let range): found.append((field, range, (text as NSString).substring(with: range)))
+                case .ambiguous(let count): several += count
+                case .none: break
+                }
+            }
+            if found.count + several > 1 { throw ambiguous(found.count + several) }
+            if let only = found.first {
+                if try await select(only.range, reading: only.text, in: only.field, of: app) { return nil }
+                break
+            }
+        }
+        return try await selectOnScreen(wanted)
+    }
+
+    private static func ambiguous(_ count: Int) -> VNCTransportError {
+        VNCTransportError("\(count) places read so; nothing was selected. Say more of the words, or which one (the second …)")
+    }
+
+    /// The text fields of the window in front, a bounded number of elements within the budget.
+    private static func textFields(in app: AXUIElement) -> [AXUIElement] {
+        guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return [] }
+        var queue = [window]
+        var found: [AXUIElement] = []
+        var index = 0
+        let deadline = Date().addingTimeInterval(readBudget)
+        while index < min(queue.count, 600), Date() < deadline {
+            let node = queue[index]
+            index += 1
+            if FocusGuard.textRoles.contains(role(node) ?? "") { found.append(node) } else { queue += children(node) }
+        }
+        return found
+    }
+
+    /// False when the app does not take it, which leaves the mouse.
+    private static func select(_ range: NSRange, reading text: String, in field: AXUIElement, of app: AXUIElement)
+        async throws -> Bool
+    {
+        var wanted = CFRange(location: range.location, length: range.length)
+        guard let value = AXValueCreate(.cfRange, &wanted) else { return false }
+        try checkFront()
+        let has = { element(attribute(app, kAXFocusedUIElementAttribute)).map { CFEqual($0, field) } ?? false }
+        if !has() { AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
+        guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success else { return false }
+        for _ in 0..<20 {
+            // A copy goes to what has the keyboard, so the field must have it too.
+            if has(), attribute(field, kAXSelectedTextAttribute) as? String == text { return true }
+            try await pause(0.03)
+        }
+        return false
+    }
+
+    private static func selectOnScreen(_ wanted: TextSelection) async throws -> String? {
+        if let unit = wanted.unit {
+            throw VNCTransportError(
+                "that \(unit.rawValue) is not in a text field this can read; select from \"its first words\" to \"its last words\"")
+        }
+        guard CGPreflightScreenCaptureAccess() else { throw VNCTransportError("cannot find that text, and may not see the screen") }
+        onScreen = try await read(try await capture())
+        let points: [CGPoint]
+        switch wanted.onScreen(onScreen) {
+        case .none: throw VNCTransportError("that text is not on the screen; nothing was selected")
+        case .ambiguous(let count): throw ambiguous(count)
+        case .points(let from, let to):
+            points = [from, to].map { CGPoint(x: origin.x + $0.x / scale, y: origin.y + $0.y / scale) }
+        }
+        // Both ends are looked at before either is pressed.
+        for point in points { try checkText(at: point) }
+        try await press(at: points[0], extending: false)
+        try await pause(0.15)
+        try await press(at: points[1], extending: true)
+        try await pause(0.2)
+        guard let now = selectedText(at: points[0]) else { return "but it cannot be checked: look at the picture before you go on" }
+        guard wanted.matches(selected: now) else {
+            throw VNCTransportError("other text was selected than asked for; look at the picture")
+        }
+        return nil
+    }
+
+    private static func checkText(at point: CGPoint) throws {
+        limitAccessibility()
+        guard let hit = hitElement(at: point), !isPassword(hit), let above = ancestors(of: hit),
+            FocusGuard.selectableText(([hit] + above).map { role($0) ?? "" }, pressable: ([hit] + above).prefix(3).contains(where: pressable)),
+            !FocusGuard.isAddressField(identifier: attribute(hit, kAXIdentifierAttribute) as? String, texts: texts(of: hit))
+        else { throw VNCTransportError("that text is on a link, a button or something unreadable; nothing was selected") }
+    }
+
+    /// Whether a click there would do something. A page or a window that takes clicks says nothing about its text.
+    private static func pressable(_ element: AXUIElement) -> Bool {
+        if ["AXWebArea", "AXWindow", "AXApplication"].contains(role(element) ?? "") { return false }
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success else { return true }
+        return (names as? [String])?.contains(kAXPressAction) ?? true
+    }
+
+    /// One press of the left button on text; with Shift it stretches the selection to there.
+    private static func press(at point: CGPoint, extending: Bool) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        move(to: point)
+        try await pause(0.05)
+        try checkFront()
+        try checkNoPassword()
+        if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+        try checkText(at: point)
+        for type: CGEventType in [.leftMouseDown, .leftMouseUp] {
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            event?.flags = extending ? .maskShift : []
+            event?.setIntegerValueField(.mouseEventClickState, value: 1)
+            event?.post(tap: .cghidEventTap)
+            held.mouse(0, down: type == .leftMouseDown)
+            try await pause(0.03)
+        }
+    }
+
+    /// The text selected around a point: what the element there, or what it is in, says of its selection. A web
+    /// page gives it by its text markers.
+    private static func selectedText(at point: CGPoint) -> String? {
+        guard let hit = hitElement(at: point) else { return nil }
+        for node in [hit] + (ancestors(of: hit) ?? []) {
+            if let text = attribute(node, kAXSelectedTextAttribute) as? String, !text.isEmpty { return text }
+            guard let markers = attribute(node, "AXSelectedTextMarkerRange") else { continue }
+            var text: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(node, "AXStringForTextMarkerRange" as CFString, markers, &text) == .success,
+                let text = text as? String, !text.isEmpty { return text }
+        }
+        return nil
     }
 
     /// Turns the wheel over the middle of the front window. False if the window looks the same afterwards, nil if

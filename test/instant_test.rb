@@ -150,6 +150,30 @@ class InstantTest < Minitest::Test
     assert_equal "key", here.steps("switch to next tab").first["action"]
   end
 
+  # Loose requests stay with the agent, which can see the screen; elsewhere than on this Mac there is no select.
+  def test_selecting_text_on_this_mac
+    here = Wrangle::Instant.new(here: true)
+    {
+      "select the word budget." => { "says" => "budget" },
+      'Select "Main Street, 12 and 14"' => { "says" => "Main Street, 12 and 14" },
+      "select the second paragraph" => { "unit" => "paragraph", "number" => 2 },
+      "select the last sentence" => { "unit" => "sentence", "number" => -1 },
+      "select the sentence with budget" => { "says" => "budget", "unit" => "sentence" },
+      'select the 3rd "x y"' => { "says" => "x y", "number" => 3 },
+      'select from "Dear Ann" to "Yours"' => { "says" => "Dear Ann", "to" => "Yours" }
+    }.each { |request, step| assert_equal [{ "action" => "select", **step }], here.steps(request), request }
+    assert_equal %w[select key], here.steps("select the word budget and copy it").map { _1["action"] }
+    assert_equal "super+a", here.steps("select all").first["key"]
+    ["select the first row", "select Settings", "select the paragraph", "select the paragraph with the address",
+     "select the paragraph about money"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { here.steps(request) }
+    end
+    assert_raises(Wrangle::Instant::NotUnderstood) { Wrangle::Instant.new.steps("select the word budget") }
+    [["copy that", "super+c"], ["cut it", "super+x"], ["paste it here", "super+v"]].each do |request, key|
+      assert_equal key, here.steps(request).first["key"]
+    end
+  end
+
   # Recognition writes TextEdit as two words. They go on as heard: the Mac tool knows which apps there are.
   def test_an_app_name_heard_as_two_words_reaches_the_mac_tool_whole
     here = Wrangle::Instant.new(here: true)

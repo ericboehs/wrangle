@@ -32,6 +32,23 @@
   opened again when headphones come or go or its sound stops, but a slow one that still runs is kept. While something
   runs, any short sentence with "stop" in it stops it ("stop typing", "I said stop"), except about media ("stop the
   music"); "wait" and "hold on" keep the agent held until the next sentence. If pi is missing, the panel says so.
+- `wrangle voice` no longer freezes while macOS opens the microphone: the panel says "Opening microphone…" until sound
+  arrives, and the shortcut cancels. When voice processing takes more than two seconds, the session listens without it
+  (spoken yes off, and the panel says so) and changes over once it is ready, between sentences.
+- `wrangle voice` shows what the agent says, and what came of a request, in a card of its own just below the panel, with
+  room for a long answer. It stays while you go on talking, until the next result, a question, a click by Wrangle or
+  the end of the session; "stop", or Esc while it is being read, puts it away. The panel keeps the state and the
+  questions; the agent's card is violet and titled "Agent says", or with a named agent's name.
+- Selecting text on this Mac: "select the word budget", "select the second paragraph", `select "Main Street"`,
+  `select from "Dear" to "Yours"`, by accessibility in a text field, else with the mouse where the screen reads so. When
+  several places read the same nothing is selected. "Copy", "cut" and "paste" alone now count as voice requests, and
+  "copy that", "paste it here" and the like are understood.
+- The voice agent can select, copy, cut and paste when the user's own words plainly ask for it, and otherwise asks first. It pastes only into text fields, never a password or address field, and asks before pasting
+  a clipboard marked secret. A plain spoken "paste" asks then too, and in a terminal.
+- While text it selected may still be selected, the voice agent asks before any key that could replace or delete it
+  (Return, Tab, Space, Control–D…), not only Delete and typing. A selection on this Mac that cannot be checked stops
+  the request before a cut, a paste, typing or anything else but a copy.
+- A copy or cut on this Mac that puts nothing on the clipboard now fails instead of passing silently.
 - Plain voice commands also ask about Reply, Publish, Order and the agent's other risky labels, about Return in chat
   and mail apps, about Shift–Command–D in Mail, and about Command–Return outside TextEdit and Notes.
 - `wrangle voice --test-build` builds a separate app that takes audio files (`--audio`) in place of the microphone; the

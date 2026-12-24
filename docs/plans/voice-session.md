@@ -21,6 +21,8 @@ As built, differing from this plan:
 - One sentence said during a local command waits and runs next.
 - Local plans ask for the agent guard's click words, Return in chat and mail apps, and ⌘Return outside TextEdit/Notes.
 - Mouse or keyboard pauses only the agent; a local command runs in one go.
+- Replies and results show in a card of their own below the HUD, never in it; questions stay in the HUD.
+- "Copy", "cut" and "paste" are the only single words that count as requests.
 
 ## What it feels like
 

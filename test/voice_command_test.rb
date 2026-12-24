@@ -128,9 +128,8 @@ class VoiceCommandTest < Minitest::Test
       end
       app = command.bundle(File.join(dir, "a"))
       test = command.bundle(File.join(dir, "b"), test: true)
-      assert_equal ["Wrangle Voice.app", "Wrangle Voice Test.app"], ([app, test].map { File.basename(_1) })
-      flags = builds.map { _1.include?("-DWRANGLE_VOICE_TEST") }
-      assert_equal [false, true], flags
+      assert_equal(["Wrangle Voice.app", "Wrangle Voice Test.app"], [app, test].map { File.basename(_1) })
+      assert_equal([false, true], builds.map { _1.include?("-DWRANGLE_VOICE_TEST") })
       plists = [app, test].map { File.read(File.join(_1, "Contents/Info.plist")) }
       assert_includes plists[0], "<string>com.ericboehs.wrangle.voice</string>"
       assert_includes plists[1], "<string>com.ericboehs.wrangle.voice.test</string>"

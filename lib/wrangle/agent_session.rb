@@ -17,7 +17,7 @@ module Wrangle
   # `request`. A `done` with `silent: true` and no text means the sentence was not for the agent.
   class AgentSession < AgentCommand
     SILENT = "(silent)"
-    PROMPT = <<~TEXT
+    PROMPT = <<~TEXT.freeze
       This is a spoken conversation: each user message is one sentence the user said, while looking at their Mac.
       A sentence may follow up on or correct an earlier one ("no, the other one"); act on the latest. If you need
       to know something, ask one short question in your answer and stop; their next sentence answers it. Never
@@ -223,7 +223,6 @@ module Wrangle
       if @pid
         signal("TERM")
         deadline = clock + GRACE + 1
-        reaped = nil
         sleep 0.05 until (reaped = Process.wait(@pid, Process::WNOHANG)) || clock > deadline
         unless reaped
           signal("KILL")

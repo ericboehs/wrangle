@@ -113,7 +113,7 @@ class LongListSessionTest < Minitest::Test
     @server = server
   end
 
-  def test_selects_a_listed_row_of_300
+  def test_selects_a_listed_row_of_three_hundred
     seen = @server.send(:observe)
     assert_equal 294, seen.dig("coverage", "only_rows_off_screen")
     refute seen["complete"]

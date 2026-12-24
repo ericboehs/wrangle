@@ -69,7 +69,8 @@ class AgentSessionTest < Minitest::Test
 
   # Sends the lines in turn, after each one that ends a request reading its reply, then ends the session.
   def session(*lines, args: [])
-    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", *args) do |input, output, _, child|
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session",
+                 *args) do |input, output, _, child|
       Timeout.timeout(20) do
         read = lines.filter_map do |line|
           input.puts(JSON.generate(line))
@@ -160,11 +161,11 @@ class AgentSessionTest < Minitest::Test
   def test_every_line_names_its_request
     replies, = session({ type: "request", id: 3, text: "hello", app: "Notes" },
                        { type: "request", id: 4, text: "hi there", app: "Safari" })
-    assert_equal [["done", 3], ["failed", 4]], replies.map { |reply| reply.values_at("type", "request") }
+    assert_equal([["done", 3], ["failed", 4]], replies.map { |reply| reply.values_at("type", "request") })
     # One that arrives while another is at work fails under its own name.
     replies, = session({ type: "request", id: 5, text: "wait", app: "Notes" },
                        { type: "request", id: 6, text: "hello", app: "Notes" }, { type: "stop" })
-    assert_equal [["failed", 6], ["failed", 5]], replies.map { |reply| reply.values_at("type", "request") }
+    assert_equal([["failed", 6], ["failed", 5]], replies.map { |reply| reply.values_at("type", "request") })
   end
 
   # A stopped request is over once pi settles: the session's pi lives on for the next sentences.
@@ -184,8 +185,9 @@ class AgentSessionTest < Minitest::Test
         assert_equal 0, runner.value
       end
     end
-    assert_equal [{ "type" => "failed", "text" => "Stopped" }, { "type" => "done", "text" => "Did Spoken request: hello?" }],
-                 out.lines.map { JSON.parse(_1) }
+    assert_equal([{ "type" => "failed", "text" => "Stopped" },
+                  { "type" => "done", "text" => "Did Spoken request: hello?" }],
+                 out.lines.map { JSON.parse(_1) })
     assert_equal 1, File.readlines("#{@fake}.args").size
   end
 
@@ -197,7 +199,7 @@ class AgentSessionTest < Minitest::Test
   def test_the_front_app_is_pinned_for_every_request
     replies, = session({ type: "request", text: "click it", app: "Safari" },
                        { type: "request", text: "", app: "Notes" })
-    assert_equal ["Safari is no longer in front; nothing was sent", "Nothing was said"], replies.map { _1["text"] }
+    assert_equal(["Safari is no longer in front; nothing was sent", "Nothing was said"], replies.map { _1["text"] })
     refute_path_exists "#{@fake}.seen"
   end
 
@@ -215,8 +217,8 @@ class AgentSessionTest < Minitest::Test
     out, = capture_io do
       with_env(@env) { assert_equal 1, session.run(["--session"]) }
     end
-    assert_equal [{ "type" => "failed", "text" => "Agent timed out after 0.3 seconds" }],
-                 out.lines.map { JSON.parse(_1) }
+    assert_equal([{ "type" => "failed", "text" => "Agent timed out after 0.3 seconds" }],
+                 out.lines.map { JSON.parse(_1) })
   end
 
   def test_usage
@@ -227,9 +229,9 @@ class AgentSessionTest < Minitest::Test
 
   def with_env(env)
     saved = env.keys.to_h { [_1, ENV.fetch(_1, nil)] }
-    env.each { ENV[_1] = _2 }
+    env.each { |key, value| ENV[key] = value }
     yield
   ensure
-    saved.each { ENV[_1] = _2 }
+    saved.each { |key, value| ENV[key] = value }
   end
 end

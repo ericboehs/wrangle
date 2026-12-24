@@ -233,13 +233,15 @@ module Wrangle
       args = [*hearing(options, keep: true), *agents(options), "--ruby", RbConfig.ruby, "--wrangle", EXE,
               "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--dry-run" if options[:dry]
-      if options[:agent] && !options[:dry]
-        args.push("--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s)
-        args << "--agent-direct" if options[:direct]
-      end
+      args.concat(agent(options)) if options[:agent] && !options[:dry]
       args.push("--heard", options[:heard]) if options[:heard]
       args.push("--audio", options[:audio].join(",")) if options[:audio]
       exec("/usr/bin/open", "-n", app, "--args", *args)
+    end
+
+    def agent(options)
+      ["--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s,
+       *("--agent-direct" if options[:direct])]
     end
 
     # The relay to the user's agent sessions (found now, with the shell's PATH) and that PATH, for node.

@@ -11,6 +11,8 @@ require "open3"
 class LongListTest < Minitest::Test
   HELPER = File.expand_path("../lib/wrangle/macos/helper.swift", __dir__)
 
+  refusal = 'rowRefusal(expected: "a", now: "a", total: 9, totalNow: 9, text: "x", neighbours: ["y"])'
+
   # Swift expression => what it gives.
   CASES = {
     "on screen, then the column" =>
@@ -36,8 +38,7 @@ class LongListTest < Minitest::Test
     "a plain failure settles only a repeated detail" =>
       ["[settles(-25200, structure: false, again: true), settles(-25200, structure: false, again: false), " \
        "settles(-25200, structure: true, again: true)]", [true, false, false]],
-    "the listed row" => [%{#{refusal = "rowRefusal(expected: \"a\", now: \"a\", total: 9, totalNow: 9, text: \"x\", " \
-                                       "neighbours: [\"y\"])"} == nil}, true],
+    "the listed row" => ["#{refusal} == nil", true],
     "another row" => ["#{refusal.sub('now: "a"', 'now: "b"')} != nil", true],
     "a row never seen" => ["#{refusal.sub('now: "a"', "now: nil")} != nil", true],
     "a longer list" => ["#{refusal.sub("totalNow: 9", "totalNow: 10")} != nil", true],

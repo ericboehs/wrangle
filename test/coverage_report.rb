@@ -20,6 +20,8 @@ module CoverageReport
   # exe/wrangle is exercised by running it, in a subprocess, which is the only honest way to test a
   # command-line tool's exit codes. That coverage lands in another process and cannot be seen here.
   TARGET = "lib/"
+  # What only runs on a Mac: its tests skip elsewhere, so there it says nothing about them.
+  MAC_ONLY = %w[agent_command.rb agent_session.rb].map { File.join(ROOT, "lib/wrangle", _1) }.freeze
 
   # A line with no code on it is not a line anyone can miss.
   def self.lines(result)
@@ -46,6 +48,7 @@ module CoverageReport
 
   def self.report
     files = Coverage.result.select { |file, _| file.start_with?(File.join(ROOT, TARGET)) }
+    files = files.except(*MAC_ONLY) unless RbConfig::CONFIG["host_os"].include?("darwin")
     return if files.empty?
 
     rows = files.map { |file, result| row(file, result) }.sort_by { |r| [r[:line_pct], r[:branch_pct]] }

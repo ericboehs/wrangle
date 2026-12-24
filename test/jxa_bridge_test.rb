@@ -184,6 +184,9 @@ class JxaBridgeTest < Minitest::Test
     active = started(stderr_on: "windows", stderr_flood: 120, die_on: "windows")
 
     assert_raises(Wrangle::BridgeError) { active.request("windows") }
+    # The bridge's error output is read on its own thread, which may still be catching up.
+    deadline = Time.now + 5
+    sleep 0.01 until active.stderr.join.include?("noise 119") || Time.now > deadline
 
     assert_operator active.stderr.length, :<=, Wrangle::JxaBridge::STDERR_LINES
     refute_includes active.stderr.join, "noise 0\n", "the oldest lines should have been dropped"

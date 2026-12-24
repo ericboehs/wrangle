@@ -299,26 +299,45 @@ enum ThisMac {
         try checkFront()
         let owner = name(of: expected)
         let app = AXUIElementCreateApplication(expected)
-        // A minimized window is not the focused one, so restore looks at them all.
-        let minimized = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?
-            .first { attribute($0, kAXMinimizedAttribute) as? Bool == true }
-        guard let window = element(attribute(app, kAXFocusedWindowAttribute)) ?? (to.name == "restore" ? minimized : nil)
-        else { throw VNCTransportError("\(owner) has no window to move") }
+        let program = "\(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier ?? owner) \(expected)"
+        let away = "\(program) minimized"
+        var frames = WindowFrames.load()
+        let focused = windowItself(element(attribute(app, kAXFocusedWindowAttribute)))
+        if to.name == "restore" {
+            // A minimized window is not the focused one: the app may have others, and Finder has its desktop.
+            let minimized = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? [])
+                .filter { attribute($0, kAXMinimizedAttribute) as? Bool == true }
+            let placed = focused.map { frames[key(of: $0, in: program)] != nil } ?? false
+            if let index = WindowFrames.toBringBack(minimized.map(frame(of:)), lastAway: frames[away], placed: placed) {
+                guard AXUIElementSetAttributeValue(minimized[index], kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
+                else { throw VNCTransportError("\(owner) would not bring its window back") }
+                frames[away] = nil
+                WindowFrames.save(frames, keeping: away)
+                return print("window \(to.name) ok")
+            }
+        }
+        guard let window = focused else { throw VNCTransportError("\(owner) has no window to move") }
+        let key = key(of: window, in: program)
         let full = attribute(window, "AXFullScreen") as? Bool == true
         if to.name == "exit-fullscreen", !full { throw VNCTransportError("the window is not full screen") }
         if to.name == "fullscreen" || to.name == "exit-fullscreen" {
             let value: CFBoolean = full ? kCFBooleanFalse : kCFBooleanTrue
+            let before = full ? nil : frame(of: window)
             guard AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, value) == .success
             else { throw VNCTransportError("\(owner)'s window has no full screen") }
+            // macOS may put the window somewhere else when it leaves full screen; "restore" then goes back.
+            if let before {
+                frames[key] = before
+                WindowFrames.save(frames, keeping: key)
+            }
             return print("window \(to.name) ok")
         }
         if to.name == "minimize" {
+            let before = frame(of: window)
             guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
             else { throw VNCTransportError("\(owner) would not minimize its window") }
-            return print("window \(to.name) ok")
-        }
-        if to.name == "restore", attribute(window, kAXMinimizedAttribute) as? Bool == true {
-            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            frames[away] = before
+            WindowFrames.save(frames, keeping: away)
             return print("window \(to.name) ok")
         }
         if full { throw VNCTransportError("the window is full screen; say full screen to leave it first") }
@@ -332,8 +351,6 @@ enum ThisMac {
             return CGRect(x: visible.minX, y: primary.frame.maxY - visible.maxY, width: visible.width, height: visible.height)
         }
         let before = CGRect(origin: origin, size: size)
-        let key = "\(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier ?? owner) \(expected)"
-        var frames = WindowFrames.load()
         let target: CGRect
         if to.name == "restore" {
             guard let saved = frames[key] else { throw VNCTransportError("there is no earlier place for \(owner)'s window") }
@@ -365,9 +382,32 @@ enum ThisMac {
         // Said twice, the place before the first time is still the one to go back to.
         if now != before {
             frames[key] = before
-            WindowFrames.save(frames)
+            frames[away] = nil
+            WindowFrames.save(frames, keeping: key)
         }
-        print("window \(to.name) ok")
+        print("window \(to.name) ok" + (Placement.near(now, target) ? "" : ", but \(owner) did not take all of it"))
+    }
+
+    /// The window a sheet hangs on, for the sheet that has the keyboard; nil for what is no window, such as Finder's desktop.
+    private static func windowItself(_ focused: AXUIElement?) -> AXUIElement? {
+        var node = focused
+        for _ in 0..<5 {
+            guard let now = node else { return nil }
+            if role(now) == kAXWindowRole { return now }
+            guard role(now) == kAXSheetRole else { return nil }
+            node = element(attribute(now, kAXParentAttribute))
+        }
+        return nil
+    }
+
+    /// Each window has an earlier place of its own. macOS numbers windows; the one in front with this frame is it.
+    private static func key(of window: AXUIElement, in program: String) -> String {
+        let box = frame(of: window)
+        let number = windows().first { entry in
+            entry[kCGWindowOwnerPID as String] as? pid_t == expected && entry[kCGWindowLayer as String] as? Int == 0
+                && box.map { WindowFrames.same($0, bounds(of: entry)) } ?? false
+        }?[kCGWindowNumber as String] as? Int
+        return number.map { "\(program) \($0)" } ?? program
     }
 
     private static func point(_ window: AXUIElement, _ name: String) -> CGPoint? {

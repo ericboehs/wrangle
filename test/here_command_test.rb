@@ -382,6 +382,15 @@ class HereCommandTest < Minitest::Test
     assert_equal "0xb", @fake.front
   end
 
+  def test_a_scroll_by_an_amount_turns_that_many_notches
+    { "scroll down" => 8, "scroll up a little" => -2, "scroll down half a page" => 6, "scroll down a lot" => 24,
+      "scroll to the top" => -120, "scroll to bottom" => 120 }.each do |request, notches|
+      @fake.sent.clear
+      assert_equal 0, ask(request, "--front"), @err.string
+      assert_equal [["scroll", notches <=> 0, false]] * notches.abs, @fake.sent.select { _1.first == "scroll" }, request
+    end
+  end
+
   def test_a_scroll_that_moves_nothing_says_so
     assert_equal 0, ask("scroll down", "--front")
     assert_equal "step 1 scroll down ok, but nothing moved\n", @out.string

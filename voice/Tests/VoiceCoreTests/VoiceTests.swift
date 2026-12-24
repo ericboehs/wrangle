@@ -103,6 +103,12 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
         """)
 }
 
+@Test func scrollAmountsInWords() throws {
+    let p = try plan(#"[{"action":"wheel","to":"up","by":0.2},{"action":"wheel","to":"down","by":0.5},{"action":"wheel","to":"down","by":1},{"action":"wheel","to":"down","by":2}]"#)
+    #expect(p.summary == "Scroll up a little\nScroll down half a page\nScroll down one page\nScroll down 2 pages")
+    #expect(!p.risky)
+}
+
 @Test func reports() throws {
     let p = try plan(#"[{"action":"key","key":"super+t"}]"#)
     #expect(p.report("step 1 key \"super+t\" ok") == "✓ Press Command-T")

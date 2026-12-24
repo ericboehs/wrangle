@@ -316,6 +316,12 @@ class AgentGuardTest < Minitest::Test
     refute_match pattern, "Account settings"
   end
 
+  def test_scrolling_by_an_amount_asks_nothing
+    ["scroll up just a little bit", "scroll down half a page", "scroll down two pages", "scroll down a lot",
+     "scroll to the top"].each { assert_equal [[]], asks(_1), _1 }
+    assert_equal "Scroll up a little", Wrangle::AgentGuard.words({ "action" => "wheel", "to" => "up", "by" => 0.2 })
+  end
+
   def test_only_the_checked_batch_is_sent
     request = 'open Calculator then type "1 and 2" then scroll down'
     args = arguments(request, "Google Chrome")

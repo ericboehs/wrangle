@@ -9,7 +9,9 @@ module Wrangle
     STOPPED = 1
     USAGE = 2
     UNAVAILABLE = 5
-    NOTCHES = { "down" => 8, "up" => -8, "top" => -120, "bottom" => 120 }.freeze
+    # A plain scroll, and as far as a very long page goes.
+    NOTCHES = 8
+    ENDS = { "top" => -120, "bottom" => 120 }.freeze
 
     HELP = <<~TEXT
       wrangle here - pictures, keys and clicks on this Linux desktop (Hyprland)
@@ -216,7 +218,7 @@ module Wrangle
       when "open" then open_up(step)
       when "key" then @desktop.key(step["key"])
       when "type" then @desktop.type(step["text"])
-      when "wheel" then note = wheel(step["to"])
+      when "wheel" then note = wheel(step)
       when "click" then note = " at #{click_text(step["says"], step)}"
       when "close" then note = ", but it is still open; it may be asking something" unless @desktop.close?
       end
@@ -271,9 +273,10 @@ module Wrangle
       fresh.find { belongs?(_1, step["app"], entry) } || (fresh.first if polls > 100)
     end
 
-    def wheel(to)
+    def wheel(step)
+      notches = ENDS.fetch(step["to"]) { ScrollPhrase.notches(step, NOTCHES) * (step["to"] == "up" ? -1 : 1) }
       before = @desktop.look
-      @desktop.scroll(NOTCHES.fetch(to))
+      @desktop.scroll(notches)
       @sleeper.call(0.3)
       ", but nothing moved" if Hyprland.same?(before, @desktop.look)
     end

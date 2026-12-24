@@ -6,7 +6,8 @@ public enum LocalPart: Equatable, Sendable {
     case openApp(String)
     case openURL(URL)
     case hideApp(String)
-    case wheel(WheelMove, number: Int)
+    /// `by`: how far, as a share of the front window's height; nil for a plain scroll, and to the top or bottom.
+    case wheel(WheelMove, by: Double?, number: Int)
     case select(TextSelection, number: Int)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
@@ -14,6 +15,23 @@ public enum LocalPart: Equatable, Sendable {
 
 public enum WheelMove: String, Sendable {
     case down, up, top, bottom
+
+    /// How far a plain scroll goes, and the most one step may, in window heights.
+    public static let plain = 2.0 / 3
+    public static let most = 10.0
+
+    /// The wheel's turns in pixels, positive up: small ones that add up to the share of the window, or far enough
+    /// for a very long page.
+    public func turns(by share: Double?, height: Double) -> [Int32] {
+        let up = self == .up || self == .top
+        if self == .top || self == .bottom { return Array(repeating: up ? 30_000 : -30_000, count: 20) }
+        let total = max(1, Int((height * min(share ?? Self.plain, Self.most)).rounded()))
+        let count = min(total, max(12, total / 100))
+        return (0..<count).map { turn in
+            let size = total * (turn + 1) / count - total * turn / count
+            return Int32(up ? size : -size)
+        }
+    }
 }
 
 public enum LocalBatch {
@@ -62,7 +80,15 @@ public enum LocalBatch {
                 guard let to = (item["to"] as? String).flatMap(WheelMove.init) else {
                     throw VNCUsageError("step \(index + 1): wheel goes down, up, top or bottom")
                 }
-                parts.append(.wheel(to, number: index + 1))
+                var by: Double?
+                if let raw = item["by"] {
+                    guard to == .down || to == .up, let number = raw as? NSNumber,
+                        CFGetTypeID(number) != CFBooleanGetTypeID(),
+                        number.doubleValue > 0, number.doubleValue <= WheelMove.most
+                    else { throw VNCUsageError("step \(index + 1): wheel goes down or up by more than 0, up to 10 windows") }
+                    by = number.doubleValue
+                }
+                parts.append(.wheel(to, by: by, number: index + 1))
                 continue
             }
             if item["action"] as? String == "select" {

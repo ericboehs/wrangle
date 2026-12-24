@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- A plain “scroll down” or “scroll up” on the Mac goes two thirds of the window's height; it was three quarters.
 - `wrangle voice` opens only the input device and no longer uses macOS voice processing, which tied it to the sound
   output and took 8.5 s with some USB devices. Microphone permission is settled when the app starts. The microphone
   now hears the Mac's speakers, so speech from a video can be taken for a request.
@@ -14,6 +15,9 @@
   either app is asked about too.
 
 ### Added
+- Scrolling by an amount, without a model: “scroll up just a little bit”, “slightly”, “a bit more”, “scroll way down”,
+  “a lot”, “half a page”, “two pages”, and “scroll to the top”, in `wrangle voice` and `wrangle do` on the Mac and
+  Linux. The voice agent can ask for the same amounts.
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 

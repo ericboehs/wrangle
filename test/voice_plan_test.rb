@@ -23,6 +23,15 @@ class VoicePlanTest < Minitest::Test
                  words.split("\n")
   end
 
+  # The same words as in the Mac app, and each can be said back.
+  def test_scroll_amounts_in_words
+    found = plan([0.2, 0.5, 1, 2].map { { action: "wheel", to: "down", by: _1 } })
+    assert_equal ["Scroll down a little", "Scroll down half a page", "Scroll down one page", "Scroll down 2 pages"],
+                 found.summary.split("\n")
+    refute found.risky?
+    assert_equal found.steps, Wrangle::Instant.new(here: true).steps(found.summary.tr("\n", ","))
+  end
+
   def test_what_asks_first
     risky = [{ action: "click", says: "Delete" }, { action: "click", says: "Sign out" },
              { action: "click", says: "Empty Trash" }, { action: "key", key: "super+q" },

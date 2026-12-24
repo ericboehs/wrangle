@@ -17,8 +17,30 @@ final class LocalBatchTests: XCTestCase {
 
     func testTheWheelIsAStepOfItsOwn() throws {
         let parts = try LocalBatch.parse(#"[{"action":"key","key":"a"},{"action":"wheel","to":"top"}]"#)
-        XCTAssertEqual(parts.last, .wheel(.top, number: 2))
+        XCTAssertEqual(parts.last, .wheel(.top, by: nil, number: 2))
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"wheel","to":"left"}]"#))
+    }
+
+    func testTheWheelTakesAnAmount() throws {
+        XCTAssertEqual(try LocalBatch.parse(#"[{"action":"wheel","to":"up","by":0.2}]"#), [.wheel(.up, by: 0.2, number: 1)])
+        XCTAssertEqual(try LocalBatch.parse(#"[{"action":"wheel","to":"down","by":2}]"#), [.wheel(.down, by: 2, number: 1)])
+        for bad in [#""to":"up","by":0"#, #""to":"up","by":-1"#, #""to":"up","by":11"#, #""to":"up","by":"2""#,
+                    #""to":"up","by":true"#, #""to":"up","by":null"#, #""to":"top","by":1"#] {
+            XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"wheel",\#(bad)}]"#), bad)
+        }
+    }
+
+    func testTheTurnsAddUpToTheShareOfTheWindow() {
+        func total(_ to: WheelMove, _ by: Double?) -> Int { to.turns(by: by, height: 1000).reduce(0) { $0 + Int($1) } }
+        XCTAssertEqual(total(.down, nil), -667)
+        XCTAssertEqual(total(.up, nil), 667)
+        XCTAssertEqual(total(.up, 0.2), 200)
+        XCTAssertEqual(total(.down, 2), -2000)
+        XCTAssertEqual(total(.down, 0.5), -500)
+        XCTAssertEqual(total(.top, nil), 600_000)
+        XCTAssertEqual(total(.bottom, nil), -600_000)
+        XCTAssertEqual(WheelMove.up.turns(by: 0.2, height: 3), [1])
+        XCTAssertLessThanOrEqual(WheelMove.up.turns(by: 10, height: 1500).map { Int($0) }.max()!, 101)
     }
 
     func testWhatThisMacDoesNotTakeIsRefusedWhole() {

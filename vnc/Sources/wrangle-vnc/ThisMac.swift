@@ -349,9 +349,9 @@ enum ThisMac {
     private static func run(_ part: LocalPart, before rest: [LocalPart]) async throws -> Bool {
         switch part {
         case .steps(let steps, let first): return try await run(steps, first: first)
-        case .wheel(let to, let number):
+        case .wheel(let to, let by, let number):
             do {
-                let moved = try await wheel(to)
+                let moved = try await wheel(to, by: by)
                 print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
                 return true
             } catch let moved as Moved {
@@ -1232,7 +1232,7 @@ enum ThisMac {
 
     /// Turns the wheel over the middle of the front window. False if the window looks the same afterwards, nil if
     /// this terminal may not look.
-    private static func wheel(_ to: WheelMove) async throws -> Bool? {
+    private static func wheel(_ to: WheelMove, by share: Double?) async throws -> Bool? {
         precondition(!checkOnly, "--check-only never sends")
         try checkFront()
         guard let window = frontWindow(of: expected) else {
@@ -1247,15 +1247,11 @@ enum ThisMac {
         defer { if let home { move(to: home) } }
         try await pause(0.05)
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
-        // Most of a window in small turns, or far enough for a very long page.
-        let far = to == .top || to == .bottom
-        let turns = far ? 20 : 12
-        let size = far ? 30_000 : max(1, Int(window.height * 0.75) / turns)
-        for _ in 0..<turns {
+        for turn in to.turns(by: share, height: window.height) {
             try checkFront()
             CGEvent(
                 scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                wheel1: Int32(to == .down || to == .bottom ? -size : size), wheel2: 0, wheel3: 0
+                wheel1: turn, wheel2: 0, wheel3: 0
             )?.post(tap: .cghidEventTap)
             try await pause(0.012)
         }

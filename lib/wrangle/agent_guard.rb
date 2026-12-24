@@ -8,6 +8,7 @@ require "digest"
 require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
 require_relative "clipboard_words"
+require_relative "scroll_phrase"
 
 module Wrangle
   # Check the entire parsed batch before handing anything to the Mac. Only explicit opens change targets.
@@ -182,7 +183,7 @@ module Wrangle
       end.join("-")}"
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
       when "open" then "Open #{step["app"] || step["url"]}"
-      when "wheel" then "Scroll #{step["to"]}"
+      when "wheel" then ScrollPhrase.words(step)
       when "select" then "Select #{selection(step)}"
       else step["action"].to_s
       end

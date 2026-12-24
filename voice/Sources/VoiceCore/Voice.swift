@@ -48,6 +48,7 @@ public struct Plan: Equatable, Sendable {
         let action: String
         let says, key, text, app, url, to, button, unit: String?
         let count, number: Int?
+        let by: Double?
 
         // The step in words: what the panel shows before it happens.
         var words: String {
@@ -58,7 +59,17 @@ public struct Plan: Equatable, Sendable {
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
             case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
-            case "wheel": return to == "top" || to == "bottom" ? "Scroll to the \(to ?? "")" : "Scroll \(to ?? "")"
+            case "wheel":
+                if to == "top" || to == "bottom" { return "Scroll to the \(to ?? "")" }
+                // The same words as ScrollPhrase.words in Ruby.
+                let far = switch by {
+                case nil: ""
+                case 0.2: " a little"
+                case 0.5: " half a page"
+                case 1: " one page"
+                case let by?: " \(by.formatted(.number.grouping(.never).locale(Locale(identifier: "en_US")))) pages"
+                }
+                return "Scroll \(to ?? "")\(far)"
             case "select":
                 if let unit, says == nil, let number, number != -1 { return "Select \(unit) \(number)" }
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""

@@ -479,6 +479,9 @@ enum ThisMac {
     /// The last two pictures' text: telling a new match from an old one reads the previous picture again.
     private static var seen: [(hash: String, lines: [OCRLine])] = []
 
+    /// The picture the step's words were looked up in last.
+    private static var latest: Framebuffer?
+
     private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
         let hash = FrameHash.shortHash(frame)
         if let known = seen.first(where: { $0.hash == hash }) { return known.lines }
@@ -543,6 +546,9 @@ enum ThisMac {
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
         var number = first - 1
         remark = nil
+        latest = needsPictures ? before : nil
+        // Without its dialog a yes is worth nothing, and the words must not be looked for anywhere else.
+        if answered, SystemDialogs.isGone(front: expected) { throw SystemDialogs.gone }
         do {
             let outcome = try await VNCBatchRunner.run(
                 steps: steps, baseline: before, state: nil, lastPointer: nil, firstNumber: first,
@@ -550,11 +556,17 @@ enum ThisMac {
                     number += 1
                     if number > first { opening = false }
                     remark = nil
+                    // Several places alike have the picture before read last; the checks need the one just looked at.
+                    if case .click = step.action, let latest { onScreen = try await read(latest) }
                     if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
                     SystemDialogs.end()
                 },
-                refresh: { try await capture() },
+                refresh: {
+                    let frame = try await capture()
+                    latest = frame
+                    return frame
+                },
                 pace: { step in try await pause(step.wait ?? 0.2) },
                 report: { print(SystemDialogs.explain($0, front: expected)) },
                 recognize: { frame in
@@ -1161,9 +1173,12 @@ enum ThisMac {
         case .click(_, let button, let count):
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
-            try await glide(to: point) { try askAll(try await preInput(step, to: target)) }
+            let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
+            let sure = try await glide(to: point, saying: query, numbered: step.number != nil) {
+                try askAll(try await preInput(step, to: target))
+            }
             // With `expect` the step already says what must follow.
-            guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count) }
+            guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count, sure: sure) }
             move(to: point)
             try await pause(0.05)
             let shown = windowNumbers()
@@ -1171,7 +1186,7 @@ enum ThisMac {
                 x: target.x, y: target.y, scale: max(1, Int(scale)),
                 ignoringTop: Int(NSStatusBar.system.thickness * 2 * scale),
                 look: { try await capture() },
-                click: { try await click(at: point, right: button == 4, count: count) },
+                click: { try await click(at: point, right: button == 4, count: count, sure: sure) },
                 // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
                 elsewhere: { frontmost() != expected || windowNumbers() != shown })
             if effect == false { remark = VNCBatchReport.nothingChanged }
@@ -1193,26 +1208,35 @@ enum ThisMac {
         while !pointer.ready, Date() < deadline { try? await pause(0.02) }
     }
 
-    /// The blue pointer goes there first. The page may change on the way: then nothing is clicked. So what is there is
-    /// compared, and every check made before the glide is made again on a new picture.
-    private static func glide(to point: CGPoint, recheck: () async throws -> Void) async throws {
+    private static let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
+
+    /// The blue pointer goes there first. The page may change on the way, or while its picture was being read: then
+    /// nothing is clicked. So the words must still be there in a new picture, what is there is compared, and every
+    /// check made before is made again. Returns the check to make once more right before the button goes down.
+    @discardableResult
+    private static func glide(to point: CGPoint, saying query: String? = nil, numbered: Bool = false,
+                              recheck: () async throws -> Void) async throws -> () throws -> Void {
         precondition(!checkOnly, "--check-only never sends")
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
-        guard pointer.ready else { return }
         limitAccessibility()
+        let was = onScreen
         let under = hitElement(at: point)
         let before = place(at: point, target: target)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
-        guard pointer.move(to: point) else { return }
-        try await pause(Double(pointer.milliseconds) / 1000)
+        let same = {
+            let still = under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false
+            guard place(at: point, target: target).same(as: before, element: still) else { throw changed }
+        }
+        if pointer.ready, pointer.move(to: point) { try await pause(Double(pointer.milliseconds) / 1000) }
         onScreen = try await read(try await capture())
-        let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
-        let still = under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false
-        guard shows == (origin, scale), place(at: point, target: target).same(as: before, element: still) else { throw changed }
+        guard shows == (origin, scale) else { throw changed }
+        if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) { throw changed }
+        try same()
         try await recheck()
         guard SystemDialogs.target == dialog else { throw changed }
         try checkFront()
+        return same
     }
 
     /// What a click at a point would land on, to tell it from what is there later.
@@ -1393,7 +1417,8 @@ enum ThisMac {
             .post(tap: .cghidEventTap)
     }
 
-    private static func click(at point: CGPoint, right: Bool, count: Int) async throws {
+    /// `sure` throws when what is under the point is not what was checked.
+    private static func click(at point: CGPoint, right: Bool, count: Int, sure: () throws -> Void) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left
         move(to: point)
@@ -1407,6 +1432,7 @@ enum ThisMac {
             if !inDialog, let other { throw Moved(to: other, covers: true) }
             if pinned { try checkFront() }
             try checkControl(at: point, askable: number == 1)
+            if number == 1 { try sure() }
             if number == 1 { pointer.click(at: point) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)

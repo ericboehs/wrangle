@@ -43,6 +43,22 @@ public struct ClickPlace: Equatable, Sendable {
         return element || !Self.steady(row).isEmpty || Self.steady(beside) == Self.steady(other.beside)
     }
 
+    /// Whether a new picture still has the words at the point they were found at. The page may have moved while the
+    /// first picture was read, before anything there could be compared. Where several places say them, the text
+    /// level with this one must be the same too.
+    public static func stillSays(_ query: String, numbered: Bool, at target: VNCBatchPoint, was: [OCRLine], now: [OCRLine])
+        -> Bool
+    {
+        let old = VNCSays.places(query: query, in: was)
+        let new = VNCSays.places(query: query, in: now)
+        func here(_ places: [VNCSaysMatch]) -> VNCSaysMatch? {
+            places.first { ($0.x...$0.x + $0.w).contains(target.x) && ($0.y...$0.y + $0.h).contains(target.y) }
+        }
+        guard let first = here(old), let second = here(new), second.exact || !first.exact else { return false }
+        guard numbered || old.count > 1 || new.count > 1 else { return true }
+        return steady(beside(target, lines: was)) == steady(beside(target, lines: now))
+    }
+
     private static func steady(_ texts: [String]) -> [String] {
         FocusGuard.nonBlank(texts.map { $0.filter(\.isLetter) })
     }

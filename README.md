@@ -593,9 +593,10 @@ takes about 0.1 s.
 window, by the positions Raycast has: “left half”, “put this on the top half of my screen”, “top right quarter”, “first
 two thirds”, “second fourth”, “bottom middle sixth”, “maximize”, “almost maximize”, “center this window”, “make it
 bigger”. “Move it to the left” keeps the size; “put it on the left” is the left half. Also “next display”, “toggle full
-screen”, “exit full screen”, “minimize this window”, and “restore”, which goes back to where that app's window was before
-the last move (kept as numbers in `~/.wrangle/window-frames.json`). “Next space” presses Control–Right, so that shortcut
-must be on in System Settings. An app may refuse a size. Your own Raycast layouts are not known here.
+screen”, “exit full screen”, “minimize this window”, and “restore”, which goes back to where that window was before
+the last move (kept as numbers in `~/.wrangle/window-frames.json`), or brings back the one minimized last. macOS may put a
+window elsewhere when it leaves full screen; “restore” then puts it back too. “Next space” presses Control–Right, so that shortcut
+must be on in System Settings. An app may refuse a size or place, and then the result says so. Your own Raycast layouts are not known here.
 
 **Dialogs from macOS and other apps.** “Click Continue” also finds a dialog that another process has on top of the
 screen, such as the App Store's “Close This App to Update”. One counts when no window covers it and it is either
@@ -1569,7 +1570,8 @@ observing again. Disabling the pointer keeps scrolling instant.
 
 Requests on this Mac show keys as a menu writes them (`⌘T`, `⏎ Return`) and typed text up to its first Tab or Return.
 Where the field with the keyboard is a password's, is named like one, or cannot be read (some web and Electron apps),
-the caption is only a character count. If what is under the pointer changes during the glide, nothing is clicked. The
+the caption is only a character count. If what is under the pointer changes during the glide, or the words are no longer
+where they were read, nothing is clicked, with the pointer off too. The
 overlay is never in the pictures the agent or the text reader gets.
 
 | Setting | What it shows |

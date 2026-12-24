@@ -67,6 +67,16 @@
 - `wrangle voice` opens microphones that hand over more than 4096 frames at a time.
 - `wrangle voice` builds its screen tool before the app starts, not during the first request after an update, which
   could sit for over twenty seconds.
+- A click by name on this Mac no longer lands on another row when the list moves while its picture is being read: the
+  words must still be at that place in a second picture, with the pointer on or off, and what is there is compared once
+  more right before the button goes down.
+- Shortcuts on this Mac, such as a tab by number, were now and then lost while reported as done; the keys are sent with
+  short pauses.
+- “Restore” brings back the window minimized last when the app has others open, and works in Finder. It moved another
+  window, or failed. Each window has an earlier place of its own, also from before full screen. With a sheet open, its
+  window is placed, not the sheet. A size or place an app did not take is said.
+- After a yes to a button in a system dialog that has closed since, `wrangle do` says that it is gone.
+- `wrangle do "second tab" --front` is refused in apps not known to have tabs, as it was with `--app`.
 
 ## [0.11.0] - 2026-12-23
 

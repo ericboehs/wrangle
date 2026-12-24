@@ -207,7 +207,10 @@ enum SystemDialogs {
         return true
     }
 
-    private static let gone = VNCTransportError("the system dialog you said yes to is gone; nothing was sent")
+    /// No dialog is there any more, so a yes to one of its buttons is for nothing.
+    static func isGone(front: pid_t) -> Bool { find(front: front) == nil }
+
+    static let gone = VNCTransportError("the system dialog you said yes to is gone; nothing was sent")
 
     /// Return, Space and typed text when the dialog has the keyboard, or may have it. `answered`: as for a click.
     static func keyReasons(presses: Bool, front: pid_t, agent: Bool, answered: Bool) throws -> [String?] {

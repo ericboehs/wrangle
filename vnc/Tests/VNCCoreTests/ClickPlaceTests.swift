@@ -57,4 +57,38 @@ final class ClickPlaceTests: XCTestCase {
         }
         XCTAssertEqual(ClickPlace.beside(VNCBatchPoint(x: 730, y: 512), lines: lines), ["Invoice", "May"])
     }
+
+    // MARK: The words in a second picture
+
+    private func screen(_ rows: [String], button: String? = nil) -> [OCRLine] {
+        rows.enumerated().flatMap { index, name in
+            [OCRLine(text: name, confidence: 1, x: 100, y: 100 + index * 100, w: 120, h: 30),
+             OCRLine(text: button ?? "Open \(name)", confidence: 1, x: 300, y: 100 + index * 100, w: 160, h: 30)]
+        }
+    }
+    private let second = VNCBatchPoint(x: 380, y: 215)
+
+    /// A row that comes in while the first picture is read puts another button where the words were.
+    func testWordsThatMovedMeanwhileAreNotClickedWhereTheyWere() {
+        let was = screen(["Alpha", "Bravo"])
+        XCTAssertTrue(ClickPlace.stillSays("Open Bravo", numbered: false, at: second, was: was, now: was))
+        XCTAssertFalse(ClickPlace.stillSays("Open Bravo", numbered: false, at: second, was: was, now: screen(["New", "Alpha", "Bravo"])))
+        XCTAssertFalse(ClickPlace.stillSays("Open Bravo", numbered: false, at: second, was: was, now: []))
+        XCTAssertFalse(ClickPlace.stillSays("Open Bravo", numbered: false, at: second, was: was, now: screen(["Alpha", "Bravo Two"])))
+    }
+
+    func testButtonsAlikeAreToldApartByTheirRows() {
+        let was = screen(["Alpha", "Bravo"], button: "Pick")
+        XCTAssertTrue(ClickPlace.stillSays("Pick", numbered: true, at: second, was: was, now: was))
+        XCTAssertFalse(ClickPlace.stillSays("Pick", numbered: true, at: second, was: was, now: screen(["New", "Alpha", "Bravo"], button: "Pick")))
+        XCTAssertFalse(ClickPlace.stillSays("Pick", numbered: false, at: second, was: was, now: screen(["New", "Alpha"], button: "Pick")))
+    }
+
+    func testARunningTimeBesideTheWordsIsNoChange() {
+        func player(_ time: String) -> [OCRLine] {
+            [OCRLine(text: "Pause", confidence: 1, x: 300, y: 200, w: 160, h: 30),
+             OCRLine(text: time, confidence: 1, x: 500, y: 200, w: 160, h: 30)]
+        }
+        XCTAssertTrue(ClickPlace.stillSays("pause", numbered: true, at: second, was: player("0:12 / 3:40"), now: player("0:15 / 3:40")))
+    }
 }

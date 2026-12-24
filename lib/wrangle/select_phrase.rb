@@ -33,6 +33,13 @@ module Wrangle
 
     def plain(text) = text && text.delete_prefix('"').delete_suffix('"').delete_prefix("“").delete_suffix("”")
 
+    # Which of several places that say a click's words, as a question puts it.
+    def which(number)
+      return "" unless number
+
+      number == -1 ? " (the last of several)" : " (number #{number} of several, from the top)"
+    end
+
     def number(word) = word && (NUMBERS[word.downcase] || word.to_i)
   end
 end

@@ -3,10 +3,13 @@ import Foundation
 public func clean(_ transcript: String) -> String {
     var text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
     if let last = text.last, ".!?".contains(last) { text.removeLast() }
-    // Match quotes before separators, just as Instant does. Rewrite only whole click clauses.
+    // Match quotes before separators, just as Instant does. Rewrite only whole click clauses, and never one that
+    // describes ("the first link", "the button that opens the menu"): Instant leaves those to the agent.
+    let which = "(?-i:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|[0-9]+(?:st|nd|rd|th)|ones?|top|bottom)"
+    let told = #"(?:\S+\s+){0,2}(?-i:ones?|links?|buttons?|items?|results?|icons?)\s+(?-i:that|with|which|whose|saying|in|on|at|under|below|above|next|beside|near|for)\s"#
     func clause(_ part: Substring) -> String {
         String(part).replacingOccurrences(
-            of: #"(?i)^(\s*)click\s+(?:on\s+)?the\s+(.+?)\s+(?:button|link|menu)(\s*)$"#,
+            of: #"(?i)^(\s*)click\s+(?:on\s+)?the\s+(?!\#(which)\s|\#(told))(.+?)\s+(?:button|link|menu)(\s*)$"#,
             with: "$1click $2$3", options: .regularExpression)
     }
     var start = text.startIndex
@@ -54,7 +57,8 @@ public struct Plan: Equatable, Sendable {
             switch action {
             case "click":
                 let verb = button == "right" ? "Right-click" : count == 2 ? "Double-click" : "Click"
-                return "\(verb) “\(says ?? "")”"
+                let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
+                return "\(verb) \(which)“\(says ?? "")”"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
             case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
@@ -133,6 +137,12 @@ public struct Plan: Equatable, Sendable {
         return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
     }
 
+    /// `wrangle do` exits with this when its first click found its words nowhere, or in several places: nothing was sent.
+    public static let unfound: Int32 = 7
+
+    /// Whether a run that ended so goes to the agent, which can see the screen, instead of being shown as not done.
+    public static func handsOver(_ status: Int32, direct: Bool) -> Bool { direct && status == unfound }
+
     /// `bundle`: the front app's bundle id, which stays the same in every language.
     public init(request: String, batch: String, app: String, bundle: String = "") throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
@@ -205,6 +215,8 @@ public enum Hint {
 /// the model's words arrive only inside `step` and `done`, which the panel marks as the agent's.
 public enum AgentMessage: Equatable, Sendable {
     case step(String), ask(id: Int, question: String, detail: String), done(String), failed(String), other(String)
+    /// Why an act step did not work, for the trace alone.
+    case problem(String)
     /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
     /// `avoid`: the lines of text on the screen, which no label covers.
     case draw([Mark], avoid: [CGRect] = [])
@@ -224,6 +236,7 @@ public enum AgentMessage: Equatable, Sendable {
             guard let id = wire.id, let question = wire.question else { self = .other(line); return }
             self = .ask(id: id, question: question, detail: wire.detail ?? "")
         case "done": self = .done(wire.text ?? "")
+        case "problem": self = .problem(wire.text ?? "")
         case "failed": self = .failed(wire.text ?? "")
         case "draw":
             let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]

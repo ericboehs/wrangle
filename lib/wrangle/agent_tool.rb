@@ -15,6 +15,8 @@ module Wrangle
     CHECKABLE = %w[click key type].freeze
     # Not a failure: the user is speaking. Told apart from 0 so no later step runs.
     PAUSED = 6
+    # From this-mac: the words are nowhere on the screen, or in several places. Nothing was clicked.
+    UNFOUND = 7
 
     def initialize(dir: ENV.fetch("WRANGLE_AGENT_DIR"), shot: ENV.fetch("WRANGLE_AGENT_SHOT"),
                    guard: -> { AgentGuard.new }, mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
@@ -77,6 +79,7 @@ module Wrangle
       return 0 if status.success?
 
       warn(err)
+      how_to_choose(checked.step) if status.exitstatus == UNFOUND
       # 4 means a question is waiting; with no Ask line there is none, so it is a plain failure.
       status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
     end
@@ -94,6 +97,7 @@ module Wrangle
 
       $stdout.print(out)
       warn(err)
+      how_to_choose(checked.step) if status.exitstatus == UNFOUND
       status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
     end
 
@@ -103,6 +107,12 @@ module Wrangle
       out, err, status = @mac.call(guard.look + AgentGuard::STRICT + waive + batch)
       $stdout.print(out)
       [err, status]
+    end
+
+    def how_to_choose(step)
+      puts "Nothing was clicked. If several places say it, give the number listed: click the second " \
+           "#{%("#{step["says"]}")} (or first, third, 4th, last). If none does, click fewer of its words, " \
+           "exactly as the picture shows them."
     end
 
     def path(name) = File.join(@dir, name)

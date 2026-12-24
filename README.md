@@ -497,7 +497,10 @@ screen with the same Vision OCR as `observe` (text only) when the step runs. It 
 case-insensitively with collapsed spaces and ignores a trailing `…` or `...`: an exact line wins,
 else the query as whole words inside a line, clicking the middle of the matched words (not the
 line). If several places match, the one new or changed since just before the previous step wins
-(an opened menu item against the same words behind it); otherwise the batch stops and lists them.
+(an opened menu item against the same words behind it); otherwise the batch stops and lists them, numbered from the
+top and left to right in a row. `"number":2` on a `click` with `says` takes the second of those (`-1` the last).
+Four or more words also match a title that runs on over the lines right below, and the click goes to its first line.
+Only if nothing reads exactly so does punctuation around words stop counting ("M6 chip" for "M6 chip,").
 If the only match was there before the previous step, it waits up to 1 s for a new one, in case a menu is
 still opening.
 If nothing matches it retries for about 2 s, re-reading only after the screen changed, then stops
@@ -559,7 +562,11 @@ wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the 
 ```
 
 A click reads the front app's own windows and the menu bar, never another app's. If several places say the text it
-takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
+takes the exact one or the one that just appeared, and otherwise stops and lists them; `click the second "Add to cart"`
+then takes that one, counted from the top. When the very first click finds its words nowhere, or in several places,
+nothing was sent and the exit code is 7. A target that is described and not named (“click the one with the M6 chip”,
+“click the top result”) is refused before anything is sent, as it takes eyes; quotes make any words a label. Names
+written with capitals (“The Last Kingdom”) are taken as labels. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
 Scrolling turns the wheel over the front window, and says so if nothing moved. A click says so if nothing on the
@@ -627,7 +634,8 @@ place of the microphone and starts a session by itself (as does `--heard` in thi
 between files `--audio question`, `idle` or `working` waits (in silence) until a question is up (then 2 s more),
 nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. Only your own files that no one
 else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
-counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included).
+counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included), and
+why a step of the agent's failed.
 
 **Select, copy and paste.** Say “select all”, “select the word budget”, “select the second paragraph” (or sentence, or
 word), then “copy”, “cut” or “paste”; “select the word budget and copy it” works too. `wrangle do --here` also takes
@@ -671,7 +679,8 @@ request. Read the transcript and the app it names, then say “yes” (or press 
 in the card below the panel, violet and titled “Agent says” (a named agent's with its name, “Builder says”), and its steps on the panel are marked `Agent ›`, so
 neither can pass for one of these questions; the card is gone while a question is up. `--dry-run` never starts pi.
 `--agent-direct` skips that offer: a sentence of two words or more that `wrangle do` cannot parse goes to pi at once,
-with what was heard on the panel and Esc to stop it. Risky steps are still asked about, but pi does get a picture of
+with what was heard on the panel and Esc to stop it. So does a request whose first click finds its words nowhere on
+the screen, or in several places, before anything was sent; with `--agent` alone that still shows as not done. Risky steps are still asked about, but pi does get a picture of
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
 on your PATH or set `WRANGLE_PI` to its executable.
 
@@ -715,7 +724,7 @@ From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immed
 app in front (which must be NAME, if given). At a terminal it asks the same questions as `Allow? [y/N]`; when its
 input is not a terminal it refuses those steps instead. `--protocol` is the voice app's line-JSON interface: out
 `step`, `ask {id, question, detail}`, `draw {marks: [{shape, x, y, w, h, label}]}` (top-left screen points),
-`done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
+`problem {text}` (why an act step failed, for logs), `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
 `resume` and `stop`. `wrangle agent --session [--model M]` is the same for a whole voice session: in, also
 `request {id, text, app}` for each sentence (`stop` ends only the current one; end of input ends the session); out,
 one `done` (with `silent: true` and no text when the sentence was not for the agent) or `failed` per request, once
@@ -726,6 +735,9 @@ Wrangle from the checked step.
 **The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
 That can include private text, other windows of the same app and any apps the agent opens. The agent can look
 and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
+It clicks only by text, never at a point: among several places that read the same it gives a number (`click the second
+"Add to cart"`), and every check below is made on the line and control at that very place. A yes to such a click holds
+only while that place stays where it was (within about 20 points).
 Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
 before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
 words in click labels, and again reads the line of text a click lands on and the control under the pointer just

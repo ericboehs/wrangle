@@ -128,6 +128,93 @@ public enum VNCSays {
         return .ambiguous(exact.isEmpty ? pool : exact)
     }
 
+    // MARK: Which of several
+
+    /// Every place a click by words may mean, numbered from 1 in the order a person counts them: rows from the top,
+    /// each from the left. A title wrapped over lines counts as one place, on its first line. Only when no place reads
+    /// exactly so does the punctuation around words stop counting ("chip" for "chip,").
+    public static func places(query: String, in lines: [OCRLine]) -> [VNCSaysMatch] {
+        let found = matches(query: query, in: lines) + wrapped(query: query, in: lines)
+        if !found.isEmpty { return ordered(found) }
+        let (plain, bare) = (TextSelection.bare(query), lines.map(TextSelection.bare))
+        return ordered(matches(query: plain, in: bare) + wrapped(query: plain, in: bare))
+    }
+
+    /// `number`: 1 is the first, -1 the last. Nil when there are not that many.
+    public static func pick(_ number: Int, of places: [VNCSaysMatch]) -> VNCSaysMatch? {
+        let index = number < 0 ? places.count + number : number - 1
+        return places.indices.contains(index) ? places[index] : nil
+    }
+
+    static func ordered(_ matches: [VNCSaysMatch]) -> [VNCSaysMatch] {
+        var rows: [[VNCSaysMatch]] = []
+        for match in matches.sorted(by: { ($0.centerY, $0.x) < ($1.centerY, $1.x) }) {
+            // OCR puts texts of one row a few pixels apart.
+            if let first = rows.last?.first, match.centerY - first.centerY <= max(1, min(first.h, match.h) / 2) {
+                rows[rows.count - 1].append(match)
+            } else {
+                rows.append([match])
+            }
+        }
+        return rows.flatMap { $0.sorted { $0.x < $1.x } }
+    }
+
+    /// Words that run on from the end of one line to the start of the lines right below it, as a long title does.
+    /// Four words or more, two of them on the first line: two menu items one above the other are no title.
+    static func wrapped(query: String, in lines: [OCRLine]) -> [VNCSaysMatch] {
+        let wanted = tokens(query)
+        guard wanted.count >= 4 else { return [] }
+        let read = lines.map { tokens($0.text) }
+        var found: [VNCSaysMatch] = []
+        for (index, line) in lines.enumerated() {
+            let longest = min(read[index].count, wanted.count - 1)
+            guard longest >= 2 else { continue }
+            for count in stride(from: longest, through: 2, by: -1)
+            where Array(read[index].suffix(count)) == Array(wanted.prefix(count)) {
+                guard let rest = follow(Array(wanted.dropFirst(count)), below: index, lines, read) else { continue }
+                let start = read[index].count - count
+                let boxes = Array(tokenWordBoxes(line: line)[start...])
+                let box = boxes.contains { $0.isEmpty }
+                    ? estimatedBox(tokens: start..<read[index].count, line: line)
+                    : unionBox(boxes.flatMap { $0 }, line: line)
+                found.append(
+                    VNCSaysMatch(
+                        text: ([line.text] + rest.lines.map { lines[$0].text }).joined(separator: " "),
+                        exact: start == 0 && rest.whole, x: box.x, y: box.y, w: box.w, h: box.h,
+                        lineX: line.x, lineY: line.y, lineW: line.w, lineH: line.h))
+                break
+            }
+        }
+        return found
+    }
+
+    /// The lines below that go on with exactly these words, and whether the last of them ends there too.
+    private static func follow(
+        _ rest: [String], below index: Int, _ lines: [OCRLine], _ read: [[String]]
+    ) -> (lines: [Int], whole: Bool)? {
+        let above = lines[index]
+        for (next, line) in lines.enumerated() where next != index && !read[next].isEmpty {
+            let gap = line.y - (above.y + above.h)
+            guard line.y + line.h / 2 > above.y + above.h, gap < max(1, above.h),
+                line.x < above.x + above.w, above.x < line.x + line.w,
+                line.h * 2 > above.h, above.h * 2 > line.h
+            else { continue }
+            let words = read[next]
+            if words.count >= rest.count {
+                if Array(words.prefix(rest.count)) == rest { return ([next], words.count == rest.count) }
+            } else if Array(rest.prefix(words.count)) == words,
+                let more = follow(Array(rest.dropFirst(words.count)), below: next, lines, read)
+            {
+                return ([next] + more.lines, more.whole)
+            }
+        }
+        return nil
+    }
+
+    private static func tokens(_ text: String) -> [String] {
+        normalize(text).split(separator: " ").map { normalize(String($0)) }
+    }
+
     static func samePlace(_ a: VNCSaysMatch, _ b: VNCSaysMatch) -> Bool {
         normalize(a.text) == normalize(b.text) && overlaps(a, b)
     }

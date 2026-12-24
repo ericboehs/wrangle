@@ -12,12 +12,23 @@
 - The voice agent can use the Claude and ChatGPT apps, which it refused before. It asks before Return or space, before
   a Send, Run, Approve or similar button, and before a click on anything you did not name. A plain spoken Return in
   either app is asked about too.
+- A click told by description (“click the one with the M6 chip in the title”, “the second …”, “the top result”) is no
+  longer looked for as a label: `wrangle voice` hands it to the agent if there is one, and `wrangle do` refuses it.
+  Quoted words, and names with capitals such as “The Last Kingdom”, stay labels.
+- With `--agent-direct`, a request whose first click finds its words nowhere, or in several places, goes to the agent
+  instead of ending in “Not done”, as nothing was sent. `wrangle do` on this Mac exits 7 in that case, not 1.
 
 ### Added
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
+- `click the second "Add to cart"` (first, 4th, last…) picks one of several places that say the same, counted from the
+  top, on this Mac and over VNC (`"number"` in a `steps` batch). The voice agent, which clicks only by text, can now
+  choose among identical titles and buttons, and the error it gets lists the places by number and says how to choose.
+- `WRANGLE_VOICE_TRACE=1` also says why a step of the agent's failed.
 
 ### Fixed
+- Clicking by name finds a title of four or more words that wraps over lines, and words with punctuation on the screen
+  that was not given (“M6 chip” for “M6 chip,”).
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.
 - `wrangle voice` builds its screen tool before the app starts, not during the first request after an update, which

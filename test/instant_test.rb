@@ -56,6 +56,36 @@ class InstantTest < Minitest::Test
     refused("click .")
   end
 
+  # Told by what it is like, not by its name: that takes eyes, so it is the agent's.
+  def test_a_click_that_describes_its_target_is_not_a_label
+    ["the one with the M6 chip in the title", "the one that says M6", "The one with the M6 chip.", "that one",
+     "the first result", "the second Add to cart", "the last one", "the top result", "the 3rd video", "first link",
+     "the button with a gear", "the blue link that says more", "on the email from Bob"].each do |target|
+      assert_match(/describes what to click.*in quotes/, refused("Click #{target}"), target)
+    end
+    refused("double click the second photo")
+    refused("click File then click the last item")
+  end
+
+  def test_a_name_that_starts_like_a_description_is_still_a_label
+    ["First Name", "Last Page", "last page", "Top Stories", "The Last Kingdom", "The One Show", "One Drive",
+     "Second Life", "The One With the Embryos", "the Save", "Sign in with Google", "Firstborn",
+     "Photos from iPhone", "Topics"]
+      .each { assert_equal [["click", _1]], linux("click #{_1}") }
+    assert_equal [["click", "the second result"]], linux('click "the second result"')
+  end
+
+  def test_a_number_picks_one_of_several_that_say_the_same
+    { "the second" => 2, "first" => 1, "the last" => -1, "the 12th" => 12 }.each do |which, number|
+      assert_equal [["click", "Add to cart", number]], linux(%(click #{which} "Add to cart"))
+    end
+    assert_equal [["click", "a.png", 3, 2]], linux("double click the third “a.png”")
+    # A Linux desktop clicks only what is there once.
+    assert_raises(Wrangle::Instant::NotUnderstood) do
+      Wrangle::Instant.new(here: true, linux: true).steps('click the second "Save"')
+    end
+  end
+
   def test_close_the_window
     requests = ["close window", "Close the window.", "close this window", "please close the window"]
     here = ->(options, request) { Wrangle::Instant.new(here: true, **options).steps(request).map { short(_1) } }

@@ -168,6 +168,30 @@ class AgentToolTest < Minitest::Test
     assert_includes err, "password field"
   end
 
+  # The error the model gets says how to pick: the places as this-mac numbered them, and the words to use.
+  def test_words_in_several_places_say_how_to_choose
+    places = <<~TEXT
+      step 1 click "Add to cart" STOPPED: 2 places on the screen say that, none new; say which by its number
+        1. "Add to cart" at 10,20 90x20
+        2. "Add to cart" at 10,220 90x20
+    TEXT
+    @answers << [places, "", Status.new(7)]
+    status, out, = run_tool('click "Add to cart"')
+    assert_equal 7, status
+    assert_includes out, places
+    assert_match(/Nothing was clicked.*click the second "Add to cart"/, out)
+    status, out, = run_tool('click the second "Add to cart"')
+    assert_equal 0, status
+    assert_equal 2, batches.last["number"]
+    refute_match(/Nothing was clicked/, out)
+    # Found out while only checking a risky one: the same, and no question.
+    @answers << ["step 1 STOPPED\n", "", Status.new(7)]
+    status, out, = run_tool('click "Delete"')
+    assert_equal 7, status
+    assert_match(/click the second "Delete"/, out)
+    refute_path_exists file("pending.json")
+  end
+
   # A live run asked three times about one click on "Delete account": the guard's reason, then the text's, then
   # the control's. Every reason is found first, without sending anything, and asked about once.
   def test_one_risky_click_is_asked_about_once_with_every_reason

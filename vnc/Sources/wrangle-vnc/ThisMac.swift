@@ -164,7 +164,7 @@ enum ThisMac {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
-                    return 1
+                    return index == 0 && unfound ? LocalBatch.unfound : 1
                 }
             }
         }
@@ -384,6 +384,9 @@ enum ThisMac {
     /// What to add to the line about the step just sent.
     private static var remark: String?
 
+    /// The steps just run stopped at their first one, whose words are nowhere or in several places: nothing was sent.
+    private static var unfound = false
+
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
@@ -406,6 +409,7 @@ enum ThisMac {
                     return onScreen
                 },
                 remark: { remark })
+            unfound = outcome.unresolved && outcome.completed == 0
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)
@@ -690,6 +694,10 @@ enum ThisMac {
             reasons += lineReasons(at: target)
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             reasons += controlReasons(at: point, target: target, refused: refused)
+            // A yes to one of several alike is for the one that was there: were the page to move, it asks again.
+            if step.number != nil, checkOnly || !allowedAsks.isEmpty || reasons.contains(where: { $0 != nil }) {
+                reasons.append(FocusGuard.placeReason(x: point.x, y: point.y))
+            }
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if strict, let clip = ClipboardKey(keysyms) { reasons += try clipboardReasons(clip) }

@@ -98,6 +98,45 @@ final class VNCSaysTests: XCTestCase {
         }
     }
 
+    /// Two search results with the same title, as OCR reads them: wrapped, and not quite in order.
+    private let results = [
+        ("2026 Mac mini desktop computer M6 chip,", 400, 602), ("with 10-core CPU and 16GB memory", 400, 630),
+        ("Add to cart", 700, 702), ("2026 Mac mini desktop computer M6 chip,", 400, 200),
+        ("with 10-core CPU and 16GB memory", 400, 228), ("Add to cart", 400, 700), ("Add to cart", 400, 300),
+    ].map { OCRLine(text: $0.0, confidence: 1, x: $0.1, y: $0.2, w: $0.0.count * 10, h: 22) }
+
+    func testPlacesAreCountedFromTheTopThenFromTheLeft() {
+        let carts = VNCSays.places(query: "add to cart", in: results)
+        XCTAssertEqual(carts.map { [$0.x, $0.y] }, [[400, 300], [400, 700], [700, 702]])
+        XCTAssertEqual(VNCSays.pick(2, of: carts)?.y, 700)
+        XCTAssertEqual(VNCSays.pick(-1, of: carts)?.x, 700)
+        XCTAssertNil(VNCSays.pick(4, of: carts))
+        XCTAssertNil(VNCSays.pick(-4, of: carts))
+    }
+
+    func testATitleWrappedOverLinesIsFoundOnItsFirstLine() {
+        let whole = VNCSays.places(
+            query: "2026 Mac mini desktop computer M6 chip, with 10-core CPU and 16GB memory", in: results)
+        XCTAssertEqual(whole.map(\.y), [200, 602])
+        XCTAssertTrue(whole.allSatisfy { $0.exact && $0.h == 22 })
+        let part = VNCSays.places(query: "M6 chip, with 10-core", in: results)
+        XCTAssertEqual(part.map(\.y), [200, 602])
+        XCTAssertGreaterThan(part[0].x, 600, "on the words, not the middle of the line")
+        XCTAssertFalse(part[0].exact)
+        // The end of one result and the start of another are no title.
+        XCTAssertTrue(VNCSays.places(query: "and 16GB memory Add to cart", in: results).isEmpty)
+        // Nor are two short menu items.
+        let menu = [line("Save As", x: 10, y: 10, w: 70, h: 20), line("Print", x: 10, y: 32, w: 50, h: 20)]
+        XCTAssertTrue(VNCSays.places(query: "Save As Print", in: menu).isEmpty)
+    }
+
+    func testPunctuationCountsOnlyWhileSomethingReadsExactlySo() {
+        XCTAssertEqual(VNCSays.places(query: "M6 chip", in: results).map(\.y), [200, 602])
+        let both = results + [line("M6 chip", x: 10, y: 900, w: 70, h: 20)]
+        XCTAssertEqual(VNCSays.places(query: "M6 chip", in: both).map(\.y), [900])
+        XCTAssertTrue(VNCSays.places(query: "M6 chi", in: results).isEmpty)
+    }
+
     func testOneNewOrChangedMatchWinsAgainstAnOldOne() {
         let old = sortLine(x: 100, y: 50)
         let menu = sortLine(x: 300, y: 150)

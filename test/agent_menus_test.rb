@@ -51,7 +51,8 @@ class AgentMenusTest < Minitest::Test
   end
 
   def test_what_the_user_did_not_plainly_name_is_asked_about
-    [["Duplicate", "right click on Rose and close the duplicate session"], ["Close", ROSE], ["Close All Sessions", ROSE],
+    [["Duplicate", "right click on Rose and close the duplicate session"], ["Close", ROSE],
+     ["Close All Sessions", ROSE],
      ["Archive Chat", ROSE], ["Rose", "right click on Rose"], ["Close Session", "right click on close session"],
      ["Close Session", "right click on Rose but don't close the session"],
      ["Close Session", "what does close session do"], ["Close Session", ""], [["Work", "Close Session"], ROSE],

@@ -5,6 +5,12 @@ module Wrangle
   # (OpenMenu.reason in vnc/Sources/VNCCore/OpenMenu.swift). Only here is it held against what the user said, which
   # goes to no other program: a reason their own words answer is waived without a question. Part of AgentGuard.
   module AgentMenus
+    # For the agent's instructions.
+    HOW = <<~TEXT.chomp
+      To use the menu of something, right click "words" on it in an act call of its own, look, then click the item
+      by its exact words. Pick only what the user asked for: they are asked about an item they did not name. In a menu
+      of the Mac the only key is escape, which closes it; a page's own menu gets no keys.
+    TEXT
     NAME = /"(?:[^"\\]|\\.)*"/
     PICK = /\Ait picks (?<path>#{NAME}(?: > #{NAME})*) in a menu \(#\h{6}\)\z/
     # Asked about also when named, on top of RISK and LABELS: these send, or run what nothing checks.

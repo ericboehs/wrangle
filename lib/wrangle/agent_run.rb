@@ -18,7 +18,7 @@ module Wrangle
     # pins: [name, bundle id] pairs. selected: "all", "text" or nil. asks: someone is there to say yes.
     # menu: the last click was a right click, so the next one may pick in a menu that a page draws.
     def initialize(said: "", pins: [], selected: nil, pending: nil, approved: nil, asks: false, held: false,
-                   menu: false, input: nil, report: nil)
+                   menu: false, input: nil, report: nil) # rubocop:disable Metrics/ParameterLists
       @said = said
       @pins = pins
       @selected = selected

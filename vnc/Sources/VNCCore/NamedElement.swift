@@ -256,6 +256,7 @@ public struct NamedTree: Sendable {
                 return groups && node.role == "AXGroup" && !page ? names : []
             }
             guard nodes[control].enabled, !FocusGuard.textRoles.contains(nodes[control].role) else { return [] }
+            guard groups || nodes[control].role != "AXGroup" else { return [] }
             guard Self.rows.contains(nodes[control].role) else { return names }
             // A row may have a cell for each of its texts.
             let row = ([index] + around).first { nodes[$0].role == "AXRow" } ?? control

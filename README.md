@@ -758,8 +758,9 @@ that sound alike, a weak match, a short name that does not sound the same, a nam
 (“Dana” for “Dan”), another number (“Build 5” for “build nine”), an opposite (“Unlock” for “lock”), a word that is risky
 or approves something in what you said or in the name, or a window that could not be read whole are not clicked: the
 request goes to the agent, or is shown as not done, with the names that come near. Nor does anything go by sound when
-another window of the app has the very name. Known limit: two names that sound the same, such as Rose and Ross, cannot be
-told apart, so when only Ross is there, “Rose” may click it.
+another window of the app has the very name, except in browsers and Electron apps and with `--mouse`, where the other
+windows are not read. Known limit: names that sound the same or nearly so, such as Rose and Ross or Maria and Mario, are
+not always told apart, so when only the other one is there, it may be clicked. The card says what was.
 
 The same holds for an app. When the whole spoken request opens, switches to or hides one and no app has that name, the
 name is compared by sound with your installed and running apps: `Heard “Botswana”, opened “Botsun”`. An app that has the

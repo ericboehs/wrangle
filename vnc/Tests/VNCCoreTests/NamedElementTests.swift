@@ -93,6 +93,7 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(bubble.bySound("rows").found?.name, "Rose")
         XCTAssertNil(bubble.bySound("rows", groups: false).found)
         XCTAssertEqual(bubble.bySound("rows", groups: false).near, [])
+        XCTAssertEqual(tree([Item("AXGroup", ["Rose"], presses: true)]).bySound("rows", groups: false).near, [])
     }
 
     func testNothingGoesBySoundWhenSomethingMayHaveTheName() {

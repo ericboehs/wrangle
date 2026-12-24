@@ -56,7 +56,7 @@ public struct Expected: Equatable, Sendable {
     public static let mostForApple = 50
     public var apple: [String] { apple(with: ExpectedApps()) }
 
-    /// With the first of the apps, which are the running ones.
+    /// With the first of the apps: names with unusual words, which it would not spell, and of those the running ones.
     public func apple(with apps: ExpectedApps) -> [String] {
         let screen = unusual + ordinary.map { "click \($0)" }
         return Vocabulary.commands + screen.prefix(Self.mostForApple) + apps.apple.prefix(ExpectedApps.mostForApple)

@@ -16,7 +16,7 @@
   typed for `wrangle do` and the agent's still have to be right.
 
 - Wrangle Voice expects the names of your apps after “open”, “switch to” and “hide”. Apple's recognizer, which was given
-  no app names, now gets 20 of them, running apps first.
+  no app names, now gets 20: those with unusual words, running apps first.
 
 ### Changed
 - Apple's recognizer uses its dictation model when there are names to expect, if that is installed, as the other one

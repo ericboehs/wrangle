@@ -685,7 +685,7 @@ Builder”) counts wherever you say it; one of ordinary words (“Rose”, “Sa
 expected. They are read in the background when the front app or window changes and when you start to speak, for about
 150 ms and 1,500 elements at most; up to 150 names of three words and 30 characters are kept, and what was read last is
 used, so neither the microphone nor a result waits for them. Chrome's pages give no names until something else has
-turned their accessibility on. Apple's recognizer takes up to 50 of them, and 20 app names, and uses its dictation model for that
+turned their accessibility on. Apple's recognizer takes up to 50 of them, and 20 app names (unusual ones first, then by running), and uses its dictation model for that
 (the plain one ignores names); a sentence that comes before it is ready is heard without them.
 
 These names **stay in this app's memory** until the next reading or the end of the session: they are never written to

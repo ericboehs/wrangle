@@ -39,6 +39,51 @@ public func spoken(_ transcript: String) -> String {
     return result + plain(transcript[start...])
 }
 
+/// The names on the screen to listen for. One with a word of its own (Botsun Builder) counts wherever it is said, as an
+/// app's does. One of ordinary words (Rose, Earl) would replace them in other speech, so it counts only after “click”.
+public struct Expected: Equatable, Sendable {
+    public var unusual = [String](), ordinary = [String]()
+    public init(unusual: [String] = [], ordinary: [String] = []) { self.unusual = unusual; self.ordinary = ordinary }
+
+    public var isEmpty: Bool { unusual.isEmpty && ordinary.isEmpty }
+
+    /// Parakeet favours the next piece of a term once the pieces before it were heard.
+    public var parakeet: [String] {
+        unusual + (unusual + ordinary).flatMap { ["click \($0)", "click on \($0)", "click the \($0)"] }
+    }
+
+    /// Apple's dictation takes about 9 ms a phrase to get ready, so fewer.
+    public static let mostForApple = 50
+    public var apple: [String] { apple(with: ExpectedApps()) }
+
+    /// With the first of the apps: names with unusual words, which it would not spell, and of those the running ones.
+    public func apple(with apps: ExpectedApps) -> [String] {
+        let screen = unusual + ordinary.map { "click \($0)" }
+        return Vocabulary.commands + screen.prefix(Self.mostForApple) + apps.apple.prefix(ExpectedApps.mostForApple)
+    }
+}
+
+/// The apps to listen for after a verb people use with one: “Open Botsun” came out as “Open Botswana”, though the name
+/// was expected by itself. One of ordinary words (Notes, Slack) counts only there.
+public struct ExpectedApps: Equatable, Sendable {
+    public var unusual = [String](), ordinary = [String]()
+    public var verbs = ExpectedApps.verbs
+    public init(unusual: [String] = [], ordinary: [String] = [], verbs: [String] = ExpectedApps.verbs) {
+        self.unusual = unusual; self.ordinary = ordinary; self.verbs = verbs
+    }
+
+    /// The rest that a request takes (launch, start, focus, go to, bring up) made each sentence 30 ms slower and heard no
+    /// more: after those only the sound of the name helps.
+    public static let verbs = ["open", "switch to", "hide"]
+    public static let most = 150
+    /// Beside the screen's names, which these must not push out.
+    public static let mostForApple = 20
+
+    public var isEmpty: Bool { unusual.isEmpty && ordinary.isEmpty }
+    public var parakeet: [String] { (unusual + ordinary).flatMap { name in verbs.map { "\($0) \(name)" } } }
+    public var apple: [String] { unusual + ordinary.map { "open \($0)" } }
+}
+
 /// What the recognizer is told to listen for: the words of a command, and app names it would not otherwise spell.
 /// Decode-time bias cannot be undone, so an app named with ordinary words (Notes, Slack, Visual Studio Code) is left
 /// out: it would only pull ordinary speech towards its name, and the recognizer already spells those words.
@@ -63,6 +108,35 @@ public enum Vocabulary {
             kept.append(name)
         }
         return commands + kept
+    }
+
+    /// What to listen for of the names on the screen. Never a risky one: nothing is to be heard as Send that was not.
+    public static func screen(_ names: [String], isWord: (String) -> Bool) -> Expected {
+        var seen = Set<String>()
+        var unusual = [String](), ordinary = [String]()
+        for raw in names {
+            guard let name = ScreenNames.usable(raw), !Risk.mentions(name), seen.insert(name.lowercased()).inserted
+            else { continue }
+            let words = name.split(separator: " ").map { $0.lowercased() }
+            if name.count >= 4, words.contains(where: { !Self.ordinary($0, isWord) }) { unusual.append(name) }
+            else { ordinary.append(name) }
+        }
+        unusual = Array(unusual.prefix(ScreenNames.most))
+        return Expected(unusual: unusual, ordinary: Array(ordinary.prefix(ScreenNames.most - unusual.count)))
+    }
+
+    /// The apps to listen for after a verb. `names` in order of preference (running apps first).
+    public static func apps(_ names: [String], isWord: (String) -> Bool) -> ExpectedApps {
+        var seen = Set<String>()
+        var apps = ExpectedApps()
+        for raw in names where seen.count < ExpectedApps.most {
+            guard let name = ScreenNames.usable(raw), !Risk.mentions(name), seen.insert(name.lowercased()).inserted
+            else { continue }
+            let words = name.split(separator: " ").map { $0.lowercased() }
+            if name.count >= 4, words.contains(where: { !ordinary($0, isWord) }) { apps.unusual.append(name) }
+            else { apps.ordinary.append(name) }
+        }
+        return apps
     }
 
     /// A word list holds "note" and "share", not "Notes" or "Sharing".

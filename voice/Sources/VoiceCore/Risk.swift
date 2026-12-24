@@ -73,6 +73,11 @@ public enum Risk {
             || (app.ai && says.range(of: approval, options: .regularExpression) != nil)
     }
 
+    /// A word that asks anywhere, or approves something in the apps above.
+    static func mentions(_ name: String) -> Bool {
+        [label, approval].contains { name.range(of: $0, options: .regularExpression) != nil }
+    }
+
     static func key(_ combo: String, in app: App) -> Bool {
         let parts = combo.lowercased().split(separator: "+").map(String.init)
         guard let key = parts.last else { return false }

@@ -46,6 +46,50 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(tree.choose("Uploader", strict: false), .none(nil))
     }
 
+    // MARK: By sound
+
+    private func sound(_ query: String, _ items: [Item], limit: Int = 1000) -> String? {
+        tree(items, limit: limit).bySound(query).found?.name
+    }
+
+    func testANameHeardAsOtherWordsIsFoundBySound() {
+        let names = [Item("AXButton", ["Rose"]), Item("AXGroup", ["Botsun Builder"], in: at(10, 90)),
+                     Item("AXRow", in: at(10, 130), holds: [Item("AXStaticText", ["Earl"], in: at(12, 132, 40, 10)),
+                                                            Item("AXStaticText", ["Nadia"], in: at(12, 144, 40, 10))])]
+        XCTAssertEqual(sound("rows", names), "Rose")
+        XCTAssertEqual(sound("URL", names), "Earl")
+        XCTAssertEqual(sound("box and builder", names), "Botsun Builder")
+        // What a row says after its first text may be a message.
+        XCTAssertNil(sound("nadya", names))
+        XCTAssertNil(sound("photos", names))
+        XCTAssertEqual(tree(names).bySound("rows").near, ["Rose"])
+    }
+
+    func testNothingIsClickedBySoundWhenItIsNotClear() {
+        let rose = Item("AXButton", ["Rose"])
+        XCTAssertNil(sound("rows", [rose, Item("AXButton", ["Rose"], in: at(10, 90))]))
+        XCTAssertNil(sound("rows", [rose, Item("AXButton", ["Rhos"], in: at(10, 90))]))
+        XCTAssertNil(sound("rows", [rose, Item("AXButton", ["Save"], in: at(10, 90))], limit: 2))
+        XCTAssertNil(sound("rows", [Item("AXButton", ["Rose"], enabled: false)]))
+        XCTAssertNil(sound("rows", [Item("AXButton", ["Rose"], help: "Delete it")]))
+        XCTAssertNil(sound("sent", [Item("AXButton", ["Send"])]))
+        XCTAssertNil(sound("rows", [Item("AXStaticText", ["Rose"])]))
+        XCTAssertNil(sound("rows", [Item("AXTextField", ["Rose"]), Item("AXTextField", ["Rose"], subrole: "AXSecureTextField", in: at(10, 90))]))
+        XCTAssertNil(sound("rows", [Item("AXWebArea", in: at(0, 0, 400, 400), holds: [Item("AXGroup", ["Rose"])])]))
+    }
+
+    func testOnlyALonePlainClickMayGoBySound() throws {
+        let click = #"{"action":"click","says":"rows"}"#
+        func may(_ batch: String) throws -> Bool { LocalBatch.mayGoBySound(try LocalBatch.parse(batch)) }
+        XCTAssertTrue(try may("[\(click)]"))
+        for batch in ["[\(click),\(click)]", "[\(click),{\"action\":\"type\",\"text\":\"a\"}]", #"[{"action":"type","text":"rows"}]"#,
+                      #"[{"action":"open","app":"Rows"},{"action":"type","text":"a"}]"#, #"[{"action":"click","says":"rows","number":2}]"#,
+                      #"[{"action":"click","says":"rows","button":"right"}]"#, #"[{"action":"click","says":"rows","count":2}]"#,
+                      #"[{"action":"key","key":"Return"}]"#] {
+            XCTAssertFalse(try may(batch), batch)
+        }
+    }
+
     func testHelpIsTheLastThingLookedAt() {
         let helped = Item("AXButton", help: "Reload the page", in: at(10, 90))
         let one = tree([helped])

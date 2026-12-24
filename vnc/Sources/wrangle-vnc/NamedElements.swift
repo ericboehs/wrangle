@@ -15,6 +15,12 @@ enum NamedElements {
     }
 
     static var picked: Picked?
+    /// `--by-sound`, from Wrangle Voice for one plain click, or one app to open or hide: a name that is nowhere may have
+    /// been heard wrongly.
+    static var bySound = false
+    /// The name clicked in place of the words heard, and the names that came near when none was.
+    static var sounded: (heard: String, name: String)?
+    static var near: [String] = []
     private static let budget: TimeInterval = 1.5
     private static let limit = 4000
 
@@ -71,19 +77,21 @@ enum NamedElements {
     }
 
     /// Looks in the app's focused window and its open context menu. `places` is where the screen says the words
-    /// already, when it says them more than once.
+    /// already, when it says them more than once. `bySound`: the last look, with nothing of that name.
     static func find(_ query: String, in app: AXUIElement, places: [VNCSaysMatch], strict: Bool, display: CGRect,
-                     scale: Double) -> NamedFind {
+                     scale: Double, bySound: Bool = false) -> NamedFind {
         let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             .filter { copy($0, kAXRoleAttribute) as? String == kAXMenuRole }
         return find(query, window: element(copy(app, kAXFocusedWindowAttribute)), menus: menus, places: places,
-                    strict: strict, display: display, scale: scale)
+                    strict: strict, display: display, scale: scale, bySound: bySound && self.bySound && !strict)
     }
 
     /// The same in one window, such as a system dialog. Nil when it cannot be read.
     static func find(_ query: String, window: AXUIElement?, menus: [AXUIElement] = [], places: [VNCSaysMatch],
-                     strict: Bool, display: CGRect, scale: Double) -> NamedFind {
+                     strict: Bool, display: CGRect, scale: Double, bySound: Bool = false) -> NamedFind {
         picked = nil
+        sounded = nil
+        near = []
         guard let window else { return NamedFind(.none, note: "its window cannot be read by accessibility") }
         let (tree, elements) = walk([window] + menus, display: display, query: query)
         func match(_ index: Int) -> VNCSaysMatch {
@@ -93,7 +101,8 @@ enum NamedElements {
             return VNCSaysMatch(text: FocusGuard.quoteLine(tree.name(of: index, for: query)), exact: true,
                                 x: x, y: y, w: w, h: h, lineX: x, lineY: y, lineW: w, lineH: h)
         }
-        func pick(_ index: Int) -> NamedFind {
+        // Checked again before the click by the name it has, not by the words heard.
+        func pick(_ index: Int, _ query: String) -> NamedFind {
             let found = match(index)
             picked = Picked(element: elements[index], control: elements[tree.control(of: index) ?? index], query: query,
                             point: CGPoint(x: display.minX + Double(found.centerX) / scale,
@@ -105,13 +114,21 @@ enum NamedElements {
             let points = places.map {
                 CGPoint(x: display.minX + Double($0.centerX) / scale, y: display.minY + Double($0.centerY) / scale)
             }
-            return tree.settle(query, among: points).map(pick)
+            return tree.settle(query, among: points).map { pick($0, query) }
                 ?? NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
         }
         switch tree.choose(query, strict: strict) {
-        case .found(let index): return pick(index)
+        case .found(let index): return pick(index, query)
         case .several(let found): return NamedFind(.ambiguous(found.map(match)))
-        case .none(let note): return NamedFind(.none, note: note)
+        case .none(let note):
+            guard bySound else { return NamedFind(.none, note: note) }
+            let sound = tree.bySound(query)
+            if let (index, name) = sound.found {
+                sounded = (FocusGuard.quoteLine(query), FocusGuard.quoteLine(name))
+                return pick(index, name)
+            }
+            near = sound.near.map { FocusGuard.quoteLine($0) }
+            return NamedFind(.none, note: note)
         case .refused(let note): return NamedFind(.none, note: note, refused: true)
         }
     }

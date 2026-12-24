@@ -12,7 +12,8 @@ public struct NamedApp: Equatable, Sendable {
 }
 
 /// Speech recognition writes TextEdit as "text edit". A name matches when it differs only in spaces, hyphens and
-/// letter case; every letter must still be there, so a near miss never opens another app.
+/// letter case; every letter must still be there, so for a typed name a near miss never opens another app. Only what
+/// was said to Wrangle Voice may go by its sound, with `bySound`, and only when no app has the name.
 public enum AppNames {
     public static func key(_ name: String) -> String {
         String(String.UnicodeScalarView(name.lowercased().unicodeScalars.filter {
@@ -37,5 +38,37 @@ public enum AppNames {
             throw VNCUsageError("\"\(asked)\" could be \(names)")
         }
         return found.first?.app
+    }
+
+    public enum Heard: Equatable, Sendable {
+        /// Exactly one app sounds like it, and no other comes near.
+        case clear(NamedApp)
+        /// Not sure: the apps that come nearest, best first. Empty when none does.
+        case near([String])
+    }
+
+    /// For a name heard that no app has (`match` comes first): the app that sounds like it.
+    public static func bySound(_ heard: String, in apps: [NamedApp], identity: (NamedApp) -> String = { $0.path }) -> Heard {
+        guard SoundMatch.harmless(heard) else { return .near([]) }
+        var found: [(app: NamedApp, identity: String, score: Double)] = []
+        for (name, score) in SoundMatch.ranked(heard, among: apps.map(\.name)) {
+            // Two apps may have one name, and one app two.
+            for app in apps where VNCSays.normalize(app.name) == VNCSays.normalize(name) {
+                let id = identity(app)
+                if !found.contains(where: { $0.identity == id }) { found.append((app, id, score)) }
+            }
+        }
+        guard let best = found.first, best.score >= SoundMatch.clear,
+            found.count == 1 || best.score - found[1].score >= SoundMatch.ahead,
+            SoundMatch.mayBeApp(heard, best.app.name),
+            SoundMatch.same(heard, best.app.name), SoundMatch.harmless(best.app.name)
+        else { return .near(found.prefix(SoundMatch.mostLikely).map(\.app.name)) }
+        return .clear(best.app)
+    }
+
+    /// What is said when no app has the name. `near`: only for a name heard.
+    public static func missing(_ name: String, near: [String] = []) -> String {
+        let list = near.map { "\"\(FocusGuard.quoteLine($0))\"" }.joined(separator: ", ")
+        return "there is no app named \"\(name)\"" + (near.isEmpty ? "" : "; near it: \(list)")
     }
 }

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+- While a session listens, both of Wrangle Voice's recognizers expect the names of the controls in the front window, read
+  in the background when the app or window changes and when you start to speak (about 150 ms and 150 names at most). A
+  name of ordinary words, such as Rose, counts only after “click”. With 36 synthetic names in 4 voices, Parakeet heard
+  83 of 144 clicks right instead of 68, and Apple's recognizer 114 instead of 83; ordinary commands did not get worse.
+  Names stay in memory, and nothing is read in password managers, fields, documents or messages; see the README.
+- A plain spoken click whose words are nowhere on the screen is compared by sound with the names of the controls there:
+  `Heard “rows”, clicked “Rose”`. Only one clear match without a risky word is clicked, with every usual check;
+  otherwise the names that come near go to the agent with the request.
+- A spoken request to open, switch to or hide an app that no app has the name of goes by sound too: `Heard “Botswana”,
+  opened “Botsun”`. Only one clear match counts; otherwise nothing opens and the apps that come near are named. Names
+  typed for `wrangle do` and the agent's still have to be right.
+- Wrangle Voice expects the names of your apps after “open”, “switch to” and “hide”. Apple's recognizer, which was given
+  no app names, now gets 20: those with unusual words, running apps first.
+- `wrangle voice --mouse` and `WRANGLE_DIRECT_PRESS=0` make all clicks go by the mouse, as in 0.11.1.
+- `WRANGLE_VOICE_TRACE=1` says whether a click was a press or the mouse, why, and how many milliseconds each stage took,
+  and its times now have fractions of a second. Once the mouse takes over, the steps left share one line, and steps that
+  start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
+
 ### Changed
 - A plain click by name on this Mac (“click Rose” by voice, or `wrangle do`; not the agent's) presses the control through
   accessibility when it can, without moving your mouse or reading the screen's text. It has to be the only visible thing in
@@ -21,12 +40,8 @@
   control of that name.
 - A request that is stopped lets go of the mouse and keys, then gives a picture being taken up to 0.3 s to finish, so that
   macOS is less likely to ask about screen recording again.
-
-### Added
-- `wrangle voice --mouse` and `WRANGLE_DIRECT_PRESS=0` make all clicks go by the mouse, as in 0.11.1.
-- `WRANGLE_VOICE_TRACE=1` says whether a click was a press or the mouse, why, and how many milliseconds each stage took,
-  and its times now have fractions of a second. Once the mouse takes over, the steps left share one line, and steps that
-  start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
+- Apple's recognizer uses its dictation model when there are names to expect, if that is installed, as the other one
+  takes no names.
 
 ## [0.11.1] - 2026-12-24
 

@@ -57,6 +57,24 @@ public enum LocalBatch {
         }
     }
 
+    /// Only one plain click by its words, or one app to open or hide, may go by how it sounds: nothing after it lands in
+    /// a place guessed so.
+    public static func mayGoBySound(_ parts: [LocalPart]) -> Bool {
+        if parts.count == 1, appToFind(parts[0]) != nil { return true }
+        guard parts.count == 1, case .steps(let steps, _) = parts[0], steps.count == 1, steps[0].number == nil,
+            steps[0].expect == nil, case .click(.says, let button, let count) = steps[0].action
+        else { return false }
+        return button == 1 && count == 1
+    }
+
+    /// The app a step is about, by the name asked for.
+    public static func appToFind(_ part: LocalPart) -> String? {
+        switch part {
+        case .openApp(let name), .hideApp(let name): name
+        default: nil
+        }
+    }
+
     public static func parse(_ json: String) throws -> [LocalPart] {
         guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
         else { throw VNCUsageError("--batch must be a JSON list of steps") }

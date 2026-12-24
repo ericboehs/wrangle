@@ -145,8 +145,39 @@ public struct Plan: Equatable, Sendable {
     /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
     public var arguments: [String] { [request, "--app", app, "--require-front"] }
 
-    /// After a yes to exactly these reasons of the Mac tool's.
-    public func arguments(allowing reasons: [String]) -> [String] { arguments + reasons.flatMap { ["--allow-ask", $0] } }
+    /// After a yes to exactly these reasons of the Mac tool's; without one, a lone plain click or app may go by sound.
+    public func arguments(allowing reasons: [String]) -> [String] {
+        guard reasons.isEmpty else { return arguments + reasons.flatMap { ["--allow-ask", $0] } }
+        return arguments + (bySound ? ["--by-sound"] : [])
+    }
+
+    /// One plain click that asks nothing, in an app whose names may be read, or one app to open or hide.
+    private let bySound: Bool
+
+    private static let sounding = "Sounds like: "
+    private static let clicked = "Heard “"
+
+    /// The names on the screen that sound like the words of a click that was not made.
+    public static func sounds(_ output: String) -> [String] {
+        guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix(sounding) }) else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(line.dropFirst(sounding.count).utf8))) ?? []
+    }
+
+    /// What the panel says when it did not work, with those names as a person reads them.
+    public static func failure(_ output: String) -> String {
+        let names = sounds(output)
+        guard !names.isEmpty else { return output }
+        let rest = output.split(separator: "\n").filter { !$0.hasPrefix(sounding) }
+        return (rest + ["It sounds like " + names.map { "“\($0)”" }.joined(separator: ", ")]).joined(separator: "\n")
+    }
+
+    /// For the trace: names from the screen stay out of it.
+    public static func withoutNames(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            line.contains(clicked) && line.contains("”, clicked “") ? "clicked by sound"
+                : line.hasPrefix(sounding) || line.hasPrefix("It sounds like “") ? "sounds like names on the screen" : String(line)
+        }.joined(separator: "\n")
+    }
 
     /// The Mac tool's exit status when it asks first; it has sent nothing then.
     public static let asks: Int32 = 4
@@ -162,6 +193,11 @@ public struct Plan: Equatable, Sendable {
     // What the panel says afterwards: the steps in words, unless the tool had something to add.
     public func report(_ output: String) -> String {
         let lines = output.split(separator: "\n")
+        if let heard = lines.first(where: { $0.hasPrefix(Self.clicked) }) {
+            // The step's own line names the words heard; anything it adds still counts.
+            let rest = lines.filter { $0 != heard && !$0.hasSuffix(" ok") }
+            return (["✓ \(heard)"] + rest).joined(separator: "\n")
+        }
         return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
     }
 
@@ -213,6 +249,10 @@ public struct Plan: Equatable, Sendable {
             if step.pastes { pasting = true }
         }
         self.risky = risky
+        let only = steps.count == 1 ? steps[0] : nil
+        let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
+        bySound = lone && !risky || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
+            && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle)
         pastes = pasting
         returnsUnpasted = unpasted
         leaves = steps.contains { ["open", "click", "hide"].contains($0.action) || $0.returns }
@@ -307,7 +347,8 @@ public enum AgentReply: Equatable, Sendable {
     case answer(Int, yes: Bool), say(String), hold, resume, stop
     /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
     /// carries its number.
-    case request(Int, String, app: String)
+    /// `sounds`: names on the screen that sound like the words of a click that were not there.
+    case request(Int, String, app: String, sounds: [String] = [])
 
     public var line: String {
         let object: [String: Any] = switch self {
@@ -316,7 +357,8 @@ public enum AgentReply: Equatable, Sendable {
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]
-        case let .request(id, text, app): ["type": "request", "id": id, "text": text, "app": app]
+        case let .request(id, text, app, sounds):
+            ["type": "request", "id": id, "text": text, "app": app].merging(sounds.isEmpty ? [:] : ["sounds": sounds]) { $1 }
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self) + "\n"

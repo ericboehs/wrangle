@@ -220,6 +220,13 @@ class VoiceCommandTest < Minitest::Test
     assert_includes app, Wrangle::VoiceCommand::TEST_MARK
   end
 
+  # No names of controls are read in the apps the agent may never look at.
+  def test_the_app_knows_the_password_managers
+    names = File.read(File.join(Wrangle::VoiceCommand::ROOT, "Sources/VoiceCore/ScreenNames.swift"))
+    list = names[/static let stores: Set<String> = \[(.*?)\]\n/m, 1]
+    assert_equal Wrangle::AgentGuard::STORES, list.scan(/"([^"]+)"/).flatten
+  end
+
   def test_the_app_has_its_icon_and_a_refused_certificate_still_signs_it
     Dir.mktmpdir do |dir|
       command = builder("Apple Development: A (1)")

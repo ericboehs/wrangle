@@ -7,7 +7,8 @@ module Wrangle
   module ClipboardWords
     VERBS = { copy: "copy|duplicate", cut: "cut", paste: "paste" }.freeze
     PASTING = /\bpast(?:e|es|ed|ing)\b/
-    ONTO = /\b(?:into|onto|to)\b(?!\s+(?:(?:the|my)\s+)?clipboard)/
+    ONTO = /\b(?:into|onto)\b(?!\s+(?:(?:the|my)\s+)?clipboard)|
+            \bto\s+(?:(?:the|my|a)\s+)?(?:\w+\s+){0,2}(?:field|box|note|notes|document|editor|message|cell)\b/x
     # What may stand before the verb of a command.
     LEAD = /(?:(?:please|now|ok|okay|hey|wrangle|so|also|just|actually|yes|yeah|sure|alright|all\sright|and|then|go|
               go\sahead\sand|can\syou|could\syou|would\syou|will\syou|you\scan|let['’]?s|
@@ -17,7 +18,8 @@ module Wrangle
     QUESTION = /\A(?:how|what|why|where|when|which|do\si|can\si|should\si)\b/
     NEGATION = /\b(?:don['’]?t|do\snot|does\snot|did\snot|never(?:mind)?|not|no|nope|nah|stop|cancel|can['’]?t|cannot|
                   won['’]?t|shouldn['’]?t|mustn['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|instead\sof|rather\sthan|
-                  avoid|without|scratch|forget|leave|wait|hold\son|changed\smy\smind|myself|wrong)\b/x
+                  avoid|without|scratch|forget|leave|skip|ignore|undo|later|wait|hold\son|changed\smy\smind|
+                  myself|wrong)\b/x
     # What a bare "and copy" or "then paste" may follow.
     AFTER = /\A#{LEAD}(?:select|highlight|copy|cut|click|focus|switch|go)\b/
     REPORTED = /\b(?:says?|said|saying|reads|labell?ed|called|titled|named)\z/
@@ -29,6 +31,8 @@ module Wrangle
     def asked?(verb, spoken)
       text = spoken.to_s.downcase.gsub(/"[^"]*"|“[^”]*”/, " ")
       return false if text.match?(NEGATION)
+      # "Just copy it" takes a paste back.
+      return false if verb == :paste && text.match?(/\b(?:just|only)\s+(?:copy|cut)\b/)
 
       parts = text.split(/(?<=[.!?])\s+|\n|[,:;]|\bbut\b/).map { _1.delete(".!?").strip }.reject(&:empty?)
       parts.each_with_index.any? do |part, at|

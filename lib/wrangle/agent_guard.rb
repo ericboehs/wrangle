@@ -342,7 +342,8 @@ module Wrangle
 
     # A Cut or Copy menu item or button is the key by another way. One that pastes asks, in this-mac.
     def check_clipboard_label(label)
-      verb = label[/\A\W*(cut|copy)\b/i, 1] or return
+      # A Paste button is the key by another way too.
+      verb = label[/\A\W*(cut|copy|paste)\b/i, 1] or return
       return if ClipboardWords.asked?(verb.downcase.to_sym, @spoken)
 
       ask("you did not plainly say to #{verb.downcase}")

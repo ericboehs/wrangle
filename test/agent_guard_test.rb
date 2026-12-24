@@ -29,7 +29,7 @@ class AgentGuardTest < Minitest::Test
     blocked("open Notes then something unknown")
     # Cut words, and generic buttons the Mac tool judges by their dialog, no longer ask by themselves.
     ["Clear History", "Replace", "Archive", "Comment", "Share", "Follow", "Like", "Leave", "Run", "Execute",
-     "Commit", "Push", "Log Out", "Sign Out", "Logout", "Paste", "Auto-fill", "Autofill", "OK", "Yes",
+     "Commit", "Push", "Log Out", "Sign Out", "Logout", "Auto-fill", "Autofill", "OK", "Yes",
      "Continue", "Confirm", "Accept", "Agree", "Approve"].each { arguments(%(click "#{_1}")) }
     arguments('click "Sender postage payment agreeable trustworthy likely runway" then type "delete"')
   end
@@ -174,6 +174,8 @@ class AgentGuardTest < Minitest::Test
       end
     end
     blocked("press ctrl+cmd+v", "Notes", spoken: "paste it")
+    assert_equal ["you did not plainly say to paste"],
+                 asks('click "Paste"', "Safari", spoken: "what is this").map(&:last)
     both = "copy the address at the top and paste it into the notes field"
     arguments('select "12 Main Street" then copy then click "Notes" then paste', "Safari", spoken: both)
     arguments("paste", "Notes", spoken: "copy the address into the notes field")

@@ -20,6 +20,14 @@ class ClipboardWordsTest < Minitest::Test
     ["cut the second paragraph", "move the last paragraph to the top"].each { assert asked?(:cut, _1), _1 }
   end
 
+  def test_a_copy_to_somewhere_is_not_a_paste
+    ["copy the link to this page", "copy the text next to the logo", "copy the directions to the airport",
+     "paste it\njust copy it", "paste it\nskip the paste", "copy the title, paste later"].each do |said|
+      refute asked?(:paste, said), said
+    end
+    ["copy the address to the notes field", "copy the title into notes"].each { assert asked?(:paste, _1), _1 }
+  end
+
   def test_anything_with_a_no_is_asked_about
     ["paste it, actually don't paste it", "i don't want you to paste it", "do not, under any circumstances, paste",
      "no, don't, paste it", "paste it\nno, leave it alone", "paste it\nno, i changed my mind",

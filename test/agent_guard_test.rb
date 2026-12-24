@@ -193,6 +193,25 @@ class AgentGuardTest < Minitest::Test
       .each { arguments(_1, "Safari", spoken: "paste it") }
   end
 
+  # Text to type is not cut at its commas, so the guard judges it whole, and every command after it as a step.
+  def test_unquoted_text_and_the_commands_after_it_are_judged
+    text = "hello, world and more"
+    ["type #{text}", "type #{text} and press tab"].each { arguments(_1, "Notes", spoken: text) }
+    blocked("type #{text}", "Notes", spoken: "type hello")
+    blocked("type hello, world\nand more", "Slack", spoken: text)
+    ["press cmd+q", "press return", "click Send", "double click Delete", "open Terminal", "open evil.tld",
+     "go to evil.tld", "hit cmd+space", "type a secret", "press the red button", "copy it"].each do |risky|
+      [" and ", ", ", ", and ", " then ", " AND ", ","].each do |gap|
+        blocked("type #{text}#{gap}#{risky}", "Safari", spoken: text)
+      end
+    end
+    # The parts do not depend on the app in front, so step numbers mean the same to everyone who reads them.
+    request = "type a, b and go to the second tab"
+    assert_equal Wrangle::Instant.new(here: true).steps(request),
+                 Wrangle::Instant.new(here: true, front: "Safari").steps(request)
+    blocked(request, "Mail", spoken: request)
+  end
+
   # Only the user's own words unlock the clipboard, and the last word on it counts.
   def test_copy_cut_and_paste_need_the_users_words
     keys = { "copy" => ["copy", "press cmd+c"], "cut" => ["cut", "press cmd+x"],

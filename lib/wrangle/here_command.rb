@@ -11,6 +11,8 @@ module Wrangle
     UNAVAILABLE = 5
     # A plain scroll, and as far as a very long page goes.
     NOTCHES = 8
+    # Looks at the windows (about 3 s) after xdg-open has ended, before an address counts as opened with no change.
+    QUIET = 60
     ENDS = { "top" => -120, "bottom" => 120 }.freeze
 
     HELP = <<~TEXT
@@ -32,6 +34,7 @@ module Wrangle
       For plain requests: wrangle do "new tab" --app chromium, wrangle do "click Save" --front
     TEXT
 
+    # The thread that waits for the program: `alive?` while it runs, then its status as `value`.
     LAUNCH = lambda do |*command|
       Process.detach(Process.spawn(*command, in: File::NULL, out: File::NULL, err: File::NULL, pgroup: true))
     rescue SystemCallError
@@ -106,7 +109,9 @@ module Wrangle
         parser.on("--sideways") { options[:sideways] = true }
         parser.on("--app NAME") { |v| options[:app] = v }
         parser.on("--front") { options[:front] = true }
-        parser.on("--window ADDRESS", "with --front: only while this window is in front") { |v| options[:window] = v }
+        parser.on("--window ADDRESS", "with --front: only while this window (or none) is in front") do |v|
+          options[:window] = v
+        end
         parser.on("--here") { nil }
         parser.on("--shot PATH") { |v| options[:shot] = v }
         parser.on("-h", "--help") { options[:help] = true }
@@ -214,8 +219,11 @@ module Wrangle
     end
 
     def perform(step, number)
+      raise Hyprland::Moved, "cannot tell which window the address opened in" if @unknown && step["action"] != "open"
+
+      @unknown = nil
       case step["action"]
-      when "open" then open_up(step)
+      when "open" then note = open_up(step)
       when "key" then @desktop.key(step["key"])
       when "type" then @desktop.type(step["text"])
       when "wheel" then note = wheel(step)
@@ -237,40 +245,70 @@ module Wrangle
       end
     end
 
+    # What there is to say about it, or nil.
     def open_up(step)
       window = step.dig("found", "window")
-      return @desktop.focus(window) if window
+      return @desktop.focus(window) && nil if window
 
       before = @desktop.windows.to_h { _1.values_at("address", "title") }
       before[:front] = @desktop.front&.fetch("address")
+      return open_address(step["url"], before) if step["url"]
+
       entry = step.dig("found", "entry")
-      entry ? @launch.call("gtk-launch", entry.id) : @launch.call("xdg-open", step["url"])
-      @desktop.focus(opened_window(before, step))
+      @launch.call("gtk-launch", entry.id)
+      @desktop.focus(started_window(before, step["app"], entry))
+      nil
     end
 
-    # A new window. An address opens in the default browser, perhaps one that is there already, whose title
-    # then changes (the one used last); no other app's window counts. Without a known browser, the front window
-    # changes. A started app's own window comes first; one whose class names it nowhere is taken after a while.
-    def opened_window(before, step)
-      browser = (@desktop.default_browser if step["url"])
-      entry = step["url"] ? browser && @entries.find(browser) : step.dig("found", "entry")
-      polls = 0
-      @desktop.wait_until("#{step["app"] || "the browser"} did not open a window", seconds: 15) do
-        polls += 1
-        next front_changed(before) if step["url"] && !browser
-        next started_window(before, step, entry, polls) unless step["url"]
+    # An address opens in the default browser, perhaps one that is there already, whose title then changes (the one
+    # used last); no other app's window counts. Without a known browser, the front window changes. The same page
+    # once more changes nothing to see: then it goes by xdg-open, which ends well once a running browser has taken
+    # the address, and the report says so.
+    def open_address(url, before)
+      opener = @launch.call("xdg-open", url)
+      browser = @desktop.default_browser
+      entry = browser && @entries.find(browser)
+      quiet = 0
+      window = @desktop.wait_until("no window of #{browser || "a browser"} came up for #{url}", seconds: 15) do
+        found = browser ? browser_window(before, browser, entry, failed?(opener)) : front_changed(before)
+        refused(opener, url) if failed?(opener) && !found
+        next found if found
+        next unless opener && !opener.alive? && (quiet += 1) > QUIET
 
-        windows = @desktop.windows.select { belongs?(_1, browser, entry) }
-        windows.find { !before.key?(_1["address"]) } ||
-          windows.reject { before[_1["address"]] == _1["title"] }.min_by { _1["focusHistoryID"] }
+        browser ? last_used(browser_windows(browser, entry)) : :unknown
       end
+      return @unknown = ", handed to the default browser; no other window came to the front" if window == :unknown
+
+      @desktop.focus(window)
+      ", handed to #{browser}; no window or title changed" if quiet > QUIET
+    end
+
+    def failed?(opener) = opener && !opener.alive? && !opener.value.success?
+
+    def refused(opener, url)
+      code = opener.value.exitstatus
+      raise DriverUnavailable, "xdg-open could not open #{url}#{" (exit code #{code})" if code}"
+    end
+
+    def browser_windows(browser, entry) = @desktop.windows.select { belongs?(_1, browser, entry) }
+    def last_used(windows) = windows.min_by { _1["focusHistoryID"] }
+
+    # A new window, or one with another title. Titles change by themselves too: not once xdg-open has failed.
+    def browser_window(before, browser, entry, failed)
+      windows = browser_windows(browser, entry)
+      windows.find { !before.key?(_1["address"]) } ||
+        (last_used(windows.reject { before[_1["address"]] == _1["title"] }) unless failed)
     end
 
     def front_changed(before) = @desktop.front.then { _1 if _1 && _1["address"] != before[:front] }
 
-    def started_window(before, step, entry, polls)
-      fresh = @desktop.windows.reject { before.key?(_1["address"]) }
-      fresh.find { belongs?(_1, step["app"], entry) } || (fresh.first if polls > 100)
+    # A started app's own window comes first; one whose class names it nowhere is taken after a while.
+    def started_window(before, name, entry)
+      polls = 0
+      @desktop.wait_until("#{name} did not open a window", seconds: 15) do
+        fresh = @desktop.windows.reject { before.key?(_1["address"]) }
+        fresh.find { belongs?(_1, name, entry) } || (fresh.first if (polls += 1) > 100)
+      end
     end
 
     def wheel(step)

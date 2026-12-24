@@ -4,6 +4,7 @@ require_relative "window_words"
 
 require "json"
 require_relative "errors"
+require_relative "request_split"
 require_relative "scroll_phrase"
 require_relative "select_phrase"
 require_relative "tab_phrase"
@@ -60,7 +61,6 @@ module Wrangle
                     \b(?![.-]\w)[,.!]?\s*)+/ix
     THE_APP = /\A((?:open|launch|switch\s+to)\b.*?),\s*the\s+(?:desktop\s+|mac\s+)?app[.?!]*\z/i
     HESITATION = /(?<![.-])\b(?:um+|uh+)\b(?![.-]\w),?\s*/i
-    SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})
               (?::\d+)?(?:[/?#]\S*)?\z}ix
     LOCAL = /\A(?:localhost|\d)/i
@@ -71,6 +71,8 @@ module Wrangle
     FOCUS = /\A(?:switch to|focus(?: on)?|bring up)\s+(?!(?:the|this|that|my|a|an|on)\b)(\S+(?:\s+\S+){0,2})\z/i
     MAX_STEPS = 16
     QUOTED = /\A(?:"[^"]*"|“[^”]*”)\z/
+    # Several quoted pieces, such as "a", "b": the outer marks are no pair. In "say "hi" now" they are.
+    PIECES = /\A(?<piece>"[^\s"](?:[^"]*[^\s"])?"|“[^\s”](?:[^”]*[^\s”])?”)(?:[\s,][^"“”]*\g<piece>)+\z/
     # 'click the second "Add to cart"': one of several places that say it, counted from the top.
     WHICH = /\A(?:the\s+)?(?<number>#{(SelectPhrase::NUMBERS.keys - ["only"]).join("|")}|[1-9]\d{0,2}(?:st|nd|rd|th))\s+
              (?<says>"[^"]+"|“[^”]+”)\z/ix
@@ -124,16 +126,20 @@ module Wrangle
 
     # "Alright, can you open Notes, please?" is "open Notes". Words to type are kept as said.
     def without_lead_in(request)
-      said = request.sub(LEAD_IN, "").sub(THE_APP, '\1')
-      said.match?(/\btype\b|["“]/i) ? said : said.sub(/,?\s+please[.?!]*\z/i, "").gsub(HESITATION, "")
+      said = request.sub(LEAD_IN, "")
+      return said if said.match?(/\btype\b/i)
+
+      said = said.sub(THE_APP, '\1')
+      said.match?(/["“]/) ? said : said.sub(/,?\s+please[.?!]*\z/i, "").gsub(HESITATION, "")
     end
 
-    # Splits at "then", "and" and commas, but never inside quotes.
+    # Splits at "then", "and" and commas, but never inside quotes, and in words to type only before a command.
     def split(request)
       quotes = []
       masked = request.gsub(/"[^"]*"|“[^”]*”/) { |quote| quotes.push(quote) && "\u0000#{quotes.length - 1}\u0000" }
-      masked.gsub(ScrollPhrase::PAUSE, '\k<scroll> ').split(SPLIT).map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
-            .reject(&:empty?)
+      RequestSplit.parts(masked.gsub(ScrollPhrase::PAUSE, '\k<scroll> '))
+                  .map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
+                  .reject(&:empty?)
     end
 
     def part_steps(part)
@@ -222,7 +228,7 @@ module Wrangle
 
     def typed(part)
       text = part[/\Atype\s+(.+)\z/im, 1] or return
-      [{ "action" => "type", "text" => unquote(text) }]
+      [{ "action" => "type", "text" => text.match?(PIECES) ? text : unquote(text) }]
     end
 
     def clicked(part)

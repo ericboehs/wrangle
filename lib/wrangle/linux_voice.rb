@@ -12,6 +12,7 @@ module Wrangle
     DONE = 4          # seconds a result stays
     FAILED = 7
     NOT_UNDERSTOOD = 2
+    NOTHING_IN_FRONT = "No window is in front; only Super shortcuts work here."
     # A tap this soon after a question was meant for what came before it (to talk again), not as a yes.
     SETTLE = 0.6
 
@@ -97,9 +98,10 @@ module Wrangle
       finish(e.message, :failure)
     end
 
-    # The request is for the window in front at this tap, not for one that comes up while it is transcribed.
+    # The request is for the window in front at this tap, not for one that comes up while it is transcribed. With
+    # none there (nil), only Super chords are taken, which are the desktop's.
     def submit
-      front = @desktop.front or return refuse("Cannot tell which app is in front.")
+      front = @desktop.front
 
       @state = :running
       cancel_timer
@@ -125,7 +127,7 @@ module Wrangle
       request = Spoken.request(text)
       return finish("") if request.empty?
 
-      return finish(gone(name(front)), :failure) unless front?(front)
+      return finish(gone(front), :failure) unless front?(front)
 
       @hud.show(:working, request)
       start(:previewed, request, front) { @runner.call([request, "--front", "--dry-run"]) }
@@ -138,7 +140,9 @@ module Wrangle
       end
       return finish(output, :failure) unless status.zero?
 
-      plan = VoicePlan.new(request:, batch: output, app: name(front), window: front)
+      plan = VoicePlan.new(request:, batch: output, app: name(front), window: front || {})
+      return finish(NOTHING_IN_FRONT, :failure) unless front || plan.desktop_only?
+
       return finish("Dry run, would:\n#{plan.summary}") if @dry
       return execute(plan, front) unless plan.risky?
 
@@ -165,15 +169,20 @@ module Wrangle
       plan.looks? ? @hud.hide(wait: true) : @hud.show(:working, plan.request, detail: "Running…")
       # The run is pinned to that window: `wrangle do` checks it is still in front before its first step.
       start(:ran, plan) do |ticket|
-        next [gone(plan.app), 1] unless front?(front)
+        next [gone(front), 1] unless front?(front)
 
-        @runner.call([plan.request, "--front", "--window", front["address"]], expected: plan.batch,
-                                                                              live: -> { ticket == @ticket })
+        @runner.call([plan.request, "--front", "--window", front ? front["address"] : Hyprland::EMPTY],
+                     expected: plan.batch, live: -> { ticket == @ticket })
       end
     end
 
-    def front?(window) = @desktop.front&.fetch("address") == window["address"]
-    def gone(app) = "#{app} is no longer in front; nothing was sent"
+    def front?(window) = @desktop.front&.fetch("address") == window&.fetch("address")
+
+    def gone(front)
+      return "A window came to the front; nothing was sent" unless front
+
+      "#{name(front)} is no longer in front; nothing was sent"
+    end
 
     def ran(plan, (output, status))
       status.zero? ? finish(plan.report(output)) : finish(output, :failure)
@@ -245,6 +254,8 @@ module Wrangle
 
     # The app as people call it: com.mitchellh.ghostty is Ghostty.
     def name(front)
+      return "the empty workspace" unless front
+
       word = front["class"].to_s.split(".").last.to_s
       word.empty? ? front["title"].to_s : word[0].upcase + word[1..]
     end

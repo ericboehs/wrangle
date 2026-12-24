@@ -553,6 +553,13 @@ wrangle do "undo" --dry-run           # prints the steps instead
 It refuses the whole request, before sending anything, if any part is not one it knows. It does not check which app
 is in front: "reload" sends `ctrl+r` to whatever has the focus.
 
+"Then", "and" and commas separate the steps. Text after "type" needs no quotes: it is taken whole, commas and "and"
+included, up to a "then" (`type hello, world and more then press Return` is two steps). An "and" or a comma also ends
+it when a command comes right after: press, hit, click, scroll, type, open, launch, hide or switch to with a word
+after it, "go to" an address or a tab, or a whole phrase such as "select all", "copy it" or "close this tab". So
+`type hi and press enter` presses Return, and `type we sang and hit the road` is refused. A single word such as "save"
+or "paste" is text there; say "then save". Quotes keep any text whole.
+
 The same requests work on this Mac, with no VM:
 
 ```sh
@@ -1063,6 +1070,15 @@ wrangle do "new tab then type hello" --app chromium    # no model
 wrangle do "open files" --here
 wrangle do 'click "Add one" then right click Save' --front
 ```
+
+An address (`wrangle do "open 127.0.0.1:8123" --here`) counts as opened when the default browser shows a new window or
+title. When neither changes, as with a page that is open already, it counts once `xdg-open` has ended well and a
+window of that browser is there, and the step says that nothing changed. A failed `xdg-open`, or no browser window
+within 15 seconds, is an error. Whether the page loaded is not checked.
+
+Keys go to the window in front, so with none there they are refused. Super chords are the desktop's:
+`wrangle do "press super+2" --front` switches workspaces from an empty one too, and so does `wrangle voice`, once you
+say yes.
 
 Nothing is sent while the screen is locked, and it stops when another app takes the front. `wrangle do` there does
 shortcuts, typing, scrolling, opening apps by their exact name, and clicking by name (also double and right click).

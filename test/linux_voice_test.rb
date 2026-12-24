@@ -322,11 +322,51 @@ class LinuxVoiceTest < Minitest::Test
     tap_key
     tap_key
     assert_equal [:failure, "step 1 STOPPED: chromium is in front now", "", ""], @hud.last
+  end
 
+  SUPER = '[{"action":"key","key":"super+2"}]'
+
+  def test_a_super_chord_goes_out_from_an_empty_workspace_after_a_yes
     @front = nil
+    @ears.text = "Press super 2."
+    @runner.replies = [[SUPER, 0], ["step 1 key \"super+2\" ok", 0]]
     tap_key
     tap_key
-    assert_equal [:failure, "Cannot tell which app is in front.", "", ""], @hud.last
+    assert_equal :confirming, @voice.state
+    assert_equal [:ask, "Press Super-2", "In the empty workspace"], @hud.last.first(3)
+
+    @now += 3
+    tap_key
+    assert_equal [["Press super 2", "--front", "--window", "none"], SUPER], @runner.calls.last
+    assert_equal [:done, "Press Super-2", "", ""], @hud.last
+  end
+
+  def test_anything_else_is_refused_on_an_empty_workspace
+    @front = nil
+    @ears.text = "whatever"
+    [NEW_TAB, DELETE, '[{"action":"type","text":"x"}]', '[{"action":"key","key":"Return"}]', '[{"action":"close"}]',
+     '[{"action":"key","key":"super+2"},{"action":"type","text":"x"}]'].each do |batch|
+      @runner.replies = [[batch, 0]]
+      calls = @runner.calls.length
+      tap_key
+      tap_key
+      assert_equal :idle, @voice.state, batch
+      assert_equal calls + 1, @runner.calls.length, "only previewed"
+      assert_equal [:failure, "No window is in front; only Super shortcuts work here.", "", ""], @hud.last
+    end
+  end
+
+  def test_a_window_that_comes_up_on_an_empty_workspace_stops_it
+    @front = nil
+    @ears.text = "press super 2"
+    @runner.replies = [[SUPER, 0]]
+    tap_key
+    tap_key
+    @front = FRONT
+    @now += 3
+    tap_key
+    assert_equal 1, @runner.calls.length
+    assert_equal [:failure, "A window came to the front; nothing was sent", "", ""], @hud.last
   end
 
   def test_a_broken_microphone_is_reported

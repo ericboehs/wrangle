@@ -10,7 +10,9 @@ public func spoken(_ transcript: String) -> String {
         // Both recognizers write "open github dot com" as "Opengithub.com" or "OpenGitHub.com".
         (#"(?i)(^|,\s*|\b(?:then|and)\s+)(open)(?=[a-z0-9-]+\.(?:com|org|net|io|dev|app|gov|edu|co|ai|us)\b)"#, "$1$2 "),
         // A sentence that ends before another command, as Parakeet writes two of them.
-        (#"(?i)[.!?;]+\s+(?=(?:then|and|press|hit|click|double|right|type|open|hide|scroll|go|switch)\b)"#, ", "),
+        (#"(?i)[.!?;]+\s+(?=(?:then|press|hit|click|(?:double|right)\s+click|type|open|hide|scroll|switch\s+to|go\s+to\s+\S+\.\w+)\b)"#, ", "),
+        // "And", "go" and the like begin ordinary sentences too, so after "type" they are left as said.
+        (#"(?is)\G((?:(?!\btype\b).)*?)[.!?;]+\s+(?=(?:and|go|switch|double|right)\b)"#, "$1, "),
         (#"\s{2,}"#, " "),
     ]
     var result = ""

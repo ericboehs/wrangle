@@ -33,9 +33,19 @@ class SpokenTest < Minitest::Test
   end
 
   def test_ordinary_text_is_left_alone
-    ["Type Dear Ann. I am well.", "Type a dot com bubble", "Type the shift-work rota"].each do |text|
+    ["Type Dear Ann. I am well.", "Type I stayed. And slept. Go home. Right now.", "Type a dot com bubble",
+     "Type the shift-work rota"]
+      .each do |text|
       assert_equal text, Wrangle::Spoken.spoken(text)
     end
+  end
+
+  def test_a_sentence_before_a_command_ends_in_a_comma
+    { "Click Save. And go back. Go to the next tab. Right click File." =>
+        "Click Save, And go back, Go to the next tab, Right click File",
+      "Type hi. Press Enter." => "Type hi, Press Enter", "Type hi. Hide Slack." => "Type hi, Hide Slack",
+      "Type hi. Go to example.com." => "Type hi, Go to example.com" }
+      .each { |said, request| assert_equal request, Wrangle::Spoken.request(said) }
   end
 
   def test_linux_spellings

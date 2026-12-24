@@ -138,9 +138,44 @@ class InstantTest < Minitest::Test
     assert_equal [["click", "Find and Replace"]], linux('click "Find and Replace"')
   end
 
+  # What follows "type" is the user's own words, up to a "then".
+  def test_unquoted_text_to_type_is_taken_whole
+    ["hello, world and more", "salt and pepper", "1,000, and so on", "a  ,  b", "copy and paste", "now and then",
+     "and so on", "point, click and drag", "get up and go to work", "old tab, new tab", "rock-and-roll, baby",
+     'say "hi, then bye", ok', '"a", "b"', '"a" and "b"', "hello,", "I love it, the app", "um, please"].each do |text|
+      assert_equal [["type", text]], linux("type #{text}"), text
+    end
+    ["type hello, world and more then press Return", "type hello, world and more, and then press Return"].each do |said|
+      assert_equal [["type", "hello, world and more"], %w[key Return]], linux(said), said
+    end
+    assert_equal [["type", "now and then"], %w[key Return]], linux("type now and then, then press Return")
+    assert_equal [["type", 'say "hi" now']], linux('type "say "hi" now"')
+    steps = Wrangle::Instant.new(here: true).steps("open Notes then type I love it, the app")
+    assert_equal([["open", "Notes"], ["type", "I love it, the app"]], steps.map { short(_1) })
+    refused("type")
+    refused("type then press enter")
+    refused("type if so then so be it")
+  end
+
+  # "Type hi and press enter" is how people speak: an "and" or a comma right before a command still ends the text.
+  def test_text_to_type_ends_before_a_command
+    here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
+    { "press enter" => %w[key Return], "hit tab" => %w[key Tab], "click Save" => %w[click Save],
+      "scroll down" => %w[wheel down], "open Notes" => %w[open Notes], "type b, c" => ["type", "b, c"],
+      "switch to Safari" => %w[open Safari], "hide Slack" => %w[hide Slack], "select all" => %w[key super+a],
+      "copy it" => %w[key super+c], "close this tab" => %w[key super+w], "go to the next tab" => %w[key ctrl+Tab],
+      "go to example.com" => %w[open https://example.com] }.each do |command, step|
+      [" and ", ", ", ", and ", " then ", " then, "].each do |gap|
+        assert_equal [["type", "a, b"], step], here.call("type a, b#{gap}#{command}"), "#{gap}#{command}"
+      end
+    end
+    # Meant as a command, or not: it is refused, never typed and never guessed at.
+    ["type hi and press the red button", "type we sang and hit the road", "type hi and please press enter"]
+      .each { refused(_1) }
+  end
+
   def test_one_part_that_is_not_understood_refuses_everything
     assert_match(/"make it bold"/, refused("select all then make it bold"))
-    refused("type salt and pepper")
     refused("")
     refused("then")
     refused("delete this page")

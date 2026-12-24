@@ -42,6 +42,11 @@ module Wrangle
     def summary = steps.map { words(_1) }.join("\n")
     def risky? = steps.any? { risky_step?(_1) }
 
+    # Whether every step is a Super chord, which the desktop takes: all that may go out with no window in front.
+    def desktop_only?
+      steps.all? { |step| step["action"] == "key" && step["key"].to_s.downcase.split("+")[...-1].include?("super") }
+    end
+
     # Whether a step reads the screen: the panel must not be in the picture.
     def looks? = steps.any? { %w[click wheel].include?(_1["action"]) }
 

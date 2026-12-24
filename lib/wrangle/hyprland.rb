@@ -31,6 +31,9 @@ module Wrangle
     # What must not change between the picture of a window and a click in it.
     SAME = %w[address at size title].freeze
 
+    # What `pin` takes for an empty workspace; no window has this address.
+    EMPTY = "none"
+
     # The address of the window keys go to.
     attr_reader :expected
 
@@ -61,7 +64,7 @@ module Wrangle
     # dialog its app has just opened, as ctrl+s does, or the window keys went to before it, once it is closed.
     # Another window of that app, one that was there, is not.
     def check!
-      raise DriverUnavailable, "the screen is locked" if locked?
+      unlocked!
 
       now = front
       expect(now) unless @expected
@@ -70,9 +73,12 @@ module Wrangle
       expect(now)
     end
 
-    # Keys go to this window, which must be the one in front now: the one a caller confirmed.
+    # Keys go to this window, which must be the one in front now: the one a caller confirmed. EMPTY: none may be in
+    # front, now or at the first key.
     def pin(address)
       now = front
+      return @expected = EMPTY if address == EMPTY && now.nil?
+
       raise Moved, "#{now ? now["class"] : "nothing"} is in front now, not the window it was for" unless
         now && now["address"] == address
 
@@ -80,16 +86,16 @@ module Wrangle
     end
 
     # The browser that opens an address, as its desktop entry's id, or nil.
+    # Omarchy's default is an entry that only starts the browser chosen there, which its own tool names.
     def default_browser
-      output, ok = @run.call("xdg-settings", "get", "default-web-browser")
-      output.strip.delete_suffix(".desktop") if ok && !output.strip.empty?
-    rescue DriverUnavailable
-      nil
+      id = desktop_id("xdg-settings", "get", "default-web-browser")
+      id == "omarchy-browser" ? desktop_id("omarchy-cmd-default-browser") : id
     end
 
+    # A super chord is the desktop's, so it also goes out from an empty workspace. Any other key needs its window.
     def key(combo)
       held, code = WaylandKeyboard.parse(combo)
-      check!
+      held.include?("super") && empty? ? unlocked! : check!
       tap(held, code)
       return unless held.include?("super") || (held.include?("alt") && code == WaylandKeyboard::CODES["Tab"])
 
@@ -224,6 +230,16 @@ module Wrangle
     end
 
     private
+
+    def desktop_id(*command)
+      output, ok = @run.call(*command)
+      output.strip.delete_suffix(".desktop") if ok && !output.strip.empty?
+    rescue DriverUnavailable
+      nil
+    end
+
+    def unlocked! = locked? && raise(DriverUnavailable, "the screen is locked")
+    def empty? = front.nil?
 
     def allowed?(now)
       address = now["address"]

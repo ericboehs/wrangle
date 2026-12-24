@@ -183,11 +183,18 @@ class HereCommandTest < Minitest::Test
 
   def command
     desktop = Wrangle::Hyprland.new(run: @fake.method(:call), pointer: @fake, keyboard: @fake, sleeper: ->(_) {})
+    if @impatient
+      desktop.define_singleton_method(:wait_until) do |problem, **, &look|
+        300.times { (found = look.call) && (return found) }
+        raise Wrangle::DriverUnavailable, problem
+      end
+    end
     launch = lambda do |*words|
       @launched << words
       @fake.windows += @new_windows || [@fake.window("0xc", "new", 30, 0)] if words.first == "gtk-launch"
       @fake.windows.each { _1["title"] = "Example" } if words.first == "xdg-open" && !@on_open
       @on_open&.call
+      @opener if words.first == "xdg-open"
     end
     Wrangle::HereCommand.new(desktop:, entries: Wrangle::DesktopEntries.new([@apps]), launch:, sleeper: ->(_) {},
                              out: @out, err: @err, input: StringIO.new("from stdin"), reader: @reader)
@@ -309,6 +316,69 @@ class HereCommandTest < Minitest::Test
     assert_equal 0, ask("open example.com", "--here"), @err.string
     assert_equal "0xa", @fake.front
     refute command.send(:belongs?, @fake.windows.last, "", nil), "an empty class is no app"
+  end
+
+  # How xdg-open ended, or that it still runs (nil), as Process.detach tells it.
+  def opener(code)
+    status = Struct.new(:exitstatus) { def success? = exitstatus.zero? }.new(code)
+    @opener = Struct.new(:value) { def alive? = value.exitstatus.nil? }.new(status)
+  end
+
+  # The page that is open already, opened again: a new tab with the same title in the same window.
+  def test_an_address_that_changes_no_title_is_opened_when_xdg_open_says_so
+    opener(0)
+    @on_open = -> {}
+    @fake.windows += [@fake.window("0xd", "chromium", 10, 2)]
+
+    assert_equal 0, ask("open 127.0.0.1:8123 then type hi", "--here"), @err.string
+    assert_equal [%w[xdg-open http://127.0.0.1:8123]], @launched
+    assert_equal "step 1 open http://127.0.0.1:8123 ok, handed to chromium; no window or title changed\n" \
+                 "step 2 type 2 characters ok\n", @out.string
+    assert_equal "0xa", @fake.front, "the browser window used last"
+  end
+
+  def test_an_address_xdg_open_could_not_open_is_reported
+    opener(4)
+    @on_open = -> { @fake.windows.first["title"] = "a title that changes by itself" }
+
+    assert_equal 5, ask("open 127.0.0.1:8123 then type hi", "--here")
+    assert_match(%r{xdg-open could not open http://127\.0\.0\.1:8123 \(exit code 4\)}, @err.string)
+    assert_empty @out.string
+    assert_empty @fake.sent
+
+    @fake.browser = ""
+    assert_equal 5, ask("open example.com", "--here")
+  end
+
+  def test_an_address_nobody_shows_is_a_failure
+    @on_open = -> {}
+    @fake.windows.shift
+    [0, nil].each do |code|
+      opener(code)
+      assert_equal 5, impatient { ask("open example.com", "--here") }, "no browser window, whatever xdg-open says"
+      assert_match(/no window of chromium came up for https:/, @err.string)
+    end
+    @fake.windows.unshift(@fake.window("0xa", "chromium", 10, 1))
+    assert_equal 5, impatient { ask("open example.com", "--here") }, "xdg-open still runs and nothing changed"
+  end
+
+  # Gives up after a few hundred looks, not 15 seconds.
+  def impatient
+    @impatient = true
+    yield
+  ensure
+    @impatient = false
+  end
+
+  def test_an_unknown_browser_that_took_the_address_is_reported_but_gets_no_keys
+    opener(0)
+    @fake.browser = ""
+    @on_open = -> {}
+
+    assert_equal 1, ask("open example.com then type hi", "--here")
+    assert_match(/\Astep 1 open \S+ ok, handed to the default browser; no other window came to the front$/, @out.string)
+    assert_match(/step 2 STOPPED: cannot tell which window the address opened in/, @out.string)
+    assert_empty @fake.sent
   end
 
   def test_of_changed_browser_windows_the_last_used_is_taken
@@ -645,6 +715,18 @@ class HereCommandTest < Minitest::Test
     assert_equal 1, @fake.sent.length
   end
 
+  def test_a_workspace_is_switched_from_an_empty_one
+    @fake.front = nil
+    assert_equal 0, ask("press super+2", "--front"), @out.string
+    assert_equal [["tap", ["super"], 3]], @fake.sent
+    assert_equal "step 1 key \"super+2\" ok\n", @out.string
+
+    assert_equal 1, ask("press super+2 then type hi", "--front"), "nothing is there to type into"
+    assert_match(/step 2 STOPPED: nothing is in front now/, @out.string)
+    assert_equal 1, ask("new tab", "--front")
+    assert_equal 2, @fake.sent.length
+  end
+
   def test_nothing_is_pressed_when_another_window_is_in_front_under_the_pointer
     @reader.answers = [[["Save", 0, 0]]] * 2
     @fake.follow = { [120, 105] => "0xa" }
@@ -740,6 +822,12 @@ class HereCommandTest < Minitest::Test
     assert_equal 5, ask("press ctrl+t then press ctrl+w", "--front")
 
     assert_match(/\Astep 2: the screen is locked/, @err.string)
+  end
+
+  def test_a_launched_program_tells_how_it_ended
+    [["true", true], ["false", false]].each do |program, well|
+      assert_equal well, Wrangle::HereCommand::LAUNCH.call(program).value.success?
+    end
   end
 
   def test_a_program_that_is_not_there_is_not_installed

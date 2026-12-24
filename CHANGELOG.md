@@ -78,6 +78,17 @@
   never pressed, and the agent never answers permission or downloaded-app prompts.
 
 ### Fixed
+- `wrangle do "open ADDRESS" --here` on Linux no longer reports a failure when the page opened but no window title
+  changed, as when it was open already. It goes by how `xdg-open` ended and says that nothing changed; when `xdg-open`
+  fails, that is reported at once with its exit code. On Omarchy, whose default browser is an entry that starts another
+  one, the window of that browser is recognised.
+- On Hyprland, `wrangle do "press super+2" --front` and `wrangle here key super+2` work from an empty workspace. Other
+  keys and typing are still refused when no window is in front. `wrangle voice` takes such Super shortcuts there too,
+  after asking as it always does for them.
+- `wrangle do` and `wrangle voice` take unquoted text after "type" whole: "type hello, world and more" was refused or cut
+  up at the comma and the "and". A "then" ends it, and so does an "and" or a comma right before a command ("type hi and
+  press enter"). A single word such as "save" after "and" is now text; say "then save". Several quoted pieces
+  (`type "a", "b"`) keep all their quotes, and a spoken sentence that begins with "And" or "Go" keeps its full stop.
 - "Go to the pricing page", "open my chat" and the like are no longer taken for app names, which ended in "there is no
   app named"; `wrangle voice` hands them to the agent.
 - Clicking by name finds a title of four or more words that wraps over lines, and words with punctuation on the screen

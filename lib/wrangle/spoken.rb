@@ -15,7 +15,10 @@ module Wrangle
       # Both recognizers write "open github dot com" as "Opengithub.com" or "OpenGitHub.com".
       [/(\A|,\s*|\b(?:then|and)\s+)(open)(?=[a-z0-9-]+\.(?:#{TLD})\b)/io, '\1\2 '],
       # A sentence that ends before another command, as Parakeet writes two of them.
-      [/[.!?;]+\s+(?=(?:then|and|press|hit|click|double|right|type|open|hide|scroll|go|switch)\b)/i, ", "],
+      [/[.!?;]+\s+(?=(?:then|press|hit|click|(?:double|right)\s+click|type|open|hide|scroll|switch\s+to|
+                    go\s+to\s+\S+\.\w+)\b)/ix, ", "],
+      # "And", "go" and the like begin ordinary sentences too, so after "type" they are left as said.
+      [/\G((?:(?!\btype\b).)*?)[.!?;]+\s+(?=(?:and|go|switch|double|right)\b)/im, '\1, '],
       [/\s{2,}/, " "]
     ].freeze
     # Names Parakeet spells as it hears them, on Linux. Only whole words outside quotes.

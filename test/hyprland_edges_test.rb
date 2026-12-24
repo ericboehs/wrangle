@@ -36,6 +36,57 @@ class HyprlandEdgesTest < Minitest::Test
     assert_nil desktop.look
   end
 
+  # An empty workspace: hyprctl activewindow answers {}.
+  def test_a_desktop_shortcut_needs_no_window_in_front
+    @fake.front = nil
+    @fake.steal_after = 1
+    hypr = desktop
+    hypr.key("super+2")
+
+    assert_equal [["tap", ["super"], 3]], @fake.sent
+    assert_equal "0xa", hypr.expected, "the window of the workspace it went to"
+    hypr.key("ctrl+t")
+    assert_equal ["tap", ["ctrl"], 20], @fake.sent.last
+  end
+
+  # Pinned to an empty workspace: a window that came up meanwhile does not get the chord, super+w say.
+  def test_a_pin_to_no_window
+    assert_raises(Wrangle::Hyprland::Moved) { desktop.pin("none") }
+    @fake.front = nil
+    hypr = desktop
+    hypr.pin("none")
+    @fake.front = "0xa"
+    assert_raises(Wrangle::Hyprland::Moved) { hypr.key("super+w") }
+    assert_empty @fake.sent
+
+    @fake.front = nil
+    hypr.key("super+2")
+    assert_equal 1, @fake.sent.length
+    assert_raises(Wrangle::Hyprland::Moved) { hypr.type("hi") }
+  end
+
+  def test_keys_for_an_app_are_refused_when_nothing_is_in_front
+    @fake.front = nil
+    %w[ctrl+t alt+Tab shift+a a Return].each do |combo|
+      assert_raises(Wrangle::Hyprland::Moved, combo) { desktop.key(combo) }
+    end
+    hypr = desktop
+    hypr.key("super+2") # to another empty workspace
+    assert_raises(Wrangle::Hyprland::Moved) { hypr.type("hi") }
+    assert_equal 1, @fake.sent.length
+  end
+
+  def test_a_desktop_shortcut_is_still_refused_when_locked_or_when_another_window_came_in_front
+    hypr = desktop
+    hypr.check!
+    @fake.front = "0xa"
+    assert_raises(Wrangle::Hyprland::Moved) { hypr.key("super+w") }
+    @fake.front = nil
+    @fake.locked = true
+    assert_raises(Wrangle::DriverUnavailable) { hypr.key("super+2") }
+    assert_empty @fake.sent
+  end
+
   def test_a_desktop_shortcut_takes_whatever_comes_to_the_front
     hypr = desktop
     @fake.steal_after = 1
@@ -135,6 +186,16 @@ class HyprlandEdgesTest < Minitest::Test
       error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::Hyprland.ppm("P6\n2 1\n255\n#{bytes}") }
       assert_match(/incomplete picture/, error.message)
     end
+  end
+
+  # Omarchy's own entry starts whichever browser is chosen there; no window has its name.
+  def test_the_browser_behind_omarchys_entry
+    said = { "xdg-settings" => "omarchy-browser.desktop\n", "omarchy-cmd-default-browser" => "chromium.desktop\n" }
+    run = ->(*command, **) { [said.fetch(command.first), true] }
+    assert_equal "chromium", desktop(run:).default_browser
+
+    said["omarchy-cmd-default-browser"] = ""
+    assert_nil desktop(run:).default_browser
   end
 
   def test_no_default_browser_when_xdg_settings_is_missing

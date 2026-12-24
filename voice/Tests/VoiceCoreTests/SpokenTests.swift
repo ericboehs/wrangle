@@ -29,6 +29,7 @@ import VoiceCore
     for (said, request) in heard { #expect(clean(spoken(said)) == request, "\(said)") }
     // Ordinary text is left alone.
     #expect(spoken("Type Dear Ann. I am well.") == "Type Dear Ann. I am well.")
+    #expect(spoken("Type I stayed. And slept. Go home. Right now.") == "Type I stayed. And slept. Go home. Right now.")
     #expect(spoken("Type a dot com bubble") == "Type a dot com bubble")
     #expect(spoken("Type the shift-work rota") == "Type the shift-work rota")
 }

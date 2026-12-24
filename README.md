@@ -567,7 +567,11 @@ nothing is typed while a password field has the keyboard.
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app
 names and addresses; for something on the screen (“go to the pricing page”) `wrangle do` refuses and the voice app
 turns to its agent. Put quotes around an app name that reads like that.
-Scrolling turns the wheel over the front window, and says so if nothing moved. A click says so if nothing on the
+Scrolling turns the wheel over the front window, and says so if nothing moved. “Scroll down” goes about two thirds of
+the window's height; “a little” (or “a bit”, “slightly”) a fifth, “half a page” half, “two pages” or “a lot” two whole
+heights, up to ten pages, and “scroll to the top” or “bottom” all the way. On Linux the same words turn the wheel by
+notches (8 for a plain scroll, 2 for a little), not by the window's height. A VNC guest takes only plain scrolls and
+the top and bottom, as keys. A click says so if nothing on the
 screen changed within a second, on a VM too; it says nothing when the screen was already moving by itself. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.

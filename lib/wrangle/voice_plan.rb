@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "scroll_phrase"
 
 module Wrangle
   # A plain request's steps, as the voice panel shows them before they happen, and whether it asks first. The same
@@ -67,7 +68,7 @@ module Wrangle
       when "hide" then "Hide #{step["app"]}"
       when "close" then "Close the window"
       when "type" then "Type “#{step["text"].to_s.gsub("\n", "⏎")}”"
-      when "wheel" then %w[top bottom].include?(step["to"]) ? "Scroll to the #{step["to"]}" : "Scroll #{step["to"]}"
+      when "wheel" then ScrollPhrase.words(step)
       when "open" then "Open #{step["app"] || step["url"]}"
       else step["action"].to_s
       end

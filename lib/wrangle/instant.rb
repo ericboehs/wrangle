@@ -4,6 +4,7 @@ require_relative "window_words"
 
 require "json"
 require_relative "errors"
+require_relative "scroll_phrase"
 require_relative "select_phrase"
 require_relative "tab_phrase"
 
@@ -33,16 +34,11 @@ module Wrangle
     ALSO = {
       "prev tab" => "previous tab", "last tab" => "previous tab", "refresh" => "reload",
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
-      "scroll to end" => "scroll to bottom", "select everything" => "select all",
+      "select everything" => "select all",
       "close the window" => "close window", "close this window" => "close window",
       **%w[copy cut paste].flat_map { |verb| %w[it this that].map { |what| ["#{verb} #{what}", verb] } }.to_h,
       "copy the selection" => "copy", "cut the selection" => "cut", "paste here" => "paste",
       "paste it here" => "paste", "paste that here" => "paste"
-    }.freeze
-    # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
-    # keyboard, which a browser that has just opened often has not given it.
-    WHEEL = {
-      "scroll down" => "down", "scroll up" => "up", "scroll to top" => "top", "scroll to bottom" => "bottom"
     }.freeze
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
@@ -107,7 +103,7 @@ module Wrangle
     def split(request)
       quotes = []
       masked = request.gsub(/"[^"]*"|“[^”]*”/) { |quote| quotes.push(quote) && "\u0000#{quotes.length - 1}\u0000" }
-      masked.split(SPLIT).map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
+      masked.gsub(ScrollPhrase::PAUSE, '\k<scroll> ').split(SPLIT).map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
             .reject(&:empty?)
     end
 
@@ -139,7 +135,9 @@ module Wrangle
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
         words = ALSO.fetch(words, words)
-        return [{ "action" => "wheel", "to" => WHEEL[words] }] if @here && WHEEL.key?(words)
+        scroll = ScrollPhrase.step(words)
+        return scrolled(scroll) if scroll
+
         # By its address, so no desktop shortcut that may be bound to something else.
         return [{ "action" => "close", "wait" => 0.3 }] if @here && @linux && words == "close window"
 
@@ -151,6 +149,18 @@ module Wrangle
 
     def placed(phrase)
       [WindowWords.step(phrase)].compact.then { _1 if _1.any? } if @here && @mac
+    end
+
+    # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
+    # keyboard, which a browser that has just opened often has not given it. A guest gets the key, which knows no
+    # amounts.
+    def scrolled(step)
+      return [step] if @here
+      return if step["by"]
+
+      way = step["to"]
+      keys = KEYS.fetch(%w[top bottom].include?(way) ? "scroll to #{way}" : "scroll #{way}")
+      [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }]
     end
 
     def pressed(phrase)

@@ -58,6 +58,8 @@ module Wrangle
       path, ? or # the user did not say. Never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
       For browser tabs that are open use go to the second tab (up to the eighth), go to the last tab, next tab or
       previous tab, with in Safari (or another browser) after it when that is not in front.
+      Scroll as far as the user meant: scroll up a little, scroll down (most of the window), scroll down half a page,
+      two pages or a lot, scroll to the top or bottom.
       Always type only words the user said; avoid keys for single letters, digits or signs. To select text use
       select "exact words", select from "first words" to "last words", or in a text field select the second
       paragraph (or sentence, or word); if several places read so, say which: select the second "words". Look at

@@ -49,7 +49,7 @@ import Testing
 
     static let apps = installed.map { NamedApp(name: $0, path: "/Applications/\($0).app") }
 
-    @Test(arguments: [("Botswana", "Botsun"), ("bots on", "Botsun"), ("Bot sun", "Botsun"), ("Botson", "Botsun"), ("but soon", "Botsun"),
+    @Test(arguments: [("Botswana", "Botsun"), ("bots on", "Botsun"), ("bots in", "Botsun"), ("Bot sun", "Botsun"), ("Botson", "Botsun"), ("but soon", "Botsun"),
                       ("goes tea", "Ghostty"), ("ghost tea", "Ghostty"), ("rake cast", "Raycast"), ("Ray cost", "Raycast"),
                       ("text at it", "TextEdit"), ("wrecks", "Rex"), ("obsidion", "Obsidian"), ("hammer spoon", "Hammerspoon"),
                       ("sefari", "Safari")])
@@ -57,8 +57,30 @@ import Testing
         #expect(AppNames.bySound(heard, in: Self.apps) == .clear(Self.apps.first { $0.name == name }!))
     }
 
+    /// What Parakeet wrote for “Open …” and “Switch to …” in the bench of voice/, with four voices, where it was not the
+    /// name: most come to the app meant, the others to none.
+    @Test func whatTheRecognizerWroteOpensTheAppMeantOrNone() {
+        let wrote = [
+            "Botsun": ["bots in", "bots in", "bots in", "bots in", "Botson"],
+            "Ghostty": ["ghosty", "Ghosty", "ghosty", "Ghosty", "Ghosty", "ghosty", "ghost tea", "Ghost Te"],
+            "Typora": ["Taikora", "Tipora", "type aura", "type aura", "type aura", "type aura"],
+            "Itsycal": ["itsical", "its own", "it circle", "Ipsucle", "its equal", "its equal", "its cockle"],
+            "iTerm": ["it urn", "a term", "a term", "it in", "a term", "it M", "item"],
+        ]
+        var right = 0
+        for (name, words) in wrote {
+            for heard in words {
+                guard case .clear(let app) = AppNames.bySound(heard, in: Self.apps) else { print("NONE \(heard) for \(name)"); continue }
+                #expect(app.name == name, "\(heard)")
+                right += 1
+            }
+        }
+        print("BY SOUND \(right) of \(wrote.values.joined().count)")
+        #expect(right >= 21)
+    }
+
     /// Near enough to be named, not to be opened.
-    @Test(arguments: [("Boston", "Botsun"), ("box son", "Botsun"), ("Watson", "Botsun"), ("Cloud", "Claude"), ("Box", "Books"),
+    @Test(arguments: [("Boston", "Botsun"), ("box son", "Botsun"), ("box in", "Botsun"), ("Watson", "Botsun"), ("Cloud", "Claude"), ("Box", "Books"),
                       ("flex", "Plex"), ("ex code", "Xcode"), ("Ghost", "Ghostty"), ("contact", "Contacts")])
     func saysWhatComesNear(_ heard: String, _ name: String) {
         guard case .near(let names) = AppNames.bySound(heard, in: Self.apps) else { Issue.record("\(heard) opens an app"); return }

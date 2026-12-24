@@ -9,8 +9,10 @@
   83 of 144 clicks right instead of 68, and Apple's recognizer 114 instead of 83; ordinary commands did not get worse.
   Names stay in memory, and nothing is read in password managers, fields, documents or messages; see the README.
 - A plain spoken click whose words are nowhere on the screen is compared by sound with the names of the controls there:
-  `Heard “rows”, clicked “Rose”`. Only one clear match without a risky word is clicked, with every usual check;
+  `Heard “rows”, clicked “Rose”`. Only one clear match without a word that is risky or approves something is clicked, with every usual check;
   otherwise the names that come near go to the agent with the request.
+  A name that only goes on where the other ends is not (“Dana” for “Dan”). Known limit: names that sound the same, such
+  as Rose and Ross, cannot be told apart.
 - A spoken request to open, switch to or hide an app that no app has the name of goes by sound too: `Heard “Botswana”,
   opened “Botsun”`. Only one clear match counts; otherwise nothing opens and the apps that come near are named. Names
   typed for `wrangle do` and the agent's still have to be right.

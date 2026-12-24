@@ -313,6 +313,7 @@ extension ThisMac {
         }
         switch outcome {
         case .mouse(let why):
+            if !why.leavesSound { NamedElements.bySound = false }
             let began = Date()
             defer {
                 trace.add("mouse", Int(Date().timeIntervalSince(began) * 1000))

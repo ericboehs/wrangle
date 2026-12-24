@@ -85,6 +85,7 @@ enum ThisMac {
             if flag == "--check-only" { checkOnly = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
+            if flag == "--no-groups" { NamedElements.groups = false; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }

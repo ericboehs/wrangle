@@ -78,6 +78,30 @@ final class NamedElementTests: XCTestCase {
         XCTAssertNil(sound("rows", [Item("AXWebArea", in: at(0, 0, 400, 400), holds: [Item("AXGroup", ["Rose"])])]))
     }
 
+    func testNoApprovalAndNoMessageGoesBySound() {
+        XCTAssertNil(sound("rows", [Item("AXButton", ["Rose"], help: "Proceed")]))
+        XCTAssertNil(sound("rows", [Item("AXButton", ["Rose"], holds: [Item("AXStaticText", ["Try again"])])]))
+        // A mail's row: who wrote, and in another cell what about. The table gives the cells again by column.
+        func cell(_ text: String, _ x: Double) -> Item { Item("AXCell", in: at(x, 130, 40, 20), holds: [Item("AXStaticText", [text], in: at(x, 132, 40, 10))]) }
+        let table = Item("AXTable", in: at(0, 120, 300, 60), holds: [
+            Item("AXRow", in: at(0, 130, 200, 20), holds: [cell("Earl", 10), cell("Rose", 60)]),
+            Item("AXColumn", in: at(60, 120, 40, 60), holds: [cell("Rose", 60)])])
+        XCTAssertEqual(sound("URL", [table]), "Earl")
+        XCTAssertNil(sound("rows", [table]))
+        XCTAssertEqual(tree([table]).bySound("rows").near, [])
+        let bubble = tree([Item("AXGroup", ["Rose"])])
+        XCTAssertEqual(bubble.bySound("rows").found?.name, "Rose")
+        XCTAssertNil(bubble.bySound("rows", groups: false).found)
+        XCTAssertEqual(bubble.bySound("rows", groups: false).near, [])
+    }
+
+    func testNothingGoesBySoundWhenSomethingMayHaveTheName() {
+        for why in [PressDecline.otherWindow, .several, .behindSheet, .kind, .cutShort, .covered, .changed, .risky, .web] {
+            XCTAssertFalse(why.leavesSound, why.rawValue)
+        }
+        for why in [PressDecline.noName, .off, .drawsPages, .unreadable] { XCTAssertTrue(why.leavesSound, why.rawValue) }
+    }
+
     func testOnlyALonePlainClickMayGoBySound() throws {
         let click = #"{"action":"click","says":"rows"}"#
         func may(_ batch: String) throws -> Bool { LocalBatch.mayGoBySound(try LocalBatch.parse(batch)) }

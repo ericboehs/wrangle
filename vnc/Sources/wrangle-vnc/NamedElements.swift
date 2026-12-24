@@ -18,6 +18,8 @@ enum NamedElements {
     /// `--by-sound`, from Wrangle Voice for one plain click, or one app to open or hide: a name that is nowhere may have
     /// been heard wrongly.
     static var bySound = false
+    /// Off with `--no-groups`, for an app where the label of a group may be a message.
+    static var groups = true
     /// The name clicked in place of the words heard, and the names that came near when none was.
     static var sounded: (heard: String, name: String)?
     static var near: [String] = []
@@ -122,7 +124,7 @@ enum NamedElements {
         case .several(let found): return NamedFind(.ambiguous(found.map(match)))
         case .none(let note):
             guard bySound else { return NamedFind(.none, note: note) }
-            let sound = tree.bySound(query)
+            let sound = tree.bySound(query, groups: groups)
             if let (index, name) = sound.found {
                 sounded = (FocusGuard.quoteLine(query), FocusGuard.quoteLine(name))
                 return pick(index, name)

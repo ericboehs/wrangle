@@ -148,11 +148,13 @@ public struct Plan: Equatable, Sendable {
     /// After a yes to exactly these reasons of the Mac tool's; without one, a lone plain click or app may go by sound.
     public func arguments(allowing reasons: [String]) -> [String] {
         guard reasons.isEmpty else { return arguments + reasons.flatMap { ["--allow-ask", $0] } }
-        return arguments + (bySound ? ["--by-sound"] : [])
+        return arguments + (bySound ? (messages ? ["--no-groups"] : []) + ["--by-sound"] : [])
     }
 
     /// One plain click that asks nothing, in an app whose names may be read, or one app to open or hide.
     private let bySound: Bool
+    /// The label of a group may be a message there.
+    private let messages: Bool
 
     private static let sounding = "Sounds like: "
     private static let clicked = "Heard “"
@@ -174,7 +176,11 @@ public struct Plan: Equatable, Sendable {
     /// For the trace: names from the screen stay out of it.
     public static func withoutNames(_ text: String) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            line.contains(clicked) && line.contains("”, clicked “") ? "clicked by sound"
+            // Listed places are indented; the others quote a name, or a word of one.
+            if line.hasPrefix("  ") || line.contains("” only sounds like what was said") || line.contains("in its name also says") {
+                return "names on the screen"
+            }
+            return line.contains(clicked) && line.contains("”, clicked “") ? "clicked by sound"
                 : line.hasPrefix(sounding) || line.hasPrefix("It sounds like “") ? "sounds like names on the screen" : String(line)
         }.joined(separator: "\n")
     }
@@ -249,6 +255,7 @@ public struct Plan: Equatable, Sendable {
             if step.pastes { pasting = true }
         }
         self.risky = risky
+        messages = ScreenNames.hasMessages(app: app, bundle: bundle)
         let only = steps.count == 1 ? steps[0] : nil
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
         bySound = lone && !risky || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil

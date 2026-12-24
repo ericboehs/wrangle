@@ -104,6 +104,12 @@ private func text(_ value: String) -> Item { Item("AXStaticText", value: value) 
         #expect(try !plan(batch).contains("--by-sound"), "\(batch)")
     }
     #expect(try !plan("[\(click)]", app: "1Password", bundle: "com.1password.1password").contains("--by-sound"))
+    // Where the label of a group may be a message, groups are left out.
+    #expect(try plan("[\(click)]", app: "Messages", bundle: "com.apple.MobileSMS").suffix(2) == ["--no-groups", "--by-sound"])
+    #expect(try !plan("[\(click)]").contains("--no-groups"))
+    for name in ["Quit", "Clear All", "Archive", "Disable", "Cut", "Paste", "Proceed", "Send"] {
+        #expect(Vocabulary.screen([name], isWord: { _ in true }).isEmpty, "\(name)")
+    }
     // One app to open or hide, whatever is in front.
     for batch in [#"[{"action":"open","app":"Botswana"}]"#, #"[{"action":"hide","app":"Botswana"}]"#] {
         #expect(try plan(batch).last == "--by-sound")
@@ -126,6 +132,11 @@ private func text(_ value: String) -> Item { Item("AXStaticText", value: value) 
     #expect(Plan.sounds("STOPPED").isEmpty && Plan.failure("STOPPED") == "STOPPED")
     // Names from the screen are not traced.
     for text in [plan.report(done), plan.report(still), Plan.failure(missed), missed] {
+        #expect(!Plan.withoutNames(text).contains("Rose"), "\(text)")
+    }
+    for text in ["step 1 click \"rows\" STOPPED: 2 places say that\n  \"Rose\" at 1,2 3x4\n  1. \"Rose\" at 1,2 3x4",
+                 "“Rose” only sounds like what was said, and needs your yes; say its name",
+                 "what has that in its name also says \"Rose\"; say its whole name"] {
         #expect(!Plan.withoutNames(text).contains("Rose"), "\(text)")
     }
     let line = AgentReply.request(3, "click rows", app: "Botsun", sounds: ["Rose"]).line

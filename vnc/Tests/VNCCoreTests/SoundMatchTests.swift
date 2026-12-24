@@ -35,6 +35,21 @@ import Testing
         #expect(SoundMatch.choose("build five", among: ["Build 5"]) == .clear("Build 5"))
     }
 
+    @Test(arguments: [("precede", "Proceed"), ("a grey", "Agree"), ("continued", "Continue"), ("executed", "Execute"), ("try a gain", "Try again"),
+                      ("oh k", "OK"), ("aloud", "Allow"), ("except", "Accept"), ("ran", "Run"), ("conform", "Confirm"), ("yess", "Yes"),
+                      ("oh kay", "Okay")])
+    func neverAnApproval(_ heard: String, _ name: String) {
+        #expect(SoundMatch.choose(heard, among: [name, "Rose"]) != .clear(name))
+        #expect(SoundMatch.choose(name, among: [heard]) == .likely([]))
+    }
+
+    /// The one meant may be out of sight.
+    @Test(arguments: [("Dan", "Dana"), ("Dan", "Don"), ("Eric", "Erica"), ("Erik", "Erica"), ("mute", "Meet"), ("leave", "Live"),
+                      ("save", "Safe"), ("Dan Smith", "Don Smith"), ("pull request", "Pull requests"), ("the Dan row", "Dana")])
+    func aNameThatIsAnotherIsOnlyOffered(_ heard: String, _ name: String) {
+        #expect(SoundMatch.choose(heard, among: [name]) == .likely([name]))
+    }
+
     @Test func aFullWindowIsComparedInAMoment() {
         let names = (0..<2000).map { "\(screen[$0 % screen.count]) \(["plan", "report", "draft"][$0 % 3]) x\($0)" }
         let took = ContinuousClock().measure { _ = SoundMatch.choose("box and builder", among: names + ["Botsun Builder"]) }

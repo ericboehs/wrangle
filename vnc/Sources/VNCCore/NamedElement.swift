@@ -238,8 +238,8 @@ public struct NamedTree: Sendable {
     }
 
     /// The names of what a click may press, for one the recognizer spelled as other words. Of a row only the first text:
-    /// what follows may be a message.
-    func spokenNames() -> [String] {
+    /// what follows may be a message. `groups`: a labelled group counts too; not in a chat, where it may be a message.
+    func spokenNames(groups: Bool = true) -> [String] {
         var rows = Set<Int>()
         return nodes.indices.flatMap { index -> [String] in
             let node = nodes[index]
@@ -247,14 +247,19 @@ public struct NamedTree: Sendable {
                 !names(of: node).isEmpty
             else { return [] }
             let names = names(of: node)
+            let around = ancestors(of: index)
+            // A table gives its cells a second time, by column.
+            guard !around.contains(where: { nodes[$0].role == "AXColumn" }) else { return [] }
             guard let control = control(of: index) else {
                 // A Catalyst app gives the items of a sidebar as plain groups. On a web page one is any piece of it.
-                let page = ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
-                return node.role == "AXGroup" && !page ? names : []
+                let page = around.contains { nodes[$0].role == "AXWebArea" }
+                return groups && node.role == "AXGroup" && !page ? names : []
             }
             guard nodes[control].enabled, !FocusGuard.textRoles.contains(nodes[control].role) else { return [] }
             guard Self.rows.contains(nodes[control].role) else { return names }
-            return rows.insert(control).inserted ? names : []
+            // A row may have a cell for each of its texts.
+            let row = ([index] + around).first { nodes[$0].role == "AXRow" } ?? control
+            return rows.insert(row).inserted ? names : []
         }
     }
 
@@ -262,8 +267,8 @@ public struct NamedTree: Sendable {
 
     /// What `query` sounds like when nothing has it as its name: the element to click and its name, and the names that
     /// come near. Nothing to click in a tree that was not read whole, as another may sound just like it.
-    public func bySound(_ query: String) -> (found: (index: Int, name: String)?, near: [String]) {
-        switch SoundMatch.choose(query, among: spokenNames()) {
+    public func bySound(_ query: String, groups: Bool = true) -> (found: (index: Int, name: String)?, near: [String]) {
+        switch SoundMatch.choose(query, among: spokenNames(groups: groups)) {
         case .clear(let name): (sure(name), [name])
         case .likely(let names): (nil, names)
         }
@@ -273,7 +278,7 @@ public struct NamedTree: Sendable {
         guard complete,
             case .found(let index) = choose(name, strict: false),
             // All the button says of itself, its help too.
-            Self.unsaid("", in: label(of: index, byHelp: true), strict: true) == nil,
+            label(of: index, byHelp: true).allSatisfy(SoundMatch.harmless),
             Self.match(name, anyOf: nodes[index].names) == .exact
         else { return nil }
         // Turned off controls were left out by `choose`.

@@ -28,12 +28,15 @@ public enum SoundMatch {
         let likely = Choice.likely(scored.prefix(mostLikely).map(\.name))
         guard let best = scored.first, best.score >= clear,
             scored.count == 1 || best.score - scored[1].score >= ahead,
-            same(heard, best.name), harmless(best.name)
+            same(heard, best.name), harmless(best.name), mayBeControl(heard, best.name)
         else { return likely }
         return .clear(best.name)
     }
 
-    static func harmless(_ text: String) -> Bool { NamedTree.unsaid("", in: [text], strict: true) == nil }
+    /// Neither risky nor what approves something: the user was asked about the words heard, never about the name.
+    static func harmless(_ text: String) -> Bool {
+        [true, false].allSatisfy { NamedTree.unsaid("", in: [text], strict: $0) == nil }
+    }
 
     /// Nothing in them says that they are different things, however alike they sound.
     static func same(_ heard: String, _ name: String) -> Bool { numbers(heard) == numbers(name) && !opposite(heard, name) }
@@ -140,7 +143,7 @@ public enum SoundMatch {
         ("er", "R"), ("ir", "R"), ("ur", "R"), ("yr", "R"),
         ("ee", "I"), ("ea", "I"), ("ie$", "I"), ("ie", "I"), ("ei", "E"), ("ey", "I"), ("ai", "E"), ("ay", "E"),
         ("oa", "O"), ("oe", "O"), ("ow$", "O"), ("ows$", "Os"), ("ow", "W"), ("ou", "W"), ("oo", "U"), ("oy", "OI"), ("oi", "OI"),
-        ("au", "O"), ("aw", "O"), ("ue", "U"), ("ui", "U"), ("ew", "U"),
+        ("au", "O"), ("aw", "O"), ("ue", "U"), ("uil", "Il"), ("ui", "U"), ("ew", "U"),
         ("a", "A"), ("e", "E"), ("i", "I"), ("o", "O"), ("u", "U"), ("^y", "y"), ("y$", "I"), ("y", "I"),
         ("z", "s"),
     ]
@@ -197,8 +200,25 @@ public enum SoundMatch {
     /// One that is the beginning of the other was heard as a word of its own: Ghost, Blend and Calendars are other apps
     /// than Ghostty, Blender and Calendar.
     static func mayBeApp(_ heard: String, _ name: String) -> Bool {
+        !otherApps.contains(words(heard).joined()) && mayBe(heard, name)
+    }
+
+    /// Whether the words heard may stand for a control. The one meant may be scrolled out of sight or missing, and Dana is
+    /// not Dan, nor Erica Erik, nor Dan Smith Don Smith.
+    static func mayBeControl(_ heard: String, _ name: String) -> Bool {
+        func parts(_ text: String) -> [String] { text.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+        return asked(heard).contains { said in
+            let goesOn = readings(said).contains { one in
+                readings(name).contains { one != $0 && (one.starts(with: $0) || $0.starts(with: one)) }
+            }
+            let (one, other) = (parts(said), parts(name))
+            return !goesOn && mayBe(said, name) && (one.count != other.count || zip(one, other).allSatisfy(mayBe))
+        }
+    }
+
+    private static func mayBe(_ heard: String, _ name: String) -> Bool {
         let (one, other) = (words(heard).joined(), words(name).joined())
-        guard one == other || !(one.hasPrefix(other) || other.hasPrefix(one)), !otherApps.contains(one) else { return false }
+        guard one == other || !(one.hasPrefix(other) || other.hasPrefix(one)) else { return false }
         return readings(heard).contains { said in
             readings(name).contains { there in
                 let begins = said[0] == there[0] || (vowels.contains(said[0]) && vowels.contains(there[0]))

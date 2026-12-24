@@ -34,6 +34,12 @@ public enum PressDecline: String, Error, Equatable, Sendable {
     case changed = "it changed while it was read"
     case notTaken = "the app did not take it"
 
+    /// The app's windows were not read, or nothing there has that name. For any other reason something may have it, and then
+    /// nothing else is clicked because it sounds like it.
+    public var leavesSound: Bool {
+        [.off, .agent, .answered, .kindOfClick, .laterWords, .dialog, .menu, .drawsPages, .unreadable, .noName].contains(self)
+    }
+
     /// What may be over in a moment while the step before is still showing: a sheet slides in, a list fills. Nothing was
     /// sent for any of them, so the same click may be tried again.
     public var passes: Bool {

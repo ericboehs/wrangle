@@ -74,8 +74,9 @@ public enum Risk {
     }
 
     /// A word that asks anywhere, or approves something in the apps above.
+    /// The last ones a click does not ask about when they are said, but nothing is to be heard as them either.
     static func mentions(_ name: String) -> Bool {
-        [label, approval].contains { name.range(of: $0, options: .regularExpression) != nil }
+        [label, approval, #"(?i)\b(?:quit|clear|archive|disable|cut|paste)\b"#].contains { name.range(of: $0, options: .regularExpression) != nil }
     }
 
     static func key(_ combo: String, in app: App) -> Bool {

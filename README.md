@@ -675,7 +675,8 @@ The app holds the SHA-256 of each file of that model, from one named commit on H
 download and at every start, before loading them (about half a second, in the background), and otherwise uses Apple's
 model and says so. A model you already have stays if it is the same.
 Parakeet listens a little harder for the names of your installed and running apps and for the command words; names
-made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they can't replace what you said.
+made of ordinary words (Notes, Slack, Visual Studio Code) are left out there so they can't replace what you said. Right
+after “open”, “switch to” and “hide” it expects all of them, up to 150, running apps first.
 
 While a session listens, both recognizers also expect the **names of the controls in the front window**: buttons, links,
 tabs, rows, labelled groups such as a sidebar's, and the titles in the menu bar. A name with an unusual word (“Botsun
@@ -684,7 +685,7 @@ Builder”) counts wherever you say it; one of ordinary words (“Rose”, “Sa
 expected. They are read in the background when the front app or window changes and when you start to speak, for about
 150 ms and 1,500 elements at most; up to 150 names of three words and 30 characters are kept, and what was read last is
 used, so neither the microphone nor a result waits for them. Chrome's pages give no names until something else has
-turned their accessibility on. Apple's recognizer takes up to 50 of them and uses its dictation model for that
+turned their accessibility on. Apple's recognizer takes up to 50 of them, and 20 app names, and uses its dictation model for that
 (the plain one ignores names); a sentence that comes before it is ready is heard without them.
 
 These names **stay in this app's memory** until the next reading or the end of the session: they are never written to
@@ -728,7 +729,16 @@ a control's name neither, they are compared by sound with the names of the contr
 match it is clicked, with every usual check before a click, and the card says so: `Heard “rows”, clicked “Rose”`. Two
 that sound alike, a weak match, another number (“Build 5” for “build nine”), an opposite (“Unlock” for “lock”), a risky
 word in what you said or in the name, or a window that could not be read whole are not clicked: the request goes to the
-agent, or is shown as not done, with the names that come near. Nothing else goes by sound: not typing, opening or
+agent, or is shown as not done, with the names that come near.
+
+The same holds for an app. When the whole spoken request opens, switches to or hides one and no app has that name, the
+name is compared by sound with your installed and running apps: `Heard “Botswana”, opened “Botsun”`. An app that has the
+name always wins. If two sound alike, or none is close enough, nothing opens and you are told which come near: `there is
+no app named "Boston"; near it: "Botsun"`. Apps are matched more strictly than controls, since the app you meant may not
+be installed: a short name must sound the same (“Box” never opens Books), and the names of some other apps are left out.
+A real app with an almost identical name could still be taken for one you have.
+
+Nothing else goes by sound: not typing, quitting, closing or
 selecting, no right or double click, no click that is part of a longer request, nothing that asks first, and no spoken
 yes. `wrangle do` in a terminal and the agent's own clicks never do. The rules for sounds are for English.
 

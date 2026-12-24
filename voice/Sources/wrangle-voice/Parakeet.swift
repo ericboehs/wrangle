@@ -6,6 +6,7 @@ import VoiceCore
 actor Parakeet {
     private let manager = AsrManager(config: .default)
     private var names: [String]?
+    private var apps = ExpectedApps()
     private var screen = Expected()
 
     static func load(names: [String]?, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> Parakeet {
@@ -29,12 +30,15 @@ actor Parakeet {
         try? FileManager.default.removeItem(at: folder.appending(path: ".fluidaudio-revision"))
     }
 
-    /// 16 kHz mono samples. `names`: app names to listen for, or nil for none. `screen`: the names on the screen.
-    func transcribe(_ samples: [Float], names: [String]?, screen: Expected = Expected()) async throws -> String {
-        if names != self.names || screen != self.screen {
+    /// 16 kHz mono samples. `names`: names to listen for anywhere, or nil for none. `apps`: those to listen for after
+    /// “open” and the like. `screen`: the names on the screen.
+    func transcribe(_ samples: [Float], names: [String]?, apps: ExpectedApps = ExpectedApps(),
+                    screen: Expected = Expected()) async throws -> String {
+        if names != self.names || apps != self.apps || screen != self.screen {
             self.names = names
+            self.apps = apps
             self.screen = screen
-            let terms = (names.map { Vocabulary.terms($0, isWord: WordList.has) } ?? []) + screen.parakeet
+            let terms = (names.map { Vocabulary.terms($0, isWord: WordList.has) } ?? []) + apps.parakeet + screen.parakeet
             await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
         }
         // The shortest audio Parakeet takes is 0.3 s; a tap with nothing said is padded with silence.
@@ -44,8 +48,13 @@ actor Parakeet {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The names to expect anywhere: of the user's agents, then of the apps.
+    @MainActor static func appNames() -> [String] { AgentDesk.names + apps() }
+
+    @MainActor static func expectedApps() -> ExpectedApps { Vocabulary.apps(apps(), isWord: WordList.has) }
+
     /// Installed and running apps, running first. Listing the folders takes a few milliseconds.
-    @MainActor static func appNames() -> [String] {
+    @MainActor static func apps() -> [String] {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
             .compactMap(\.localizedName)
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -55,7 +64,7 @@ actor Parakeet {
             ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
                 .map { String($0.dropLast(4)) }.sorted()
         }
-        return AgentDesk.names + running + installed
+        return running + installed
     }
 }
 
@@ -86,6 +95,8 @@ final class Hearing {
     private var state = State.off { didSet { prepareApple() } }
     private var note: String?
     private var screen = Expected()
+    /// A session listens: only then does Apple's recognizer keep the names ready.
+    var listening = false { didSet { if listening != oldValue { prepareApple() } } }
     private let apple = AppleSpeech()
 
     /// The names on the screen now, for the sentences from here on.
@@ -98,7 +109,8 @@ final class Hearing {
     private func prepareApple() {
         var hears = true
         if engine == .parakeet, keep == nil, case .ready = state { hears = false }
-        apple.expect(hears && !screen.isEmpty ? screen.apple : [])
+        guard hears, vocabulary, listening else { return apple.expect([]) }
+        apple.expect(screen.apple(with: Parakeet.expectedApps()))
     }
 
     /// Takes the leading `--speech ENGINE`, `--keep DIR` and `--no-vocabulary` and returns the rest.
@@ -156,7 +168,8 @@ final class Hearing {
             switch state {
             case .ready(let parakeet):
                 let names = vocabulary ? Parakeet.appNames() : nil
-                do { heard = try await parakeet.transcribe(samples, names: names, screen: screen) } catch {
+                let apps = vocabulary ? Parakeet.expectedApps() : ExpectedApps()
+                do { heard = try await parakeet.transcribe(samples, names: names, apps: apps, screen: screen) } catch {
                     problem = "Parakeet failed: \(error.localizedDescription)"
                 }
             case .loading(let step): problem = "The speech model is still \(step)."
@@ -188,7 +201,8 @@ final class Hearing {
     func guess(_ samples: [Float]) async -> String? {
         guard engine == .parakeet, case .ready(let parakeet) = state else { return nil }
         let names = vocabulary ? Parakeet.appNames() : nil
-        return try? await parakeet.transcribe(samples, names: names, screen: screen)
+        let apps = vocabulary ? Parakeet.expectedApps() : ExpectedApps()
+        return try? await parakeet.transcribe(samples, names: names, apps: apps, screen: screen)
     }
 
     /// What the last recording's panel should add, once.

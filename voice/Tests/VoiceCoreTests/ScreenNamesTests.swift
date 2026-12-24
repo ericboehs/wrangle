@@ -97,11 +97,19 @@ private func text(_ value: String) -> Item { Item("AXStaticText", value: value) 
     #expect(try plan("[\(click)]") == ["r", "--app", "Botsun", "--require-front", "--by-sound"])
     for batch in ["[\(click),{\"action\":\"type\",\"text\":\"hi\"}]", #"[{"action":"click","says":"rows","number":2}]"#,
                   #"[{"action":"click","says":"rows","button":"right"}]"#, #"[{"action":"click","says":"rows","count":2}]"#,
-                  #"[{"action":"click","says":"Send"}]"#, #"[{"action":"click","says":"Paste"}]"#, #"[{"action":"open","app":"Rows"}]"#,
+                  #"[{"action":"click","says":"Send"}]"#, #"[{"action":"click","says":"Paste"}]"#, #"[{"action":"open","app":"Rows"},{"action":"type","text":"hi"}]"#,
+                  "[{\"action\":\"hide\",\"app\":\"Rows\"},\(click)]", #"[{"action":"open","url":"https://example.com"}]"#,
+                  #"[{"action":"key","key":"super+q"}]"#, #"[{"action":"place","to":"left-half"}]"#,
                   #"[{"action":"type","text":"rows"}]"#, #"[{"action":"key","key":"Return"}]"#] {
         #expect(try !plan(batch).contains("--by-sound"), "\(batch)")
     }
     #expect(try !plan("[\(click)]", app: "1Password", bundle: "com.1password.1password").contains("--by-sound"))
+    // One app to open or hide, whatever is in front.
+    for batch in [#"[{"action":"open","app":"Botswana"}]"#, #"[{"action":"hide","app":"Botswana"}]"#] {
+        #expect(try plan(batch).last == "--by-sound")
+        let yes = try Plan(request: "r", batch: batch, app: "Botsun", bundle: "x.botsun").arguments(allowing: ["why"])
+        #expect(!yes.contains("--by-sound"))
+    }
     let asked = try Plan(request: "r", batch: "[\(click)]", app: "Botsun", bundle: "x.botsun").arguments(allowing: ["why"])
     #expect(!asked.contains("--by-sound"))
 }

@@ -300,6 +300,7 @@ final class App: NSObject {
         showListening()
         micWatch.start()
         inputWatch.start()
+        Hearing.shared.listening = true
         if Hearing.shared.vocabulary { nameWatch.start() }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
@@ -336,6 +337,7 @@ final class App: NSObject {
         micWatch.stop()
         inputWatch.stop()
         nameWatch.stop()
+        Hearing.shared.listening = false
         let work = stopWork()
         endAgent()
         leaving = Task { await work?.value }

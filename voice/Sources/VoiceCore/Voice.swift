@@ -145,13 +145,13 @@ public struct Plan: Equatable, Sendable {
     /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
     public var arguments: [String] { [request, "--app", app, "--require-front"] }
 
-    /// After a yes to exactly these reasons of the Mac tool's; without one, a lone plain click may go by sound.
+    /// After a yes to exactly these reasons of the Mac tool's; without one, a lone plain click or app may go by sound.
     public func arguments(allowing reasons: [String]) -> [String] {
         guard reasons.isEmpty else { return arguments + reasons.flatMap { ["--allow-ask", $0] } }
         return arguments + (bySound ? ["--by-sound"] : [])
     }
 
-    /// One plain click that asks nothing, in an app whose names may be read.
+    /// One plain click that asks nothing, in an app whose names may be read, or one app to open or hide.
     private let bySound: Bool
 
     private static let sounding = "Sounds like: "
@@ -229,7 +229,8 @@ public struct Plan: Equatable, Sendable {
         }
         self.risky = risky
         let only = steps.count == 1 ? steps[0] : nil
-        bySound = only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
+        let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
+        bySound = lone && !risky || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
             && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle)
         pastes = pasting
         returnsUnpasted = unpasted

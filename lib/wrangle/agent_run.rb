@@ -1,0 +1,119 @@
+# frozen_string_literal: true
+
+require "json"
+
+module Wrangle
+  # What the guard goes by in one request of the agent: what the user said, the apps it may act in, whether text is
+  # selected, the step asked about and the yes to it. `wrangle agent` keeps it in memory. It gives it to each tool it
+  # starts over the tool's stdin, and learns what changed from the tool's descriptor 3: never through a file or a
+  # variable, which pi, run by the same user, could write or see.
+  class AgentRun
+    REPORT = 3
+    # Set for a tool that was started with both pipes.
+    PIPES = "WRANGLE_AGENT_PIPES"
+
+    attr_reader :said, :pins, :selected, :pending, :drawing, :asks
+    attr_writer :approved
+
+    # pins: [name, bundle id] pairs. selected: "all", "text" or nil. asks: someone is there to say yes.
+    def initialize(said: "", pins: [], selected: nil, pending: nil, approved: nil, asks: false, held: false,
+                   input: nil, report: nil)
+      @said = said
+      @pins = pins
+      @selected = selected
+      @pending = pending
+      @approved = approved
+      @asks = asks
+      @held = held
+      @input = input
+      @report = report
+    end
+
+    # In the tool: the run it was started for.
+    def self.received = @received ||= receive
+
+    def self.receive
+      raise AgentGuard::Refused, "this is run by `wrangle agent` only" unless ENV.delete(PIPES) == "1"
+
+      report = IO.for_fd(REPORT, "w")
+      # Nothing the tool starts may hold it open.
+      report.close_on_exec = true
+      given = JSON.parse($stdin.gets.to_s.force_encoding(Encoding::UTF_8)).transform_keys(&:to_sym)
+      new(**given, input: $stdin, report:)
+    end
+    private_class_method :receive
+
+    # For the tool about to start. A question and its yes are for one call only, so both are gone afterwards.
+    def hand_over(held:)
+      line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:)
+      @pending = @approved = nil
+      line
+    end
+
+    # What the tool reported. One that was killed may have left half a line.
+    def learn(report)
+      report.each_line do |line|
+        change = JSON.parse(line)
+        @pins += [change["pin"]] if change["pin"]
+        @selected = change["selected"] if change.key?("selected")
+        @pending = change["pending"] if change.key?("pending")
+        @drawing = change["drawing"] if change.key?("drawing")
+      rescue JSON::ParserError
+        next
+      end
+    end
+
+    # A correction counts as said.
+    def correct(text) = @said += "\n#{text}"
+
+    def take_drawing
+      @drawing.tap { @drawing = nil }
+    end
+
+    # In the tool, once: the step asked about, with the yes to it, if any.
+    def take_pending
+      pending = @pending&.merge("yes" => @approved)
+      @pending = @approved = nil
+      pending
+    end
+
+    # In the tool: whether the user has spoken since it was asked for, as `wrangle agent` tells it. That stays so, since
+    # what they said may be a correction, and holds too once `wrangle agent` can no longer tell.
+    def held?
+      while !@held && @input&.wait_readable(0)
+        line = @input.gets
+        @held = line.nil? || line.strip == "hold"
+      end
+      @held
+    end
+
+    def pin(name, bundle)
+      @pins += [[name, bundle]]
+      tell(pin: [name, bundle])
+    end
+
+    def selected=(what)
+      @selected = what
+      tell(selected: what)
+    end
+
+    def ask(pending)
+      # As it will be when it comes back.
+      @pending = JSON.parse(JSON.generate(pending))
+      tell(pending:)
+    end
+
+    def draw(marks, avoid)
+      @drawing = { "marks" => marks, "avoid" => avoid }
+      tell(drawing: @drawing)
+    end
+
+    private
+
+    # At once, so that it is known even if the tool is ended.
+    def tell(change)
+      @report&.puts(JSON.generate(change))
+      @report&.flush
+    end
+  end
+end

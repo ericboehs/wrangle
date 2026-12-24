@@ -92,24 +92,18 @@ module Wrangle
       nil
     end
 
-    # front: [name, bundle id, window title, focused role, focused identifier], or a name alone. spoken: what the
-    # user said, for addresses and typing, with any correction said since (a file `wrangle agent` writes).
-    # pins: the file of apps this run may act in, one
-    # "name<TAB>bundle" a line; nil when not pinned. asks: someone is there to say yes, so a risky step is put to
-    # them instead of refused; what is never allowed stays refused.
-    def initialize(front: self.class.front, spoken: self.class.spoken, pins: ENV.fetch("WRANGLE_AGENT_PINS", nil),
-                   browser: -> { self.class.browser }, asks: ENV["WRANGLE_AGENT_ASKS"] == "1")
+    # front: [name, bundle id, window title, focused role, focused identifier], or a name alone. run: the AgentRun with
+    # the apps this run may act in and the selection it left; nil when not pinned. spoken: what the user said, for
+    # addresses and typing, with any correction said since. asks: someone is there to say yes, so a risky step is
+    # put to them instead of refused; what is never allowed stays refused.
+    def initialize(front: self.class.front, run: AgentRun.received, spoken: run&.said,
+                   browser: -> { self.class.browser }, asks: run&.asks)
       @front, @bundle, *@context = Array(front).map { _1.to_s.strip }
       @front = @front.to_s
       @spoken = spoken.to_s
-      @pins = pins
+      @run = run
       @browser = browser
       @asks = asks
-    end
-
-    def self.spoken
-      said = ENV.fetch("WRANGLE_AGENT_SAID", nil)
-      [ENV.fetch("WRANGLE_AGENT_REQUEST", nil), said && File.exist?(said) ? File.read(said) : nil].compact.join("\n")
     end
 
     # Only looking: the app in front, which must be one this run may act in.
@@ -187,11 +181,6 @@ module Wrangle
                                               reasons.uniq.sort]))
     end
 
-    # Written when the run starts: the app in front when the user confirmed.
-    def self.pin(path, name, bundle)
-      File.write(path, "#{name}\t#{bundle}\n", mode: "a", perm: 0o600)
-    end
-
     private
 
     def normalize(name) = name.to_s.downcase.delete_suffix(".app").squeeze(" ").strip
@@ -210,12 +199,9 @@ module Wrangle
     end
 
     def check_pinned
-      return unless @pins
+      return if @run.nil? || @run.pins.any? { |name, bundle| same?(name, bundle) }
 
-      pinned = File.exist?(@pins) ? File.readlines(@pins, chomp: true).map { _1.split("\t", 2) } : []
-      return if pinned.any? { |name, bundle| same?(name, bundle) }
-
-      refuse("#{@front} came to the front; this run only acts in #{pinned.map(&:first).uniq.join(", ")}")
+      refuse("#{@front} came to the front; this run only acts in #{@run.pins.map(&:first).uniq.join(", ")}")
     end
 
     def same?(name, bundle)
@@ -226,20 +212,20 @@ module Wrangle
 
     # The apps a checked batch opens may come to the front in later calls.
     def pin(steps)
-      return unless @pins
+      return unless @run
 
       steps.each do |step|
         next unless step["action"] == "open"
 
         name, bundle = step["app"] ? [step["app"], ""] : @browser.call
         refuse("cannot identify the default browser") if name.to_s.empty?
-        self.class.pin(@pins, name, bundle)
+        @run.pin(name, bundle.to_s)
       end
     end
 
     def check_all(steps, selected)
       app = [@front, @bundle]
-      @selected = selected.nil? ? kept_selection : selected
+      @selected = selected.nil? ? @run&.selected : selected
       steps.map do |step|
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         before = @selected
@@ -250,18 +236,11 @@ module Wrangle
       end
     end
 
-    def kept_selection
-      return unless @pins && File.exist?(selection_file)
-
-      File.read(selection_file) == "text" ? "text" : "all"
-    end
-
-    def selection_file = "#{@pins}.selected"
-
     def remember_selection
-      return unless @pins
+      return unless @run
 
-      @selected ? File.write(selection_file, @selected.to_s, perm: 0o600) : FileUtils.rm_f(selection_file)
+      kind = @selected == "text" ? "text" : "all"
+      @run.selected = (kind if @selected)
     end
 
     # The Mac tool also turns the two characters backslash-n into Return.

@@ -5,8 +5,8 @@ require "tmpdir"
 require "fileutils"
 
 module Wrangle
-  # Stops reach every process of a run. The tool pi runs leads a group of its own, whose number it leaves in the
-  # run's folder, so that a stop can end it and wait for it without ending pi.
+  # Stops reach every process of a run. The tool run for pi (AgentBroker) leads a group of its own, so that a stop
+  # can end it and wait for it without ending pi.
   module AgentGroups
     # Seconds between asking pi and its helpers to stop and making them.
     GRACE = 1
@@ -26,13 +26,6 @@ module Wrangle
       false
     end
 
-    def tool_group
-      id = Integer(File.read(path("tool")), 10, exception: false) if @dir
-      id if id && id > 1
-    rescue Errno::ENOENT
-      nil
-    end
-
     # Returns once the tool has exited: TERM lets it release keys and buttons, KILL if it is still there after GRACE.
     def end_tool
       id = tool_group or return
@@ -42,7 +35,6 @@ module Wrangle
         group("KILL", id) if clock > deadline
         sleep 0.02
       end
-      FileUtils.rm_f(path("tool"))
     end
   end
 
@@ -55,17 +47,11 @@ module Wrangle
       problem(data["result"]) if data["toolName"] == "act" && data["isError"]
     end
 
-    # What the draw tool placed goes to the app once, checked again here; the file is gone afterwards.
+    # What the draw tool placed goes to the app once, checked again here.
     def drawn
-      file = path("drawing.json")
-      return unless File.exist?(file)
-
-      drawing = JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub)
-      File.delete(file)
+      drawing = @run.take_drawing or return
       marks = AgentDraw.clean(drawing["marks"])
       emit("draw", marks:, avoid: AgentDraw.boxes(drawing["avoid"])) if marks.any?
-    rescue JSON::ParserError, EncodingError, NoMethodError, TypeError
-      FileUtils.rm_f(file)
     end
 
     # Why an act step failed, for the voice app's trace: the tool's own lines, without the list of places on the
@@ -79,6 +65,7 @@ module Wrangle
 
   class AgentCommand
     include AgentGroups
+    include AgentBroker
     include AgentToolEnds
 
     EXE = File.expand_path("../../exe/wrangle", __dir__)
@@ -131,8 +118,9 @@ module Wrangle
     def self.tool(argv)
       return 5 unless VoiceCommand.mac?
 
-      leave_group
-      return exec(VncTool.binary, *AgentGuard.new.look, "--shot", ENV.fetch("WRANGLE_AGENT_SHOT")) if argv == ["look"]
+      if argv == ["look"]
+        return exec(VncTool.binary, *AgentGuard.new.look, "--shot", ENV.fetch("WRANGLE_AGENT_SHOT"), in: File::NULL)
+      end
       return AgentDraw.tool(argv) if argv.first == "draw"
 
       from = argv.size == 4 && argv[2] == "--from" && argv[3].match?(/\A\d+\z/)
@@ -142,11 +130,6 @@ module Wrangle
     rescue AgentGuard::Refused => e
       warn e.message
       2
-    end
-
-    # Before anything is sent: the group a stop must reach, since it is not pi's own (agent/extension.ts).
-    def self.leave_group(dir = ENV.fetch("WRANGLE_AGENT_DIR", nil))
-      File.write(File.join(dir, "tool"), Process.pid.to_s, perm: 0o600) if dir && Process.getpgrp == Process.pid
     end
 
     USAGE = 'usage: wrangle agent "REQUEST" [--app NAME] [--model M] [--protocol]'
@@ -180,14 +163,9 @@ module Wrangle
       @asks = @protocol || @input.tty?
       Dir.mktmpdir("wrangle-agent") do |dir|
         @dir = dir
-        pins = path("pins")
-        AgentGuard.pin(pins, *front)
-        File.write(path("said"), "", perm: 0o600)
-        env = { "WRANGLE_AGENT_RUBY" => RbConfig.ruby, "WRANGLE_AGENT_SCRIPT" => EXE,
-                "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_PINS" => pins,
-                "WRANGLE_AGENT_REQUEST" => request, "WRANGLE_AGENT_DIR" => dir, "WRANGLE_AGENT_SAID" => path("said"),
-                "WRANGLE_AGENT_ASKS" => @asks ? "1" : "0", "WRANGLE_AGENT_DRAWS" => @protocol ? "1" : "0" }
-        converse(env, command(options["--model"]), "Spoken request: #{request}")
+        @run = AgentRun.new(said: request, pins: [front], asks: @asks)
+        @pi_env = pi_env(draws: @protocol)
+        converse(command(options["--model"]), "Spoken request: #{request}")
       end
     rescue Errno::ENOENT, Errno::EACCES
       failed("Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI.") || 5
@@ -196,6 +174,12 @@ module Wrangle
     end
 
     private
+
+    # Where the pictures go, and how pi hears that the user speaks. Nothing the guard goes by.
+    def pi_env(draws:)
+      { "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_DIR" => @dir,
+        "WRANGLE_AGENT_DRAWS" => draws ? "1" : "0" }
+    end
 
     # With no language set, as in an app that `open` started, these arrive marked as plain ASCII.
     def parse(argv)
@@ -226,12 +210,21 @@ module Wrangle
 
     def path(name) = File.join(@dir, name)
 
+    # pi in a group of its own; from the voice app, without the app's permissions.
+    def start_pi(args, input, writer)
+      env, command, options = Sealed.outside(@pi, *args, env: @pi_env)
+      @pid = Process.spawn(env, *command, in: input, out: writer, pgroup: true, **options)
+    end
+
+    # pi's tools run only while there is a request to run them for.
+    def working? = !@stopping && !@settled
+
     # The request goes in as a prompt on stdin, never as an argument, so pi reads no @file and runs no command.
-    def converse(env, args, prompt)
+    def converse(args, prompt)
       input, @to_pi = IO.pipe
       reader, writer = IO.pipe(Encoding::UTF_8)
       traps = %w[TERM INT].to_h { |sig| [sig, Signal.trap(sig) { stop("Agent interrupted") }] }
-      @pid = Process.spawn(env, @pi, *args, in: input, out: writer, pgroup: true)
+      start_pi(args, input, writer)
       [input, writer].each(&:close)
       stop(@failure) if @failure
       to_pi(type: "prompt", message: prompt)
@@ -258,6 +251,7 @@ module Wrangle
         when :end then break
         when :pi then pi_event(JSON.parse(value))
         when :app then app_event(parse_line(value))
+        when :tool then tool_done(*value)
         when :line then answered(@asked[:id], value.match?(/\Ay/i)) if @asked
         else answered(value, false)
         end
@@ -364,11 +358,13 @@ module Wrangle
     end
 
     # Only a confirm is answered, never while the user speaks a correction (that is a no), and its words come
-    # from the question the guard wrote, not from what pi sent.
+    # from the question the guard wrote, not from what pi sent. A yes to an earlier one no longer counts.
     def ui_request(data)
+      return tool_request(data) if data["method"] == "input" && data["title"] == TOOL
       return unless %w[select confirm input editor].include?(data["method"])
 
-      pending = File.exist?(path("pending.json")) && JSON.parse(File.read(path("pending.json")))
+      pending = @run.pending
+      @run.approved = nil
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless
         data["method"] == "confirm" && pending && @asks && !@asked && !@held
 
@@ -404,27 +400,30 @@ module Wrangle
       end
     end
 
-    # A yes lets exactly the step that was asked about run, once.
+    # A yes lets exactly the step that was asked about run, once. A no also takes back a yes not used yet.
     def answered(id, yes)
       return unless @asked && @asked[:id] == id
 
-      File.write(path("approved"), @asked[:digest], perm: 0o600) if yes
+      @run.approved = yes ? @asked[:digest] : nil
       to_pi(type: "extension_ui_response", id: @asked[:pi], confirmed: yes)
       @asked = nil
     end
 
-    # While the user speaks no further step runs: the extension and the tool wait for this file to go.
+    # While the user speaks no further step runs: the tool is told, and the extension waits for this file to go.
     def hold(held)
       @held = held
+      tell_tool("hold") if held
       held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
     end
 
-    # What the user says in a correction counts as said, for typing and sites. It reaches the model as steering.
+    # What the user says in a correction counts as said, for typing and sites. It reaches the model as steering. A yes
+    # from before it no longer counts.
     def correct(text)
+      @run.approved = nil
       answered(@asked[:id], false) if @asked
       return hold(false) if text.empty?
 
-      File.write(path("said"), "\n#{text}", mode: "a")
+      @run.correct(text)
       @corrections = @corrections.to_i + 1
       File.write(path("corrections"), @corrections.to_s)
       hold(false)

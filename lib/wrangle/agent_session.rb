@@ -26,7 +26,7 @@ module Wrangle
       nothing and answer exactly #{SILENT}.
     TEXT
     # Per request: what the run's folder holds about it, gone before the next one starts.
-    LEFT_OVER = %w[pins.selected hold approved pending.json corrections drawing.json screen.jpg].freeze
+    LEFT_OVER = %w[hold corrections screen.jpg].freeze
     # After a stop, pi has this long to settle before it is ended.
     SETTLE = 5
 
@@ -41,17 +41,19 @@ module Wrangle
       model = session_model(argv) or return warn(USAGE) || 2
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
+      # Nothing of Wrangle is read again later, when it may have changed.
+      Wrangle.eager_load if Sealed.on?
+      Sealed.unchanged!
       Dir.mktmpdir("wrangle-agent") do |dir|
         @dir = dir
-        [path("pins"), path("said")].each { File.write(_1, "", perm: 0o600) }
-        env = { "WRANGLE_AGENT_RUBY" => RbConfig.ruby, "WRANGLE_AGENT_SCRIPT" => EXE,
-                "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_PINS" => path("pins"),
-                "WRANGLE_AGENT_REQUEST" => "", "WRANGLE_AGENT_DIR" => dir, "WRANGLE_AGENT_SAID" => path("said"),
-                "WRANGLE_AGENT_ASKS" => "1", "WRANGLE_AGENT_DRAWS" => "1" }
-        session(env, command(model == true ? nil : model))
+        @run = AgentRun.new
+        @pi_env = pi_env(draws: true)
+        session(command(model == true ? nil : model))
       end
     rescue Errno::ENOENT, Errno::EACCES
       failed("Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI.") || 5
+    rescue DriverError => e
+      failed(e.message)
     end
 
     private
@@ -71,11 +73,13 @@ module Wrangle
       args
     end
 
-    def session(env, args)
+    def working? = @request && !@request[:halted]
+
+    def session(args)
       input, @to_pi = IO.pipe
       reader, writer = IO.pipe(Encoding::UTF_8)
       traps = %w[TERM INT].to_h { |sig| [sig, Signal.trap(sig) { @queue << [:quit] }] }
-      @pid = Process.spawn(env, @pi, *args, in: input, out: writer, pgroup: true)
+      start_pi(args, input, writer)
       [input, writer].each(&:close)
       threads = [Thread.new { watch_requests }, Thread.new { relay(reader, :pi) },
                  Thread.new { relay(@input, :app) and @queue << [:quit] }]
@@ -96,6 +100,7 @@ module Wrangle
         when :quit then return 0
         when :pi then pi_event(JSON.parse(value))
         when :app then session_event(parse_line(value))
+        when :tool then tool_done(*value)
         when :timeout then answered(value, false)
         when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
         when :wedged then return give_up("The agent did not stop") if @request.equal?(value)
@@ -165,9 +170,7 @@ module Wrangle
     # Nothing of the last request carries over: its apps, its words, its answers, its counts.
     def fresh(front, text)
       FileUtils.rm_f(LEFT_OVER.map { path(_1) })
-      File.write(path("pins"), "", perm: 0o600)
-      AgentGuard.pin(path("pins"), *front)
-      File.write(path("said"), text, perm: 0o600)
+      @run = AgentRun.new(said: text, pins: [front], asks: true)
       @turn = @turn.to_i + 1
       File.write(path("turn"), @turn.to_s, perm: 0o600)
       @corrections = 0

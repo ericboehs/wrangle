@@ -5,7 +5,7 @@ require "test_helper"
 class AgentGuardTest < Minitest::Test
   # What the user said is the request itself unless a test says otherwise.
   def arguments(request, front = "Safari", spoken: request.to_s, **)
-    Wrangle::AgentGuard.new(front:, spoken:, pins: nil, browser: -> { flunk "no browser" }, **)
+    Wrangle::AgentGuard.new(front:, spoken:, run: nil, browser: -> { flunk "no browser" }, **)
                        .arguments(request)
   end
 
@@ -20,7 +20,7 @@ class AgentGuardTest < Minitest::Test
     batch = JSON.parse(arguments('click the second "Add to cart"').last)
     assert_equal({ "action" => "click", "says" => "Add to cart", "number" => 2, "wait" => 0.2 }, batch.first)
     blocked('click the second "Delete"')
-    guard = Wrangle::AgentGuard.new(front: "Safari", spoken: "delete it", pins: nil, asks: true)
+    guard = Wrangle::AgentGuard.new(front: "Safari", spoken: "delete it", run: nil, asks: true)
     { "second" => "number 2 of several, from the top", "last" => "the last of several" }.each do |which, words|
       _, detail = Wrangle::AgentGuard.question(guard.checked(%(click the #{which} "Delete")).first)
       assert_equal "Click “Delete” (#{words})", detail.lines.first.chomp
@@ -28,7 +28,7 @@ class AgentGuardTest < Minitest::Test
     # Wording the agent may put another way, not a limit.
     error = assert_raises(Wrangle::AgentGuard::Refused) { arguments("click the top result") }
     assert_match(/\ANothing was done: .*in quotes/, error.message)
-    claude = Wrangle::AgentGuard.new(front: "Claude", spoken: "click Notes", pins: nil, asks: true)
+    claude = Wrangle::AgentGuard.new(front: "Claude", spoken: "click Notes", run: nil, asks: true)
     assert_empty claude.checked('click "Notes"').first.asks
     assert_match(/several places/, claude.checked('click the second "Notes"').first.asks.first)
   end
@@ -253,15 +253,12 @@ class AgentGuardTest < Minitest::Test
   end
 
   def test_a_selection_is_remembered_across_calls
-    Dir.mktmpdir do |dir|
-      pins = File.join(dir, "pins")
-      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
-      arguments('select "a"', "Notes", pins:)
-      blocked("press backspace", "Notes", pins:)
-      arguments("paste", "Notes", pins:, spoken: "paste")
-      arguments("select all", "Notes", pins:)
-      blocked("paste", "Notes", pins:, spoken: "paste")
-    end
+    run = notes_run
+    arguments('select "a"', "Notes", run:)
+    blocked("press backspace", "Notes", run:)
+    arguments("paste", "Notes", run:, spoken: "paste")
+    arguments("select all", "Notes", run:)
+    blocked("paste", "Notes", run:, spoken: "paste")
   end
 
   # In Gmail or X a bare letter is a command: e archives, # deletes, t reposts.
@@ -302,7 +299,7 @@ class AgentGuardTest < Minitest::Test
   # "tests" is found inside "Run tests": the Mac tool reads the button itself, so it must know the approvals too.
   def test_the_mac_tool_looks_for_approvals_in_ai_apps_only
     pattern = lambda do |request, front|
-      guard = Wrangle::AgentGuard.new(front:, spoken: request, pins: nil, asks: true)
+      guard = Wrangle::AgentGuard.new(front:, spoken: request, run: nil, asks: true)
       flag, text = guard.strict(*guard.checked(request))
       assert_equal "--refuse-text", flag
       Regexp.new(text.delete_prefix("(?i)"), Regexp::IGNORECASE)
@@ -327,34 +324,30 @@ class AgentGuardTest < Minitest::Test
     arguments("select all then copy", "Notes")
     arguments('select all then click Body then type "hi"', "Notes")
     blocked('select all then press right then type "hi"', "Notes")
-    Dir.mktmpdir do |dir|
-      pins = File.join(dir, "pins")
-      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
-      arguments("select all", "Notes", pins:)
-      blocked("press backspace", "Notes", pins:)
-      blocked("press return", "Notes", pins:)
-      arguments("press right", "Notes", pins:)
-      blocked("press backspace", "Notes", pins:)
-      arguments("click Body", "Notes", pins:)
-      arguments("press backspace", "Notes", pins:)
-    end
+    run = notes_run
+    arguments("select all", "Notes", run:)
+    blocked("press backspace", "Notes", run:)
+    blocked("press return", "Notes", run:)
+    arguments("press right", "Notes", run:)
+    blocked("press backspace", "Notes", run:)
+    arguments("click Body", "Notes", run:)
+    arguments("press backspace", "Notes", run:)
   end
 
+  def notes_run = Wrangle::AgentRun.new(pins: [%w[Notes com.apple.Notes]])
+
   def test_a_run_stays_in_the_apps_it_was_given
-    Dir.mktmpdir do |dir|
-      pins = File.join(dir, "pins")
-      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
-      browser = -> { %w[Safari com.apple.Safari] }
-      assert arguments(nil, %w[Notizen com.apple.Notes], pins:)
-      blocked(nil, %w[Notes com.example.other], pins:)
-      blocked("press tab", %w[Slack com.tinyspeck.slackmacgap], pins:)
-      blocked(nil, %w[Safari com.apple.Safari], pins:)
-      arguments("open TextEdit then open github.com", %w[Notes com.apple.Notes], pins:, browser:, spoken: "github")
-      assert arguments("press tab", %w[Safari com.apple.Safari], pins:)
-      assert arguments("press tab", "TextEdit", pins:)
-      blocked(nil, "Slack", pins:)
-      blocked(nil, "Notes", pins: File.join(dir, "missing"))
-    end
+    run = notes_run
+    browser = -> { %w[Safari com.apple.Safari] }
+    assert arguments(nil, %w[Notizen com.apple.Notes], run:)
+    blocked(nil, %w[Notes com.example.other], run:)
+    blocked("press tab", %w[Slack com.tinyspeck.slackmacgap], run:)
+    blocked(nil, %w[Safari com.apple.Safari], run:)
+    arguments("open TextEdit then open github.com", %w[Notes com.apple.Notes], run:, browser:, spoken: "github")
+    assert arguments("press tab", %w[Safari com.apple.Safari], run:)
+    assert arguments("press tab", "TextEdit", run:)
+    blocked(nil, "Slack", run:)
+    blocked(nil, "Notes", run: Wrangle::AgentRun.new)
   end
 
   def test_spotlight_editors_and_the_text_under_a_click
@@ -397,7 +390,7 @@ class AgentGuardTest < Minitest::Test
   end
 
   def asks(request, front = "Safari", spoken: request.to_s)
-    Wrangle::AgentGuard.new(front:, spoken:, pins: nil, browser: -> { flunk "no browser" }, asks: true)
+    Wrangle::AgentGuard.new(front:, spoken:, run: nil, browser: -> { flunk "no browser" }, asks: true)
                        .checked(request).map(&:asks)
   end
 
@@ -438,7 +431,7 @@ class AgentGuardTest < Minitest::Test
   end
 
   def test_digest_binds_the_step_the_apps_the_place_and_the_nonce
-    guard = ->(front) { Wrangle::AgentGuard.new(front:, spoken: "", pins: nil, browser: nil, asks: true) }
+    guard = ->(front) { Wrangle::AgentGuard.new(front:, spoken: "", run: nil, browser: nil, asks: true) }
     step = guard.call(%w[Mail com.apple.mail]).checked('click "Send"').first
     base = guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n")
     assert_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n")
@@ -471,20 +464,10 @@ class AgentGuardTest < Minitest::Test
 
   # Corrections the user spoke count as said.
   def test_spoken_includes_corrections
-    Dir.mktmpdir do |dir|
-      said = File.join(dir, "said")
-      File.write(said, "\nno, type hello there")
-      with_env("WRANGLE_AGENT_REQUEST" => "write it", "WRANGLE_AGENT_SAID" => said) do
-        assert_equal "write it\n\nno, type hello there", Wrangle::AgentGuard.spoken
-      end
-    end
-  end
-
-  def with_env(values)
-    old = values.keys.to_h { [_1, ENV.fetch(_1, nil)] }
-    values.each { |key, value| ENV[key] = value }
-    yield
-  ensure
-    old.each { |key, value| ENV[key] = value }
+    run = notes_run
+    typing = -> { Wrangle::AgentGuard.new(front: "Notes", run:, browser: nil).arguments('type "hello there"') }
+    assert_raises(Wrangle::AgentGuard::Refused, &typing)
+    run.correct("no, type hello there")
+    assert typing.call
   end
 end

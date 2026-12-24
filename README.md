@@ -656,12 +656,16 @@ question is up is not ruled out. Answers from your agent sessions are only shown
 a live guess on the panel while you speak. **The first start downloads the model, about 630 MB, once** (to
 `~/Library/Application Support/FluidAudio/Models`), and the first build fetches FluidAudio from GitHub. Until the
 model is ready, or if it fails to load, Apple's installed US English model is used and the panel says so.
+The app holds the SHA-256 of each file of that model, from one named commit on Hugging Face. It checks them after the
+download and at every start, before loading them (about half a second, in the background), and otherwise uses Apple's
+model and says so. A model you already have stays if it is the same.
 Parakeet listens a little harder for the names of your installed and running apps and for the command words; names
 made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they can't replace what you said.
 `--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
 compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
 `--keep DIR` saves each sentence as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
-`--heard TEXT` acts on TEXT as one sentence, once you press the shortcut, and ends the session.
+With `--dry-run`, `--heard TEXT` takes TEXT as one sentence once you press the shortcut, and ends the session; the
+test build acts on it. The real app refuses it otherwise: any program could give it words to act on.
 
 **Test build.** `wrangle voice --test-build` builds and starts a second app, “Wrangle Voice Test”, with its own folder,
 build cache and bundle identifier; it never replaces the real one. Only it takes `--audio`, because a “yes” in an audio
@@ -718,7 +722,7 @@ neither can pass for one of these questions; the card is gone while a question i
 with what was heard on the panel and Esc to stop it. So does a request whose first click finds its words nowhere on
 the screen, or in several places, before anything was sent; with `--agent` alone that still shows as not done. Risky steps are still asked about, but pi does get a picture of
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
-on your PATH or set `WRANGLE_PI` to its executable.
+on your PATH or set `WRANGLE_PI` to its executable, then run `wrangle voice` again: the app keeps to the one found then.
 
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the
@@ -856,7 +860,55 @@ requests, even with `--agent` enabled, and those open an app by a localized name
 
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen & System Audio Recording** for clicks by name
 in System Settings → Privacy & Security. The app is signed with your Apple Development certificate when you have one (or `WRANGLE_SIGN_IDENTITY`), so macOS keeps these across rebuilds; without one, each rebuild asks again. See `wrangle voice --help`
-for a different shortcut or to transcribe an audio file without acting.
+for a different shortcut (it needs Control or Command and one more modifier, so that ordinary typing never starts a
+session) or to transcribe an audio file without acting.
+
+**Who else can use those permissions.** Whatever the app starts has its permissions, and any program running as you can
+start the app. So the app takes no program, script or path from its command line or environment. `wrangle voice` writes
+what it may run into the app before signing it: this Ruby with its own library, this gem's `lib`, `exe` and `agent`, and
+three compiled tools, each with its SHA-256. The app checks its own signature and every one of those files when it
+starts, and again that none has changed each time it runs something. If the contents of any differ it runs nothing and says to run
+`wrangle voice` again, which builds and signs it anew; so quit it and do that after you update the gem or Ruby, or edit
+a checkout. Its commands get a short list of environment variables (language and how the pointer is shown), no gems, and
+only macOS's own folders on PATH. pi and the agents' relay, whose code and settings Wrangle cannot vouch for, run
+**without** the app's permissions, and so does the overlay that draws the pointer. pi asks `wrangle agent` for each look
+or step, and that applies the limits above. What you said, the apps the agent may act in and your yes stay in
+`wrangle agent` and go to the tool that clicks over a pipe, so a changed pi cannot write them. The app is signed with
+the hardened runtime, which keeps injected libraries out of it.
+
+This stops a program that uses the app as it is. **It is not a wall: a program running as you that makes an effort can
+still click and type without your yes.** These ways stay open:
+
+- **Build its own.** If `codesign` can use your certificate without asking, so can any program: it can change the gem and
+  run `wrangle voice`, or sign an app of its own as this one. To close that, open Keychain Access, find the
+  certificate's private key and set Access Control to confirm each use, with `codesign` off the list; every build then
+  asks. An ad-hoc signature cannot be copied like this, but it changes with every build, now also after a change of the
+  gem, Ruby, pi's path or the relay's, and macOS then asks for the permissions again.
+- **Swap a file after the check.** The files stay yours to write. The app checks them, and only then does Ruby load
+  them, over 50 ms for a command and 300 ms for the agent. A program running as you can pause that Ruby for as long as
+  it likes and put its own code in. It need not wait for you either: the app runs a command when it starts, and any
+  program can start it. Only doing the clicking inside the signed app, or files that you cannot write, would close this.
+  The speech model has the same gap between its check and its loading.
+- **Put a tool in the cache.** `wrangle voice` compiles its Mac tools once and keeps them in `~/.wrangle/bin`. One
+  replaced there is sealed into the app at the next build, even when your certificate asks before each use. When it
+  builds again, `wrangle voice` lists what changed since the last build, or says that it has no earlier build to compare
+  with: read that. It is only a hint: the list to compare with is in the last app, which is yours to write, so a program
+  that can plant a tool can also hide it.
+- **Attach a debugger.** Ruby and the compiled tools do not have the hardened runtime, only the app does. With macOS's
+  Developer Mode on (`DevToolsSecurity -status`), a debugger may get into them while they run.
+- **Use an old copy.** An older build that you signed, with the files it was built for, still has the permissions, along
+  with any mistake fixed since. Wrangle Voice 0.11.0 and earlier have another bundle identifier and run any program they
+  are told to, so take their permissions back once: `tccutil reset All com.ericboehs.wrangle.voice` and
+  `tccutil reset All com.ericboehs.wrangle.voice.test`. `wrangle voice` reminds you of this once; it never does it for you.
+- **Speak through the agent.** pi's own settings can be changed to send your requests, and the pictures that go with
+  them, elsewhere, or to ask for steps you did not mean: those that need no yes then run. Only while you use the agent.
+- **Make a sound.** What the Mac plays can be heard as a request (see above); only a yes is checked for that. The small
+  voice detector, which decides where a sentence starts and ends, is not checked like the speech model.
+- **Start the app with other options**, such as `--agent-direct` or `--keep DIR`, and wait for you to press the
+  shortcut. The test build starts sessions by itself: do not leave it with permissions.
+
+A terminal is no different: every program you run in one has that terminal's permissions, and a `wrangle attach --app`
+or `wrangle vnc` session started there takes commands from any program of yours through its socket until it ends.
 
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket

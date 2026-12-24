@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### Security
+- Wrangle Voice no longer lends its Accessibility and Screen Recording permissions to any program that starts it. In
+  0.11.0 it ran the interpreter, script and pi its command line named. What it may run is now fixed in the app when
+  `wrangle voice` builds and signs it, with a digest of each file (Ruby and its library, the gem, the compiled tools);
+  it checks them, runs its commands with a short list of environment variables, and refuses with a message once
+  anything has changed. pi and the agents' relay run without the app's permissions. The app has the hardened runtime.
+  This does not stop a program running as you that makes an effort: it can still click and type without your yes. The
+  README lists the ways that stay open, above all signing with your certificate, and swapping a file after the check.
+- **Do this once:** the app has a new bundle identifier, so that an old copy cannot use the permissions of the new one.
+  Allow Microphone, Accessibility and Screen & System Audio Recording for it, and take them from the old one with
+  `tccutil reset All com.ericboehs.wrangle.voice` (and `com.ericboehs.wrangle.voice.test`).
+- After an update of the gem or Ruby, or an edit in a checkout, quit the app and run `wrangle voice` again. Without a
+  signing certificate macOS then asks for the permissions again.
+- `wrangle voice --heard TEXT` needs `--dry-run` or `--test-build`.
+- `wrangle voice --key` needs Control or Command and one more modifier: with `--key e`, ordinary typing would have
+  started a session. The default, Control–Option–Space, is unchanged.
+- The speech model is loaded only if each of its files is the one this version was made for, checked after the download
+  and at every start; otherwise Apple's is used, with a message. A model already downloaded is kept if it is the same.
+  Variables such as `REGISTRY_URL` no longer change where it comes from.
+- The voice agent's approvals, what you said and the apps it may act in no longer pass through files that a changed pi
+  could write, but over pipes between `wrangle agent` and the tool that clicks. A no or a correction takes back a yes
+  that was not used yet, and once you speak during a step, the steps after it in that call are not done.
+- The overlay that draws the pointer runs without the app's permissions when the app starts it.
+- `wrangle voice` lists what changed since the last build before it signs the app again, or says that it has none to
+  compare with, and reminds you once to take back the old app's permissions.
+
 ### Changed
 - A plain “scroll down” or “scroll up” on the Mac goes two thirds of the window's height; it was three quarters.
 - `wrangle voice` opens only the input device and no longer uses macOS voice processing, which tied it to the sound

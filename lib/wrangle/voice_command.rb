@@ -7,16 +7,26 @@ require "tmpdir"
 
 module Wrangle
   # Signs the built app. macOS keeps the permissions it gave across rebuilds when a certificate signs it; an
-  # ad-hoc signature ("-") is new on every build, so they would all have to be given again.
+  # ad-hoc signature ("-") is new on every build, so they would all have to be given again. With the hardened runtime
+  # no DYLD_ variable, foreign library or debugger gets into the app, which has the permissions itself; that needs the
+  # microphone named as an entitlement.
   module VoiceSigning
+    SIGN = ["/usr/bin/codesign", "--force", "--options", "runtime", "--entitlements",
+            File.expand_path("../../voice/Wrangle.entitlements", __dir__), "--sign"].freeze
+
     def sign(app)
       identity = signing_identity
-      run!("/usr/bin/codesign", "--force", "--sign", identity, app)
+      run!(*SIGN, identity, app)
     rescue DriverError => e
       raise if identity == "-"
 
       warn "signing with #{identity} failed, so macOS will ask for permissions again: #{e.message}"
-      run!("/usr/bin/codesign", "--force", "--sign", "-", app)
+      run!(*SIGN, "-", app)
+    end
+
+    # Whether the app is still as it was signed.
+    def intact?(app)
+      Open3.capture2e("/usr/bin/codesign", "--verify", "--strict", app).last.success?
     end
 
     # WRANGLE_SIGN_IDENTITY, else the first Apple Development certificate, else ad-hoc.
@@ -31,8 +41,10 @@ module Wrangle
     end
   end
 
-  # Builds the app once per version of its sources.
+  # Builds the app once per version of its sources and of what it may run (VoiceSealing).
   module VoiceBuilding
+    include VoiceSealing
+
     ROOT = File.expand_path("../../voice", __dir__)
     BINARY = "Contents/MacOS/wrangle-voice"
     # Only a test build has these words in it, hears audio files, and starts a session by itself (App.swift).
@@ -46,27 +58,58 @@ module Wrangle
       app = File.join(dir, test ? "Wrangle Voice Test.app" : "Wrangle Voice.app")
       stamp = File.join(dir, "digest")
       FileUtils.mkdir_p(dir)
+      remind(dir) unless test
       File.open(File.join(dir, "build.lock"), "w") do |lock|
         lock.flock(File::LOCK_EX)
-        key = "#{"test " if test}#{source_key}"
-        return app if File.executable?(File.join(app, BINARY)) && File.file?(stamp) && File.read(stamp) == key
+        built, path = File.file?(stamp) ? File.read(stamp).split("\n", 2) : nil
+        seal = seal(path)
+        key = build_key(seal, test)
+        return app if File.executable?(File.join(app, BINARY)) && built == key && intact?(app)
 
-        build(dir, app, test:)
-        File.write(stamp, key)
+        say_changes(changes(app, seal))
+        build(dir, app, seal, test:)
+        File.write(stamp, "#{key}\n#{seal[:path]}")
       end
       app
     end
 
+    OLD_APPS = %w[com.ericboehs.wrangle.voice com.ericboehs.wrangle.voice.test].freeze
+
+    # Said once. Never done for the user: they are their permissions.
+    def remind(dir)
+      said = File.join(dir, "old-permissions-said")
+      return if File.exist?(said)
+
+      warn "If you used Wrangle Voice 0.11.0 or earlier: it still has its permissions, and any program can use them " \
+           "through an old copy. Take them back with\n#{OLD_APPS.map { "  tccutil reset All #{_1}" }.join("\n")}\n" \
+           "This is said only once."
+      File.write(said, "")
+    end
+
+    def say_changes(changes)
+      unless changes
+        return warn("Building Wrangle Voice with no earlier build to compare with, so what changed cannot be listed. " \
+                    "If you have built it before, find out what became of that app before you use this one.")
+      end
+      return if changes.empty?
+
+      warn "Building Wrangle Voice again. Changed since the last build, and about to get its permissions:\n" \
+           "#{changes.map { "  #{_1}" }.join("\n")}\n" \
+           "If you did not update or edit these, find out who did before you use the app."
+    end
+
+    def build_key(seal, test) = Digest::SHA256.hexdigest("#{"test " if test}#{source_key}#{JSON.generate(seal)}")
+
     def source_key
       digest = Digest::SHA256.new
-      sources = "{*.icns,*.png,Info.plist,Package.swift,Package.resolved,Sources/**/*.swift}"
+      sources = "{*.icns,*.png,*.entitlements,Info.plist,Package.swift,Package.resolved,Sources/**/*.swift}"
       Dir.glob(sources, base: ROOT).sort.each do |file|
         digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
       end
       digest.hexdigest
     end
 
-    def build(dir, app, test: false)
+    def build(dir, app, seal, test: false)
       scratch = File.join(dir, ".build")
       run!(SwiftTool::SWIFT, "build", "-c", "release", *(TEST_FLAG if test), "--package-path", ROOT,
            "--scratch-path", scratch)
@@ -75,7 +118,7 @@ module Wrangle
         FileUtils.mkdir_p(File.dirname(File.join(staged, BINARY)))
         FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
         check_flavour(File.join(staged, BINARY), test)
-        File.write(File.join(staged, "Contents/Info.plist"), info(test))
+        File.write(File.join(staged, "Contents/Info.plist"), info(seal, test))
         resources = FileUtils.mkdir_p(File.join(staged, "Contents/Resources")).first
         FileUtils.cp(Dir.glob(File.join(ROOT, "*.{icns,png}")), resources)
         sign(staged)
@@ -91,11 +134,13 @@ module Wrangle
       raise DriverError, "the build is #{"not " if test}a test build; delete its .build folder and try again"
     end
 
-    def info(test)
-      plist = File.read(File.join(ROOT, "Info.plist"))
+    # The signature covers Info.plist, and with it what the app may run.
+    def info(seal, test)
+      sealed = "    <key>WrangleSeal</key><string>#{JSON.generate(seal).encode(xml: :text)}</string>\n"
+      plist = File.read(File.join(ROOT, "Info.plist")).sub(%r{(?=</dict>\s*</plist>)}) { sealed }
       return plist unless test
 
-      plist.sub("com.ericboehs.wrangle.voice", "com.ericboehs.wrangle.voice.test")
+      plist.sub("com.ericboehs.wrangle.voice2", "com.ericboehs.wrangle.voice2.test")
            .sub("Wrangle Voice", "Wrangle Voice Test")
     end
 
@@ -173,8 +218,8 @@ module Wrangle
     end
 
     def input_options(parser, options)
-      parser.on("--heard TEXT", "Act on TEXT as one sentence instead of the microphone, once you press the " \
-                                "shortcut") { |v| options[:heard] = v }
+      parser.on("--heard TEXT", "With --dry-run or --test-build: act on TEXT as one sentence instead of " \
+                                "the microphone") { |v| options[:heard] = v }
       parser.on("--test-build", "Build and start a separate app for tests, which takes --audio") do
         options[:test] = true
       end
@@ -197,8 +242,23 @@ module Wrangle
     def problem(argv, options, parser)
       return parser unless argv.empty? && (!options[:model] || options[:agent])
       return "use --heard or --audio, not both" if options[:heard] && options[:audio]
+      return "--key #{options[:key]}: #{SHORTCUT}" if options[:key] && !deliberate?(options[:key])
+      if options[:heard] && !options[:test] && !options[:dry]
+        return "--heard needs --dry-run or --test-build: any program could give the app words to act on"
+      end
 
       "--audio needs --test-build: its files can say yes" if options[:audio] && !options[:test]
+    end
+
+    SHORTCUT = "use Control or Command with another modifier, such as ctrl+option+space, so that typing never " \
+               "starts a session"
+    MODIFIERS = { "ctrl" => :ctrl, "control" => :ctrl, "cmd" => :cmd, "command" => :cmd, "option" => :alt,
+                  "alt" => :alt, "shift" => :shift }.freeze
+
+    # The app checks the same (Launch.swift): any program can start it.
+    def deliberate?(chord)
+      held = chord.downcase.split("+")[..-2].filter_map { MODIFIERS[_1] }.uniq
+      held.size > 1 && held.intersect?(%i[ctrl cmd])
     end
 
     def start(argv, options, parser)
@@ -216,16 +276,9 @@ module Wrangle
       launch(app, options)
     end
 
-    # The screen tool is built now, not during the first request, where it looks like a long silence.
-    # The overlay that shows its pointer and keys is built and started too, in the background.
-    def prepare
-      Pointer.autostart
-      VncTool.binary
-    rescue DriverError => e
-      warn "the screen tool could not be built yet: #{e.message}"
-    end
+    # The overlay that shows the pointer and keys starts now, in the background, not during the first request.
+    def prepare = Pointer.autostart
 
-    def relay = AgentLink.locate.to_s
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
     def linux? = Platform.linux?
 
@@ -241,23 +294,19 @@ module Wrangle
       return puts(app) || 0 if options[:build]
       return exec(File.join(app, BINARY), *hearing(options), "--transcribe", options[:file]) if options[:file]
 
-      args = [*hearing(options, keep: true), *agents(options), "--ruby", RbConfig.ruby, "--wrangle", EXE,
-              "--key", options.fetch(:key, "ctrl+option+space")]
-      args << "--dry-run" if options[:dry]
-      args.concat(agent(options)) if options[:agent] && !options[:dry]
+      # Never what to run: that is sealed in the app (VoiceSealing), since any program can start it like this.
+      args = [*hearing(options, keep: true), "--key", options.fetch(:key, "ctrl+option+space")]
+      args << "--no-speak" if options[:quiet]
+      args.concat(options[:dry] ? ["--dry-run"] : agent(options))
       args.push("--heard", options[:heard]) if options[:heard]
       args.push("--audio", options[:audio].join(",")) if options[:audio]
       exec("/usr/bin/open", "-n", app, "--args", *args)
     end
 
     def agent(options)
-      ["--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s,
-       *("--agent-direct" if options[:direct])]
-    end
+      return [] unless options[:agent]
 
-    # The relay to the user's agent sessions (found now, with the shell's PATH) and that PATH, for node.
-    def agents(options)
-      ["--agents", relay, ENV.fetch("PATH", ""), *("--no-speak" if options[:quiet])]
+      ["--agent", options[:model].to_s, *("--agent-direct" if options[:direct])]
     end
   end
 end

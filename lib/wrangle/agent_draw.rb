@@ -7,8 +7,8 @@ module Wrangle
   # `wrangle agent-tool draw JSON`: the agent shows the user where something is, with a circle, box, arrow or short
   # label the voice app draws over the screen. It sends no input, so nothing is asked. Each mark sits on text the
   # Mac tool finds on the screen, or on a point of the last picture the agent saw (its own pixels, mapped to screen
-  # points). The marks go to `wrangle agent` in a file of the run's folder; it passes them to the app, which draws
-  # them below its panel and never over it.
+  # points). The marks go to `wrangle agent` (AgentRun); it passes them to the app, which draws them below its panel
+  # and never over it.
   class AgentDraw
     SHAPES = %w[circle box arrow label].freeze
     MARKS = 5
@@ -27,9 +27,9 @@ module Wrangle
     # A point of the picture marks a box this size around it.
     SPOT = 36
 
-    def initialize(dir: ENV.fetch("WRANGLE_AGENT_DIR"), guard: -> { AgentGuard.new },
+    def initialize(run: AgentRun.received, guard: -> { AgentGuard.new },
                    mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
-      @dir = dir
+      @run = run
       @guard = guard
       @mac = mac
     end
@@ -50,8 +50,7 @@ module Wrangle
       puts(placed.zip(marks).map { |result, mark| result.is_a?(Hash) ? said(result, mark) : result })
       return puts("Nothing was drawn.") || 1 if drawn.empty?
 
-      File.write(File.join(@dir, "drawing.json"), JSON.generate({ "marks" => drawn, "avoid" => lines }),
-                 perm: 0o600, encoding: Encoding::UTF_8)
+      @run.draw(drawn, lines)
       puts("The app shows what fits clear of its panel and of other text, for a few seconds; it may leave some " \
            "out. Do not click for them; say in a few words what to do.")
       0

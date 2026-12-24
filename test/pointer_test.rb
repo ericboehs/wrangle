@@ -58,6 +58,18 @@ class PointerAutostartTest < Minitest::Test
     assert_equal 2, @children.size
   end
 
+  # Under Wrangle Voice it goes through the tool that gives up the app's permissions, which it does not need.
+  def test_the_overlay_runs_without_the_voice_apps_permissions
+    tools = { "overlay" => "/bin/ls", "outside" => "/bin/cat" }
+    before = ENV.to_h
+    ENV.update("WRANGLE_SEAL" => JSON.generate(tools:, files: tools.values.to_h { [_1, Wrangle::Sealed.digest(_1)] }),
+               "WRANGLE_OUTSIDE" => JSON.generate("A" => "1"), "WRANGLE_OVERLAY_IDLE" => "0")
+    assert_equal [{ "A" => "1", "WRANGLE_OVERLAY_IDLE" => "0" }, ["/bin/cat", "/bin/ls", "/x"],
+                  { unsetenv_others: true }], Wrangle::Pointer.overlay_command("/x")
+  ensure
+    ENV.replace(before)
+  end
+
   # this-mac waits for an overlay only when this very request started it.
   def test_a_request_says_whether_it_started_the_overlay
     Wrangle::Pointer.show_here(env: @env, process: self)

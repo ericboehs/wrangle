@@ -1,15 +1,14 @@
 # frozen_string_literal: true
 
-require "fileutils"
 require "json"
 require "open3"
 require "securerandom"
 
 module Wrangle
   # `wrangle agent-tool act REQUEST [--from N]`, which the agent's extension runs: the batch is checked whole, then
-  # carried out one checked step at a time. A risky step stops the call before it runs, with a question written to
-  # the run's folder; after a yes the extension calls again from that step, so a step already done never runs twice.
-  # Only `wrangle agent` writes the yes, bound to the digest of that one step; the model only ever sets REQUEST.
+  # carried out one checked step at a time. A risky step stops the call before it runs, with a question for
+  # `wrangle agent` (AgentRun); after a yes the extension calls again from that step, so a step already done never runs
+  # twice. Only `wrangle agent` gives the yes, bound to the digest of that one step; the model only ever sets REQUEST.
   class AgentTool
     ASK = 4
     CHECKABLE = %w[click key type].freeze
@@ -18,9 +17,9 @@ module Wrangle
     # From this-mac: the words are nowhere on the screen, or in several places. Nothing was clicked.
     UNFOUND = 7
 
-    def initialize(dir: ENV.fetch("WRANGLE_AGENT_DIR"), shot: ENV.fetch("WRANGLE_AGENT_SHOT"),
+    def initialize(run: AgentRun.received, shot: ENV.fetch("WRANGLE_AGENT_SHOT"),
                    guard: -> { AgentGuard.new }, mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
-      @dir = dir
+      @run = run
       @shot = shot
       @guard = guard
       @mac = mac
@@ -71,7 +70,7 @@ module Wrangle
     # reasons the user said yes to for this step, or nil. The Mac tool's checks run all the same: a yes waives only
     # a question it asks with exactly one of those reasons, never what it always refuses.
     def step(guard, checked, index, approved)
-      return paused(index) if File.exist?(path("hold"))
+      return paused(index) if @run.held?
       return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
       err, status = mac(guard, checked, approved)
@@ -119,13 +118,9 @@ module Wrangle
            "exactly as the picture shows them."
     end
 
-    def path(name) = File.join(@dir, name)
-
     # A question and its yes last for one call only: whatever happens, both are gone afterwards.
     def take_pending(from)
-      pending = JSON.parse(File.read(path("pending.json"))) if File.exist?(path("pending.json"))
-      pending&.store("yes", File.read(path("approved")).strip) if File.exist?(path("approved"))
-      FileUtils.rm_f([path("pending.json"), path("approved")])
+      pending = @run.take_pending
       return unless from
       return pending if pending && pending["from"] == from
 
@@ -145,9 +140,8 @@ module Wrangle
       question, detail = AgentGuard.question(step, reasons)
       refuse("too long to show the user in full; tell them to do it by hand") unless question
       nonce = SecureRandom.hex(16)
-      File.write(path("pending.json"),
-                 JSON.generate(from: index, nonce:, digest: guard.digest(step, index, nonce, reasons), reasons:,
-                               selected: step.selected, question:, detail:, done: done(index)), perm: 0o600)
+      @run.ask(from: index, nonce:, digest: guard.digest(step, index, nonce, reasons), reasons:,
+               selected: step.selected, question:, detail:, done: done(index))
       ASK
     end
 

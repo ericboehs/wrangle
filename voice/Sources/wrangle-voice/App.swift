@@ -61,7 +61,9 @@ final class App: NSObject {
     private var lastSaid: Said?
     private var deskQuestions = [Int: Agents.Question]()
     private var deskAsked = 0
-    private let ruby, wrangle, chord: String
+    /// The only way anything is started.
+    private let runner: Runner
+    private let chord: String
     private let heard: String?
     #if WRANGLE_VOICE_TEST
     private let feed: [Feed]?
@@ -69,7 +71,8 @@ final class App: NSObject {
     #endif
     private let dry: Bool
     private let direct: Bool
-    private let agent: (pi: String, path: String, model: String)?
+    /// The agent's model, empty for pi's own choice; nil without --agent.
+    private let agent: String?
     /// Questions to the user's named agent sessions (AgentDesk.swift).
     private let desk: AgentDesk
 
@@ -81,40 +84,14 @@ final class App: NSObject {
         var again = false
     }
 
-    init(_ args: [String]) throws {
-        var options = Agents.Options()
-        let args = try options.take(args)
-        guard args.count >= 6, args[0] == "--ruby", args[2] == "--wrangle", args[4] == "--key" else {
-            throw Problem("Start with wrangle voice")
-        }
-        ruby = args[1]; wrangle = args[3]; chord = args[5]
-        var rest = args.dropFirst(6)
-        dry = rest.first == "--dry-run"
-        if dry { rest.removeFirst() }
-        if !dry, rest.first == "--agent", rest.count >= 4 {
-            rest.removeFirst()
-            agent = (rest.removeFirst(), rest.removeFirst(), rest.removeFirst())
-        } else { agent = nil }
-        direct = agent != nil && rest.first == "--agent-direct"
-        if direct { rest.removeFirst() }
-        var heard: String?
-        if rest.count >= 2, rest.first == "--heard" {
-            rest.removeFirst()
-            heard = rest.removeFirst()
-        }
-        self.heard = heard
+    init(_ launch: Launch, _ runner: Runner) throws {
+        self.runner = runner
+        chord = launch.chord; dry = launch.dry; heard = launch.heard; agent = launch.agent; direct = launch.direct
         #if WRANGLE_VOICE_TEST
-        var feed: [Feed]?
-        if heard == nil, rest.count >= 2, rest.first == "--audio" {
-            rest.removeFirst()
-            feed = try Feed.parse(rest.removeFirst())
-        }
+        let feed = try launch.audio.map(Feed.parse)
         self.feed = feed
-        #else
-        if rest.first == "--audio" { throw Problem("--audio needs a test build: wrangle voice --test-build") }
         #endif
-        guard rest.isEmpty else { throw Problem("Invalid voice arguments") }
-        desk = AgentDesk(ruby: ruby, wrangle: wrangle, chord: chord, dry: dry, options: options)
+        desk = AgentDesk(runner, chord: chord, dry: dry, speak: launch.speak)
         super.init()
         #if WRANGLE_VOICE_TEST
         // Read once, now: a file changed or swapped later is never heard.
@@ -736,7 +713,7 @@ final class App: NSObject {
     }
 
     /// A crashed or timed-out agent is started again for the next sentence.
-    private func send(_ request: Request, to agent: (pi: String, path: String, model: String)) throws {
+    private func send(_ request: Request, to agent: String) throws {
         if agentProcess?.isRunning != true { try launchAgent(agent) }
         agentRequest = request
         tell(.request(request.number, request.text, app: request.app))
@@ -746,14 +723,10 @@ final class App: NSObject {
         try? agentInput?.write(contentsOf: Data(reply.line.utf8))
     }
 
-    private func launchAgent(_ agent: (pi: String, path: String, model: String)) throws {
-        let child = Process(), output = Pipe(), input = Pipe()
-        child.executableURL = URL(fileURLWithPath: ruby)
-        child.arguments = [wrangle, "agent", "--session"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
-        var env = ProcessInfo.processInfo.environment
-        env["WRANGLE_PI"] = agent.pi
-        env["PATH"] = agent.path
-        child.environment = env
+    private func launchAgent(_ model: String) throws {
+        let output = Pipe(), input = Pipe()
+        let child = try runner.command(["agent", "--session"] + (model.isEmpty ? [] : ["--model", model]),
+                                       ["WRANGLE_PI": runner.seal.pi])
         child.standardInput = input
         // The protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
         child.standardOutput = output
@@ -778,7 +751,7 @@ final class App: NSObject {
             if self.agentProblem == nil, !request.known, !request.again, self.session.phase == .working(.agent) {
                 request.again = true
                 self.trace("the agent was gone; starting another")
-                if (try? self.send(request, to: agent)) != nil {
+                if (try? self.send(request, to: model)) != nil {
                     self.apply(self.session.agentStarted())
                     return
                 }
@@ -842,12 +815,8 @@ final class App: NSObject {
 
     private func invoke(_ args: [String], expected: String? = nil) async throws -> (String, Int32) {
         try Task.checkCancellation()
-        let child = Process(), pipe = Pipe()
-        child.executableURL = URL(fileURLWithPath: ruby)
-        child.arguments = [wrangle, "do"] + args
-        var env = ProcessInfo.processInfo.environment
-        env["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
-        child.environment = env
+        let pipe = Pipe()
+        let child = try await runner.ready(["do"] + args, expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:])
         child.standardOutput = pipe; child.standardError = pipe
         child.standardInput = FileHandle.nullDevice
         try child.run()

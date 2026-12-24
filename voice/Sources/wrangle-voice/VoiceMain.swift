@@ -1,11 +1,13 @@
 import AppKit
 import FluidAudio
+import VoiceCore
 
 @main
 struct VoiceMain {
     // Not async: NSApp.run() inside an async main holds the main queue, and then no task on the main actor
     // ever runs, so the shortcut would be heard and nothing would follow it.
     @MainActor static func main() {
+        SpeechModel.forgetVariables()
         do {
             let args = try Hearing.shared.configure(Array(CommandLine.arguments.dropFirst()))
             if args.first == "--transcribe" {
@@ -21,7 +23,20 @@ struct VoiceMain {
                 dispatchMain()
             }
             _ = NSApplication.shared
-            try App(args).run()
+            #if WRANGLE_VOICE_TEST
+            let launch = try Launch(args, test: true)
+            #else
+            let launch = try Launch(args, test: false)
+            #endif
+            try App(launch, Runner(Seal.own())).run()
+        } catch let refusal as Refusal {
+            // `open` shows nobody what the app prints.
+            let alert = NSAlert()
+            alert.messageText = "Wrangle Voice did not start"
+            alert.informativeText = refusal.localizedDescription
+            NSApplication.shared.activate()
+            alert.runModal()
+            fail(refusal)
         } catch {
             fail(error)
         }

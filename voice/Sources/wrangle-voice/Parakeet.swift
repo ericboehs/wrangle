@@ -8,11 +8,24 @@ actor Parakeet {
     private var names: [String]?
 
     static func load(names: [String]?, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> Parakeet {
+        let folder = AsrModels.defaultCacheDirectory(for: .ultra)
+        if !AsrModels.modelsExist(at: folder, version: .ultra) { try await download(to: folder, progress) }
+        // Every start, and right after a download: the folder is the user's to write. Then from there and nowhere else.
+        try SpeechModel.parakeetUltra.check(folder)
         let parakeet = Parakeet()
-        try await parakeet.manager.loadModels(AsrModels.downloadAndLoad(version: .ultra, progressHandler: progress))
+        try await parakeet.manager.loadModels(AsrModels.loadLocal(from: folder, version: .ultra))
         // The first decode compiles for the Neural Engine: do it now, not on the user's first command.
         _ = try await parakeet.transcribe([Float](repeating: 0, count: 16_000), names: names)
         return parakeet
+    }
+
+    /// The very commit whose digests the app has. FluidAudio leaves a note of the commit in the folder, which would make
+    /// other apps that share the folder fetch it all again, so the note goes once the download is whole.
+    private static func download(to folder: URL, _ progress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
+        ModelRegistry.revisionOverrides[Repo.parakeetUltra.rawValue] = SpeechModel.parakeetUltra.revision
+        defer { ModelRegistry.revisionOverrides[Repo.parakeetUltra.rawValue] = nil }
+        try await ModelHub.download(.parakeetUltra, to: folder.deletingLastPathComponent(), progressHandler: progress)
+        try? FileManager.default.removeItem(at: folder.appending(path: ".fluidaudio-revision"))
     }
 
     /// 16 kHz mono samples. `names`: app names to listen for, or nil for none.

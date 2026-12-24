@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- `wrangle voice` shows what the agent says, and what came of a request, in a card of its own just below the panel, with
+  room for a long answer. It stays while you go on talking, until the next result, a question, a click or the end of
+  the session. The panel keeps the state and the questions; the agent's card is violet and titled "Agent says".
+- Selecting text on this Mac: "select the word budget", "select the second paragraph", `select "Main Street"`,
+  `select from "Dear" to "Yours"`, by accessibility in a text field, else with the mouse where the screen reads so. When
+  several places read the same nothing is selected. "Copy", "cut" and "paste" alone now count as voice requests, and
+  "copy that", "paste it here" and the like are understood.
+- The voice agent can select, copy, cut and paste when the user's own words ask for it; text on the screen or its own
+  idea never unlocks that. It pastes only into text fields, never a password or address field, and asks before pasting
+  a clipboard marked secret. A plain spoken "paste" does not check for that mark.
+- A copy or cut on this Mac that puts nothing on the clipboard now fails instead of passing silently.
 - `wrangle voice` works in sessions: Control–Option–Space starts one and ends it, the microphone stays open, and
   each sentence is acted on when you stop talking (FluidAudio's voice detector, ~0.8 s of quiet), with replies
   under a Listening panel. Nothing needs sending any more. Say "stop" (or Esc) to stop only the current action,

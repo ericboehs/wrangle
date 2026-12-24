@@ -570,9 +570,10 @@ takes about 0.1 s.
 **Voice sessions (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
 Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–Option–Space** once: a session
 starts, the microphone stays open and a “Listening” panel stays up at the top of the screen. Each sentence is acted on
-when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), with nothing to send; what happened
-shows under the panel. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
-are dropped, unless the agent just asked you something. A sentence said while a local command still runs waits and
+when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), with nothing to send. What happened,
+and what an agent answers, shows in a card of its own just below the panel: it stays while you go on talking, until
+the next result, a question, the next click or the end of the session. Clicks pass through it. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
+are dropped, except “copy”, “cut” and “paste”, unless the agent just asked you something. A sentence said while a local command still runs waits and
 runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
 now”, “I said stop”, “stop typing”: any short sentence with “stop” in it, but not “stop the music”, “the video”,
 “the timer” or “recording”), or press Esc, to stop only what is running, even in the
@@ -617,6 +618,16 @@ nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. On
 else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
 counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included).
 
+**Select, copy and paste.** Say “select all”, “select the word budget”, “select the second paragraph” (or sentence, or
+word), then “copy”, “cut” or “paste”; “select the word budget and copy it” works too. `wrangle do --here` also takes
+`select "Main Street"`, `select the second "budget"` and `select from "Dear" to "Yours"`. In a text field the text is
+selected by accessibility and read back to check it. Elsewhere, such as on a web page, words that show on the screen
+are selected with a click before them and a Shift–click after them, never on a link or a button, and checked where
+the app says what is selected; paragraphs and sentences by number work only in a text field. When several places
+read the same, nothing is selected and it says so. A copy or cut that puts nothing on the clipboard is a failure and
+stops the request, so a paste after it cannot paste something older. These plain commands do not look at what kind
+of thing is on the clipboard: “paste” pastes a copied password without asking.
+
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
 front; it is settled again for every sentence. A spoken yes is needed, and the question names the app, for clicks on the
@@ -642,8 +653,9 @@ is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the pane
 `wrangle agents list|parse|ask` is the same from a terminal.
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
-request. Read the transcript and the app it names, then say “yes” to approve; anything else, Esc or 30 s is no. What the agent says shows marked `Agent ›`, so it cannot pass for one of
-these questions. `--dry-run` never starts pi.
+request. Read the transcript and the app it names, then say “yes” to approve; anything else, Esc or 30 s is no. What the agent answers shows only
+in the card below the panel, violet and titled “Agent says”, and its steps on the panel are marked `Agent ›`, so
+neither can pass for one of these questions; the card is gone while a question is up. `--dry-run` never starts pi.
 `--agent-direct` skips that offer: a sentence of two words or more that `wrangle do` cannot parse goes to pi at once,
 with what was heard on the panel and Esc to stop it. Risky steps are still asked about, but pi does get a picture of
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
@@ -712,13 +724,20 @@ is the default button asks only when the nearest sheet or dialog around it (on a
 message of its own outside its buttons and links, not the whole page) says one of those words, read by
 accessibility and OCR inside it together, and asks when that dialog cannot be read: nothing but its title and
 buttons, a read cut short at 300 elements, or a slow app past its time budget. A menu item (menu bar or context
-menu) titled paste or auto-fill, or with the Command–V shortcut, always asks: Command–V itself is never allowed.
+menu) titled paste or auto-fill, or with the Command–V shortcut, always asks.
+
+**Copy, cut and paste by the agent.** Only your own words unlock Command–C, –X and –V: “copy”, “cut” or “paste” in
+the sentence or a correction (or “copy … into …”), and “don't paste” takes it back. Text on the screen or the
+model's own idea never does. A cut or a paste goes only to a text field, never a password field or the browser's
+address field. The agent is not given the clipboard, but it sees what was pasted in its next picture. Before a paste
+only the kinds of data on the clipboard are read, never what it holds: one a password manager marked secret is asked
+about first, and the yes holds for that content only. Return after a paste is asked about as after typing.
 
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
 the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's
 default button is risky, Return or a newline outside
 TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
-Command–Return, and Delete or typing right after Select All. The question quotes only the risky word it found (at
+Command–Return, Delete or typing over text it selected, and Delete, typing, cut or paste after Select All. The question quotes only the risky word it found (at
 most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.
 A question too long to show in full (the panel shows about eight lines) is refused instead. An approved step keeps
 every screen check: `this-mac --allow-ask REASON` lets only a question with exactly that reason through, so a new or
@@ -730,8 +749,8 @@ front, its window title, what has the keyboard, the reasons asked about and a on
 **Never, with no question:** password stores and password fields, terminals, editors, launchers, System Settings
 and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
 Command–Space, Control–F-keys, Force Quit, a right click, single letter, digit or sign keys, Command–L, –T, –N,
-–V (paste), –D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:
-the question cannot show the clipboard, the dialog or the selection they act on), a locked screen, the browser's address field, keys whose target can't be
+–D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:
+the question cannot show the dialog or the selection they act on), copy, cut or paste you did not ask for, a locked screen, the browser's address field, keys whose target can't be
 read, and another app coming to the front. In Finder no double click, Command–O, Command–Down or Open (they open
 the selected file). In more detail:
 
@@ -749,7 +768,7 @@ the selected file). In more detail:
   about a risky one; Return also reads the window's default button. Delete, Backspace and typed text go only to a
   text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their accessibility
   tree first.
-- Select All stays marked until a click or an open, even across a key this-mac refused.
+- Select All, or text it selected, stays marked until a click or an open, even across a key this-mac refused.
 - Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
 - It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
   Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs, Docker,

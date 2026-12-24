@@ -31,6 +31,21 @@ final class LocalBatchTests: XCTestCase {
         }
     }
 
+    func testAnUncheckedSelectionStopsWhatWouldChangeText() throws {
+        func stops(_ rest: String, single: Bool = false) throws -> Bool {
+            let parts = try LocalBatch.parse(#"[{"action":"select","says":"budget"}"# + rest + "]")
+            return LocalBatch.stopsAfterUnchecked(Array(parts.dropFirst()), single: single)
+        }
+        for step in [#"{"action":"key","key":"super+x"}"#, #"{"action":"key","key":"super+v"}"#,
+                     #"{"action":"type","text":"a"}"#, #"{"action":"key","key":"Delete"}"#,
+                     #"{"action":"key","key":"super+c"},{"action":"open","app":"Notes"},{"action":"key","key":"super+v"}"#] {
+            XCTAssertTrue(try stops("," + step), step)
+        }
+        XCTAssertFalse(try stops(""))
+        XCTAssertFalse(try stops(#",{"action":"key","key":"super+c"}"#))
+        XCTAssertTrue(try stops("", single: true))
+    }
+
     func testHidingAnApp() throws {
         let parts = try LocalBatch.parse(#"[{"action":"hide","app":"Slack"},{"action":"key","key":"super+t"}]"#)
         XCTAssertEqual(parts.first, .hideApp("Slack"))

@@ -201,6 +201,22 @@ class AgentGuardTest < Minitest::Test
     assert_equal "Select from “a b” to “c”", words.call('select from "a b" to "c"')
   end
 
+  def test_a_key_that_would_replace_selected_text_asks
+    keys = ["press Return", "press space", "press Tab", "press ctrl+d", "press ctrl+h", "press ctrl+k",
+            "press backspace", "press delete", "press shift+Return"]
+    keys.each do |key|
+      assert_match(/replaces the selected text/, asks(%(select "budget" then #{key}), "Notes").last.join, key)
+      assert_match(/replaces everything/, asks("select all then #{key}", "Notes").last.join, key)
+      blocked(%(select "budget" then #{key}), "Notes")
+    end
+    ["press Right", "press shift+End", "press alt+Left", "press Escape", "press ctrl+Tab", "press cmd+s"].each do |key|
+      assert_equal [[], []], asks(%(select "budget" then #{key}), "Notes"), key
+    end
+    # With nothing selected, Return in Notes stays free, and a click lets the selection go.
+    assert_equal [[]], asks("press Return", "Notes")
+    assert_equal [[], [], []], asks('select "budget" then click "Title" then press Return', "Notes")
+  end
+
   def test_a_selection_is_remembered_across_calls
     Dir.mktmpdir do |dir|
       pins = File.join(dir, "pins")
@@ -250,7 +266,8 @@ class AgentGuardTest < Minitest::Test
       Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
       arguments("select all", "Notes", pins:)
       blocked("press backspace", "Notes", pins:)
-      arguments("press return", "Notes", pins:)
+      blocked("press return", "Notes", pins:)
+      arguments("press right", "Notes", pins:)
       blocked("press backspace", "Notes", pins:)
       arguments("click Body", "Notes", pins:)
       arguments("press backspace", "Notes", pins:)

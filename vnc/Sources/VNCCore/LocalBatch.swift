@@ -17,6 +17,23 @@ public enum WheelMove: String, Sendable {
 }
 
 public enum LocalBatch {
+    /// After a selection nobody could check, only another selection or a plain copy may follow: a cut, a paste,
+    /// typing or anything else would act on what may be the wrong text. `single`: the agent's runs, one step at a
+    /// time, cannot see what comes next, so they always stop and the agent looks at the picture first.
+    public static func stopsAfterUnchecked(_ rest: [LocalPart], single: Bool) -> Bool {
+        single || rest.contains { part in
+            switch part {
+            case .select: return false
+            case .steps(let steps, _):
+                return steps.contains { step in
+                    if case .key(_, let keysyms) = step.action { return ClipboardKey(keysyms) != .copy }
+                    return true
+                }
+            default: return true
+            }
+        }
+    }
+
     public static func parse(_ json: String) throws -> [LocalPart] {
         guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
         else { throw VNCUsageError("--batch must be a JSON list of steps") }

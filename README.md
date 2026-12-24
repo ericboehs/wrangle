@@ -627,7 +627,8 @@ word), then “copy”, “cut” or “paste”; “select the word budget and 
 `select "Main Street"`, `select the second "budget"` and `select from "Dear" to "Yours"`. In a text field the text is
 selected by accessibility and read back to check it. Elsewhere, such as on a web page, words that show on the screen
 are selected with a click before them and a Shift–click after them, never on a link or a button, and checked where
-the app says what is selected; paragraphs and sentences by number work only in a text field. When several places
+the app says what is selected; when the app does not say, the request stops there if anything but a copy or another
+selection comes after it (the agent always stops there and looks again). Paragraphs and sentences by number work only in a text field. When several places
 read the same, nothing is selected and it says so. A copy or cut that puts nothing on the clipboard is a failure and
 stops the request, so a paste after it cannot paste something older. These plain commands do not look at what kind
 of thing is on the clipboard: “paste” pastes a copied password without asking.
@@ -741,7 +742,8 @@ about first, and the yes holds for that content only. Return after a paste is as
 the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's
 default button is risky, Return or a newline outside
 TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
-Command–Return, Delete or typing over text it selected, and Delete, typing, cut or paste after Select All. The question quotes only the risky word it found (at
+Command–Return, typing or any key that may replace text it selected or everything after Select All (Return, Tab,
+Space, Delete, Control–D and the like; not moving, nor Command shortcuts), and cut or paste after Select All. The question quotes only the risky word it found (at
 most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.
 A question too long to show in full (the panel shows about eight lines) is refused instead. An approved step keeps
 every screen check: `this-mac --allow-ask REASON` lets only a question with exactly that reason through, so a new or

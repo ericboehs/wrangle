@@ -17,6 +17,9 @@
 - The voice agent can select, copy, cut and paste when the user's own words ask for it; text on the screen or its own
   idea never unlocks that. It pastes only into text fields, never a password or address field, and asks before pasting
   a clipboard marked secret. A plain spoken "paste" does not check for that mark.
+- While text it selected may still be selected, the voice agent asks before any key that could replace or delete it
+  (Return, Tab, Space, Control–D…), not only Delete and typing. A selection on this Mac that cannot be checked stops
+  the request before a cut, a paste, typing or anything else but a copy.
 - A copy or cut on this Mac that puts nothing on the clipboard now fails instead of passing silently.
 - `wrangle voice` works in sessions: Control–Option–Space starts one and ends it, the microphone stays open, and
   each sentence is acted on when you stop talking (FluidAudio's voice detector, ~0.8 s of quiet), with replies

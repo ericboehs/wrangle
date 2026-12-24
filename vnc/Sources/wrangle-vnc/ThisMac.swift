@@ -152,7 +152,7 @@ enum ThisMac {
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
-        for part in parts {
+        for (index, part) in parts.enumerated() {
             if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
@@ -160,7 +160,7 @@ enum ThisMac {
             case .hideApp(let name): try await hide(app: name)
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
-                if try await run(part) == false {
+                if try await run(part, before: Array(parts[(index + 1)...])) == false {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
@@ -346,7 +346,7 @@ enum ThisMac {
         var covers = false
     }
 
-    private static func run(_ part: LocalPart) async throws -> Bool {
+    private static func run(_ part: LocalPart, before rest: [LocalPart]) async throws -> Bool {
         switch part {
         case .steps(let steps, let first): return try await run(steps, first: first)
         case .wheel(let to, let number):
@@ -361,6 +361,10 @@ enum ThisMac {
         case .select(let wanted, let number):
             do {
                 let note = try await select(wanted)
+                if let note, LocalBatch.stopsAfterUnchecked(rest, single: strict) {
+                    print("step \(number) select \(wanted.words) STOPPED: selected, \(note)")
+                    return false
+                }
                 print("step \(number) select \(wanted.words) ok" + (note.map { ", \($0)" } ?? ""))
                 try await pause(0.1)
                 return true

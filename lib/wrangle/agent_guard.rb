@@ -269,9 +269,9 @@ module Wrangle
     def check_selection(step)
       key = step["key"].to_s
       all = key.split("+").sort == %w[a super]
-      if @selected && (step["action"] == "type" || key.match?(/(?:\A|\+)(?:Delete|BackSpace)\z/))
-        ask(@selected == "text" ? "Delete or typing replaces the selected text" :
-              "Delete or typing after select all replaces everything")
+      if @selected && (step["action"] == "type" || replaces?(key))
+        ask(@selected == "text" ? "this key or typing replaces the selected text" :
+              "this key or typing after select all replaces everything")
       elsif @selected && @selected != "text" && %i[cut paste].include?(clipboard_verb(key))
         ask("cut or paste after select all replaces everything")
       end
@@ -279,6 +279,19 @@ module Wrangle
       @selected = "all" if all
       @selected = false if %w[click open].include?(step["action"])
       @selected ||= "text" if step["action"] == "select"
+    end
+
+    MOVES = %w[Up Down Left Right Home End Page_Up Page_Down Escape].freeze
+
+    # Whether a key may put something in the place of selected text, or delete it: Return, Tab, Space, Delete and
+    # Control-D, -H, -K and the like. Moving does not, nor do Command shortcuts: cut and paste have a rule of their own.
+    def replaces?(combo)
+      *held, key = combo.split("+")
+      return false if key.nil? || MOVES.include?(key) || key.match?(/\AF\d+\z/)
+      return true if %w[Delete BackSpace].include?(key)
+      return false if key == "Tab" && held.intersect?(%w[ctrl super])
+
+      held.include?("ctrl") || !held.include?("super")
     end
 
     def clipboard_verb(combo)

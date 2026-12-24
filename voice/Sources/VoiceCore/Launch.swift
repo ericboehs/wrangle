@@ -1,3 +1,14 @@
+/// The permissions to control the Mac and to see it, by the names System Settings has for them.
+public enum Permission {
+    /// macOS 27.3 has no Accessibility under Privacy & Security any more: the same list has another name there.
+    public static let control = "Accessibility (or System & App Protection Override)"
+    public static let screen = "Screen & System Audio Recording"
+
+    public static func missing(control: Bool, screen: Bool) -> [String] {
+        [control ? nil : Self.control, screen ? nil : Self.screen].compactMap { $0 }
+    }
+}
+
 /// How the app was asked to start. Any program can start it, so nothing here names a program, a script or a folder to
 /// run from (see Seal), and only a dry run or a test build takes words to act on.
 public struct Launch: Equatable, Sendable {

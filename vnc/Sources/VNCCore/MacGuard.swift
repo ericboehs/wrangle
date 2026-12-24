@@ -204,6 +204,11 @@ public struct HeldInput: Equatable, Sendable {
     public var releases: [Int] { keys.reversed() }
 }
 
+/// Why nothing was sent: the program Wrangle runs in may not control the Mac. macOS 27.3 has no Accessibility under
+/// Privacy & Security any more: the same list has another name there.
+public let mayNotControl = "this terminal may not control the Mac: allow it in System Settings > Privacy & Security > "
+    + "Accessibility (or System & App Protection Override)"
+
 /// Chromium and Electron apps build their accessibility tree only when asked; until then what has the keyboard
 /// reads as nothing, or as the whole page. Tries each attribute until one is accepted.
 public enum AccessibilityWake {

@@ -176,7 +176,7 @@ final class App: NSObject {
         let prompt = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         let trusted = AXIsProcessTrustedWithOptions(prompt)
         let sees = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-        let missing = [trusted ? nil : "Accessibility", sees ? nil : "Screen & System Audio Recording"].compactMap { $0 }
+        let missing = Permission.missing(control: trusted, screen: sees)
         guard !missing.isEmpty else { return }
         note("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
     }

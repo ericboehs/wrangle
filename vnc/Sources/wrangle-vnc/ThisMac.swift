@@ -191,8 +191,7 @@ enum ThisMac {
     private static func checkAllowed(looks: Bool) throws {
         try checkUnlocked()
         guard CGPreflightPostEventAccess() else {
-            throw VNCTransportError(
-                "this terminal may not control the Mac: allow it in System Settings > Privacy & Security > Accessibility")
+            throw VNCTransportError(mayNotControl)
         }
         guard !looks || CGPreflightScreenCaptureAccess() else {
             throw VNCTransportError(

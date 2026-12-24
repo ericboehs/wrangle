@@ -2,6 +2,13 @@ import Testing
 @testable import VoiceCore
 
 @Suite struct LaunchTests {
+    @Test func namesThePermissionsAsSystemSettingsDoes() {
+        #expect(Permission.missing(control: true, screen: true).isEmpty)
+        #expect(Permission.missing(control: true, screen: false) == ["Screen & System Audio Recording"])
+        let control = Permission.missing(control: false, screen: true).joined()
+        #expect(control.contains("Accessibility") && control.contains("System & App Protection Override"))
+    }
+
     @Test func takesHowToListenAndAnswer() throws {
         let launch = try Launch(["--key", "cmd+shift+k", "--no-speak", "--agent", "a/model", "--agent-direct"], test: false)
         #expect(launch.chord == "cmd+shift+k" && !launch.speak && launch.agent == "a/model" && launch.direct && !launch.dry)

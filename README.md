@@ -80,7 +80,8 @@ you. The Safari examples below use this path; it does not require desktop Access
 
 **macOS desktop alpha:** The gem ships a Swift helper for one exact app window. You need Swift
 available at `/usr/bin/swift`, and must grant your terminal **Accessibility** permission under
-**System Settings → Privacy & Security → Accessibility**. Run `wrangle doctor` to check readiness.
+**System Settings → Privacy & Security → Accessibility** (macOS 27.3 calls that list **System & App Protection
+Override**). Run `wrangle doctor` to check readiness.
 Goal-driven `wrangle task` uses Jev by default and needs `JEV_API_KEY` (or `TYPESAFE_API_KEY`). A
 provider must pass `wrangle qualify` and supply its qualification receipt before it can mutate an
 app; without that, it can assess but not act. See [Scoped macOS alpha](#scoped-macos-alpha) for the
@@ -865,7 +866,7 @@ browser not listed may not be recognised, the blocklist is not an allowlist, and
 the agent's own steps. Watch it work. These extra checks do not apply to ordinary voice commands or `wrangle do`
 requests, even with `--agent` enabled, and those open an app by a localized name or an alias as before.
 
-Allow **Microphone** for speech, **Accessibility** for control, and **Screen & System Audio Recording** for clicks by name
+Allow **Microphone** for speech, **Accessibility** for control (macOS 27.3 calls it **System & App Protection Override**), and **Screen & System Audio Recording** for clicks by name
 in System Settings → Privacy & Security. The app is signed with your Apple Development certificate when you have one (or `WRANGLE_SIGN_IDENTITY`), so macOS keeps these across rebuilds; without one, each rebuild asks again. See `wrangle voice --help`
 for a different shortcut (it needs Control or Command and one more modifier, so that ordinary typing never starts a
 session) or to transcribe an audio file without acting.

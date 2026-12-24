@@ -420,6 +420,13 @@ final class MacGuardTests: XCTestCase {
                                                 refused: refused))
     }
 
+    // Live on macOS 27.3: Privacy & Security has no Accessibility there. Wrangle Voice puts its name for "this terminal".
+    func testTheMissingPermissionIsNamedAsSystemSettingsDoes() {
+        XCTAssertTrue(mayNotControl.hasPrefix("this terminal may not control the Mac"))
+        XCTAssertTrue(mayNotControl.contains("Accessibility"))
+        XCTAssertTrue(mayNotControl.contains("System & App Protection Override"))
+    }
+
     // Live in Safari: a page of thousands of rows cannot be walked; what shows of it is read instead.
     func testTheVisiblePartOfAPage() {
         let page = CGRect(x: 0, y: -5000, width: 1000, height: 90000)

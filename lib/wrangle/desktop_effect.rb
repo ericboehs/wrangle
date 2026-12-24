@@ -40,15 +40,28 @@ module Wrangle
           keyed = elements.select do |element|
             element["target_key"] == target_key && element["role"].to_s == candidate["role"].to_s
           end
+          # Another row may have moved into the acted-on row's place: its state proves nothing.
+          return [:ambiguous, nil] if keyed.one? && keyed.first["row_id"] != candidate["row_id"]
           return [:found, keyed.first] if keyed.one?
           return [:ambiguous, nil] if keyed.length > 1
         end
 
-        visible = elements.select { |element| same_visible_identity?(candidate, element) }
-        return [:found, visible.first] if visible.one?
+        find_visible(candidate, elements.select { |element| same_visible_identity?(candidate, element) })
+      end
+
+      def find_visible(candidate, visible)
+        return find_row(candidate, visible) if candidate["row_id"]
         return [:missing, nil] if visible.empty?
+        return [:found, visible.first] if visible.one? && visible.first["row_id"].nil?
 
         [:ambiguous, nil]
+      end
+
+      # A row of a partly read list is known by its identity only: a row that reads the same is a twin,
+      # and one that is gone may have been scrolled away.
+      def find_row(candidate, visible)
+        same = visible.select { |element| element["row_id"] == candidate["row_id"] }
+        same.one? ? [:found, same.first] : [:ambiguous, nil]
       end
 
       def observation_elements(observation)
@@ -69,7 +82,8 @@ module Wrangle
         {
           "role" => node["role"], "subrole" => node["subrole"], "label" => node["name"],
           "value" => node["value"], "states" => node["states"], "operations" => node["operations"],
-          "children_count" => node["children_count"], "target_key" => node["target_key"]
+          "children_count" => node["children_count"], "target_key" => node["target_key"],
+          "row_id" => node["row_id"]
         }
       end
 
@@ -129,7 +143,8 @@ module Wrangle
         {
           "label" => candidate["label"].to_s, "value" => candidate["value"],
           "states" => Array(candidate["states"]).map(&:to_s).reject { |state| state == "focused" }.uniq.sort,
-          "operations" => Array(candidate["operations"]).map(&:to_s).reject { |op| op == "DRILL" }.uniq.sort,
+          "operations" => candidate.values_at("operations", "withheld").flatten.compact.map(&:to_s)
+                                   .reject { |op| op == "DRILL" }.uniq.sort,
           "children_count" => candidate["children_count"]
         }
       end

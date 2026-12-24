@@ -4,7 +4,8 @@ module Wrangle
   # A whole step sequence in one call, for a caller that already knows the steps (the agent driving
   # Wrangle is the planner). Each step names its control the way an observation shows it (role and
   # label, matched case-insensitively against the window as it is at that moment, never a stale ref;
-  # only the first step may give a ref from the caller's last look) and goes through the same preview,
+  # only the first step may give a ref from the caller's last look; a row of a list with more rows off
+  # screen is acted on only that way) and goes through the same preview,
   # policy and verified execute as one act. The batch stops at the first step that does not match
   # exactly one candidate offering that operation, is not delivered, or needs approval the caller did
   # not give (approve_operations names the operations the user approved for this batch).
@@ -32,7 +33,7 @@ module Wrangle
     def batch_step(item, index, approved, done)
       number = batch_ref(item, index)
       unless number
-        reason = "no unique #{item["operation"]} on #{item["role"]} #{item["label"].inspect}"
+        reason = "no unique #{item["operation"]} on #{item["role"]} #{item["label"].inspect}#{batch_hint(item)}"
         return batch_reply(done, @batch_last, index, reason)
       end
 
@@ -54,7 +55,16 @@ module Wrangle
 
       candidates = current.fetch("candidates")
       matches = candidates.each_index.select { |position| batch_fits?(item, candidates[position]) }
-      matches.one? ? matches.first + 1 : nil
+      # A row off screen may have the same label, so a listed row is acted on by its ref only.
+      matches.first + 1 if matches.one? && !candidates[matches.first]["row_id"]
+    end
+
+    def batch_hint(item)
+      if current.fetch("candidates").any? { |one| one["row_id"] && batch_fits?(item, one) }
+        return " (a row off screen may read the same: use the ref of the listed one, in act or as the first step)"
+      end
+
+      " (a selected row is off screen: select a listed row first)" if current.dig("coverage", "selection_off_screen")
     end
 
     def batch_fits?(item, candidate)

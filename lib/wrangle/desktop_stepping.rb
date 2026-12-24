@@ -45,7 +45,8 @@ module Wrangle
     def step(request)
       proposal = preview(request)
       approved = request["approve"] == true ||
-                 !DesktopPolicy.approval_rule(request["approve_operations"], proposal.fetch("action")).nil?
+                 !DesktopObservation.approval_rule(@observation, request["approve_operations"],
+                                                   proposal.fetch("action")).nil?
       if proposal.dig("policy", "consequential") && !approved
         return { "status" => "approval_required", "proposal" => proposal,
                  "message" => "Nothing was sent. Ask the user to approve this exact action, then act again " \

@@ -69,11 +69,39 @@
   Builder”, “go to Builder and ask it for a status update”) and fillers before ask/tell (“hey, ask …”) reach that
   agent as “What's your status?”, with the usual confirmation; anything naming no live session routes as before.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
+- Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
+  and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
+  reader set up as `wrangle doctor` says (`WRANGLE_OCR`, a path or a name on `PATH`, or `~/.wrangle/ocr/venv`). A
+  name that is there twice is refused. The window is read once at its own size (up to 1920 pixels), after a pointer
+  over it moves to its corner so a lit button does not hide its text. Nothing is clicked when the window was still
+  moving while its picture was taken, when another window or a notification lies over the name, when another window
+  is in front under the pointer, or when the window or the pixels around the name changed after the picture (a
+  blinking cursor is waited out once). A reader that cannot start stops the request before anything is sent, and
+  says what it printed last; `wrangle doctor` says first that starting it may take minutes. Places are pixels of
+  the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
 
 ### Fixed
 - On this Mac, “open text edit” opens TextEdit: an app's name matches when it differs only in spaces, hyphens or letter
   case, for open, switch to and hide. The exact name wins, and a name that fits two apps is refused. The agent must
   still use the app's own name, and its blocked apps are blocked however they are spaced.
+- macOS apps: a list of more than 40 rows, such as Mail's messages, is listed by the rows on screen (sender, date,
+  subject), and those can be selected; before, reading rows that were scrolled away used up the time. The other
+  controls of the window work too. "Look closer" on the list reads further, but in Mail it can run out of time, and
+  then nothing in that closer view can be acted on.
+- In a window with rows off screen, one of them may read the same as a listed row. So `steps`, saved skills and
+  planned steps do not pick a row by its label (use its ref, in `act` or as the first step), and `--approve-op` and
+  `--allow` approve nothing there: approve the ref. The approval shows the text of the row the control is in.
+- While a selected row is off screen, or a list cannot say what is selected, only selecting something is offered in
+  that window: "Archive" or Return would act on a row nobody saw.
+- macOS apps: a control that would not say what it can do counts as a possible twin of one with the same role and name,
+  so neither is acted on. Before, it was left out and the other one looked unique.
+- A row of such a list is acted on only while it is the same element with the same text, in a list of the same
+  length, and unlike the rows next to it, which must be readable; otherwise the action is refused and nothing is
+  sent. This needs the kept helper: with `WRANGLE_MACOS_HELPER` or `WRANGLE_MACOS_HELPER_ONESHOT=1` a window with such a list is read-only.
+- A macOS snapshot stops reading after 15 s, and one read may take 3 s. What was not read by then, or did not answer
+  (a timeout, a control that went away), makes the view incomplete, and actions are refused. An app that twice
+  answers a plain failure for a detail such as a description or an action list is taken to have none.
+- On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
 
 ## [0.10.0] - 2026-12-22
 

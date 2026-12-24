@@ -958,6 +958,7 @@ module Wrangle
     def show_proposal(proposal)
       operation = desktop_operation(proposal.dig("action", "operation"))
       puts "ready    #{operation} #{proposal.dig("action", "label").inspect}"
+      puts "row      #{proposal.dig("action", "row")}" if proposal.dig("action", "row")
       puts "text     #{proposal.dig("action", "text", "characters")} exact characters" if
         proposal.dig("action", "text")
       puts "changed  nothing — preview only"
@@ -1333,9 +1334,13 @@ module Wrangle
       puts receipt_summary(value["receipt"]) if value["receipt"]
       puts "window  #{value.dig("scope", "app")}"
       coverage = value["coverage"]
-      if value["complete"]
+      off_screen = coverage["only_rows_off_screen"]
+      if value["complete"] || off_screen
         count = coverage["candidate_count"]
         puts "ready   found #{count} possible #{count == 1 ? "action" : "actions"}"
+        puts "more    #{off_screen} rows are off screen; look closer at their list or scroll it" if off_screen
+        puts "more    a selected row is off screen; only selecting is offered until a listed row is selected" if
+          coverage["selection_off_screen"]
       else
         puts "more    part of the window needs a closer look before Wrangle can act"
       end
@@ -1353,6 +1358,7 @@ module Wrangle
       shown.first(limit).each do |item|
         operations = item["operations"].map { |operation| desktop_operation(operation) }.join("/")
         puts format("  %3d  %-20s %-14s %s", item["ref"], operations, item["role"], item["label"].to_s[0, 70])
+        puts "       in row: #{item["row"].to_s[0, 90]}" if item["row"]
       end
       puts "  ... #{shown.size - limit} more (--all, or --match RE to filter)" if shown.size > limit
       OK

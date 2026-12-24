@@ -201,7 +201,7 @@ module Wrangle
     def preview(request)
       ensure_usable!
       current
-      if @observation.dig("coverage", "truncated")
+      unless DesktopObservation.actionable?(@observation)
         raise PartialObservation, "Observation has unresolved branches; DRILL before proposing an action"
       end
 
@@ -321,6 +321,7 @@ module Wrangle
       candidates = observation["candidates"].each_with_index.map do |candidate, index|
         candidate.slice("role", "label", "value", "states", "operations", "children_count")
                  .merge("ref" => index + 1)
+                 .merge(%w[row cell treeitem].include?(candidate["role"]) ? {} : candidate.slice("row"))
       end
       {
         "schema" => observation["schema"], "driver" => @options.fetch("driver", "macos"),

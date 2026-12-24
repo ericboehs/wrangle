@@ -1,0 +1,380 @@
+import ApplicationServices
+import Foundation
+
+/// A plain click by name that presses the control by accessibility and leaves the mouse alone. Which requests may, what
+/// is pressed, and what comes of it are decided here, without a screen, so that they can be tested. Whatever is in doubt
+/// before the press is a `PressDecline`: then the mouse way does the click, as if nobody had looked.
+///
+/// Why the mouse does it. For the trace, so none ever holds a name.
+public enum PressDecline: String, Error, Equatable, Sendable {
+    case off = "turned off"
+    case agent = "the agent's click"
+    case answered = "a step with a yes"
+    case kindOfClick = "not a plain click by name"
+    case laterWords = "a later step looks for words"
+    case dialog = "a dialog or prompt is up"
+    case menu = "a menu is open"
+    case drawsPages = "the app draws web pages"
+    case unreadable = "the window cannot be read"
+    case cutShort = "the window could not be read whole in time"
+    case noName = "nothing has that whole name"
+    case several = "more than one thing has that name"
+    case otherWindow = "it is not in the window in front"
+    case behindSheet = "a sheet is over it"
+    case web = "web content"
+    case kind = "a kind of control the mouse does"
+    case disabled = "a row that is turned off"
+    case risky = "the name says more that is risky"
+    case generic = "a dialog says something risky or cannot be read"
+    case covered = "something else is at its middle"
+    case noPress = "it takes no press"
+    case selected = "the row is selected already"
+    case keysFollow = "a row, and more steps after it"
+    case noPicture = "no picture of the window"
+    case changed = "it changed while it was read"
+    case notTaken = "the app did not take it"
+}
+
+public enum PressRules {
+    /// The way of the whole request's part that starts with this click. A later step that looks for words needs the
+    /// picture from before this one, to tell a menu that opened from the same words in the page behind it.
+    public static func declines(_ steps: [VNCBatchStep], on: Bool, agent: Bool, answered: Bool) -> PressDecline? {
+        guard on else { return .off }
+        guard !agent else { return .agent }
+        guard !answered else { return .answered }
+        guard let step = steps.first, case .click(.says, VNCButton.left.mask, 1) = step.action, step.number == nil,
+            step.expect == nil
+        else { return .kindOfClick }
+        let looks = steps.dropFirst().contains { step in
+            switch step.action {
+            case .type, .key: step.expect != nil
+            default: true
+            }
+        }
+        return looks ? .laterWords : nil
+    }
+
+    /// An app whose window holds a browser engine builds its tree only when asked, so a tree that seems whole may lack
+    /// the page. `schemes`: the addresses it opens.
+    public static func drawsPages(schemes: [String], frameworks: [String]) -> Bool {
+        schemes.contains { ["http", "https"].contains($0.lowercased()) }
+            || frameworks.contains { name in
+                ["electron", "chromium", "webengine", "cef"].contains { name.lowercased().contains($0) }
+                    || name.hasSuffix(" Framework.framework")
+            }
+    }
+}
+
+/// What macOS answered to the press, by what it says about whether the press was sent.
+public enum PressAnswer: Equatable, Sendable {
+    case sent
+    /// Many apps answer so for a press that worked.
+    case maybe
+    /// Certainly not: the mouse may do it.
+    case notSent
+
+    public init(_ error: AXError) {
+        switch error {
+        case .success: self = .sent
+        case .actionUnsupported, .attributeUnsupported, .invalidUIElement: self = .notSent
+        // Also whatever is not known here: a second press is worse than none.
+        default: self = .maybe
+        }
+    }
+}
+
+public enum PressTarget: Equatable, Sendable {
+    case press(Int)
+    /// No control in the row has the name: its table is told to select it.
+    case select(row: Int, table: Int)
+}
+
+public enum PressChoice: Equatable, Sendable {
+    case target(PressTarget)
+    /// It is there, alone, and turned off: nobody is to click it.
+    case turnedOff
+    case mouse(PressDecline)
+}
+
+extension NamedTree {
+    /// What one press works and says so by its role. No pop-up or menu button: the app may not answer until its menu closes.
+    static let pressed: Set<String> = ["AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXTab", "AXSwitch", "AXToggle",
+                                       "AXDisclosureTriangle"]
+    static let tables: Set<String> = ["AXTable", "AXOutline"]
+
+    /// Whether a text is the whole name asked for.
+    public static func isWhole(_ query: String, _ text: String) -> Bool { match(query, text) == .exact }
+
+    private func isControl(_ index: Int) -> Bool { nodes[index].presses || Self.controls.contains(nodes[index].role) }
+
+    /// An element and what is around it, up to the row it is in.
+    private func inRow(_ index: Int) -> [Int] {
+        let chain = [index] + ancestors(of: index)
+        guard let row = chain.firstIndex(where: { nodes[$0].role == "AXRow" }) else { return chain }
+        return Array(chain[...row])
+    }
+
+    /// The one visible thing whose whole name is `query`, in the first window of the tree. The others are only there so
+    /// that a second one of that name is noticed.
+    public func press(_ query: String, rows allowed: Bool) -> PressChoice {
+        guard complete else { return .mouse(.cutShort) }
+        let named = nodes.indices.filter { nodes[$0].shown != nil && Self.match(query, anyOf: nodes[$0].names) == .exact }
+        guard let first = named.first else { return .mouse(.noName) }
+        let controls = Set(named.compactMap { inRow($0).first(where: isControl) })
+        let rows = Set(named.compactMap { inRow($0).last }.filter { nodes[$0].role == "AXRow" })
+        guard controls.count < 2, rows.count < 2 else { return .mouse(.several) }
+        guard let top = controls.first ?? rows.first else { return .mouse(named.count > 1 ? .several : kind(of: first)) }
+        // The rest of its row, and what it is in, are no second thing; a title or text elsewhere is.
+        let own = Set(within(inRow(top).last { nodes[$0].role == "AXRow" } ?? top) + ancestors(of: top))
+        guard named.allSatisfy(own.contains) else { return .mouse(.several) }
+        let around = ancestors(of: top)
+        guard !([top] + around).contains(where: { nodes[$0].role == "AXWebArea" }) else { return .mouse(.web) }
+        guard (around.last ?? top) == 0 else { return .mouse(.otherWindow) }
+        // A mouse click behind a sheet only beeps; a press there may work.
+        let sheets = nodes.indices.filter { nodes[$0].role == "AXSheet" && nodes[$0].shown != nil }
+        guard sheets.allSatisfy({ sheet in
+            around.contains(sheet) || !([sheet] + ancestors(of: sheet)).contains(0)
+        }) else { return .mouse(.behindSheet) }
+
+        guard controls.isEmpty else { return press(control: top, query) }
+        guard allowed else { return .mouse(.keysFollow) }
+        guard let table = around.first(where: { Self.tables.contains(nodes[$0].role) }),
+            !named.contains(where: { FocusGuard.textRoles.contains(nodes[$0].role) })
+        else { return .mouse(.kind) }
+        guard nodes[top].enabled else { return .mouse(.disabled) }
+        // Not the rest of the row, which may hold a message.
+        guard Self.unsaid(query, in: named.flatMap { label(of: $0, byHelp: true) }, strict: false) == nil else {
+            return .mouse(.risky)
+        }
+        return .target(.select(row: top, table: table))
+    }
+
+    private func kind(of index: Int) -> PressDecline {
+        ([index] + ancestors(of: index)).contains { nodes[$0].role == "AXWebArea" } ? .web : .kind
+    }
+
+    private func press(control: Int, _ query: String) -> PressChoice {
+        let inside = within(control)
+        // A group that takes a press may hold other controls, and then the name is only that of a part.
+        guard Self.pressed.contains(nodes[control].role) || nodes[control].presses,
+            !inside.contains(where: { $0 != control && (isControl($0) || Self.isField(nodes[$0])) }), !Self.isField(nodes[control])
+        else { return .mouse(.kind) }
+        guard nodes[control].enabled else { return .turnedOff }
+        let said = texts(of: control)
+        guard Self.unsaid(query, in: said, strict: false) == nil else { return .mouse(.risky) }
+        if FocusGuard.isGeneric(said), !harmlessDialog(around: control, query) { return .mouse(.generic) }
+        return .target(.press(control))
+    }
+
+    private static func isField(_ node: NamedNode) -> Bool {
+        FocusGuard.textRoles.contains(node.role) || node.subrole == "AXSecureTextField"
+    }
+
+    /// "OK" says nothing of what it does: the dialog around it must be read, and say nothing risky that was not said.
+    private func harmlessDialog(around control: Int, _ query: String) -> Bool {
+        let around = ancestors(of: control)
+        guard let at = FocusGuard.dialogIndex(around.map { (nodes[$0].role, nodes[$0].subrole) }, hasText: { _ in false })
+        else { return false }
+        let items = within(around[at]).filter { nodes[$0].shown != nil }.map { index in
+            FocusGuard.DialogItem(role: nodes[index].role, texts: nodes[index].names + [nodes[index].value],
+                                  inControl: ancestors(of: index).contains(where: isControl))
+        }
+        guard let text = FocusGuard.dialogText(items: items, complete: true, lines: [], title: nodes[around[at]].names)
+        else { return false }
+        return Self.unsaid(query, in: text, strict: false) == nil
+    }
+
+    /// What is read again right before the press: the row, or else the nearest thing around the control that says more
+    /// than it does. A list gives an element to another row as it scrolls, and the row's text tells.
+    public func surroundings(of control: Int) -> Int {
+        let chain = inRow(control)
+        if let row = chain.last, nodes[row].role == "AXRow" { return row }
+        let own = Set(within(control))
+        for index in ancestors(of: control).prefix(6) {
+            guard !ClickPlace.wide.contains(nodes[index].role) else { break }
+            let all = within(index)
+            guard all.count <= 200 else { break }
+            if all.contains(where: { !own.contains($0) && !FocusGuard.nonBlank(nodes[$0].names).isEmpty }) { return index }
+        }
+        return control
+    }
+
+    /// An element and all in it, as reading it alone gives them: in the same order, without what depends on the rest.
+    public func part(_ top: Int) -> (indexes: [Int], nodes: [NamedNode]) {
+        let indexes = within(top)
+        return (indexes, indexes.map { index in
+            var node = nodes[index]
+            node.parent = nil
+            node.shown = nil
+            return node
+        })
+    }
+}
+
+// MARK: Pressing
+
+/// The front app as a press needs it: `wrangle-vnc` reads the real one, the tests make one up.
+@MainActor
+public protocol PressWorld: AnyObject {
+    associatedtype Element
+    /// The windows on the screen, the one in front and the menus: anything that comes up in between shows here.
+    associatedtype Scene: Equatable
+    /// All that tells that a press did something, but for the window's picture.
+    associatedtype State: Equatable
+
+    func scene() -> Scene
+    /// A dialog, prompt, menu or modal window, or an app this is not for.
+    func blocked() -> PressDecline?
+    /// The window in front first, then all else the app shows. The walk gives up in time by itself.
+    func read(_ query: String) throws -> (tree: NamedTree, elements: [Element])
+    func read(again element: Element, _ query: String) -> (tree: NamedTree, elements: [Element])
+    func same(_ one: Element, _ other: Element) -> Bool
+    /// What a click at the point would reach, and all it is in, from the inside out.
+    func hit(at point: CGPoint) -> [Element]
+    func takesPress(_ element: Element) -> Bool
+    /// The rows a table says are selected; nil when it does not say, or lets nobody change them.
+    func selection(of table: Element) -> [Element]?
+    /// Waits for the picture taken meanwhile. False when there is none.
+    func pictured() async -> Bool
+    func checkFront() throws
+    /// Shows the user where, and does not wait for it.
+    func show(at point: CGPoint)
+    func press(_ element: Element) -> PressAnswer
+    func select(_ row: Element, in table: Element) -> PressAnswer
+    func state(of element: Element, _ query: String) -> State
+    func pictureChanged(at point: CGPoint) async -> Bool
+    func pause(_ seconds: Double) async throws
+    /// Seconds from any start.
+    var clock: Double { get }
+}
+
+public enum PressOutcome: Equatable, Sendable {
+    /// `remark`: what to add to the line about the step, as nothing shows that it worked.
+    case pressed(remark: String?)
+    case turnedOff
+    case mouse(PressDecline)
+}
+
+public enum DirectPress {
+    /// How long the press may take to show something.
+    public static let patience = 1.0
+    static let interval = 0.05
+    /// How long a list may take to show the row as selected.
+    static let settling = 0.5
+    public static let notSelected = "but the list does not show it as selected"
+
+    /// `lap` is told each stage and its milliseconds. Whatever `checkFront` throws goes through; nothing was sent then.
+    @MainActor
+    public static func run<World: PressWorld>(_ query: String, rows: Bool, in world: World, lap: (String, Int) -> Void = { _, _ in })
+        async throws -> PressOutcome
+    {
+        var began = world.clock
+        func done(_ stage: String) {
+            lap(stage, Int(((world.clock - began) * 1000).rounded()))
+            began = world.clock
+        }
+        do {
+            let scene = world.scene()
+            if let why = world.blocked() { throw why }
+            done("look")
+            let (tree, elements) = try world.read(query)
+            done("read")
+            let target: PressTarget
+            switch tree.press(query, rows: rows) {
+            case .turnedOff: return .turnedOff
+            case .mouse(let why): throw why
+            case .target(let found): target = found
+            }
+            let (index, table): (Int, Int?) = switch target {
+            case .press(let control): (control, nil)
+            case .select(let row, let table): (row, table)
+            }
+            guard let shown = tree.nodes[index].shown else { throw PressDecline.covered }
+            let element = elements[index]
+            let point = CGPoint(x: shown.midX, y: shown.midY)
+            let around = tree.surroundings(of: index)
+            let first = tree.part(around)
+            let firstElements = first.indexes.map { elements[$0] }
+            // What it is in counts too, as not everything answers a hit itself, but not a whole list or window: that is
+            // what a cover without a name of its own reads as.
+            let outer = tree.ancestors(of: index).prefix { !ClickPlace.wide.contains(tree.nodes[$0].role) }.map { elements[$0] }
+
+            func isThere() -> Bool {
+                let hit = world.hit(at: point)
+                guard let under = hit.first else { return false }
+                return hit.contains { world.same($0, element) } || outer.contains { world.same($0, under) }
+            }
+            func checkSelection() throws {
+                guard let table else { return }
+                guard let selected = world.selection(of: elements[table]) else { throw PressDecline.noPress }
+                guard !selected.contains(where: { world.same($0, element) }) else { throw PressDecline.selected }
+            }
+            guard isThere() else { throw PressDecline.covered }
+            if table == nil {
+                guard world.takesPress(element) else { throw PressDecline.noPress }
+                guard await world.pictured() else { throw PressDecline.noPicture }
+            } else {
+                try checkSelection()
+            }
+            done("check")
+
+            // All again, as the picture and the reading took a moment. Nothing waits from here to the press.
+            let (now, nowElements) = world.read(again: elements[around], query)
+            let again = now.nodes.isEmpty ? [] : now.part(0).nodes
+            guard now.complete, again.count == first.nodes.count, zip(nowElements, firstElements).allSatisfy(world.same) else {
+                throw PressDecline.changed
+            }
+            if again != first.nodes {
+                let at = first.indexes.firstIndex(of: index)!
+                var on = again
+                on[at].enabled = true
+                if table == nil, !again[at].enabled, on == first.nodes { return .turnedOff }
+                throw PressDecline.changed
+            }
+            guard isThere() else { throw PressDecline.covered }
+            try checkSelection()
+            let before = world.state(of: element, query)
+            try world.checkFront()
+            guard world.scene() == scene else { throw PressDecline.changed }
+            done("check again")
+
+            world.show(at: point)
+            let answer = table.map { world.select(element, in: elements[$0]) } ?? world.press(element)
+            done("press")
+            guard answer != .notSent else { throw PressDecline.notTaken }
+
+            // Sent, or maybe sent: from here on nothing presses again, whatever is seen.
+            let worked: () async -> Bool = if let table {
+                { world.selection(of: elements[table]).map { $0.count == 1 && world.same($0[0], element) } ?? false }
+            } else {
+                { if world.state(of: element, query) != before { true } else { await world.pictureChanged(at: point) } }
+            }
+            let deadline = world.clock + (table == nil ? patience : settling)
+            var proof = await worked()
+            while !proof, world.clock < deadline {
+                try await world.pause(interval)
+                proof = await worked()
+            }
+            done("proof")
+            return .pressed(remark: proof ? nil : table == nil ? VNCBatchReport.nothingChanged : notSelected)
+        } catch let why as PressDecline {
+            return .mouse(why)
+        }
+    }
+}
+
+/// The lines `this-mac` adds with WRANGLE_CLICK_TRACE=1, for the voice app's trace: the way a click took, and the
+/// milliseconds of each stage. Never a name.
+public struct PressTrace: Sendable {
+    public static let mark = "way: "
+    private var stages: [(name: String, milliseconds: Int)] = []
+
+    public init() {}
+    public mutating func add(_ stage: String, _ milliseconds: Int) { stages.append((stage, milliseconds)) }
+
+    /// `why`: the reason the mouse did it; nil for a press.
+    public func line(mouse why: PressDecline?) -> String {
+        Self.mark + (why.map { "mouse (\($0.rawValue))" } ?? "press")
+            + stages.map { ", \($0.name) \($0.milliseconds) ms" }.joined()
+    }
+}

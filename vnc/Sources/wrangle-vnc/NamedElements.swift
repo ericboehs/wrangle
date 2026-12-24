@@ -36,7 +36,7 @@ enum NamedElements {
         return (value as! AXUIElement)
     }
 
-    private static func read(_ element: AXUIElement, query: String) -> (node: NamedNode, children: [AXUIElement])? {
+    static func read(_ element: AXUIElement, query: String) -> (node: NamedNode, children: [AXUIElement])? {
         var copied: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &copied) == .success,
             let values = copied as? [AnyObject], values.count == names.count

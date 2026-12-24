@@ -164,7 +164,7 @@ public struct NamedTree: Sendable {
         Self.controls.contains(nodes[index].role) || FocusGuard.textRoles.contains(nodes[index].role)
     }
 
-    private func within(_ top: Int) -> [Int] { nodes.indices.filter { $0 == top || ancestors(of: $0).contains(top) } }
+    func within(_ top: Int) -> [Int] { nodes.indices.filter { $0 == top || ancestors(of: $0).contains(top) } }
 
     /// Everything the element, what it is in and what is in that say of themselves, help included: what an agent's
     /// click on it is judged by.

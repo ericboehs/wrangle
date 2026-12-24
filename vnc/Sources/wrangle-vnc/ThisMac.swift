@@ -24,18 +24,18 @@ enum ThisMac {
     static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg] or this-mac (--app NAME | --front) --shot OUT.png|jpg"
     private static var pinned = false
     /// The agent's runs: only they pass --refuse-text. Plain voice and `wrangle do` requests stay as they were.
-    private static var strict: Bool { refused != nil }
+    static var strict: Bool { refused != nil }
     /// With --refuse-text: no click lands on a line of the screen that matches.
     private static var refused: NSRegularExpression?
     /// With --allow-ask: the reasons the user said yes to for this one step. Only an AskFirst whose reason is
     /// exactly one of them goes on; the never-allowed refusals cannot be waived.
-    private static var allowedAsks: [String] = []
+    static var allowedAsks: [String] = []
     /// With --check-only: the one step's checks run and report every reason to ask, and no input is ever sent.
-    private static var checkOnly = false
+    static var checkOnly = false
     /// With --after-right-click: the agent's last click was one, so this one may pick in a menu the page draws.
     private static var afterRightClick = false
     private static var onScreen: [OCRLine] = []
-    private static var expected: pid_t = 0
+    static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
     private static var origin = CGPoint.zero
@@ -495,14 +495,14 @@ enum ThisMac {
         return lines
     }
 
-    private struct Moved: Error {
+    struct Moved: Error {
         let to: pid_t
         var covers = false
     }
 
     private static func run(_ part: LocalPart, before rest: [LocalPart]) async throws -> Bool {
         switch part {
-        case .steps(let steps, let first): return try await run(steps, first: first)
+        case .steps(let steps, let first): return try await carryOut(steps, first: first, more: !rest.isEmpty)
         case .wheel(let to, let by, let number):
             do {
                 let moved = try await wheel(to, by: by)
@@ -530,13 +530,13 @@ enum ThisMac {
         }
     }
 
-    private static func stopped(at number: Int, by moved: Moved) {
+    static func stopped(at number: Int, by moved: Moved) {
         print("step \(number) STOPPED: \(name(of: moved.to)) "
             + (moved.covers ? "is in the way" : "came to the front instead of \(name(of: expected))"))
     }
 
     /// Nothing of the run was sent yet: a yes carries it out again from its start.
-    private static var opening = true
+    static var opening = true
 
     /// What to add to the line about the step just sent.
     private static var remark: String?
@@ -545,7 +545,7 @@ enum ThisMac {
     /// controls too, with no check in the way: nothing was sent.
     private static var unfound = false
 
-    private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
+    static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
@@ -663,18 +663,18 @@ enum ThisMac {
 
     // MARK: Guarding the keyboard
 
-    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
     }
 
-    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+    static func element(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
-    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+    static func children(_ element: AXUIElement) -> [AXUIElement] {
         attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
 
@@ -751,12 +751,16 @@ enum ThisMac {
         timeoutSet = true
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
+    /// Shorter for a while; nil: as it was before. 0 is what macOS starts with.
+    static func limitAccessibility(to seconds: Float?) {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds ?? (timeoutSet ? 1.0 : 0))
+    }
 
     private static let readBudget: TimeInterval = 1.5
     private static var readDeadline = Date.distantFuture
     private static var expired: Bool { Date() > readDeadline }
 
-    private static func ancestors(of control: AXUIElement, limit: Int = 40) -> [AXUIElement]? {
+    static func ancestors(of control: AXUIElement, limit: Int = 40) -> [AXUIElement]? {
         var found: [AXUIElement] = []
         var node = control
         while found.count < limit, let parent = element(attribute(node, kAXParentAttribute)) {
@@ -774,7 +778,7 @@ enum ThisMac {
         }, expired: { expired })
     }
 
-    private static func frame(of node: AXUIElement) -> CGRect? {
+    static func frame(of node: AXUIElement) -> CGRect? {
         var point = CGPoint.zero
         var size = CGSize.zero
         guard let position = axValue(attribute(node, kAXPositionAttribute)),
@@ -1032,7 +1036,7 @@ enum ThisMac {
     private static var checkedFocus: AXUIElement?
 
     /// What the element under a point says of itself, and its control's when it sits inside one.
-    private static func hitElement(at point: CGPoint) -> AXUIElement? {
+    static func hitElement(at point: CGPoint) -> AXUIElement? {
         var hit: AXUIElement?
         AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
         return hit
@@ -1092,7 +1096,7 @@ enum ThisMac {
     }
 
     /// The windows of the app in front that float where menus do.
-    private static func menuWindows() -> [CGRect] {
+    static func menuWindows() -> [CGRect] {
         windows().filter {
             $0[kCGWindowOwnerPID as String] as? pid_t == expected && $0[kCGWindowLayer as String] as? Int == OpenMenu.layer
         }.map(bounds)
@@ -1210,7 +1214,7 @@ enum ThisMac {
         exit(128 + number)
     }
 
-    private static func checkFront() throws {
+    static func checkFront() throws {
         try checkUnlocked()
         let now = frontmost()
         if now == 0 || now != expected { throw Moved(to: now) }
@@ -1295,7 +1299,7 @@ enum ThisMac {
 
     // MARK: Showing the user
 
-    private static let pointer = AgentPointer(environment: ProcessInfo.processInfo.environment)
+    static let pointer = AgentPointer(environment: ProcessInfo.processInfo.environment)
     private static let mouse = Mouse(pointer)
     private static var waitedForOverlay = false
 
@@ -1437,7 +1441,7 @@ enum ThisMac {
         return AgentPointer.namesSecret(names)
     }
 
-    private static func pause(_ seconds: Double) async throws {
+    static func pause(_ seconds: Double) async throws {
         try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
     }
 
@@ -1844,7 +1848,7 @@ enum ThisMac {
     }
 
     /// Front to back, without the overlay that shows the pointer: clicks pass through it.
-    private static func windows() -> [[String: Any]] {
+    static func windows() -> [[String: Any]] {
         (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []).filter {
                 !AgentPointer.isOverlay(owner: $0[kCGWindowOwnerName as String] as? String,
@@ -1856,7 +1860,7 @@ enum ThisMac {
         Set(windows().compactMap { $0[kCGWindowNumber as String] as? Int })
     }
 
-    private static func bounds(of window: [String: Any]) -> CGRect {
+    static func bounds(of window: [String: Any]) -> CGRect {
         (window[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .null
     }
 
@@ -1909,7 +1913,7 @@ enum ThisMac {
         return try frame(of: try await picture(looked, of: part))
     }
 
-    private static func frame(of image: CGImage) throws -> Framebuffer {
+    nonisolated static func frame(of image: CGImage) throws -> Framebuffer {
         var pixels = [UInt32](repeating: 0, count: image.width * image.height)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(

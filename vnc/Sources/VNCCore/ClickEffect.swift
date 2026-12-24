@@ -42,7 +42,7 @@ public enum ClickEffect {
 
     /// Near the click any change counts: a tick in a box, a cursor in a field. Further away something as
     /// narrow as a blinking cursor does not, nor does the menu bar with its clock, unless the click was there.
-    static func changed(
+    public static func changed(
         before: Framebuffer, after: Framebuffer, x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0
     ) -> Bool {
         guard before.width == after.width, before.height == after.height else { return true }

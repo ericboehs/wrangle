@@ -7,6 +7,7 @@ struct VoiceMain {
     // Not async: NSApp.run() inside an async main holds the main queue, and then no task on the main actor
     // ever runs, so the shortcut would be heard and nothing would follow it.
     @MainActor static func main() {
+        SpeechModel.forgetVariables()
         do {
             let args = try Hearing.shared.configure(Array(CommandLine.arguments.dropFirst()))
             if args.first == "--transcribe" {

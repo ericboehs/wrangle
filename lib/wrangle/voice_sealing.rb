@@ -24,6 +24,26 @@ module Wrangle
         files: files.uniq.to_h { [_1, Sealed.digest(_1)] } }
     end
 
+    # What is about to be sealed and was not so in the app built last, for a person to look at: whatever stands in
+    # these files, also a compiled tool put in the cache by someone else, is about to get the app's permissions.
+    def changes(app, seal)
+      before = sealed_files(app) or return []
+      seal[:files].filter_map do |path, digest|
+        next if before[path] == digest
+        # A tool's name has the digest of its source in it.
+        next "#{path} (a compiled tool, though its source is the same)" if before[path] && seal[:tools]&.value?(path)
+
+        path
+      end
+    end
+
+    def sealed_files(app)
+      seal = File.read(File.join(app, "Contents/Info.plist"))[%r{<key>WrangleSeal</key><string>(.*?)</string>}m, 1]
+      JSON.parse(seal.gsub(/&(?:lt|gt|amp);/, "&lt;" => "<", "&gt;" => ">", "&amp;" => "&"))["files"] if seal
+    rescue Errno::ENOENT, JSON::ParserError
+      nil
+    end
+
     # Built now: the app compiles nothing.
     def voice_tools
       scripts = TOOLS.to_h do |name|

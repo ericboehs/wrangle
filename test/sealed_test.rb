@@ -13,7 +13,7 @@ class SealedTest < Minitest::Test
     File.write(@tool, "tool")
     @before = ENV.to_h
     ENV["WRANGLE_SEAL"] = JSON.generate(tools: { "wrangle-vnc" => @tool, "outside" => @tool },
-                                        files: { @tool => Wrangle::Sealed.digest(@tool), @dir => "" })
+                                        files: [@tool, @dir].to_h { [_1, Wrangle::Sealed.digest(_1)] })
     ENV["WRANGLE_OUTSIDE"] = JSON.generate("PATH" => "/user/bin")
     Wrangle::Sealed.instance_variable_set(:@stamps, nil)
   end
@@ -48,8 +48,20 @@ class SealedTest < Minitest::Test
 
   def test_a_change_after_the_start_is_noticed
     2.times { Wrangle::Sealed.unchanged! }
-    File.write(@tool, "tool")
+    File.write(@tool, "evil")
     assert_raises(Wrangle::DriverError) { Wrangle::Sealed.unchanged! }
+  end
+
+  # An editor's swap file, or an edit taken back.
+  def test_a_file_that_is_as_it_was_is_no_change
+    Wrangle::Sealed.unchanged!
+    File.write(File.join(@dir, ".tool.swp"), "x")
+    Wrangle::Sealed.unchanged!
+    File.write(@tool, "tool")
+    Wrangle::Sealed.unchanged!
+    # The new stamps are kept, so the contents are not read again.
+    now = [@tool, @dir].to_h { [_1, Wrangle::Sealed.stamp(_1)] }
+    assert_equal now, Wrangle::Sealed.instance_variable_get(:@stamps)
   end
 
   # pi and the relay: through the tool that gives up the permissions, with the user's environment and none of ours.

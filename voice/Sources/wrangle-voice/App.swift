@@ -816,7 +816,7 @@ final class App: NSObject {
     private func invoke(_ args: [String], expected: String? = nil) async throws -> (String, Int32) {
         try Task.checkCancellation()
         let pipe = Pipe()
-        let child = try runner.command(["do"] + args, expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:])
+        let child = try await runner.ready(["do"] + args, expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:])
         child.standardOutput = pipe; child.standardError = pipe
         child.standardInput = FileHandle.nullDevice
         try child.run()

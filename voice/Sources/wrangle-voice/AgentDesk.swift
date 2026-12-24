@@ -176,7 +176,7 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     /// `wrangle agents …`, never through a shell. Its output is read whole; stderr is kept apart.
     private func run(_ args: [String]) async throws -> (String, Int32) {
         let pipe = Pipe()
-        let child = try runner.command(args, ["WRANGLE_AGENT_LINK": runner.seal.relay])
+        let child = try await runner.ready(args, ["WRANGLE_AGENT_LINK": runner.seal.relay])
         child.standardOutput = pipe
         child.standardError = FileHandle.nullDevice
         child.standardInput = FileHandle.nullDevice

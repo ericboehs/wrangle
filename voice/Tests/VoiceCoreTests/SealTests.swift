@@ -40,6 +40,7 @@ import Testing
 
         let env = try runner.environment([
             "RUBYOPT": "-r/x", "RUBYLIB": "/x", "BUNDLE_GEMFILE": "/x", "GEM_HOME": "/x", "NODE_OPTIONS": "-r /x",
+            "NODE_EXTRA_CA_CERTS": "/ca.pem",
             "DYLD_INSERT_LIBRARIES": "/x", "PATH": "/x", "HOME": "/x", "TMPDIR": "/x", "OPENSSL_CONF": "/x",
             "WRANGLE_HOME": "/x", "WRANGLE_PI": "/x", "WRANGLE_SEAL": "/x", "WRANGLE_VNC_DETECTOR": "/x",
             "LANG": "en_US.UTF-8", "WRANGLE_SHOW_POINTER": "0", "SOME_API_KEY": "k",
@@ -51,7 +52,10 @@ import Testing
         // pi gets the user's own variables, for its keys, but none that load code.
         let outside = try JSONDecoder().decode([String: String].self, from: Data(#require(env["WRANGLE_OUTSIDE"]).utf8))
         #expect(outside["SOME_API_KEY"] == "k" && outside["PATH"] == "/user/bin")
-        #expect(Set(outside.keys) == ["SOME_API_KEY", "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "OPENSSL_CONF"])
+        // Certificates, behind a company proxy.
+        #expect(outside["NODE_EXTRA_CA_CERTS"] == "/ca.pem")
+        #expect(Set(outside.keys) == ["SOME_API_KEY", "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "OPENSSL_CONF",
+                                      "NODE_EXTRA_CA_CERTS"])
     }
 
     @Test(arguments: ["gem/lib/a.rb", "gem/lib/json.rb", "ruby", "tool"])
@@ -62,6 +66,24 @@ import Testing
         _ = try write(name, "x")
         #expect(throws: Refusal(Seal.changed)) { try runner.command([]) }
         #expect(throws: Refusal(Seal.changed)) { try Runner(seal) }
+    }
+
+    /// An editor's swap file, or an edit taken back: the stamps change, the contents do not.
+    @Test func aFileThatIsAsItWasDoesNotStopTheApp() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let runner = try Runner(try seal())
+        _ = try write("gem/lib/.a.rb.swp", "x")
+        _ = try runner.command([])
+        _ = try write("gem/lib/a.rb", "x")
+        await #expect(throws: Refusal(Seal.changed)) { try await arguments(runner) }
+        _ = try write("gem/lib/a.rb", "a")
+        #expect(try await arguments(runner) == [runner.seal.wrangle, "do"])
+        _ = try write("tool", "other")
+        #expect(throws: Refusal(Seal.changed)) { try runner.command([]) }
+    }
+
+    @MainActor private func arguments(_ runner: Runner) async throws -> [String]? {
+        try await runner.ready(["do"]).arguments
     }
 
     @Test func whatIsRunMustBeAmongTheSealedFiles() throws {

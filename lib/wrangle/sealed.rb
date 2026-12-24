@@ -30,12 +30,22 @@ module Wrangle
       path
     end
 
-    # The first call remembers how the files are, every later one raises when any of them is no longer so.
+    # The first call remembers how the files are, just after the app has checked them; every later one raises when one
+    # is no longer so. A stamp also changes for a hidden file beside it, or an edit taken back: then the contents
+    # decide, and the new stamp is kept if they are the same.
     def unchanged!
       return unless on?
 
-      now = seal.fetch("files").keys.map { stamp(_1) }
-      raise DriverError, CHANGED unless (@stamps ||= now) == now
+      first = @stamps.nil?
+      @stamps ||= {}
+      seal.fetch("files").each do |path, sealed|
+        # Before the digest, so that a write during it shows next time.
+        now = stamp(path)
+        next if !first && @stamps[path] == now
+        raise DriverError, CHANGED unless first || digest(path) == sealed
+
+        @stamps[path] = now
+      end
     end
 
     # Environment, command and options for a program that must not have the app's permissions: macOS asks and answers

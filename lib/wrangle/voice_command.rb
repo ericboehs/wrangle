@@ -58,6 +58,7 @@ module Wrangle
       app = File.join(dir, test ? "Wrangle Voice Test.app" : "Wrangle Voice.app")
       stamp = File.join(dir, "digest")
       FileUtils.mkdir_p(dir)
+      remind(dir) unless test
       File.open(File.join(dir, "build.lock"), "w") do |lock|
         lock.flock(File::LOCK_EX)
         built, path = File.file?(stamp) ? File.read(stamp).split("\n", 2) : nil
@@ -65,10 +66,32 @@ module Wrangle
         key = build_key(seal, test)
         return app if File.executable?(File.join(app, BINARY)) && built == key && intact?(app)
 
+        say_changes(changes(app, seal))
         build(dir, app, seal, test:)
         File.write(stamp, "#{key}\n#{seal[:path]}")
       end
       app
+    end
+
+    OLD_APPS = %w[com.ericboehs.wrangle.voice com.ericboehs.wrangle.voice.test].freeze
+
+    # Said once. Never done for the user: they are their permissions.
+    def remind(dir)
+      said = File.join(dir, "old-permissions-said")
+      return if File.exist?(said)
+
+      warn "If you used Wrangle Voice 0.11.0 or earlier: it still has its permissions, and any program can use them " \
+           "through an old copy. Take them back with\n#{OLD_APPS.map { "  tccutil reset All #{_1}" }.join("\n")}\n" \
+           "This is said only once."
+      File.write(said, "")
+    end
+
+    def say_changes(changes)
+      return if changes.empty?
+
+      warn "Building Wrangle Voice again. Changed since the last build, and about to get its permissions:\n" \
+           "#{changes.map { "  #{_1}" }.join("\n")}\n" \
+           "If you did not update or edit these, find out who did before you use the app."
     end
 
     def build_key(seal, test) = Digest::SHA256.hexdigest("#{"test " if test}#{source_key}#{JSON.generate(seal)}")
@@ -215,11 +238,23 @@ module Wrangle
     def problem(argv, options, parser)
       return parser unless argv.empty? && (!options[:model] || options[:agent])
       return "use --heard or --audio, not both" if options[:heard] && options[:audio]
+      return "--key #{options[:key]}: #{SHORTCUT}" if options[:key] && !deliberate?(options[:key])
       if options[:heard] && !options[:test] && !options[:dry]
         return "--heard needs --dry-run or --test-build: any program could give the app words to act on"
       end
 
       "--audio needs --test-build: its files can say yes" if options[:audio] && !options[:test]
+    end
+
+    SHORTCUT = "use Control or Command with another modifier, such as ctrl+option+space, so that typing never " \
+               "starts a session"
+    MODIFIERS = { "ctrl" => :ctrl, "control" => :ctrl, "cmd" => :cmd, "command" => :cmd, "option" => :alt,
+                  "alt" => :alt, "shift" => :shift }.freeze
+
+    # The app checks the same (Launch.swift): any program can start it.
+    def deliberate?(chord)
+      held = chord.downcase.split("+")[..-2].filter_map { MODIFIERS[_1] }.uniq
+      held.size > 1 && held.intersect?(%i[ctrl cmd])
     end
 
     def start(argv, options, parser)

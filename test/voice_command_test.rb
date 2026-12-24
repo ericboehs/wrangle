@@ -23,7 +23,17 @@ class VoiceCommandTest < Minitest::Test
                  @command.run(["--heard", text, "--dry-run"])
     assert_output(nil, /--heard needs/) { assert_equal 2, @command.run(["--heard", text]) }
     assert_equal ["--heard", text], @command.run(["--heard", text, "--test-build"]).last(2)
-    assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
+    assert_equal ["--key", "cmd+shift+k"], @command.run(%w[--key cmd+shift+k]).last(2)
+  end
+
+  # Whoever starts the app picks the shortcut, so it can never be one that typing presses.
+  def test_a_shortcut_that_typing_presses_is_refused
+    %w[space e shift+e option+shift+e cmd+k ctrl+control+e].push("").each do |chord|
+      assert_output(nil, /use Control or Command with another modifier/) do
+        assert_equal 2, @command.run(["--key", chord])
+      end
+    end
+    %w[ctrl+option+space Control+Alt+Space cmd+shift+e].each { assert_equal _1, @command.run(["--key", _1]).last }
   end
 
   def test_audio_files_go_in_full_with_their_waits_to_a_test_build_only
@@ -90,7 +100,33 @@ class VoiceCommandTest < Minitest::Test
     command.define_singleton_method(:signing_identity) { identity }
     command.define_singleton_method(:seal) { |path = nil| { ruby: "a&b", path: path || "/bin", files: @files || {} } }
     command.define_singleton_method(:intact?) { |_| !@broken }
+    command.define_singleton_method(:remind) { |_| nil }
     command
+  end
+
+  # Whatever is in these files is about to get the app's permissions.
+  def test_a_build_says_what_changed_since_the_last
+    Dir.mktmpdir do |dir|
+      command = builder
+      seal = { files: { "/gem/lib" => "a", "/bin/tool-1" => "b" }, tools: { "tool" => "/bin/tool-1" } }
+      assert_empty command.changes(dir, seal)
+      FileUtils.mkdir_p(File.join(dir, "Contents"))
+      File.write(File.join(dir, "Contents/Info.plist"), command.info(seal, false))
+      assert_empty command.changes(dir, seal)
+      changed = command.changes(dir, seal.merge(files: { "/gem/lib" => "x", "/bin/tool-1" => "x", "/new" => "n" }))
+      assert_equal ["/gem/lib", "/bin/tool-1 (a compiled tool, though its source is the same)", "/new"], changed
+      assert_output(nil, %r{Changed since the last build.*\n  /gem/lib\n}) { command.say_changes(changed) }
+      assert_silent { command.say_changes([]) }
+    end
+  end
+
+  def test_the_old_apps_permissions_are_mentioned_once_and_left_alone
+    Dir.mktmpdir do |dir|
+      command = Object.new.extend(Wrangle::VoiceCommand)
+      command.define_singleton_method(:run!) { |*| flunk "ran something" }
+      assert_output(nil, /tccutil reset All com.ericboehs.wrangle.voice$/) { command.remind(dir) }
+      assert_silent { command.remind(dir) }
+    end
   end
 
   # A change of the gem or of Ruby builds it again, and so does an app that is no longer as it was signed.
@@ -113,7 +149,7 @@ class VoiceCommandTest < Minitest::Test
       assert_includes File.read(File.join(app, "Contents/Info.plist")),
                       '<key>WrangleSeal</key><string>{"ruby":"a&amp;b","path":"/bin","files":{}}</string>'
       command.instance_variable_set(:@files, { "/gem/lib" => "other" })
-      2.times { command.bundle(dir) }
+      assert_output(nil, %r{Changed since the last build.*/gem/lib}m) { 2.times { command.bundle(dir) } }
       assert_equal build * 2, calls
       command.instance_variable_set(:@broken, true)
       command.bundle(dir)

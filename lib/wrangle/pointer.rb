@@ -37,7 +37,7 @@ module Wrangle
         lock.puts(pid)
         pid
       end
-    rescue SystemCallError, IOError
+    rescue SystemCallError, IOError, DriverError
       nil
     end
 
@@ -54,12 +54,23 @@ module Wrangle
     end
 
     def launch_overlay(path, lock, process)
-      launcher = 'require "wrangle/swift_tool"; exec(*Wrangle::SwiftTool.command(ARGV.shift), *ARGV)'
-      pid = process.spawn(RbConfig.ruby, "-I#{File.expand_path("..", __dir__)}", "-e", launcher,
-                          File.expand_path("macos/overlay.swift", __dir__), path,
-                          lock => lock, pgroup: true, in: File::NULL, out: File::NULL, err: File::NULL)
+      env, command, options = overlay_command(path)
+      pid = process.spawn(env, *command, lock => lock, pgroup: true, in: File::NULL, out: File::NULL,
+                                         err: File::NULL, **options)
       process.detach(pid)
       pid
+    end
+
+    # It only draws, and lives on after the request: under Wrangle Voice it runs without the app's permissions.
+    def overlay_command(path)
+      source = File.expand_path("macos/overlay.swift", __dir__)
+      if Sealed.on?
+        return Sealed.outside(*SwiftTool.command(source), path,
+                              env: ENV.slice("WRANGLE_OVERLAY_CURSOR", "WRANGLE_OVERLAY_IDLE"))
+      end
+
+      launcher = 'require "wrangle/swift_tool"; exec(*Wrangle::SwiftTool.command(ARGV.shift), *ARGV)'
+      [{}, [RbConfig.ruby, "-I#{File.expand_path("..", __dir__)}", "-e", launcher, source, path], {}]
     end
 
     # The overlay (macos/overlay.swift) draws a ripple for a click and a caption for keys. Writing

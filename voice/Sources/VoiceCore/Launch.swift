@@ -27,7 +27,20 @@ public struct Launch: Equatable, Sendable {
         guard !chord.isEmpty, agent != nil || !direct, !dry || agent == nil, heard == nil || audio == nil else {
             throw Refusal("Start Wrangle Voice with `wrangle voice`.")
         }
+        guard Self.deliberate(chord) else {
+            throw Refusal("The shortcut \(chord) could be pressed by accident. "
+                + "Use Control or Command with another modifier, such as ctrl+option+space.")
+        }
         if audio != nil, !test { throw Refusal("--audio needs a test build: wrangle voice --test-build") }
         if heard != nil, !test, !dry { throw Refusal("--heard needs --dry-run or a test build: wrangle voice --test-build") }
+    }
+
+    /// Control or Command and a second modifier. Whoever starts the app picks the shortcut: with `space` or `cmd+c`,
+    /// ordinary typing would start a session.
+    static func deliberate(_ chord: String) -> Bool {
+        let names = ["ctrl": "ctrl", "control": "ctrl", "cmd": "cmd", "command": "cmd", "option": "alt", "alt": "alt",
+                     "shift": "shift"]
+        let held = Set(chord.lowercased().split(separator: "+").dropLast().compactMap { names[String($0)] })
+        return held.count > 1 && (held.contains("ctrl") || held.contains("cmd"))
     }
 }

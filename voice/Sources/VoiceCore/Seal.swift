@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Security
+import Synchronization
 
 /// Shown to the user: why the app does not start, or does not run something.
 public struct Refusal: LocalizedError, Equatable {
@@ -49,11 +50,10 @@ public struct Seal: Codable, Equatable, Sendable {
         guard stat(path, &info) == 0 else { return "absent" }
         switch info.st_mode & S_IFMT {
         case S_IFREG:
-            guard let data = try? Data(contentsOf: URL(filePath: path)) else { return "unreadable" }
-            return hex(data)
+            return (try? contents(path)) ?? "unreadable"
         case S_IFDIR where depth < deepest:
             let lines = names(path).map { "\($0)\0\(digest(path + "/" + $0, depth: depth + 1))\n" }
-            return hex(Data(lines.joined().utf8))
+            return hex(SHA256.hash(data: Data(lines.joined().utf8)))
         default: return "other"
         }
     }
@@ -68,9 +68,20 @@ public struct Seal: Codable, Equatable, Sendable {
         return names(path).reduce(into: [own]) { $0 += stamps(path + "/" + $1, depth: depth + 1) }
     }
 
-    private static func hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    /// In pieces: the speech model's largest file is 600 MB.
+    private static func contents(_ path: String) throws -> String {
+        let file = try FileHandle(forReadingFrom: URL(filePath: path))
+        defer { try? file.close() }
+        var hash = SHA256()
+        while try autoreleasepool(invoking: {
+            guard let piece = try file.read(upToCount: 1 << 20), !piece.isEmpty else { return false }
+            hash.update(data: piece)
+            return true
+        }) {}
+        return hex(hash.finalize())
     }
+
+    private static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
 
     private static func names(_ path: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).filter { !$0.hasPrefix(".") }
@@ -84,21 +95,45 @@ private func csops(_ pid: pid_t, _ operation: UInt32, _ into: UnsafeMutableRawPo
 /// Starts Wrangle's own commands, and nothing else, once every file they are made of has been found as it was sealed.
 public final class Runner: Sendable {
     public let seal: Seal
-    private let stamps: [[String]]
+    /// By path, as they were when the digests last matched.
+    private let stamps: Mutex<[String: [String]]>
 
     /// Reads everything once. Whatever changes from here on shows in the stamps.
     public init(_ seal: Seal) throws {
         self.seal = seal
         let paths = seal.files.keys.sorted()
-        stamps = paths.map { Seal.stamps($0) }
+        stamps = Mutex(seal.files.reduce(into: [:]) { $0[$1.key] = Seal.stamps($1.key) })
         let fixed = [seal.ruby, seal.wrangle] + seal.tools.values
         guard fixed.allSatisfy({ file in paths.contains { file == $0 || file.hasPrefix($0 + "/") } }),
               paths.allSatisfy({ Seal.digest($0) == seal.files[$0] }) else { throw Refusal(Seal.changed) }
     }
 
+    /// Throws once a file is not as it was sealed. A stamp also changes for a hidden file beside it, or an edit taken
+    /// back: then the contents decide, and the new stamp is kept if they are the same.
+    func check() throws {
+        for (path, digest) in seal.files {
+            // Before the digest, so that a write during it shows next time.
+            let now = Seal.stamps(path)
+            guard stamps.withLock({ $0[path] }) != now else { continue }
+            guard Seal.digest(path) == digest else { throw Refusal(Seal.changed) }
+            stamps.withLock { $0[path] = now }
+        }
+    }
+
+    /// `command`, with the files looked at away from the main thread.
+    @MainActor public func ready(_ args: [String], _ extra: [String: String] = [:]) async throws -> Process {
+        try await Task.detached { try self.check() }.value
+        try Task.checkCancellation()
+        return try unchecked(args, extra)
+    }
+
     /// `wrangle ARGS`, not started yet, with none of the environment the app was given but what is listed here.
     public func command(_ args: [String], _ extra: [String: String] = [:]) throws -> Process {
-        guard seal.files.keys.sorted().map({ Seal.stamps($0) }) == stamps else { throw Refusal(Seal.changed) }
+        try check()
+        return try unchecked(args, extra)
+    }
+
+    private func unchecked(_ args: [String], _ extra: [String: String]) throws -> Process {
         let child = Process()
         child.executableURL = URL(filePath: seal.ruby)
         child.arguments = [seal.wrangle] + args
@@ -112,6 +147,8 @@ public final class Runner: Sendable {
                             "WRANGLE_OVERLAY_AUTOSTART", "WRANGLE_OVERLAY_CURSOR", "WRANGLE_OVERLAY_IDLE"]
     /// Not even for pi and the relay, which run without the permissions: these load code or choose programs.
     static let dropped = ["DYLD_", "LD_", "NODE_", "BUN_", "RUBY", "GEM_", "BUNDLE", "WRANGLE_"]
+    /// But this one: certificates, needed behind some company proxies.
+    static let certificates = "NODE_EXTRA_CA_CERTS"
 
     func environment(_ given: [String: String]) throws -> [String: String] {
         var env = given.filter { Self.kept.contains($0.key) }
@@ -120,7 +157,9 @@ public final class Runner: Sendable {
         env["RUBYOPT"] = "--disable-gems"
         env["OPENSSL_CONF"] = "/dev/null"
         env["WRANGLE_HOME"] = seal.home
-        var outside = given.filter { name, _ in !Self.dropped.contains { name.hasPrefix($0) } }
+        var outside = given.filter { name, _ in
+            name == Self.certificates || !Self.dropped.contains { name.hasPrefix($0) }
+        }
         outside.merge(account) { $1 }
         outside["PATH"] = seal.path
         struct Told: Encodable { let tools, files: [String: String] }

@@ -165,6 +165,27 @@ public struct Plan: Equatable, Sendable {
         return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
     }
 
+    /// What the Mac tool is told besides: `mouse`, to click with the mouse alone; `trace`, to say which way a click took.
+    public static func clicking(mouse: Bool, trace: Bool) -> [String: String] {
+        (mouse ? ["WRANGLE_DIRECT_PRESS": "0"] : [:]).merging(trace ? ["WRANGLE_CLICK_TRACE": "1"] : [:]) { $1 }
+    }
+
+    /// The output without the lines that are only for the trace, and those.
+    public static func traced(_ output: String) -> (output: String, ways: [String]) {
+        let lines = output.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return (lines.filter { !$0.hasPrefix("way: ") }.joined(separator: "\n"), lines.filter { $0.hasPrefix("way: ") })
+    }
+
+    /// Whether a click was sent and nothing showed that it worked. Said again, the mouse does it.
+    public static func unproven(_ output: String) -> Bool {
+        output.split(separator: "\n").contains {
+            $0.hasSuffix(", but nothing on the screen changed") || $0.hasSuffix(", but the list does not show it as selected")
+        }
+    }
+
+    /// The same steps in the same app, in whatever words.
+    public func repeats(_ last: Plan?) -> Bool { last.map { $0.batch == batch && $0.app == app } ?? false }
+
     /// `wrangle do` exits with this when its first click found its words nowhere, or in several places: nothing was sent.
     public static let unfound: Int32 = 7
 

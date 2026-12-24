@@ -204,6 +204,7 @@ module Wrangle
         p.on("--key CHORD", "Start or end a voice session (default ctrl+option+space)") { |v| options[:key] = v }
         input_options(p, options)
         agent_options(p, options)
+        p.on("--mouse", "Click with the mouse only, never by accessibility") { options[:mouse] = true }
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
@@ -297,6 +298,8 @@ module Wrangle
       # Never what to run: that is sealed in the app (VoiceSealing), since any program can start it like this.
       args = [*hearing(options, keep: true), "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--no-speak" if options[:quiet]
+      # Said once more as an option: what a program started by `open` gets of the environment is macOS's affair.
+      args << "--mouse" if options[:mouse] || ENV["WRANGLE_DIRECT_PRESS"] == "0"
       args.concat(options[:dry] ? ["--dry-run"] : agent(options))
       args.push("--heard", options[:heard]) if options[:heard]
       args.push("--audio", options[:audio].join(",")) if options[:audio]

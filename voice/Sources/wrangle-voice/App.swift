@@ -71,6 +71,10 @@ final class App: NSObject {
     #endif
     private let dry: Bool
     private let direct: Bool
+    /// --mouse: no click is a press by accessibility.
+    private let mouse: Bool
+    /// The last request, when nothing showed that its click worked.
+    private var unproven: Plan?
     /// The agent's model, empty for pi's own choice; nil without --agent.
     private let agent: String?
     /// Questions to the user's named agent sessions (AgentDesk.swift).
@@ -87,6 +91,7 @@ final class App: NSObject {
     init(_ launch: Launch, _ runner: Runner) throws {
         self.runner = runner
         chord = launch.chord; dry = launch.dry; heard = launch.heard; agent = launch.agent; direct = launch.direct
+        mouse = launch.mouse
         #if WRANGLE_VOICE_TEST
         let feed = try launch.audio.map(Feed.parse)
         self.feed = feed
@@ -348,7 +353,7 @@ final class App: NSObject {
     private let tracing = ProcessInfo.processInfo.environment["WRANGLE_VOICE_TRACE"] == "1"
     private func trace(_ line: @autoclosure () -> String) {
         guard tracing else { return }
-        FileHandle.standardError.write(Data("[\(Date().formatted(.iso8601))] \(line())\n".utf8))
+        FileHandle.standardError.write(Data("[\(Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))] \(line())\n".utf8))
     }
 
     private func hear(_ heard: Heard) {
@@ -657,7 +662,12 @@ final class App: NSObject {
         bubble.hide(now: true)
         panel.show(.working, plan.request, detail: "Running…", hint: Hint.working(chord))
         do {
-            let (output, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch)
+            let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing)
+            unproven = nil
+            let (said, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
+            let (output, ways) = Plan.traced(said)
+            ways.forEach { trace($0) }
+            if Plan.unproven(output) { unproven = plan }
             if status == Plan.asks, let reasons = Plan.reasons(output) {
                 guard session.ask(.waive(plan, reasons)) else { return }
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))
@@ -813,10 +823,10 @@ final class App: NSObject {
         return nil
     }
 
-    private func invoke(_ args: [String], expected: String? = nil) async throws -> (String, Int32) {
+    private func invoke(_ args: [String], expected: String? = nil, _ extra: [String: String] = [:]) async throws -> (String, Int32) {
         try Task.checkCancellation()
         let pipe = Pipe()
-        let child = try await runner.ready(["do"] + args, expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:])
+        let child = try await runner.ready(["do"] + args, extra.merging(expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:]) { $1 })
         child.standardOutput = pipe; child.standardError = pipe
         child.standardInput = FileHandle.nullDevice
         try child.run()

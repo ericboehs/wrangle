@@ -162,8 +162,9 @@ public final class Runner: Sendable {
         return child
     }
 
-    /// Language, and how the pointer is shown: the user's, and harmless whoever set them.
+    /// Language, how the pointer is shown, and that clicks go by the mouse alone: the user's, and harmless whoever set them.
     static let kept: Set = ["LANG", "LC_ALL", "LC_CTYPE", "WRANGLE_SHOW_POINTER", "WRANGLE_POINTER_MS", "WRANGLE_POINTER_WARP",
+                            "WRANGLE_DIRECT_PRESS",
                             "WRANGLE_OVERLAY_AUTOSTART", "WRANGLE_OVERLAY_CURSOR", "WRANGLE_OVERLAY_IDLE"]
     /// Not even for pi and the relay, which run without the permissions: these load code or choose programs.
     static let dropped = ["DYLD_", "LD_", "NODE_", "BUN_", "RUBY", "GEM_", "BUNDLE", "WRANGLE_"]

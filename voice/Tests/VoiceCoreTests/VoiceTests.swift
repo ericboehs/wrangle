@@ -209,3 +209,22 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(!Plan.handsOver(7, direct: false))
     for status: Int32 in [0, 1, 2, 4, 5] { #expect(!Plan.handsOver(status, direct: true)) }
 }
+
+@Test func theMouseDoesAClickThatNothingShowedToHaveWorked() throws {
+    #expect(Plan.clicking(mouse: false, trace: false).isEmpty)
+    #expect(Plan.clicking(mouse: true, trace: true) == ["WRANGLE_DIRECT_PRESS": "0", "WRANGLE_CLICK_TRACE": "1"])
+    let batch = #"[{"action":"click","says":"Rose"}]"#
+    let plan = try Plan(request: "click Rose", batch: batch, app: "Botsun")
+    #expect(try plan.repeats(Plan(request: "click on Rose", batch: batch, app: "Botsun")))
+    #expect(try !plan.repeats(Plan(request: "click Rose", batch: batch, app: "Mail")) && !plan.repeats(nil))
+    #expect(Plan.unproven("step 1 click \"Rose\" ok, but nothing on the screen changed"))
+    #expect(Plan.unproven("step 1 click \"Rose\" ok, but the list does not show it as selected"))
+    #expect(!Plan.unproven("step 1 click \"Rose\" ok"))
+}
+
+@Test func theWayOfAClickIsForTheTraceAlone() throws {
+    let (output, ways) = Plan.traced("way: press, read 90 ms\nstep 1 click \"Rose\" ok")
+    #expect(ways == ["way: press, read 90 ms"])
+    let plan = try Plan(request: "click Rose", batch: #"[{"action":"click","says":"Rose"}]"#, app: "Botsun")
+    #expect(plan.report(output) == "✓ Click “Rose”")
+}

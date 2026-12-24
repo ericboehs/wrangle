@@ -7,7 +7,7 @@ import Testing
     @Test func startsAgainAsItLastDid() throws {
         #expect(LastOptions.toKeep(usual) == usual)
         #expect(try LastOptions.args(usual) == usual)
-        let quiet = ["--speech", "apple", "--no-vocabulary", "--key", "cmd+shift+k", "--no-speak"]
+        let quiet = ["--speech", "apple", "--no-vocabulary", "--key", "cmd+shift+k", "--no-speak", "--mouse"]
         #expect(try LastOptions.args(LastOptions.toKeep(quiet)) == quiet)
     }
 

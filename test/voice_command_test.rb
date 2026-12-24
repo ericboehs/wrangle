@@ -57,6 +57,8 @@ class VoiceCommandTest < Minitest::Test
   def test_only_opted_in_live_runs_have_the_agent
     assert_equal "--no-speak", @command.run(%w[--no-speak]).last
     refute_includes @command.run([]), "--no-speak"
+    refute_includes @command.run([]), "--mouse"
+    assert_equal "--mouse", @command.run(%w[--mouse]).last
     assert_equal %w[--agent test/model], @command.run(%w[--agent --agent-model test/model]).last(2)
     refute_includes @command.run(%w[--dry-run --agent-direct]).join(" "), "--agent"
     assert_equal ["--agent", "", "--agent-direct"], @command.run(%w[--agent-direct]).last(3)

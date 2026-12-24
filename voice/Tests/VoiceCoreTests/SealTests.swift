@@ -43,10 +43,10 @@ import Testing
             "NODE_EXTRA_CA_CERTS": "/ca.pem",
             "DYLD_INSERT_LIBRARIES": "/x", "PATH": "/x", "HOME": "/x", "TMPDIR": "/x", "OPENSSL_CONF": "/x",
             "WRANGLE_HOME": "/x", "WRANGLE_PI": "/x", "WRANGLE_SEAL": "/x", "WRANGLE_VNC_DETECTOR": "/x",
-            "LANG": "en_US.UTF-8", "WRANGLE_SHOW_POINTER": "0", "SOME_API_KEY": "k",
+            "LANG": "en_US.UTF-8", "WRANGLE_SHOW_POINTER": "0", "WRANGLE_DIRECT_PRESS": "0", "WRANGLE_CLICK_TRACE": "1", "SOME_API_KEY": "k",
         ])
         #expect(Set(env.keys) == ["RUBYOPT", "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "OPENSSL_CONF", "WRANGLE_HOME",
-                                  "WRANGLE_SEAL", "WRANGLE_OUTSIDE", "LANG", "WRANGLE_SHOW_POINTER"])
+                                  "WRANGLE_SEAL", "WRANGLE_OUTSIDE", "LANG", "WRANGLE_SHOW_POINTER", "WRANGLE_DIRECT_PRESS"])
         #expect(env.filter { $0.key != "WRANGLE_OUTSIDE" }.values.allSatisfy { $0 != "/x" && !$0.contains("-r") })
         #expect(env["WRANGLE_HOME"] == "/home")
         // pi gets the user's own variables, for its keys, but none that load code.

@@ -11,6 +11,8 @@ final class App: NSObject {
     /// something clicks.
     private let bubble = Bubble()
     private var bubbleTimer: Task<Void, Never>?
+    /// Until then Esc puts the card away.
+    private var bubbleEscape = ContinuousClock.now
     /// The agent's drawing, gone on the next request, when the agent acts and whenever a question is up.
     private let overlay = Overlay()
     private let hotKeys = HotKeys()
@@ -187,7 +189,7 @@ final class App: NSObject {
             timer?.cancel()
             // An agent's words go below the panel, and in a session stay once "Listening" takes it back.
             panel.show(style, heading, hint: hint)
-            say(Said(agent: detail, failed: style == .failure), for: seconds)
+            say(Said(agent: detail, heading: heading, failed: style == .failure), for: seconds)
             guard let seconds else { return }
             timer = Task { [weak self] in
                 try? await Task.sleep(for: seconds)
@@ -346,6 +348,7 @@ final class App: NSObject {
         guard was else { return }
         note("Session ended", as: .done)
         bubble.hide()
+        refreshEscape()
         // Fed words: what came of them stays in view.
         if heard != nil { say(lastSaid) }
     }
@@ -394,15 +397,17 @@ final class App: NSObject {
         refreshEscape()
     }
 
-    /// Esc is taken only while something runs or a question is up, or the desk needs it.
+    /// Esc is taken only while something runs or a question is up, the desk needs it, or a card is being read.
     private func refreshEscape() {
-        try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session))
+        try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session)
+            || Said.holdsEscape(up: bubble.place != nil, until: bubbleEscape))
     }
 
     private func escape() {
         let effects = session.escape()
         guard effects.isEmpty else { apply(effects); return }
         _ = desk.escape()
+        bubble.hide()
         refreshEscape()
     }
 
@@ -420,7 +425,12 @@ final class App: NSObject {
     /// Stops only what runs now, and says so once it has really exited: until then keys may still go out.
     private func stopAction() {
         let work = stopWork()
-        guard case .stopping = session.phase else { return refreshPanel() }
+        guard case .stopping = session.phase else {
+            // Nothing ran: "stop" puts the card away.
+            bubble.hide()
+            refreshEscape()
+            return refreshPanel()
+        }
         panel.show(.working, "Stopping…", hint: Hint.working(chord))
         let number = current
         finishedAnyway = nil
@@ -511,11 +521,14 @@ final class App: NSObject {
         guard let said else { return }
         bubbleTimer?.cancel()
         bubble.show(said, below: panel.place)
-        guard !session.active else { return }
+        let time = time ?? .seconds(said.seconds)
+        bubbleEscape = .now + time
+        refreshEscape()
         bubbleTimer = Task { [weak self] in
-            try? await Task.sleep(for: time ?? .seconds(said.seconds))
-            guard let self, !Task.isCancelled, !session.active else { return }
-            bubble.hide()
+            try? await Task.sleep(for: time)
+            guard let self, !Task.isCancelled else { return }
+            if !session.active { bubble.hide() }
+            refreshEscape()
         }
     }
 

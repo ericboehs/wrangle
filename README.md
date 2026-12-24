@@ -572,15 +572,16 @@ Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–
 starts, the microphone stays open and a “Listening” panel stays up at the top of the screen. Each sentence is acted on
 when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), with nothing to send. What happened,
 and what an agent answers, shows in a card of its own just below the panel: it stays while you go on talking, until
-the next result, a question, the next click or the end of the session. Clicks pass through it. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
+the next result, a question, the next click Wrangle makes or the end of the session. “Stop” puts it away when nothing
+runs, and so does Esc for the first 6 to 45 seconds (as long as it takes to read). Your own clicks pass through it. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
 are dropped, except “copy”, “cut” and “paste”, unless the agent just asked you something. A sentence said while a local command still runs waits and
 runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
 now”, “I said stop”, “stop typing”: any short sentence with “stop” in it, but not “stop the music”, “the video”,
 “the timer” or “recording”), or press Esc, to stop only what is running, even in the
 middle of typing: the panel says “Stopped” once it really has;
 say **“stop listening”**, tap Control–Option–Space again, or say nothing for two minutes (while nothing runs) to end
-the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs
-or a question is up. If another app starts using a microphone (a call), the session pauses and says so until it
+the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs,
+a question is up or a card is being read. If another app starts using a microphone (a call), the session pauses and says so until it
 lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only Control–Option–Space and Esc work.
 Background audio helpers that use no input device do not count as a call; if macOS cannot say whether one does, it
 counts as a call for about five seconds at most. When headphones come or go and stop the microphone, or no sound
@@ -654,7 +655,7 @@ is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the pane
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
 request. Read the transcript and the app it names, then say “yes” to approve; anything else, Esc or 30 s is no. What the agent answers shows only
-in the card below the panel, violet and titled “Agent says”, and its steps on the panel are marked `Agent ›`, so
+in the card below the panel, violet and titled “Agent says” (a named agent's with its name, “Builder says”), and its steps on the panel are marked `Agent ›`, so
 neither can pass for one of these questions; the card is gone while a question is up. `--dry-run` never starts pi.
 `--agent-direct` skips that offer: a sentence of two words or more that `wrangle do` cannot parse goes to pi at once,
 with what was heard on the panel and Esc to stop it. Risky steps are still asked about, but pi does get a picture of

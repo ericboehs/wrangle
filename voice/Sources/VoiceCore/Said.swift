@@ -12,12 +12,13 @@ public struct Said: Equatable, Sendable {
     public static let lines = 40
     public static let characters = 3000
 
-    /// Words of an agent, under a title that says so.
-    public init?(agent text: String, failed: Bool = false) {
+    /// Words of an agent, under a title that says so. `heading`: the app's line about a named agent ("Builder says").
+    public init?(agent text: String, heading: String = "", failed: Bool = false) {
         let text = Said.tidy(text)
         guard !text.isEmpty else { return nil }
         (self.text, self.failed, agent) = (text, failed, true)
-        title = failed ? "Agent did not finish" : "Agent says"
+        let named = Agents.visible(heading).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        title = !named.isEmpty ? brief(named, characters: 60) : failed ? "Agent did not finish" : "Agent says"
     }
 
     /// What came of a request, in the app's words: the first line is the title.
@@ -41,6 +42,11 @@ public struct Said: Equatable, Sendable {
 
     /// Outside a session nothing replaces it: time to read it, 6 to 45 seconds.
     public var seconds: Int { min(45, max(6, 3 + (title + " " + text).split(whereSeparator: \.isWhitespace).count / 3)) }
+
+    /// Esc puts the card away, but is taken from other apps only while the card is up and still being read.
+    public static func holdsEscape(up: Bool, until: ContinuousClock.Instant, now: ContinuousClock.Instant = .now) -> Bool {
+        up && now < until
+    }
 
     /// Just below the HUD (screen points, y up), centred under it and kept on the screen.
     public static func place(_ size: CGSize, below hud: CGRect, in area: CGRect) -> CGRect {

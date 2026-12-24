@@ -4,8 +4,9 @@
 
 ### Added
 - `wrangle voice` shows what the agent says, and what came of a request, in a card of its own just below the panel, with
-  room for a long answer. It stays while you go on talking, until the next result, a question, a click or the end of
-  the session. The panel keeps the state and the questions; the agent's card is violet and titled "Agent says".
+  room for a long answer. It stays while you go on talking, until the next result, a question, a click by Wrangle or
+  the end of the session; "stop", or Esc while it is being read, puts it away. The panel keeps the state and the
+  questions; the agent's card is violet and titled "Agent says", or with a named agent's name.
 - Selecting text on this Mac: "select the word budget", "select the second paragraph", `select "Main Street"`,
   `select from "Dear" to "Yours"`, by accessibility in a text field, else with the mouse where the screen reads so. When
   several places read the same nothing is selected. "Copy", "cut" and "paste" alone now count as voice requests, and

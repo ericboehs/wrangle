@@ -13,6 +13,20 @@ import Testing
     #expect(Said(agent: " \n") == nil)
 }
 
+@Test func aNamedAgentKeepsItsName() throws {
+    let said = try #require(Said(agent: "Tests pass.", heading: "Builder\u{202E}\n says"))
+    #expect(said.title == "Builder says" && said.agent)
+    #expect(Said(agent: "Nothing came back.", heading: "No answer from Builder", failed: true)?.title == "No answer from Builder")
+    #expect(try #require(Said(agent: "x", heading: String(repeating: "n", count: 200))).title.count <= 62)
+}
+
+@Test func escPutsTheCardAwayOnlyWhileItIsRead() {
+    let now = ContinuousClock.now
+    #expect(Said.holdsEscape(up: true, until: now + .seconds(6), now: now))
+    #expect(!Said.holdsEscape(up: false, until: now + .seconds(6), now: now))
+    #expect(!Said.holdsEscape(up: true, until: now, now: now))
+}
+
 @Test func aLongAnswerHasMoreRoomThanThePanel() throws {
     let long = String(repeating: "word ", count: 400)
     let said = try #require(Said(agent: long))

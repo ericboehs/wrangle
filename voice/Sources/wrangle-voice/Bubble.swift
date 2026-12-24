@@ -86,7 +86,11 @@ final class Bubble: NSPanel {
         body.maximumNumberOfLines = max(3, Int((Said.tallest(below: hud, in: area) - 60) / line))
         card.layoutSubtreeIfNeeded()
         setFrame(Said.place(card.fittingSize, below: hud, in: area), display: true)
-        alphaValue = 1
+        // Takes the place of a fade still under way from `hide`, which would go on to nothing.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            animator().alphaValue = 1
+        }
         up = true
         orderFrontRegardless()
         invalidateShadow()

@@ -75,8 +75,12 @@ public enum ClickEffect {
     }
 
     private static func differs(_ a: UInt32, _ b: UInt32) -> Bool {
-        [16, 8, 0].contains { shift in
-            abs(Int((a >> UInt32(shift)) & 0xFF) - Int((b >> UInt32(shift)) & 0xFF)) > 8
+        // Typed and in steps: as one expression, Swift 6.3 and older give up type-checking it.
+        let shifts: [UInt32] = [16, 8, 0]
+        return shifts.contains { (shift: UInt32) -> Bool in
+            let was = Int((a >> shift) & 0xFF)
+            let now = Int((b >> shift) & 0xFF)
+            return abs(was - now) > 8
         }
     }
 }

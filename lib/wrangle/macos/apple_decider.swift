@@ -1,5 +1,6 @@
 // Picks one offered choice with Apple's on-device language model (Foundation Models, macOS 27+),
-// optionally looking at a screenshot. Nothing leaves the Mac.
+// optionally looking at a screenshot. Nothing leaves the Mac. Built with an older SDK it still compiles,
+// but refuses a screenshot rather than choosing without it.
 //
 // Usage: apple_decider --serve, then one JSON request per line on stdin:
 //   {"instructions": "...", "state": {...}, "criteria": {"a1": ..., "a2": ...},
@@ -31,6 +32,15 @@ func image(_ base64: String?) -> CGImage? {
     return CGImageSourceCreateImageAtIndex(source, 0, nil)
 }
 
+func prompt(_ text: String, _ picture: CGImage?) -> Prompt? {
+    guard let picture else { return Prompt { text } }
+    // Attachment came with the macOS 27 SDK, whose FoundationModels is version 2.
+    #if canImport(FoundationModels, _version: 2)
+    if #available(macOS 27.0, *) { return Prompt { text; Attachment(picture) } }
+    #endif
+    return nil
+}
+
 func decide(_ request: [String: Any]) async throws -> [String: Any] {
     guard let criteria = request["criteria"] as? [String: Any], criteria.count >= 2 else {
         return ["ok": false, "error": "a request needs at least two criteria"]
@@ -43,12 +53,10 @@ func decide(_ request: [String: Any]) async throws -> [String: Any] {
     let choices = keys.map { "\($0): \(json(criteria[$0]!))" }.joined(separator: "\n")
     let text = "State:\n\(json(request["state"] ?? [:]))\n\nChoices:\n\(choices)"
     let started = Date()
-    let response: LanguageModelSession.Response<GeneratedContent>
-    if let picture = image(request["image_base64"] as? String) {
-        response = try await session.respond(to: Prompt { text; Attachment(picture) }, schema: schema)
-    } else {
-        response = try await session.respond(to: Prompt { text }, schema: schema)
+    guard let prompt = prompt(text, image(request["image_base64"] as? String)) else {
+        return ["ok": false, "error": "looking at a screenshot needs macOS 27 and its SDK"]
     }
+    let response = try await session.respond(to: prompt, schema: schema)
     let choice = response.content.jsonString.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n"))
     guard keys.contains(choice) else { return ["ok": false, "error": "the model answered outside the offered choices"] }
     return ["ok": true, "choice": choice, "ms": Int(Date().timeIntervalSince(started) * 1000)]

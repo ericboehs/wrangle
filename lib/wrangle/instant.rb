@@ -5,6 +5,7 @@ require_relative "window_words"
 require "json"
 require_relative "errors"
 require_relative "select_phrase"
+require_relative "tab_phrase"
 
 module Wrangle
   # Plain requests that need no model: "next tab", "press ctrl+s", "click Save", "type \"hi\" then press
@@ -111,13 +112,28 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      named_key(phrase) || placed(phrase) || pressed(phrase) || typed(part) || clicked(part) ||
+      tab(phrase) || named_key(phrase) || placed(phrase) || pressed(phrase) || typed(part) || clicked(part) ||
         selected(part) || hidden(part) || opened(part.delete_suffix(".")) || unknown(part)
     end
 
     def unknown(part)
       raise NotUnderstood, "#{part.inspect} is not something wrangle does without a model"
     end
+
+    # Linux browsers take Alt and a digit; the Command key's place there belongs to the desktop.
+    def tab(phrase)
+      which, app = TabPhrase.read(phrase)
+      return unless which
+
+      key = case which
+            when Integer, :last then "#{@mac ? "super" : "alt"}+#{which == :last ? 9 : which}"
+            else KEYS.fetch("#{which} tab")[@mac ? 1 : 0]
+            end
+      opening = app ? opened("open #{app_name(app)}") : []
+      [*opening, { "action" => "key", "key" => key, "wait" => 0.3 }] if opening
+    end
+
+    def app_name(app) = @mac ? TabPhrase::SHORT.fetch(app, app) : app
 
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
@@ -184,7 +200,11 @@ module Wrangle
 
     def opened(part)
       target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] || (part[FOCUS, 1] if @here) or return
-      target = unquote(target)
+      name = unquote(target)
+      # "the pricing page" is something on the screen, which the agent can look for.
+      return if name == target && TabPhrase.not_an_app?(name)
+
+      target = name
       return opened_here(target) if @here
 
       if target.match?(HOST)

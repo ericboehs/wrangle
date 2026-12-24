@@ -221,4 +221,54 @@ class InstantTest < Minitest::Test
     assert_equal [{ "action" => "hide", "app" => "face time" }], here.steps("hide face time")
     assert_equal [{ "action" => "open", "app" => "text-edit" }], here.steps("open text-edit")
   end
+
+  def test_tabs_by_number
+    here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
+    ["go to the second tab", "Okay, go to the 2nd tab.", "switch to tab two", "tab 2", "second tab",
+     "Can you go to the second tab?", "go to tab number two", "open the second tab"].each do |request|
+      assert_equal [%w[key super+2]], here.call(request), request
+    end
+    assert_equal [%w[key super+1]], here.call("first tab")
+    assert_equal [%w[key super+8]], here.call("go to the eighth tab")
+    ["go to the last tab", "switch to the last tab"].each { assert_equal [%w[key super+9]], here.call(_1), _1 }
+    ["last tab", "previous tab", "go to the previous tab"].each do |request|
+      assert_equal [%w[key ctrl+shift+Tab]], here.call(request), request
+    end
+    ["close this tab", "close the tab", "Close the current tab."].each do |request|
+      assert_equal [%w[key super+w]], here.call(request), request
+    end
+    assert_equal [%w[key alt+2]], linux("go to the second tab")
+    assert_equal [%w[key super+2]], mac("go to the second tab")
+    ["go to the ninth tab", "go to tab 12", "close the second tab"].each { refused(_1) }
+  end
+
+  def test_tabs_in_a_named_app
+    here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
+    assert_equal [%w[open safari], %w[key super+2]], here.call("Okay, go to the 2nd tab in Safari")
+    assert_equal [["open", "Google Chrome"], %w[key super+3]], here.call("switch to tab three in the Chrome browser")
+    assert_equal [%w[open safari], %w[key super+9]], here.call("the last tab in Safari")
+    assert_equal [%w[open safari], %w[key ctrl+Tab]], here.call("next tab in Safari")
+    assert_equal [%w[open safari], %w[key super+w]], here.call("close this tab in Safari")
+    assert_equal [%w[open safari], %w[key super+2], %w[key super+r]],
+                 here.call("go to the second tab in Safari and reload")
+    # Command-2 is a view in Finder, and "this window" is no app.
+    ["go to the second tab in Finder", "go to the second tab in this window"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { here.call(request) }
+    end
+  end
+
+  def test_things_on_the_screen_are_not_app_names
+    [Wrangle::Instant.new(here: true), Wrangle::Instant.new(launcher: "super+space")].each do |rules|
+      ["go to the pricing page", "open my chat", "open that", "go to that link", "switch to the pricing tab",
+       "switch to pricing tab", "open the send button", "go to pricing page", "go to settings in Safari",
+       "go to the second window", "go to tab bar"].each do |request|
+        assert_raises(Wrangle::Instant::NotUnderstood, request) { rules.steps(request) }
+      end
+    end
+    here = Wrangle::Instant.new(here: true)
+    ["Pages", "Google Chat", "Messages", "System Settings", "Windows App", "Theine", "The Unarchiver", "Tabby",
+     "Mythic"].each { assert_equal _1, here.steps("open #{_1}").first["app"] }
+    assert_equal "My Page", here.steps('open "My Page"').first["app"]
+    assert_equal "https://my.page", here.steps("go to my.page").first["url"]
+  end
 end

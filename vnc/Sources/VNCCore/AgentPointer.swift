@@ -37,6 +37,15 @@ public struct AgentPointer: Sendable {
         glides && send("move \(Int(point.x.rounded())) \(Int(point.y.rounded())) \(milliseconds)")
     }
 
+    /// The blue pointer is up, or can be, so the macOS one would be a second one.
+    public var leads: Bool { glides && ready }
+
+    /// How long the overlay shows it after a move (agentIdleSeconds there).
+    public var shown: TimeInterval { Double(milliseconds) / 1000 + 5 }
+
+    /// The mouse is the user's again: the blue pointer goes now.
+    public func rest() { if glides { send("rest") } }
+
     public func click(at point: CGPoint) { send("click \(Int(point.x.rounded())) \(Int(point.y.rounded()))") }
     public func scroll(up: Bool) { send(up ? "scroll up" : "scroll down") }
     public func keys(_ caption: String) { send("keys " + caption) }

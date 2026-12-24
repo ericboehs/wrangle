@@ -5,6 +5,7 @@
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
 //   move X Y [MS]      the agent's own pointer glides there over MS (default 350); it fades out
 //                      after 5s without a move, and your real cursor never moves
+//   rest               the agent's pointer fades out now, or once its last ripple has gone
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
 //   scroll up|down     an animated mouse beside the pointer while the page scrolls
 //   hud A || B || C    a panel in the top-right corner with these lines, kept until the next hud
@@ -111,6 +112,14 @@ final class OverlayView: NSView {
         agentStart = now
         agentDuration = min(max(milliseconds, 0), 2000) / 1000
         agentLastMove = now
+        animate()
+    }
+
+    // The user's own cursor is back: no second pointer beside it. The last click may still be landing.
+    func restAgent() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let landed = max(now, (ripples.map(\.start).max() ?? -100) + Self.rippleSeconds)
+        agentLastMove = min(agentLastMove, landed - agentDuration - Self.agentIdleSeconds)
         animate()
     }
 
@@ -350,6 +359,8 @@ final class OverlayView: NSView {
                 moveAgent(to: local(CGPoint(x: numbers[0], y: numbers[1])), milliseconds: numbers.count > 2 ? numbers[2] : 350)
                 needsDisplay = true // the caption and panel may move to this screen
             }
+        case "rest":
+            restAgent()
         case "keys":
             keys(rest)
         case "scroll":

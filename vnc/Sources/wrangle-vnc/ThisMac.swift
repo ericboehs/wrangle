@@ -66,7 +66,10 @@ enum ThisMac {
                                    bundle: Bundle(url: url)?.bundleIdentifier))
             return 0
         }
+        if arguments == ["--keep-pointer"] { return PointerKeeper.run(pointer) }
         letGoOnTerm()
+        // However it ends. A click's own check and the picture have been made by then.
+        defer { mouse.end() }
         var args = arguments
         var app: String?
         var batch: String?
@@ -1181,25 +1184,30 @@ enum ThisMac {
     }
 
     private static var held = HeldInput()
-    private static var termination: DispatchSourceSignal?
+    private static var terminations: [DispatchSourceSignal] = []
 
-    /// pi stops a tool with TERM, which may come between a key's down and up: let go of everything, then leave.
+    /// pi stops a tool with TERM, a person at a terminal with INT, which may come between a key's down and up: let go of
+    /// everything, put the mouse back, then leave.
     private static func letGoOnTerm() {
-        signal(SIGTERM, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler {
-            MainActor.assumeIsolated {
-                for code in held.releases { post(code, down: false, flags: []) }
-                if let button = held.button, let point = CGEvent(source: nil)?.location {
-                    CGEvent(mouseEventSource: nil, mouseType: button == 1 ? .rightMouseUp : .leftMouseUp,
-                            mouseCursorPosition: point, mouseButton: button == 1 ? .right : .left)?
-                        .post(tap: .cghidEventTap)
-                }
-                exit(143)
-            }
+        terminations = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { MainActor.assumeIsolated { letGo(number) } }
+            source.resume()
+            return source
         }
-        source.resume()
-        termination = source
+    }
+
+    private static func letGo(_ number: Int32) -> Never {
+        for code in held.releases { post(code, down: false, flags: []) }
+        if let button = held.button, let point = CGEvent(source: nil)?.location {
+            post(CGEvent(mouseEventSource: nil, mouseType: button == 1 ? .rightMouseUp : .leftMouseUp,
+                         mouseCursorPosition: point, mouseButton: button == 1 ? .right : .left))
+            // Before the mouse goes back, or this would be a drag.
+            usleep(30_000)
+        }
+        mouse.end()
+        exit(128 + number)
     }
 
     private static func checkFront() throws {
@@ -1288,6 +1296,7 @@ enum ThisMac {
     // MARK: Showing the user
 
     private static let pointer = AgentPointer(environment: ProcessInfo.processInfo.environment)
+    private static let mouse = Mouse(pointer)
     private static var waitedForOverlay = false
 
     /// Gives an overlay started for this request a moment to come up, once.
@@ -1321,6 +1330,7 @@ enum ThisMac {
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
         let still = { under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false }
+        if pointer.leads { mouse.hide() }
         if pointer.ready, pointer.move(to: point) { try await pause(Double(pointer.milliseconds) / 1000) }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
         guard place(at: point, target: target).same(as: before, element: still(), alike: alike) else { throw changed }
@@ -1561,8 +1571,13 @@ enum ThisMac {
 
     private static func move(to point: CGPoint) {
         precondition(!checkOnly, "--check-only never sends")
-        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
-            .post(tap: .cghidEventTap)
+        mouse.put(at: point)
+        post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
+    }
+
+    private static func post(_ event: CGEvent?) {
+        event?.setIntegerValueField(.eventSourceUserData, value: PointerHome.mark)
+        event?.post(tap: .cghidEventTap)
     }
 
     /// `sure` throws when what is under the point is not what was checked, and is false when that took long enough for
@@ -1589,7 +1604,8 @@ enum ThisMac {
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))
-                event?.post(tap: .cghidEventTap)
+                mouse.put(at: point)
+                post(event)
                 held.mouse(right ? 1 : 0, down: type == .rightMouseDown || type == .leftMouseDown)
                 try await pause(0.02)
             }
@@ -1724,7 +1740,8 @@ enum ThisMac {
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.flags = extending ? .maskShift : []
             event?.setIntegerValueField(.mouseEventClickState, value: 1)
-            event?.post(tap: .cghidEventTap)
+            mouse.put(at: point)
+            post(event)
             held.mouse(0, down: type == .leftMouseDown)
             try await pause(0.03)
         }
@@ -1755,10 +1772,12 @@ enum ThisMac {
         let sees = CGPreflightScreenCaptureAccess()
         let before = sees ? try await capture() : nil
         let point = CGPoint(x: window.midX, y: window.midY)
-        // The pointer goes back afterwards, so that nothing it happens to rest on pops up.
+        // The mouse goes back to where the step before left it, so that nothing it happens to rest on pops up.
         var home = CGEvent(source: nil)?.location
+        let back = { if let place = home, !mouse.isTheUsers { move(to: place) } }
+        if pointer.leads { mouse.hide() }
         move(to: point)
-        defer { if let home { move(to: home) } }
+        defer { back() }
         try await pause(0.05)
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         _ = pointer.move(to: point)
@@ -1771,7 +1790,7 @@ enum ThisMac {
             )?.post(tap: .cghidEventTap)
             try await pause(0.012)
         }
-        if let back = home { move(to: back) }
+        back()
         home = nil
         guard let before else { return nil }
         try await pause(0.25)

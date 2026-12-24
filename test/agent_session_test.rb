@@ -154,6 +154,48 @@ class AgentSessionTest < Minitest::Test
     assert_stopped("sleep 0.4; echo > \"$RELEASED\"; exit 143") { assert_path_exists _1 }
   end
 
+  # The mouse goes back once per request, however many tools it ran, and before the app hears that it is over.
+  def test_the_mouse_goes_back_when_the_request_is_over
+    assert_equal ["keep", "act kept", "act kept", "back"] * 2, pointer_log("echo ready")
+  end
+
+  # Without the program that keeps it, each step puts the mouse back itself.
+  def test_a_pointer_that_cannot_be_kept_is_left_to_each_step
+    assert_equal ["keep", "act ", "act "] * 2, pointer_log("exit 1")
+  end
+
+  def pointer_log(ready)
+    log = "#{@fake}.log"
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      case "$*" in
+        *--front-name) printf 'Notes\ncom.apple.Notes\n';;
+        *--keep-pointer) echo keep >> "#{log}"; #{ready}; cat; sleep 0.2; echo back >> "#{log}";;
+        *--batch*) echo "act ${WRANGLE_POINTER_KEPT:+kept}" >> "#{log}";;
+      esac
+    SH
+    ask = JSON.generate(type: "extension_ui_request", id: "t", method: "input", title: "wrangle-tool",
+                        placeholder: JSON.generate(["act", "scroll down"]))
+    File.write(@fake, File.read(@fake).sub("reply = ") { <<~RUBY.chomp })
+      File.delete(File.join(dir, 'hold'))
+      2.times { puts #{ask.inspect}; $stdin.gets }
+      reply =\s
+    RUBY
+    Open3.popen3(@env.merge("WRANGLE_SHOW_POINTER" => "0"), RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent",
+                 "--session") do |input, output, _, child|
+      Timeout.timeout(20) do
+        [1, 2].each do |id|
+          input.puts(JSON.generate(type: "request", id:, text: "scroll", app: "Notes"))
+          assert_equal "done", JSON.parse(output.gets)["type"]
+          assert_equal "back", File.readlines(log, chomp: true).last if ready.start_with?("echo")
+        end
+        input.close
+        child.value
+      end
+    end
+    File.readlines(log, chomp: true)
+  end
+
   def test_a_tool_that_ignores_the_stop_is_killed
     assert_stopped("") { refute_path_exists _1 }
   end

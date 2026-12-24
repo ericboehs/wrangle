@@ -31,6 +31,11 @@
   compare with, and reminds you once to take back the old app's permissions.
 
 ### Changed
+- `wrangle voice`, its agent and `wrangle do` on this Mac put your mouse back where you left it when the request ends, is
+  stopped or fails, unless you moved it meanwhile. Before, it stayed at the last click.
+- While the blue pointer shows, the macOS cursor is hidden, so there is only one. It is back when you move the mouse and
+  at the end, also after a crash, and the blue pointer then goes at once instead of after five seconds. An overlay
+  still running from before the update keeps the five seconds until it quits.
 - A plain “scroll down” or “scroll up” on the Mac goes two thirds of the window's height; it was three quarters.
 - `wrangle voice` opens only the input device and no longer uses macOS voice processing, which tied it to the sound
   output and took 8.5 s with some USB devices. Microphone permission is settled when the app starts. The microphone

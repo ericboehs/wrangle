@@ -10,6 +10,8 @@ module Wrangle
   # permissions, and whatever pi asks for goes through AgentGuard. What the guard goes by (AgentRun) passes over pipes
   # between the two, so a changed pi cannot write a yes, or words the user never said. Part of AgentCommand.
   module AgentBroker
+    include AgentPointer
+
     TOOL = "wrangle-tool"
     VERBS = %w[look act draw].freeze
 
@@ -30,8 +32,10 @@ module Wrangle
     end
 
     def start_tool(args)
+      keep_pointer if args.first == "act"
       report, its_end = IO.pipe
-      @tell_tool, *outputs, @tool = Open3.popen3(@pi_env.merge(AgentRun::PIPES => "1"), RbConfig.ruby, AgentCommand::EXE,
+      env = @pi_env.merge(AgentRun::PIPES => "1", AgentPointer::KEPT => (@pointer ? "1" : nil))
+      @tell_tool, *outputs, @tool = Open3.popen3(env, RbConfig.ruby, AgentCommand::EXE,
                                                  "agent-tool", *args, pgroup: true, AgentRun::REPORT => its_end)
       its_end.close
       tell_tool(@run.hand_over(held: @held))

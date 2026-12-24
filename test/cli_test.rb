@@ -59,10 +59,13 @@ class CliTest < Minitest::Test
       out, status = run_cli("do", "second tab", "--front", env:)
       assert_equal 2, status
       assert_equal "Notes is not known to have tabs that a key picks by number; nothing was sent\n", out
+      assert_equal [out, status], run_cli("do", "second tab", "--front", "--dry-run", env:)
       assert_match(/--front$/, run_cli("do", "next tab", "--front", env:).first)
     end
     with_mac_tool("Safari") do |env|
       assert_match(/super\+2.* --app Safari --require-front$/, run_cli("do", "second tab", "--front", env:).first)
+      out, status = run_cli("do", "second tab", "--front", "--dry-run", env:)
+      assert_equal ["super+2", 0], [JSON.parse(out).first["key"], status]
     end
   end
 

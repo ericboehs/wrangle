@@ -780,8 +780,11 @@ the selected file). In more detail:
 - Select All, or text it selected, stays marked until a click or an open, even across a key this-mac refused.
 - Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
 - It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
-  Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs, Docker,
-  or the Claude and ChatGPT apps, matched by name and by bundle identifier, and takes no picture of a password store.
+  Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs or
+  Docker, matched by name and by bundle identifier, and takes no picture of a password store.
+- The Claude and ChatGPT apps can run code on the Mac, so there the agent asks before Return, before space, before a
+  Send, Run, Approve or similar button, and before clicking anything you did not name. It moves around in them and
+  types your own words without asking.
 
 What it does **not** do: **this is not a sandbox.** A button may be only an icon, an app may report no label for what
 has the keyboard, text on a page can steer the model, and a site you named can still receive what is typed into

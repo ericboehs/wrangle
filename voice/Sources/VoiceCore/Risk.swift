@@ -13,11 +13,12 @@ public enum Risk {
 
     /// Apps where Return sends, by the words of their names: "Microsoft Teams" and "teams" alike.
     static let chats: Set<String> = ["messages", "imessage", "slack", "teams", "mail", "outlook", "discord", "whatsapp",
-                                     "signal", "telegram"]
+                                     "signal", "telegram", "claude", "chatgpt"]
     static let chatBundles: Set<String> = [
         "com.apple.mobilesms", "com.tinyspeck.slackmacgap", "com.microsoft.teams", "com.microsoft.teams2",
         "com.apple.mail", "com.microsoft.outlook", "com.hnc.discord", "net.whatsapp.whatsapp",
         "org.whispersystems.signal-desktop", "ru.keepcoder.telegram", "org.telegram.desktop",
+        "com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex",
     ]
     /// Command-Return sends in most apps that take it at all, but not in these.
     static let writers: Set<String> = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"]

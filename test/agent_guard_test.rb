@@ -253,8 +253,18 @@ class AgentGuardTest < Minitest::Test
     [["Hammerspoon", ""], %w[KM com.stairways.keyboardmaestro.editor], ["BetterTouchTool", ""],
      ["Python Launcher", ""], %w[SD com.latenightsw.ScriptDebugger8], ["Swift Playgrounds", ""],
      ["Screen Sharing", ""], %w[RD com.apple.RemoteDesktop], ["Termius", ""], ["UTM", ""],
-     ["Docker Desktop", ""], %w[Claude com.anthropic.claudefordesktop], %w[ChatGPT com.openai.chat]]
-      .each { blocked("press tab", _1) }
+     ["Docker Desktop", ""]].each { blocked("press tab", _1) }
+  end
+
+  def test_the_agent_moves_around_ai_apps_and_asks_before_anything_is_sent_or_approved
+    [%w[Claude com.anthropic.claudefordesktop], %w[ChatGPT com.openai.codex]].each do |front|
+      said = "go to the Wrangle icon chat and type hello there"
+      assert_equal [[], [], []],
+                   asks('press tab then click "Wrangle icon" then type "hello there"', front, spoken: said)
+      ["press return", "press cmd+return", "press space", 'click "Send"', 'click "Run"', 'click "Approve"',
+       'click "Help me write"'].each { refute_empty asks(_1, front, spoken: said).first, "#{front.first}: #{_1}" }
+    end
+    assert_equal [[]], asks("press space", "Safari", spoken: "press space")
   end
 
   # Select all, then Delete or typing, wipes the document; Notes saves it at once.

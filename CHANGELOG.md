@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+- The voice agent can use the Claude and ChatGPT apps, which it refused before. It asks before Return or space, before
+  a Send, Run, Approve or similar button, and before a click on anything you did not name. A plain spoken Return in
+  either app is asked about too.
+
 ### Fixed
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.

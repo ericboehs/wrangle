@@ -5,6 +5,7 @@ require "fileutils"
 require "uri"
 require "json"
 require "digest"
+require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
 require_relative "clipboard_words"
 
@@ -13,6 +14,7 @@ module Wrangle
   # Apps match by name or by bundle identifier, which stays the same in every language.
   class AgentGuard
     include AgentClipboard
+    include AgentAiApps
 
     class Refused < Error; end
 
@@ -42,10 +44,10 @@ module Wrangle
                 "com.exafunction.windsurf", "hammerspoon", "keyboard maestro", "keyboard maestro engine",
                 "bettertouchtool", "python launcher", "script debugger", "swift playgrounds", "screen sharing",
                 "remote desktop", "microsoft remote desktop", "windows app", "termius", "utm", "docker",
-                "docker desktop", "claude", "chatgpt", "org.hammerspoon.hammerspoon", "com.hegenberg.bettertouchtool",
+                "docker desktop", "org.hammerspoon.hammerspoon", "com.hegenberg.bettertouchtool",
                 "org.python.pythonlauncher", "com.apple.playgroundsmac", "com.apple.screensharing",
                 "com.apple.remotedesktop", "com.microsoft.rdc.macos", "com.termius-dmg.mac", "com.utmapp.utm",
-                "com.docker.docker", "com.anthropic.claudefordesktop", "com.openai.chat"]).freeze
+                "com.docker.docker"]).freeze
     # Whole families, by the start of the bundle identifier.
     BLOCKED_FAMILIES = %w[com.jetbrains. com.microsoft.vscode com.sublimetext. com.apple.terminal
                           com.stairways.keyboardmaestro com.latenightsw.scriptdebugger].freeze
@@ -292,7 +294,9 @@ module Wrangle
     def check(step, app, bundle)
       refuse("cannot control #{app}") if blocked?(app, bundle)
       case step["action"]
-      when "click" then check_click(step, finder?(app, bundle))
+      when "click"
+        check_click(step, finder?(app, bundle))
+        check_ai_click(step, app, bundle)
       when "key" then check_key(step["key"], app, bundle)
       when "type"
         ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
@@ -311,6 +315,7 @@ module Wrangle
       check_clipboard(combo)
       ask("#{combo} may quit or send") if unsafe_key?(combo)
       ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
+      check_ai_key(key, app, bundle)
       # What a letter does depends on the page, which the question cannot show: a yes would not be informed.
       if !held.intersect?(%w[super ctrl]) && !NAMED_KEYS.include?(key) && !key.match?(/\AF\d+\z/)
         refuse("a letter, digit or sign key is a shortcut in many web apps; use type for text")

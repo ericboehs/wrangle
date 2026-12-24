@@ -82,6 +82,27 @@ import Testing
         #expect(throws: Refusal(Seal.changed)) { try runner.command([]) }
     }
 
+    /// A folder above is swapped for a changed one and back all the while: a digest never comes with the other's stamp.
+    @Test func aStampIsOfTheFileThatWasRead() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = try write("in/gem/a.rb", "good")
+        _ = try write("out/gem/a.rb", "evil")
+        let gem = folder.path + "/in/gem", good = Seal.read(gem), text = Seal.digest(file)
+        #expect(good.stamps == Seal.stamps(gem))
+        let one = folder.path + "/in", other = folder.path + "/out"
+        let swapping = Task.detached {
+            while !Task.isCancelled { renamex_np(one, other, UInt32(RENAME_SWAP)) }
+        }
+        var mixed = 0
+        for _ in 0..<5000 {
+            let read = Seal.read(file)
+            if (read.digest == text) != (read.stamps == [good.stamps[1]]) { mixed += 1 }
+        }
+        swapping.cancel()
+        await swapping.value
+        #expect(mixed == 0)
+    }
+
     @MainActor private func arguments(_ runner: Runner) async throws -> [String]? {
         try await runner.ready(["do"]).arguments
     }

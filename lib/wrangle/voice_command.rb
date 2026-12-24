@@ -87,6 +87,10 @@ module Wrangle
     end
 
     def say_changes(changes)
+      unless changes
+        return warn("Building Wrangle Voice with no earlier build to compare with, so what changed cannot be listed. " \
+                    "If you have built it before, find out what became of that app before you use this one.")
+      end
       return if changes.empty?
 
       warn "Building Wrangle Voice again. Changed since the last build, and about to get its permissions:\n" \

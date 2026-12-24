@@ -77,10 +77,12 @@ module Wrangle
       pending
     end
 
-    # In the tool: whether the user is speaking now. `wrangle agent` says so when it changes.
+    # In the tool: whether the user has spoken since it was asked for, as `wrangle agent` tells it. That stays so, since
+    # what they said may be a correction, and holds too once `wrangle agent` can no longer tell.
     def held?
-      while @input&.wait_readable(0) && (line = @input.gets)
-        @held = line.strip == "hold"
+      while !@held && @input&.wait_readable(0)
+        line = @input.gets
+        @held = line.nil? || line.strip == "hold"
       end
       @held
     end

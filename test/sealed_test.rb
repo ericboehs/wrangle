@@ -64,6 +64,36 @@ class SealedTest < Minitest::Test
     assert_equal now, Wrangle::Sealed.instance_variable_get(:@stamps)
   end
 
+  # A folder above holds a changed file when the check begins, the sealed one while it is read, and then the changed
+  # one again. Neither file's own stamp changes by that.
+  def test_a_file_swapped_during_the_check_is_not_taken_for_the_sealed_one
+    here, kept, evil = %w[in kept evil].map { File.join(@dir, _1) }
+    { here => "good", evil => "evil" }.each do |folder, text|
+      FileUtils.mkdir_p(folder)
+      File.write(File.join(folder, "a.rb"), text)
+    end
+    file = File.join(here, "a.rb")
+    ENV["WRANGLE_SEAL"] = JSON.generate(files: { file => Wrangle::Sealed.digest(file) })
+    Wrangle::Sealed.unchanged!
+    move = ->(*pairs) { pairs.each { |from, to| File.rename(from, to) } }
+    move.call([here, kept], [evil, here])
+    real = File.method(:open)
+    swap = lambda do |path, *rest, &block|
+      move.call([here, evil], [kept, here])
+      real.call(path, *rest, &block).tap { move.call([here, kept], [evil, here]) }
+    end
+    swapping(swap) { Wrangle::Sealed.unchanged! }
+    assert_equal "evil", File.read(file)
+    assert_raises(Wrangle::DriverError) { Wrangle::Sealed.unchanged! }
+  end
+
+  def swapping(swap)
+    File.define_singleton_method(:open) { |*args, &block| swap.call(*args, &block) }
+    yield
+  ensure
+    File.singleton_class.remove_method(:open)
+  end
+
   # pi and the relay: through the tool that gives up the permissions, with the user's environment and none of ours.
   def test_programs_of_others_run_outside
     assert_equal [{ "PATH" => "/user/bin", "A" => "1" }, [@tool, "/bin/sh", "-c"], { unsetenv_others: true }],

@@ -45,16 +45,25 @@ public struct Seal: Codable, Equatable, Sendable {
     }
 
     /// As sealed.rb computes it. A folder's is that of its names and their digests, without those that start with a dot.
-    static func digest(_ path: String, depth: Int = 0) -> String {
+    static func digest(_ path: String) -> String { read(path).digest }
+
+    /// The digest, and the stamps of the very files it was made from: with a folder swapped in between and back, the
+    /// stamps of the one could otherwise be kept for the contents of the other.
+    static func read(_ path: String, depth: Int = 0) -> (digest: String, stamps: [String]) {
         var info = stat()
-        guard stat(path, &info) == 0 else { return "absent" }
+        guard stat(path, &info) == 0 else { return ("absent", [path]) }
         switch info.st_mode & S_IFMT {
         case S_IFREG:
-            return (try? contents(path)) ?? "unreadable"
+            return (try? contents(path)) ?? ("unreadable", [path])
         case S_IFDIR where depth < deepest:
-            let lines = names(path).map { "\($0)\0\(digest(path + "/" + $0, depth: depth + 1))\n" }
-            return hex(SHA256.hash(data: Data(lines.joined().utf8)))
-        default: return "other"
+            var lines = "", stamps = [stamp(path, info)]
+            for name in names(path) {
+                let inside = read(path + "/" + name, depth: depth + 1)
+                lines += "\(name)\0\(inside.digest)\n"
+                stamps += inside.stamps
+            }
+            return (hex(SHA256.hash(data: Data(lines.utf8))), stamps)
+        default: return ("other", [stamp(path, info)])
         }
     }
 
@@ -62,23 +71,33 @@ public struct Seal: Codable, Equatable, Sendable {
     static func stamps(_ path: String, depth: Int = 0) -> [String] {
         var info = stat()
         guard stat(path, &info) == 0 else { return [path] }
-        let changed = info.st_ctimespec
-        let own = "\(path) \(info.st_dev) \(info.st_ino) \(info.st_size) \(changed.tv_sec).\(changed.tv_nsec)"
+        let own = stamp(path, info)
         guard info.st_mode & S_IFMT == S_IFDIR, depth < deepest else { return [own] }
         return names(path).reduce(into: [own]) { $0 += stamps(path + "/" + $1, depth: depth + 1) }
     }
 
+    private static func stamp(_ path: String, _ info: stat) -> String {
+        let changed = info.st_ctimespec
+        return "\(path) \(info.st_dev) \(info.st_ino) \(info.st_size) \(changed.tv_sec).\(changed.tv_nsec)"
+    }
+
     /// In pieces: the speech model's largest file is 600 MB.
-    private static func contents(_ path: String) throws -> String {
-        let file = try FileHandle(forReadingFrom: URL(filePath: path))
+    private static func contents(_ path: String) throws -> (digest: String, stamps: [String]) {
+        // Never waits, should it be a pipe by now.
+        let opened = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard opened >= 0 else { throw Refusal(changed) }
+        let file = FileHandle(fileDescriptor: opened, closeOnDealloc: false)
         defer { try? file.close() }
+        // Before the contents, so that a write during them shows next time.
+        var info = stat()
+        guard fstat(opened, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Refusal(changed) }
         var hash = SHA256()
         while try autoreleasepool(invoking: {
             guard let piece = try file.read(upToCount: 1 << 20), !piece.isEmpty else { return false }
             hash.update(data: piece)
             return true
         }) {}
-        return hex(hash.finalize())
+        return (hex(hash.finalize()), [stamp(path, info)])
     }
 
     private static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
@@ -102,21 +121,22 @@ public final class Runner: Sendable {
     public init(_ seal: Seal) throws {
         self.seal = seal
         let paths = seal.files.keys.sorted()
-        stamps = Mutex(seal.files.reduce(into: [:]) { $0[$1.key] = Seal.stamps($1.key) })
+        let read = seal.files.reduce(into: [:]) { $0[$1.key] = Seal.read($1.key) }
+        stamps = Mutex(read.mapValues(\.stamps))
         let fixed = [seal.ruby, seal.wrangle] + seal.tools.values
         guard fixed.allSatisfy({ file in paths.contains { file == $0 || file.hasPrefix($0 + "/") } }),
-              paths.allSatisfy({ Seal.digest($0) == seal.files[$0] }) else { throw Refusal(Seal.changed) }
+              paths.allSatisfy({ read[$0]?.digest == seal.files[$0] }) else { throw Refusal(Seal.changed) }
     }
 
     /// Throws once a file is not as it was sealed. A stamp also changes for a hidden file beside it, or an edit taken
     /// back: then the contents decide, and the new stamp is kept if they are the same.
     func check() throws {
         for (path, digest) in seal.files {
-            // Before the digest, so that a write during it shows next time.
             let now = Seal.stamps(path)
             guard stamps.withLock({ $0[path] }) != now else { continue }
-            guard Seal.digest(path) == digest else { throw Refusal(Seal.changed) }
-            stamps.withLock { $0[path] = now }
+            let read = Seal.read(path)
+            guard read.digest == digest else { throw Refusal(Seal.changed) }
+            stamps.withLock { $0[path] = read.stamps }
         }
     }
 

@@ -109,7 +109,9 @@ class VoiceCommandTest < Minitest::Test
     Dir.mktmpdir do |dir|
       command = builder
       seal = { files: { "/gem/lib" => "a", "/bin/tool-1" => "b" }, tools: { "tool" => "/bin/tool-1" } }
-      assert_empty command.changes(dir, seal)
+      # Silence would look like "nothing changed".
+      assert_nil command.changes(dir, seal)
+      assert_output(nil, /no earlier build to compare with/) { command.say_changes(nil) }
       FileUtils.mkdir_p(File.join(dir, "Contents"))
       File.write(File.join(dir, "Contents/Info.plist"), command.info(seal, false))
       assert_empty command.changes(dir, seal)
@@ -144,7 +146,8 @@ class VoiceCommandTest < Minitest::Test
         File.chmod(0o755, binary)
       end
       build = [Wrangle::SwiftTool::SWIFT, "/usr/bin/codesign"]
-      app = 2.times.map { command.bundle(dir) }.last
+      app = nil
+      assert_output(nil, /\ABuilding.*no earlier build.*\n\z/) { app = 2.times.map { command.bundle(dir) }.last }
       assert_equal build, calls
       assert_includes File.read(File.join(app, "Contents/Info.plist")),
                       '<key>WrangleSeal</key><string>{"ruby":"a&amp;b","path":"/bin","files":{}}</string>'
@@ -161,6 +164,7 @@ class VoiceCommandTest < Minitest::Test
   def test_a_test_build_is_kept_apart_from_the_app
     Dir.mktmpdir do |dir|
       command = builder
+      command.define_singleton_method(:say_changes) { |_| nil }
       builds = []
       stale = false
       command.define_singleton_method(:run!) do |*args|

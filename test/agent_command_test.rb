@@ -359,6 +359,39 @@ class AgentCommandTest < Minitest::Test
     assert_nil command.instance_variable_get(:@asked)
   end
 
+  # A changed pi could keep a yes for later: it ends with the next no or correction, whatever that was about.
+  def test_a_no_or_a_correction_takes_back_an_unused_yes
+    command, = bare_command
+    run = command.instance_variable_get(:@run)
+    asked = -> { command.instance_variable_set(:@asked, { id: 1, pi: "x", digest: "abc" }) }
+    [-> { asked.call && command.send(:answered, 1, false) }, -> { command.send(:correct, "the other one") },
+     -> { command.send(:ui_request, { "id" => "x2", "method" => "confirm" }) }].each do |no|
+      asked.call
+      command.send(:answered, 1, true)
+      assert_equal "abc", run.instance_variable_get(:@approved)
+      no.call
+      assert_nil run.instance_variable_get(:@approved)
+    end
+  end
+
+  # A changed pi may ask for the next tool before the end of the last one is dealt with.
+  def test_the_end_of_a_tool_leaves_the_next_ones_input_open
+    command, = bare_command
+    pipes = Array.new(2) { IO.pipe }
+    first, second = pipes.map(&:last)
+    command.instance_variable_set(:@tell_tool, second)
+    run = command.instance_variable_get(:@run)
+    command.send(:tool_done, "a", run, "", "", "", 0, first)
+    assert_predicate first, :closed?
+    command.send(:hold, true)
+    assert_equal "hold\n", pipes[1][0].gets
+    command.send(:tool_done, "b", run, "", "", "", 0, second)
+    assert_predicate second, :closed?
+    assert_nil command.instance_variable_get(:@tell_tool)
+  ensure
+    pipes&.flatten&.each(&:close)
+  end
+
   # The group of a tool that has gone may be another program's by the time of a stop.
   def test_a_tool_that_is_done_is_never_signalled_again
     command, sent = bare_command

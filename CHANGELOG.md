@@ -22,10 +22,11 @@
   and at every start; otherwise Apple's is used, with a message. A model already downloaded is kept if it is the same.
   Variables such as `REGISTRY_URL` no longer change where it comes from.
 - The voice agent's approvals, what you said and the apps it may act in no longer pass through files that a changed pi
-  could write, but over pipes between `wrangle agent` and the tool that clicks.
+  could write, but over pipes between `wrangle agent` and the tool that clicks. A no or a correction takes back a yes
+  that was not used yet, and once you speak during a step, the steps after it in that call are not done.
 - The overlay that draws the pointer runs without the app's permissions when the app starts it.
-- `wrangle voice` lists what changed since the last build before it signs the app again, and reminds you once to take
-  back the old app's permissions.
+- `wrangle voice` lists what changed since the last build before it signs the app again, or says that it has none to
+  compare with, and reminds you once to take back the old app's permissions.
 
 ### Changed
 - A plain “scroll down” or “scroll up” on the Mac goes two thirds of the window's height; it was three quarters.

@@ -890,7 +890,9 @@ still click and type without your yes.** These ways stay open:
   The speech model has the same gap between its check and its loading.
 - **Put a tool in the cache.** `wrangle voice` compiles its Mac tools once and keeps them in `~/.wrangle/bin`. One
   replaced there is sealed into the app at the next build, even when your certificate asks before each use. When it
-  builds again, `wrangle voice` lists what changed since the last build: read that list.
+  builds again, `wrangle voice` lists what changed since the last build, or says that it has no earlier build to compare
+  with: read that. It is only a hint: the list to compare with is in the last app, which is yours to write, so a program
+  that can plant a tool can also hide it.
 - **Attach a debugger.** Ruby and the compiled tools do not have the hardened runtime, only the app does. With macOS's
   Developer Mode on (`DevToolsSecurity -status`), a debugger may get into them while they run.
 - **Use an old copy.** An older build that you signed, with the files it was built for, still has the permissions, along

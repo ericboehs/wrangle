@@ -34,6 +34,13 @@ import Testing
     }
 
     /// CoreML and FluidAudio load some files by name when they are there.
+    @Test func anExtraPartInOtherLetterCaseIsRefused() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = try model()
+        try write("CtcHead.MLMODELC/model.mil", "x")
+        #expect(throws: Refusal.self) { try model.check(folder) }
+    }
+
     @Test func anExtraPartOfAModelIsRefused() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let model = try model()

@@ -39,10 +39,11 @@ module Wrangle
       first = @stamps.nil?
       @stamps ||= {}
       seal.fetch("files").each do |path, sealed|
-        # Before the digest, so that a write during it shows next time.
         now = stamp(path)
         next if !first && @stamps[path] == now
-        raise DriverError, CHANGED unless first || digest(path) == sealed
+
+        found, now = read(path) unless first
+        raise DriverError, CHANGED unless first || found == sealed
 
         @stamps[path] = now
       end
@@ -59,27 +60,48 @@ module Wrangle
 
     # SHA-256 of a file; of a folder, that of its names and their digests. Seal.swift computes the same, and
     # test/fixtures/sealed holds both to it. Links are followed; names with a dot in front are never loaded.
-    def digest(path, depth = 0)
-      kind = File.stat(path)
-      return Digest::SHA256.file(path).hexdigest if kind.file?
-      return "other" unless kind.directory? && depth < DEEPEST
+    def digest(path) = read(path).first
 
-      Digest::SHA256.hexdigest(names(path).map { "#{_1}\0#{digest(File.join(path, _1), depth + 1)}\n" }.join)
+    # The digest, and the stamp of the very files it was made from: with a folder swapped in between and back, the stamp
+    # of the one could otherwise be kept for the contents of the other.
+    def read(path, depth = 0)
+      info = File.stat(path)
+      return read_file(path) if info.file?
+      return ["other", own(info)] unless info.directory? && depth < DEEPEST
+
+      inside = names(path).map { [_1, *read(File.join(path, _1), depth + 1)] }
+      [Digest::SHA256.hexdigest(inside.map { |name, digest, _| "#{name}\0#{digest}\n" }.join),
+       own(info) + inside.map { |name, _, stamp| [name, stamp] }]
     rescue Errno::ENOENT
-      "absent"
+      ["absent", nil]
+    end
+
+    def read_file(path)
+      # Never waits, should it be a pipe by now.
+      File.open(path, File::RDONLY | File::NONBLOCK) do |file|
+        # Before the contents, so that a write during them shows next time.
+        info = file.stat
+        return ["other", own(info)] unless info.file?
+
+        hash = Digest::SHA256.new
+        while (piece = file.read(1 << 20))
+          hash << piece
+        end
+        [hash.hexdigest, own(info)]
+      end
     end
 
     # Cheap to compare. A file's change time cannot be set back, so any write shows.
     def stamp(path, depth = 0)
       info = File.stat(path)
-      own = [info.dev, info.ino, info.size, info.ctime.to_r]
-      return own unless info.directory? && depth < DEEPEST
+      return own(info) unless info.directory? && depth < DEEPEST
 
-      own + names(path).map { [_1, stamp(File.join(path, _1), depth + 1)] }
+      own(info) + names(path).map { [_1, stamp(File.join(path, _1), depth + 1)] }
     rescue Errno::ENOENT
       nil
     end
 
+    def own(info) = [info.dev, info.ino, info.size, info.ctime.to_r]
     def names(path) = Dir.children(path).reject { _1.start_with?(".") }.sort_by(&:b)
   end
 end

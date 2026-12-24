@@ -25,9 +25,10 @@ module Wrangle
     end
 
     # What is about to be sealed and was not so in the app built last, for a person to look at: whatever stands in
-    # these files, also a compiled tool put in the cache by someone else, is about to get the app's permissions.
+    # these files, also a compiled tool put in the cache by someone else, is about to get the app's permissions. nil
+    # when there is no such list. Whoever can plant a tool can also write that list or delete it: a hint, not a check.
     def changes(app, seal)
-      before = sealed_files(app) or return []
+      before = sealed_files(app) or return
       seal[:files].filter_map do |path, digest|
         next if before[path] == digest
         # A tool's name has the digest of its source in it.

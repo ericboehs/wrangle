@@ -17,8 +17,8 @@ public struct SpeechModel: Sendable {
         let loaded = names.filter { name in
             var info = stat()
             guard lstat(root.path + "/" + name, &info) == 0, info.st_mode & S_IFMT != S_IFDIR else { return false }
-            // A link in place of a folder counts too.
-            return files[name] != nil || (name.contains(".mlmodelc") && !(name as NSString).lastPathComponent.hasPrefix("."))
+            // A link in place of a folder counts too, and any letter case: most Mac disks find a file by either.
+            return files[name] != nil || (name.lowercased().contains(".mlmodelc") && !(name as NSString).lastPathComponent.hasPrefix("."))
         }
         guard Set(loaded) == Set(files.keys), files.allSatisfy({ Seal.digest(root.path + "/" + $0) == $1 }) else {
             throw Refusal("The speech model in \(folder.path) is not the one this version of Wrangle was made for. "

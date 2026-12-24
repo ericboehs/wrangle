@@ -22,7 +22,9 @@ module Wrangle
 
       Sealed.unchanged!
       outputs = start_tool(args)
-      Thread.new(data["id"], @run, @tool) { |id, run, tool| @queue << [:tool, [id, run, *finished(outputs, tool)]] }
+      Thread.new(data["id"], @run, @tool, @tell_tool) do |id, run, tool, tell|
+        @queue << [:tool, [id, run, *finished(outputs, tool), tell]]
+      end
     rescue DriverError => e
       tool_done(data["id"], @run, "", e.message, "", 1)
     end
@@ -36,7 +38,7 @@ module Wrangle
       [*outputs, report]
     end
 
-    # Its stdin stays open while it runs, for "hold" and "resume".
+    # Its stdin stays open while it runs, for "hold"; the end of it counts as one (AgentRun#held?).
     def tell_tool(line)
       @tell_tool&.puts(line)
       @tell_tool&.flush
@@ -50,18 +52,20 @@ module Wrangle
       [*texts, tool.value.exitstatus]
     end
 
-    def tool_done(id, run, stdout, stderr, report, code)
+    # tell: the stdin of the tool that ended, if one was started.
+    def tool_done(id, run, stdout, stderr, report, code, tell = nil)
       run.learn(report)
-      forget_tool
+      forget_tool(tell)
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")
       to_pi(type: "extension_ui_response", id:, value: JSON.generate({ stdout:, stderr:, code:, pending: }.compact))
     end
 
-    # Its process group may be another program's once it has gone, so a later stop must not signal it.
-    def forget_tool
-      @tell_tool&.close
-      @tell_tool = nil
+    # Its process group may be another program's once it has gone, so a later stop must not signal it. pi may have asked
+    # for the next tool already: that one is left alone.
+    def forget_tool(tell)
+      tell&.close
+      @tell_tool = nil if @tell_tool.equal?(tell)
       @tool = nil unless group(0, tool_group)
     end
 

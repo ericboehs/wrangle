@@ -358,12 +358,13 @@ module Wrangle
     end
 
     # Only a confirm is answered, never while the user speaks a correction (that is a no), and its words come
-    # from the question the guard wrote, not from what pi sent.
+    # from the question the guard wrote, not from what pi sent. A yes to an earlier one no longer counts.
     def ui_request(data)
       return tool_request(data) if data["method"] == "input" && data["title"] == TOOL
       return unless %w[select confirm input editor].include?(data["method"])
 
       pending = @run.pending
+      @run.approved = nil
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless
         data["method"] == "confirm" && pending && @asks && !@asked && !@held
 
@@ -399,11 +400,11 @@ module Wrangle
       end
     end
 
-    # A yes lets exactly the step that was asked about run, once.
+    # A yes lets exactly the step that was asked about run, once. A no also takes back a yes not used yet.
     def answered(id, yes)
       return unless @asked && @asked[:id] == id
 
-      @run.approved = @asked[:digest] if yes
+      @run.approved = yes ? @asked[:digest] : nil
       to_pi(type: "extension_ui_response", id: @asked[:pi], confirmed: yes)
       @asked = nil
     end
@@ -411,12 +412,14 @@ module Wrangle
     # While the user speaks no further step runs: the tool is told, and the extension waits for this file to go.
     def hold(held)
       @held = held
-      tell_tool(held ? "hold" : "resume")
+      tell_tool("hold") if held
       held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
     end
 
-    # What the user says in a correction counts as said, for typing and sites. It reaches the model as steering.
+    # What the user says in a correction counts as said, for typing and sites. It reaches the model as steering. A yes
+    # from before it no longer counts.
     def correct(text)
+      @run.approved = nil
       answered(@asked[:id], false) if @asked
       return hold(false) if text.empty?
 

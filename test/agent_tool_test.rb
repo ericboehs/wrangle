@@ -238,10 +238,21 @@ class AgentToolTest < Minitest::Test
     assert_equal Wrangle::AgentTool::PAUSED, status
     assert_includes out, "Paused before step 1"
     refute_includes out, "Already done"
-    @user.puts "resume"
+    # The next tool, started once they have finished.
+    @run = run_with
     @answers << ["ok\n", "", Status.new(0)] << ["", "Ask: the text there reads \"Send\"\n", Status.new(4)]
     run_tool('click "To" then click "Go"')
     assert_equal "Already done, do not do again: Click “To”.", pending["done"]
+  end
+
+  # What they said may be a correction, also when they had finished before the step did.
+  def test_a_short_hold_or_the_end_of_input_pauses_too
+    @user.puts "hold", "resume"
+    assert_equal Wrangle::AgentTool::PAUSED, run_tool('click "To"').first
+    @run = run_with
+    @user.close
+    assert_equal Wrangle::AgentTool::PAUSED, run_tool('click "To"').first
+    assert_empty @calls
   end
 
   def test_a_pause_says_which_steps_already_ran

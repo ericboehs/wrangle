@@ -44,10 +44,15 @@ class AgentGuardTest < Minitest::Test
       end
     end
     blocked("open Notes then something unknown")
+    ["Clear History", "Archive message", "Quit", "Disable", "Log Out", "Sign Out", "Logout"].each do |label|
+      blocked(%(click "#{label}"))
+      assert_match(/archive, clear, quit or sign out/, asks(%(click "#{label}")).join)
+    end
+    refute_match(/archive|disable/, Wrangle::AgentGuard::STRICT.last)
     # Cut words, and generic buttons the Mac tool judges by their dialog, no longer ask by themselves.
-    ["Clear History", "Replace", "Archive", "Comment", "Share", "Follow", "Like", "Leave", "Run", "Execute",
-     "Commit", "Push", "Log Out", "Sign Out", "Logout", "Auto-fill", "Autofill", "OK", "Yes",
-     "Continue", "Confirm", "Accept", "Agree", "Approve"].each { arguments(%(click "#{_1}")) }
+    %w[Replace Comment Share Follow Like Leave Run Execute
+       Commit Push Auto-fill Autofill OK Yes
+       Continue Confirm Accept Agree Approve].each { arguments(%(click "#{_1}")) }
     arguments('click "Sender postage payment agreeable trustworthy likely runway" then type "delete"')
   end
 
@@ -94,7 +99,7 @@ class AgentGuardTest < Minitest::Test
       blocked(nil, app)
       blocked("open Notes", app)
     end
-    assert_equal %w[this-mac --app Terminal --require-front], arguments(nil, "Terminal")
+    assert_equal looking("Terminal"), arguments(nil, "Terminal")
   end
 
   # A typed javascript:, file: or shortcuts: address runs in the page or on the Mac: only `open URL` navigates.
@@ -132,7 +137,7 @@ class AgentGuardTest < Minitest::Test
       blocked(nil, front)
     end
     %w[Bitwarden KeePassXC Raycast Hyper].each { blocked("open #{_1}", "Notes") }
-    assert_equal %w[this-mac --app Notizen --require-front], arguments(nil, %w[Notizen com.apple.Notes])
+    assert_equal looking("Notizen"), arguments(nil, %w[Notizen com.apple.Notes])
   end
 
   def test_launchers_force_quit_menus_and_context_menus
@@ -312,7 +317,7 @@ class AgentGuardTest < Minitest::Test
     end
     labels.each { refute_match pattern.call('click "tests"', "Safari"), _1 }
     assert_match pattern.call('open Claude then click "tests"', "Safari"), "Run tests"
-    assert_match(/try\\s\+again/, arguments('click "tests"', "Claude")[5])
+    assert_match(/try\\s\+again/, arguments('click "tests"', "Claude").then { _1[_1.index("--refuse-text") + 1] })
   end
 
   # Select all, then Delete or typing, wipes the document; Notes saves it at once.
@@ -370,10 +375,22 @@ class AgentGuardTest < Minitest::Test
     assert_equal "Scroll up a little", Wrangle::AgentGuard.words({ "action" => "wheel", "to" => "up", "by" => 0.2 })
   end
 
+  def looking(app) = ["this-mac", "--app", app, "--require-front", *Wrangle::AgentDialogs.owners]
+
+  # Dialogs of other processes: the Mac tool gets the same block lists the guard has.
+  def test_the_mac_tool_knows_whose_dialogs_are_off_limits
+    flag, json = Wrangle::AgentDialogs.owners
+    owners = JSON.parse(json)
+    assert_equal "--owners", flag
+    assert_equal Wrangle::AgentGuard::BLOCKED, owners["blocked"]
+    assert_equal Wrangle::AgentGuard::BLOCKED_FAMILIES, owners["families"]
+    assert_equal Wrangle::AgentGuard::STORES, owners["hidden"]
+  end
+
   def test_only_the_checked_batch_is_sent
     request = 'open Calculator then type "1 and 2" then scroll down'
     args = arguments(request, "Google Chrome")
-    assert_equal ["this-mac", "--app", "Google Chrome", "--require-front", "--refuse-text"], args.take(5)
+    assert_equal [*looking("Google Chrome"), "--refuse-text"], args.take(7)
     assert_equal "--batch", args[-2]
     assert_equal Wrangle::Instant.new(here: true).steps(request), JSON.parse(args.last)
   end

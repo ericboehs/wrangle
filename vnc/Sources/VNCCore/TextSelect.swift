@@ -216,12 +216,6 @@ public enum ClipboardKey: Equatable, Sendable {
 }
 
 extension FocusGuard {
-    /// Asked with whatever else is asked about a click on one of several places alike. Coarse: OCR moves a little.
-    public static func placeReason(x: Double, y: Double) -> String {
-        let near = { (value: Double) in Int((value / 20).rounded()) * 20 }
-        return "several places say it; this is the one near \(near(x)),\(near(y)) on the screen"
-    }
-
     /// Where a press may put the cursor to select text: on text, never on a control that does something when clicked.
     /// `roles`: the element under the pointer first, then what it is in. Nothing readable refuses.
     /// `pressable`: something there or around it can be pressed, or would not say.

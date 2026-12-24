@@ -145,6 +145,20 @@ public struct Plan: Equatable, Sendable {
     /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
     public var arguments: [String] { [request, "--app", app, "--require-front"] }
 
+    /// After a yes to exactly these reasons of the Mac tool's.
+    public func arguments(allowing reasons: [String]) -> [String] { arguments + reasons.flatMap { ["--allow-ask", $0] } }
+
+    /// The Mac tool's exit status when it asks first; it has sent nothing then.
+    public static let asks: Int32 = 4
+
+    /// The reasons on its last question line. Nil when there is none to put to the user.
+    public static func reasons(_ output: String) -> [String]? {
+        guard let line = output.split(separator: "\n").last(where: { $0.hasPrefix("Asks: ") }),
+            let reasons = try? JSONDecoder().decode([String].self, from: Data(line.dropFirst(6).utf8)), !reasons.isEmpty
+        else { return nil }
+        return reasons
+    }
+
     // What the panel says afterwards: the steps in words, unless the tool had something to add.
     public func report(_ output: String) -> String {
         let lines = output.split(separator: "\n")

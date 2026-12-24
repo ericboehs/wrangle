@@ -34,14 +34,22 @@
   Linux. The voice agent can ask for the same amounts.
 - `wrangle voice`, its agent and `wrangle do` on this Mac show what they do, as the Safari and desktop drivers do: the
   blue pointer glides to a click before it lands (350 ms; `WRANGLE_POINTER_MS`), and a caption shows keys (`⌘T`) and
-  typed text. In a password field, or one that cannot be read, it shows only a character count.
+  typed text. In a password field, one named like a secret (PIN, API key, card number…), or one that cannot be read, it
+  shows only a character count.
   `WRANGLE_SHOW_POINTER=0` turns it all off.
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 - `click the second "Add to cart"` (first, 4th, last…) picks one of several places that say the same, counted from the
   top, on this Mac and over VNC (`"number"` in a `steps` batch). The voice agent, which clicks only by text, can now
   choose among identical titles and buttons, and the error it gets lists the places by number and says how to choose.
+  A yes to such a click is for that button in that row.
+- The voice agent asks before a click on Archive, Clear, Quit, Disable, Sign Out or Log Out too.
 - `WRANGLE_VOICE_TRACE=1` also says why a step of the agent's failed.
+
+- A click by name also finds a dialog another process has on top of the screen, such as the App Store's “Close This
+  App to Update”, and the voice agent's pictures show it. In `wrangle voice` every button there but Cancel, Not Now,
+  Later and the like asks for your yes; `wrangle do` in a terminal stops instead. Password and Touch ID prompts are
+  never pressed, and the agent never answers permission or downloaded-app prompts.
 
 ### Fixed
 - "Go to the pricing page", "open my chat" and the like are no longer taken for app names, which ended in "there is no

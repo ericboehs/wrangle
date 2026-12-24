@@ -114,10 +114,17 @@ public struct AgentPointer: Sendable {
 
     /// A field named like a password is treated as one, as the desktop driver does.
     public static func namesSecret(_ texts: [String]) -> Bool {
-        texts.contains {
-            $0.range(of: "password|passcode|security code", options: [.regularExpression, .caseInsensitive]) != nil
+        texts.contains { text in
+            // "apiKey" and "card-number" are words too.
+            let words = text.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+                .replacingOccurrences(of: "[^A-Za-z0-9]+", with: " ", options: .regularExpression)
+            return words.range(of: secretNames, options: [.regularExpression, .caseInsensitive]) != nil
         }
     }
+    private static let secretNames = "password|passcode|passphrase|\\b(?:pin|cvv2?|cvc2?|otp|secret|token|ssn|social security"
+        + "|(?:security|verification|authentication|login|recovery|backup|one time|2 ?fa|sms) codes?"
+        + "|(?:api|private|secret|access|recovery|licen[cs]e) ?keys?|(?:credit |debit )?card (?:number|no)"
+        + "|(?:recovery|seed|secret) phrase)\\b"
 
     /// The overlay lies over the whole screen and clicks pass through it, so it is never what is in the way.
     /// By its program's name (SwiftTool's "overlay-DIGEST") and its level, the screen saver's.

@@ -206,7 +206,8 @@ module Wrangle
       here = argv.delete("--here") || argv.any?(/\A--(?:app|front)(?:=|\z)/)
       mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
       linux = here && Wrangle::Platform.linux?
-      rules = Wrangle::Instant.new(mac:, here:, linux:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
+      front = argv[argv.index("--app") + 1] if argv.include?("--app")
+      rules = Wrangle::Instant.new(mac:, here:, linux:, front:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
       steps = rules.steps(request)
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run

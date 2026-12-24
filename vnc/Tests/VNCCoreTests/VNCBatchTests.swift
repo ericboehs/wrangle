@@ -441,8 +441,6 @@ final class VNCBatchTests: XCTestCase {
             ["action": "click", "says": "Sort", "number": "2"], ["action": "click", "x": 1, "y": 1, "number": 2],
             ["action": "scroll", "says": "Sort", "number": 2],
         ] { XCTAssertThrowsError(try VNCBatch.parse(try json([bad]), asciiOnly: false), "\(bad)") }
-        XCTAssertEqual(FocusGuard.placeReason(x: 401, y: 699), FocusGuard.placeReason(x: 398, y: 702))
-        XCTAssertNotEqual(FocusGuard.placeReason(x: 400, y: 300), FocusGuard.placeReason(x: 400, y: 700))
     }
 
     /// Clicks, then types, with an `expect` on the click that comes true after `opensAfter` looks.

@@ -563,8 +563,8 @@ wrangle do "go to the 2nd tab in Safari" --here          # brings Safari forward
 wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the app at the end
 ```
 
-A click reads the front app's own windows and the menu bar, never another app's. If several places say the text it
-takes the exact one or the one that just appeared. When no text says it (after about 2 s), or several places do, it goes
+A click reads the front app's own windows, the menu bar and a dialog on top of the screen (below), never another app's
+other windows. If several places say the text it takes the exact one or the one that just appeared. When no text says it (after about 2 s), or several places do, it goes
 by the accessibility names in the app's focused window: a button's, link's, row's, tab's or open menu item's title,
 description, shown value or help. Two of one name stop it, and so do a control that is turned off or covered, a risky
 word in the name that you did not say, and a window too big or slow to read whole in 1.5 s. For the voice agent,
@@ -578,7 +578,8 @@ another app comes to the front or covers the place to click. Nothing is sent whi
 nothing is typed while a password field has the keyboard.
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app
 names and addresses; for something on the screen (“go to the pricing page”) `wrangle do` refuses and the voice app
-turns to its agent. Put quotes around an app name that reads like that.
+turns to its agent. Put quotes around an app name that reads like that. Tabs by number, and closing a tab in a named
+app, work in browsers and terminals known to have them; elsewhere those keys do other things, so they are refused.
 Scrolling turns the wheel over the front window, and says so if nothing moved. “Scroll down” goes about two thirds of
 the window's height; “a little” (or “a bit”, “slightly”) a fifth, “half a page” half, “two pages” or “a lot” two whole
 heights, up to ten pages, and “scroll to the top” or “bottom” all the way. On Linux the same words turn the wheel by
@@ -595,6 +596,18 @@ bigger”. “Move it to the left” keeps the size; “put it on the left” is
 screen”, “exit full screen”, “minimize this window”, and “restore”, which goes back to where that app's window was before
 the last move (kept as numbers in `~/.wrangle/window-frames.json`). “Next space” presses Control–Right, so that shortcut
 must be on in System Settings. An app may refuse a size. Your own Raycast layouts are not known here.
+
+**Dialogs from macOS and other apps.** “Click Continue” also finds a dialog that another process has on top of the
+screen, such as the App Store's “Close This App to Update”. One counts when no window covers it and it is either
+from a part of macOS that is no app of its own (a dialog or modal window, or a small window with a named button), or
+another app's modal window above the front app's. Notifications, menu bar extras, open and save panels, background
+windows and Wrangle's own never count. If one of its buttons has exactly the name you said, the click goes there, even
+if the front app has the same words. In such a dialog only Cancel, Not Now, Later, Remind Me Later, Dismiss, Deny,
+Don't Allow and Don't Open are pressed at once; `wrangle voice` asks before any other button (after your yes to a risky
+word such as Restart, this is a second question), and `wrangle do` in a terminal stops there. Such a
+button must be the first step of the request. A yes holds for that button in that dialog. A prompt for a password or
+Touch ID is never pressed: click it yourself. The words of a prompt are recognised in English only; the usual macOS
+prompts are also known by the process that shows them.
 
 **Voice sessions (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
 Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–Option–Space** once: a session
@@ -733,7 +746,7 @@ point of the picture it saw (mapped to screen points, Retina included). Drawing 
 asked about. The drawing is click-through, never takes the keyboard, shows on every space, and goes on your
 next request, before each step the agent acts in, whenever a question is up, and 15 s after the last mark (Esc
 stays yours once the agent is done). It never appears in the agent's own
-pictures, which hold only the app in front and the menu bar. Because the agent reads pages that may be hostile, a
+pictures, which hold only the app in front, a dialog on top of the screen and the menu bar. Because the agent reads pages that may be hostile, a
 drawing cannot pass for the panel: it is always below the panel's window level and kept out of its area (labels
 60 points away, so no words sit beside it; a mark the panel grows over goes at once), outlines only with no filled
 areas, at most five marks, no outline bigger than 480×320 points, labels only a step number or at most 24 letters,
@@ -754,12 +767,13 @@ everything it ran has exited. Every line about a request carries its id as `requ
 The model's words travel only in `step` and `done` texts; a question's words are composed by
 Wrangle from the checked step.
 
-**The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
+**The request and pictures of the front app, a dialog on top of the screen and the menu bar go to the model provider pi is configured to use.**
 That can include private text, other windows of the same app and any apps the agent opens. The agent can look
 and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
 It clicks only by text, never at a point: among several places that read the same it gives a number (`click the second
 "Add to cart"`), and every check below is made on the line and control at that very place. A yes to such a click holds
-only while that place stays where it was (within about 20 points).
+only while that very button stays where it was and its row says the same. A click whose words come up only in the name
+of something with a risky word you did not say, alone or among several, is refused and not handed on.
 Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
 before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
 words in click labels, and again reads the line of text a click lands on and the control under the pointer just
@@ -796,7 +810,8 @@ never list can be approved. The approval is bound to a digest of the step, its p
 front, its window title, what has the keyboard, the reasons asked about and a one-time nonce, written by
 `wrangle agent` itself; nothing the model sends can make or reuse one.
 
-**Never, with no question:** password stores and password fields, terminals, editors, launchers, System Settings
+**Never, with no question:** any button in a system password, permission or downloaded-app prompt, in a blocked app's
+dialog, or in another process's dialog that cannot be read, password stores and password fields, terminals, editors, launchers, System Settings
 and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
 Command–Space, Control–F-keys, Force Quit, a right click, single letter, digit or sign keys, Command–L, –T, –N,
 –D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:

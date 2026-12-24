@@ -41,8 +41,11 @@ module Wrangle
       return if not_an_app?(app)
 
       full = SHORT.fetch(app, app)
-      [which, app] if !(which.is_a?(Integer) || which == :last) || TABBED.include?(full.downcase)
+      [which, app] if %i[next previous].include?(which) || tabbed?(full)
     end
+
+    # Elsewhere Command and a digit is something else, and Command-W closes a window.
+    def tabbed?(app) = TABBED.include?(SHORT.fetch(app.downcase, app).downcase)
 
     # "last tab" alone is the previous one, as it always was; "go to the last tab" is the one at the end.
     def which(found)

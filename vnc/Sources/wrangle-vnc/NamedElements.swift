@@ -74,12 +74,17 @@ enum NamedElements {
     /// already, when it says them more than once.
     static func find(_ query: String, in app: AXUIElement, places: [VNCSaysMatch], strict: Bool, display: CGRect,
                      scale: Double) -> NamedFind {
-        picked = nil
-        guard let window = element(copy(app, kAXFocusedWindowAttribute)) else {
-            return NamedFind(.none, note: "its window cannot be read by accessibility")
-        }
         let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             .filter { copy($0, kAXRoleAttribute) as? String == kAXMenuRole }
+        return find(query, window: element(copy(app, kAXFocusedWindowAttribute)), menus: menus, places: places,
+                    strict: strict, display: display, scale: scale)
+    }
+
+    /// The same in one window, such as a system dialog. Nil when it cannot be read.
+    static func find(_ query: String, window: AXUIElement?, menus: [AXUIElement] = [], places: [VNCSaysMatch],
+                     strict: Bool, display: CGRect, scale: Double) -> NamedFind {
+        picked = nil
+        guard let window else { return NamedFind(.none, note: "its window cannot be read by accessibility") }
         let (tree, elements) = walk([window] + menus, display: display, query: query)
         func match(_ index: Int) -> VNCSaysMatch {
             let box = tree.nodes[index].shown ?? .zero
@@ -100,7 +105,8 @@ enum NamedElements {
             let points = places.map {
                 CGPoint(x: display.minX + Double($0.centerX) / scale, y: display.minY + Double($0.centerY) / scale)
             }
-            return tree.settle(query, among: points).map(pick) ?? NamedFind(.ambiguous(places), numbered: true)
+            return tree.settle(query, among: points).map(pick)
+                ?? NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
         }
         switch tree.choose(query, strict: strict) {
         case .found(let index): return pick(index)

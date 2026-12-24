@@ -91,10 +91,12 @@ module Wrangle
     ].freeze
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
-    def initialize(mac: false, launcher: nil, here: false, linux: false)
+    # front: the app the first step acts in, when it is known.
+    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil)
       @here = here
       @mac = (mac || here) && !linux
       @linux = linux
+      @front = front
       @launcher = launcher || ("super+space" if mac)
     end
 
@@ -106,13 +108,19 @@ module Wrangle
       parts = split(without_lead_in(request.strip))
       raise NotUnderstood, "nothing to do" if parts.empty?
 
-      steps = parts.flat_map { |part| part_steps(part) }
+      @now = @front
+      steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
 
       steps
     end
 
     private
+
+    # Which app the next step acts in: an address opens in a browser.
+    def follow(step)
+      @now = step["app"] if step["action"] == "open"
+    end
 
     # "Alright, can you open Notes, please?" is "open Notes". Words to type are kept as said.
     def without_lead_in(request)
@@ -142,6 +150,9 @@ module Wrangle
     def tab(phrase)
       which, app = TabPhrase.read(phrase)
       return unless which
+      if @mac && !app && @now && (which.is_a?(Integer) || which == :last) && !TabPhrase.tabbed?(@now)
+        raise NotUnderstood, "#{@now} is not known to have tabs that a key picks by number"
+      end
 
       key = case which
             when Integer, :last then "#{@mac ? "super" : "alt"}+#{which == :last ? 9 : which}"

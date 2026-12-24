@@ -28,6 +28,8 @@ public enum Ask: Equatable, Sendable {
     case agent(Int)
     /// A local plan with a risky step.
     case plan(Plan)
+    /// The Mac tool met something only it could see, such as a system dialog: its reasons, each allowed by a yes.
+    case waive(Plan, [String])
     /// "Ask the agent?" for a sentence no local command understood.
     case offer(String, app: String)
     /// A question to one of the user's agent sessions (AgentDesk); the desk keeps it under this number.
@@ -257,7 +259,7 @@ public struct Session: Equatable, Sendable {
     private func after(_ ask: Ask, yes: Bool, work: Work) -> Phase {
         switch ask {
         case .agent: .working(.agent)
-        case .plan: yes ? .working(.local) : .listening
+        case .plan, .waive: yes ? .working(.local) : .listening
         case .offer: yes ? .working(.agent) : .listening
         case .desk: work == .agent ? .working(.agent) : .listening
         }

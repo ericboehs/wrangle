@@ -227,13 +227,24 @@ public struct NamedTree: Sendable {
             if off { return .refused("what has that name is turned off") }
             return .none(complete ? nil : Self.unread)
         }
-        guard found.count == 1 else { return .several(found) }
-        guard complete else { return .none(Self.unread) }
-        // Nobody may have seen the rest of the name. An agent's click asks about it; a plain one has nobody to ask.
-        if !strict, let words = Self.unsaid(query, in: label(of: first, byHelp: byHelp), strict: false) {
+        // Nobody may have seen the rest of the name. An agent's click asks about it; a plain one has nobody to ask,
+        // and one of several is no reason to hand it on to the agent either.
+        if !strict, let words = unsaid(query, among: found, byHelp: byHelp) {
             return .refused("what has that in its name also says \(words); say its whole name")
         }
+        guard found.count == 1 else { return .several(found) }
+        guard complete else { return .none(Self.unread) }
         return .found(first)
+    }
+
+    private func unsaid(_ query: String, among found: [Int], byHelp: Bool) -> String? {
+        found.lazy.compactMap { Self.unsaid(query, in: self.label(of: $0, byHelp: byHelp), strict: false) }.first
+    }
+
+    /// A risky word the click did not say, in the name of any one thing it may have meant.
+    public func warning(_ query: String) -> String? {
+        let (found, byHelp, _) = candidates(query)
+        return unsaid(query, among: found, byHelp: byHelp)
     }
 
     static let unread = "the window could not be read whole by accessibility"
@@ -262,7 +273,7 @@ public struct NamedTree: Sendable {
         "delete", "remove", "erase", "empty", "trash", "discard", "reset", "clear", "archive", "don['’]t\\s+save", "send",
         "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order", "check\\s*out",
         "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "always", "trust", "authorize",
-        "shut\\s+down", "restart", "quit", "sign\\s+out", "log\\s*out", "merge", "deploy", "approve", "accept", "run",
+        "shut\\s+down", "restart", "force\\s+quit", "quit", "sign\\s+out", "log\\s*out", "merge", "deploy", "approve", "accept", "run",
         "confirm", "connect", "enable", "disable", "cut", "paste", "retry", "regenerate",
     ]
     private static func pattern(_ words: [String]) -> NSRegularExpression {
@@ -279,14 +290,22 @@ public struct NamedTree: Sendable {
     private static let strictRisks = pattern(risky + ["open", "copy"])
 
     /// Risky words of a name that the click did not say, quoted. A click by the words on the screen shows the user
-    /// the line it is on; an accessibility name may be nowhere to be seen.
+    /// the line it is on; an accessibility name may be nowhere to be seen. Only a risk said in full counts as said:
+    /// "log" is not "Log Out", nor "save" "Don't Save".
     public static func unsaid(_ query: String, in texts: [String], strict: Bool) -> String? {
-        let said = Set(words(query))
-        let rest = texts.map { text in
-            text.split(whereSeparator: \.isWhitespace).filter { !said.contains(words(String($0)).joined(separator: " ")) }
-                .joined(separator: " ")
+        let pattern = strict ? strictRisks : risks
+        let said = Set(phrases(pattern, in: query))
+        let left = texts.flatMap { text in
+            phrases(pattern, in: text, key: { $0 }).filter { !said.contains(plain($0)) }
         }
-        return FocusGuard.risky(rest, refused: strict ? strictRisks : risks)
+        return FocusGuard.risky(left, refused: pattern)
+    }
+
+    private static func plain(_ phrase: String) -> String { phrase.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    private static func phrases(_ pattern: NSRegularExpression, in text: String, key: (String) -> String = plain) -> [String] {
+        pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            .compactMap { Range($0.range, in: text).map { key(String(text[$0])) } }
     }
 }
 

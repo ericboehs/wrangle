@@ -7,6 +7,7 @@ require "json"
 require "digest"
 require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
+require_relative "agent_dialogs"
 require_relative "clipboard_words"
 require_relative "scroll_phrase"
 require_relative "agent_words"
@@ -70,6 +71,8 @@ module Wrangle
              "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order",
              'check\\s*out', "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "trust",
              "authorize", 'shut\\s+down', "restart", 'force\\s+quit', "merge", "deploy"].freeze
+    # Asked about in the label the agent clicks, but not looked for in the text there, where they are everyday words.
+    LABELS = /\b(?:archive|clear|quit|disable|sign\s*out|log\s*out|logout)\b/i
     # Also handed to the Mac tool, which checks the line of text a click really lands on.
     RISK = "\\b(?:#{WORDS.join("|")})\\b".freeze
 
@@ -112,7 +115,7 @@ module Wrangle
       refuse("cannot identify the front app") if @front.empty?
       refuse("cannot photograph #{@front}") if store?(@front, @bundle)
       check_pinned
-      ["this-mac", "--app", @front, "--require-front"]
+      ["this-mac", "--app", @front, "--require-front", *AgentDialogs.owners]
     end
 
     STRICT = ["--refuse-text", "(?i)#{RISK}"].freeze
@@ -130,7 +133,7 @@ module Wrangle
     # and whether Select All was in effect before it. Anything never allowed refuses the whole rest at once.
     def checked(request, from: 0, selected: nil)
       look
-      steps = Instant.new(here: true).steps(request)
+      steps = Instant.new(here: true, front: @front).steps(request)
       refuse("no step #{from + 1}") unless from.between?(0, steps.size - 1)
       rest = steps.drop(from)
       result = check_all(rest, selected)
@@ -316,6 +319,7 @@ module Wrangle
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
       refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
       ask("the label may send, delete or buy") if step["says"].match?(/#{RISK}/i)
+      ask("the label may archive, clear, quit or sign out") if step["says"].match?(LABELS)
       check_clipboard_label(step["says"].to_s)
       refuse("no Open in Finder: it opens the selected file") if finder && step["says"].to_s.match?(/\bopen\b/i)
     end

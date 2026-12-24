@@ -100,7 +100,13 @@ final class AgentPointerTests: XCTestCase {
 
     func testAFieldNamedLikeAPasswordIsSecret() {
         XCTAssertTrue(AgentPointer.namesSecret(["", "Your Password"]))
-        XCTAssertFalse(AgentPointer.namesSecret(["Search"]))
+        for name in ["PIN", "Enter PIN code", "CVV", "cvc", "Verification code", "Security code", "one-time code", "API key",
+                     "apiKey", "api_key", "Card number", "card-number", "Recovery phrase", "Seed phrase", "newPassword"] {
+            XCTAssertTrue(AgentPointer.namesSecret([name]), name)
+        }
+        for name in ["Search", "Message", "Pinned notes", "Shipping address", "Spinner", "Code review", "Keyboard", "Subject"] {
+            XCTAssertFalse(AgentPointer.namesSecret([name]), name)
+        }
     }
 
     func testOnlyTheOverlayItselfIsLookedThrough() {

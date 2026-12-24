@@ -675,13 +675,19 @@ final class App: NSObject {
         }
     }
 
-    private func run(_ plan: Plan, number: Int) async {
+    private func run(_ plan: Plan, allowing: [String] = [], number: Int) async {
         // Never in the way of a click.
         bubble.hide(now: true)
         panel.show(.working, plan.request, detail: "Running…", hint: Hint.working(chord))
         do {
-            let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
-            if agent != nil, !dry, Plan.handsOver(status, direct: direct), session.delegate() {
+            let (output, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch)
+            if status == Plan.asks, let reasons = Plan.reasons(output) {
+                guard session.ask(.waive(plan, reasons)) else { return }
+                putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))
+                return
+            }
+            // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
+            if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
                 startAgent(plan.request, app: plan.app, number: number)
                 return
@@ -702,6 +708,8 @@ final class App: NSObject {
             showAgent(yes ? "Allowed: that one step" : "Not allowed")
         case let .plan(plan):
             if yes { jobs.start { [weak self] in await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
+        case let .waive(plan, reasons):
+            if yes { jobs.start { [weak self] in await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .offer(request, app):
             if yes { startAgent(request, app: app, number: number) } else { done("Not sent to the agent.", as: .done, number: number) }
         case let .desk(id):

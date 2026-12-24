@@ -116,6 +116,32 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(tree.choose("wrangler", strict: true), .found(1))
     }
 
+    /// Part of a risk is not the risk said: "log" is not "Log Out".
+    func testOnlyARiskSaidInFullCountsAsSaid() {
+        for (said, name) in [("log", "Log Out"), ("save", "Don’t Save"), ("down", "Shut Down"), ("check", "Check Out"),
+                             ("quit", "Force Quit"), ("out", "Sign Out")] {
+            let tree = tree([Item("AXButton", [name])])
+            guard case .refused = tree.choose(said, strict: false) else { XCTFail(name); continue }
+            XCTAssertNotNil(NamedTree.unsaid(said, in: [name], strict: true), name)
+            XCTAssertEqual(tree.choose(name, strict: false), .found(1), name)
+            XCTAssertEqual(tree.choose(name.lowercased(), strict: false), .found(1), name)
+        }
+        XCTAssertNil(NamedTree.unsaid("don't save", in: ["Don’t Save"], strict: false))
+        XCTAssertNil(NamedTree.unsaid("inbox", in: ["Inbox, 3 unread"], strict: false))
+    }
+
+    /// Two things of that name, one or both risky: not a reason to let the agent pick one.
+    func testARiskAmongSeveralIsRefusedToo() {
+        let two = tree([Item("AXButton", ["Archive message"]), Item("AXButton", ["Archive message"], in: at(200, 10))])
+        guard case .refused = two.choose("message", strict: false) else { return XCTFail("one is as risky as the other") }
+        XCTAssertEqual(two.choose("message", strict: true), .several([1, 2]))
+        XCTAssertEqual(two.choose("archive message", strict: false), .several([1, 2]))
+        XCTAssertNotNil(two.warning("message"))
+        XCTAssertNil(two.warning("archive message"))
+        let safe = tree([Item("AXButton", ["New message"]), Item("AXButton", ["New message"], in: at(200, 10))])
+        XCTAssertNil(safe.warning("message"))
+    }
+
     func testAnAgentsClickIsJudgedByEverythingTheElementSays() throws {
         let tree = tree([
             Item("AXButton", ["Next"], value: "Pay now", help: "Deletes nothing",
@@ -225,6 +251,11 @@ final class NamedElementTests: XCTestCase {
         let refused = try await run(click, find: NamedFind(.none, note: "also says \"Delete\"", refused: true))
         XCTAssertFalse(refused.unresolved)
         XCTAssertTrue(refused.sent.isEmpty)
+        // The same when the screen says the words in several places, and a name there has a risky word.
+        let places = VNCSays.places(query: "Update", in: lines(0, 40))
+        let several = try await run(click, lines: lines(0, 40), find: NamedFind(.ambiguous(places), refused: true, numbered: true))
+        XCTAssertFalse(several.unresolved)
+        XCTAssertTrue(several.sent.isEmpty)
     }
 
     /// The words the agent is asked about in the Claude and ChatGPT apps, kept the same in lib/wrangle/agent_ai_apps.rb.

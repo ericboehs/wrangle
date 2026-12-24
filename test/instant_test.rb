@@ -255,6 +255,23 @@ class InstantTest < Minitest::Test
     assert_equal [{ "action" => "open", "app" => "text-edit" }], here.steps("open text-edit")
   end
 
+  def test_tab_keys_only_where_there_are_tabs
+    front = ->(app, request) { Wrangle::Instant.new(here: true, front: app).steps(request).map { short(_1) } }
+    ["Safari", "Google Chrome", "Chrome", nil].each do |app|
+      assert_equal [%w[key super+2]], front.call(app, "go to the second tab")
+    end
+    ["go to the second tab", "click the 2nd tab", "go to the last tab"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { front.call("Mail", request) }
+    end
+    assert_equal [%w[open Safari], %w[key super+3]], front.call("Mail", "open Safari then go to the third tab")
+    assert_raises(Wrangle::Instant::NotUnderstood) { front.call("Safari", "open Notes then go to the third tab") }
+    ["close this tab", "next tab", "previous tab"].each { assert_equal 1, front.call("Mail", _1).size, _1 }
+    assert_equal [%w[open safari], %w[key super+w]], front.call("Mail", "close the tab in Safari")
+    ["close the tab in Notes", "close this tab in Mail"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { front.call("Safari", request) }
+    end
+  end
+
   def test_tabs_by_number
     here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
     ["go to the second tab", "Okay, go to the 2nd tab.", "switch to tab two", "tab 2", "second tab",

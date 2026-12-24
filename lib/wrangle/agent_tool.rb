@@ -25,6 +25,7 @@ module Wrangle
     end
 
     def run(request, from = nil)
+      Pointer.show_here
       @request = request
       pending = take_pending(from)
       index = from || 0

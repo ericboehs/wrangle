@@ -14,6 +14,10 @@
   either app is asked about too.
 
 ### Added
+- `wrangle voice`, its agent and `wrangle do` on this Mac show what they do, as the Safari and desktop drivers do: the
+  blue pointer glides to a click before it lands (350 ms; `WRANGLE_POINTER_MS`), and a caption shows keys (`⌘T`) and
+  typed text. In a password field, or one that cannot be read, it shows only a character count.
+  `WRANGLE_SHOW_POINTER=0` turns it all off.
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 

@@ -1507,17 +1507,23 @@ contact sheet without opening a browser. It needs `yt-dlp` and `ffmpeg` on PATH
 
 ## Watching it work
 
-Safari and local desktop sessions start a click-through overlay by default. Its blue arrow glides
-to each control without moving your cursor or delaying actions. The overlay starts in the background,
+Safari and local desktop sessions, and requests on this Mac (`wrangle do`, `wrangle voice` and its agent), start a
+click-through overlay by default. Its blue arrow glides to each control without moving your cursor or delaying
+actions; only `wrangle do` and voice, whose clicks do use your cursor, wait for the glide first. The overlay starts in the background,
 so the first few actions may not appear while Swift compiles it. Each point comes from the chosen
 ref's own frame, never from a model. For Safari scrolls the arrow moves to the viewport centre,
 an animated mouse shows the direction and Wrangle waits for smooth scrolling to settle before
 observing again. Disabling the pointer keeps scrolling instant.
 
+Requests on this Mac show keys as a menu writes them (`⌘T`, `⏎ Return`) and typed text up to its first Tab or Return.
+Where the field with the keyboard is a password's, is named like one, or cannot be read (some web and Electron apps),
+the caption is only a character count. If what is under the pointer changes during the glide, nothing is clicked. The
+overlay is never in the pictures the agent or the text reader gets.
+
 | Setting | What it shows |
 |---|---|
 | `WRANGLE_SHOW_POINTER=0` | disable the pointer, ripples and captions |
-| `WRANGLE_POINTER_WAIT=1` | wait for each glide before acting (useful for recordings; `WRANGLE_POINTER_MS` defaults to 350) |
+| `WRANGLE_POINTER_WAIT=1` | wait for each glide before acting (useful for recordings; `wrangle do` and voice clicks always wait; `WRANGLE_POINTER_MS` defaults to 350) |
 | `WRANGLE_POINTER_WARP=1` | move the real cursor instead of the blue arrow |
 | `WRANGLE_OVERLAY_AUTOSTART=0` | only use an already running overlay |
 | `WRANGLE_OVERLAY_IDLE` | seconds without FIFO lines before the overlay quits (default 900; 0 keeps it running) |

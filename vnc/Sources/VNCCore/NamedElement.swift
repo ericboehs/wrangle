@@ -1,0 +1,293 @@
+import CoreGraphics
+import Foundation
+
+/// What a window's accessibility tree says is called something, for a click whose words the screen's text does not
+/// show: an icon button, or a label too small to read. Pure, so matching and choosing are tested without a screen.
+public struct NamedNode: Equatable, Sendable {
+    /// Where its parent is in the tree; nil for a window or a menu.
+    public var parent: Int?
+    public var role: String
+    public var subrole: String
+    /// Title and description, and the value where that is what it shows (text, a pop-up's choice).
+    public var names: [String]
+    /// Any other value it has: read out, so judged, but no name. Never a field's, which is the user's own text.
+    public var value: String
+    public var help: String
+    public var frame: CGRect
+    public var hidden: Bool
+    public var enabled: Bool
+    /// It takes a press though its role does not say so.
+    public var presses: Bool
+    /// The part of it that shows: its frame cut to the window, scroll areas and display around it.
+    public var shown: CGRect?
+
+    public init(parent: Int? = nil, role: String, subrole: String = "", names: [String] = [], value: String = "",
+                help: String = "", frame: CGRect = .zero, hidden: Bool = false, enabled: Bool = true, presses: Bool = false) {
+        self.parent = parent
+        self.role = role
+        self.subrole = subrole
+        self.names = names
+        self.value = value
+        self.help = help
+        self.frame = frame
+        self.hidden = hidden
+        self.enabled = enabled
+        self.presses = presses
+    }
+}
+
+public struct NamedTree: Sendable {
+    public var nodes: [NamedNode] = []
+    /// False when the walk was cut short: a name found once may then be there twice.
+    public var complete = true
+
+    /// Roles that one press works as a whole.
+    static let controls = FocusGuard.controlRoles.union([
+        "AXTab", "AXDisclosureTriangle", "AXSwitch", "AXToggle", "AXSlider", "AXIncrementor", "AXDockItem"])
+    /// Roles a click picks, that may hold other controls.
+    static let rows: Set<String> = ["AXRow", "AXCell"]
+    static let clips: Set<String> = ["AXWindow", "AXScrollArea", "AXSheet"]
+    /// These may reach past the window they belong to.
+    static let floats: Set<String> = ["AXSheet", "AXPopover", "AXMenu"]
+    /// Roles that a click by exact name may land on with nothing to say they take one: an app such as a Catalyst
+    /// one gives a list's items as plain groups.
+    static let plain: Set<String> = ["AXStaticText", "AXGroup", "AXImage", "AXHeading"]
+
+    public init() {}
+
+    /// Reads the tree under `roots`, breadth first, at most `limit` elements or until `expired`. `read` gives nil
+    /// when the app did not answer. A row wholly out of sight is not read into, nor is anything hidden.
+    public static func walk<Element>(
+        _ roots: [Element], display: CGRect, limit: Int, expired: () -> Bool,
+        read: (Element) -> (node: NamedNode, children: [Element])?
+    ) -> (tree: NamedTree, elements: [Element]) {
+        var tree = NamedTree()
+        var elements: [Element] = []
+        var queue: [(element: Element, parent: Int?, clip: CGRect)] = roots.map { ($0, nil, display) }
+        var next = 0
+        while next < queue.count {
+            guard next < limit, !expired() else {
+                tree.complete = false
+                break
+            }
+            let (element, parent, outer) = queue[next]
+            next += 1
+            guard let (found, children) = read(element) else {
+                tree.complete = false
+                continue
+            }
+            guard !found.hidden else { continue }
+            var node = found
+            node.parent = parent
+            let clip = floats.contains(node.role) ? display : outer
+            let cut = node.frame.intersection(clip)
+            node.shown = cut.isNull || cut.width < 2 || cut.height < 2 ? nil : cut
+            if rows.contains(node.role), node.shown == nil { continue }
+            tree.nodes.append(node)
+            elements.append(element)
+            let inside = clips.contains(node.role) && !cut.isNull ? cut : clip
+            queue += children.map { ($0, tree.nodes.count - 1, inside) }
+        }
+        return (tree, elements)
+    }
+
+    // MARK: Choosing
+
+    public enum Choice: Equatable, Sendable {
+        case found(Int)
+        case several([Int])
+        case none(String?)
+    }
+
+    /// Words with the punctuation around each left out: "Build 5 · Update" says "update".
+    static func words(_ text: String) -> [String] {
+        VNCSays.normalize(text).split(separator: " ")
+            .map { VNCSays.normalize($0.trimmingCharacters(in: .punctuationCharacters.union(.symbols))) }
+            .filter { !$0.isEmpty }
+    }
+
+    enum Match: Equatable { case exact, inside }
+
+    static func match(_ query: String, _ text: String) -> Match? {
+        let wanted = words(query), there = words(text)
+        // A name that is only a sign, such as "+".
+        if wanted.isEmpty || there.isEmpty {
+            let query = VNCSays.normalize(query)
+            return !query.isEmpty && query == VNCSays.normalize(text) ? .exact : nil
+        }
+        if wanted == there { return .exact }
+        guard there.count > wanted.count else { return nil }
+        return (0...(there.count - wanted.count)).contains { Array(there[$0..<($0 + wanted.count)]) == wanted }
+            ? .inside : nil
+    }
+
+    /// Whether its name or help has the words.
+    public static func names(_ query: String, _ node: NamedNode) -> Bool {
+        match(query, anyOf: node.names + [node.help]) != nil
+    }
+
+    /// Whether to ask the app if it takes a press: its role does not say, and it has a name to be judged by.
+    public static func mayPress(_ query: String, _ node: NamedNode) -> Bool {
+        if controls.contains(node.role) || rows.contains(node.role) { return false }
+        return names(query, node)
+            || (["AXGroup", "AXImage"].contains(node.role) && !FocusGuard.nonBlank(node.names + [node.help]).isEmpty)
+    }
+
+    static func match(_ query: String, anyOf texts: [String]) -> Match? {
+        let found = texts.compactMap { match(query, $0) }
+        return found.contains(.exact) ? .exact : found.first
+    }
+
+    func ancestors(of index: Int) -> [Int] {
+        var found: [Int] = []
+        var at = nodes[index].parent
+        while let here = at {
+            found.append(here)
+            at = nodes[here].parent
+        }
+        return found
+    }
+
+    /// What a click on the element presses: itself or the nearest thing around it that takes one.
+    public func control(of index: Int) -> Int? {
+        ([index] + ancestors(of: index)).first {
+            let node = nodes[$0]
+            return node.presses || Self.controls.contains(node.role) || Self.rows.contains(node.role)
+                || FocusGuard.textRoles.contains(node.role)
+        }
+    }
+
+    /// One press works all of it, whatever is inside. A row, or a group that takes a press, may hold other controls.
+    private func isWhole(_ index: Int) -> Bool {
+        Self.controls.contains(nodes[index].role) || FocusGuard.textRoles.contains(nodes[index].role)
+    }
+
+    private func within(_ top: Int) -> [Int] { nodes.indices.filter { $0 == top || ancestors(of: $0).contains(top) } }
+
+    /// Everything the element, what it is in and what is in that say of themselves, help included: what an agent's
+    /// click on it is judged by.
+    public func texts(of index: Int) -> [String] {
+        let top = control(of: index) ?? index
+        return FocusGuard.nonBlank(within(top).flatMap { nodes[$0].names + [nodes[$0].value, nodes[$0].help] })
+    }
+
+    /// The label a click is about: the whole button's, but only the named part of a row, which may hold a message.
+    func label(of index: Int, byHelp: Bool) -> [String] {
+        let control = control(of: index) ?? index
+        let inside = isWhole(control) ? within(control) : Array(Set(within(index) + [control])).sorted()
+        return FocusGuard.nonBlank(inside.flatMap { nodes[$0].names + (byHelp ? [nodes[$0].help] : []) })
+    }
+
+    /// The name to show for it.
+    public func name(of index: Int, for query: String) -> String {
+        let node = nodes[index]
+        return node.names.first { Self.match(query, $0) == .exact } ?? node.names.first { Self.match(query, $0) != nil }
+            ?? node.help
+    }
+
+    /// The elements of the best kind that `query` names: by its whole name before by words of it, what takes a click
+    /// before what only shows text, and any name before help. One button and the text in it are one element.
+    func candidates(_ query: String) -> (found: [Int], byHelp: Bool, off: Bool) {
+        var tiers: [[Int]] = [[], [], [], []]
+        var off = tiers.count
+        for (index, node) in nodes.enumerated() where node.shown != nil && node.subrole != "AXSecureTextField" {
+            let control = control(of: index)
+            let named = Self.match(query, anyOf: node.names)
+            let tier: Int
+            switch (named, control) {
+            case (.exact, .some): tier = 0
+            case (.exact, nil) where Self.plain.contains(node.role): tier = 1
+            case (.inside, .some): tier = 2
+            case (nil, .some(index)) where Self.match(query, node.help) != nil: tier = 3
+            default: continue
+            }
+            if !node.enabled || control.map({ !nodes[$0].enabled }) == true {
+                off = min(off, tier)
+                continue
+            }
+            tiers[tier].append(index)
+        }
+        let at = tiers.firstIndex { !$0.isEmpty } ?? tiers.count
+        // "Update" that is turned off is not "Update All".
+        guard at < tiers.count, at <= off else { return ([], false, off < tiers.count) }
+        var pressed: Set<Int> = []
+        let inner = tiers[at].filter { outer in !tiers[at].contains { ancestors(of: $0).contains(outer) } }
+        let found = inner.filter { index in
+            guard let control = control(of: index), isWhole(control) else { return true }
+            return pressed.insert(control).inserted
+        }
+        return (found, at == 3, false)
+    }
+
+    public func choose(_ query: String, strict: Bool) -> Choice {
+        let (found, byHelp, off) = candidates(query)
+        guard let first = found.first else {
+            if off { return .none("what has that name is turned off") }
+            return .none(complete ? nil : Self.unread)
+        }
+        guard found.count == 1 else { return .several(found) }
+        guard complete else { return .none(Self.unread) }
+        // Nobody may have seen the rest of the name. An agent's click asks about it; a plain one has nobody to ask.
+        if !strict, let words = Self.unsaid(query, in: label(of: first, byHelp: byHelp), strict: false) {
+            return .none("what has that in its name also says \(words); say its whole name")
+        }
+        return .found(first)
+    }
+
+    static let unread = "the window could not be read whole by accessibility"
+
+    /// When the screen says the words in several places: the one element whose whole name they are, provided it is at
+    /// one of those places and the tree accounts for every other one as something that takes no click.
+    public func settle(_ query: String, among places: [CGPoint]) -> Int? {
+        guard complete else { return nil }
+        let named = nodes.indices.filter { nodes[$0].shown != nil && Self.match(query, anyOf: nodes[$0].names) != nil }
+        let pressed = named.filter { control(of: $0) != nil }
+        guard case .found(let one) = choose(query, strict: false), let control = control(of: one),
+            Self.match(query, anyOf: nodes[one].names) == .exact,
+            pressed.allSatisfy({ self.control(of: $0) == control }), isWhole(control),
+            let box = nodes[control].shown
+        else { return nil }
+        let others = places.filter { !box.contains($0) }
+        let known = others.allSatisfy { place in
+            named.contains { !pressed.contains($0) && Self.plain.contains(nodes[$0].role) && nodes[$0].shown!.contains(place) }
+        }
+        return others.count < places.count && known ? one : nil
+    }
+
+    // MARK: Words nobody said
+
+    private static let risky = [
+        "delete", "remove", "erase", "empty", "trash", "discard", "reset", "clear", "archive", "don['’]t\\s+save", "send",
+        "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order", "check\\s*out",
+        "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "always", "trust", "authorize",
+        "shut\\s+down", "restart", "quit", "sign\\s+out", "log\\s*out", "merge", "deploy", "approve", "accept", "run",
+        "confirm", "connect", "enable", "disable", "cut", "paste", "retry", "regenerate",
+    ]
+    private static func pattern(_ words: [String]) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: #"(?i)\b(?:"# + words.joined(separator: "|") + #")\b"#)
+    }
+    private static let risks = pattern(risky)
+    /// An agent may not open files in Finder; its guard reads only the words of the click.
+    private static let strictRisks = pattern(risky + ["open", "copy"])
+
+    /// Risky words of a name that the click did not say, quoted. A click by the words on the screen shows the user
+    /// the line it is on; an accessibility name may be nowhere to be seen.
+    public static func unsaid(_ query: String, in texts: [String], strict: Bool) -> String? {
+        let said = Set(words(query))
+        let rest = texts.map { text in
+            text.split(whereSeparator: \.isWhitespace).filter { !said.contains(words(String($0)).joined(separator: " ")) }
+                .joined(separator: " ")
+        }
+        return FocusGuard.risky(rest, refused: strict ? strictRisks : risks)
+    }
+}
+
+/// What looking by name came to, and why when it found nothing to click.
+public struct NamedFind: Sendable {
+    public var decision: VNCSaysDecision
+    public var note: String?
+    public init(_ decision: VNCSaysDecision, note: String? = nil) {
+        self.decision = decision
+        self.note = note
+    }
+}

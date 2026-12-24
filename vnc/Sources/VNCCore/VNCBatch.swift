@@ -453,6 +453,7 @@ public enum VNCBatchRunner {
         recognize: ((Framebuffer) async throws -> [OCRLine])? = nil,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
         remark: () -> String? = { nil },
+        named: ((String, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
         var completed = 0
@@ -487,12 +488,28 @@ public enum VNCBatchRunner {
                 let resolution = try await resolveSays(
                     query: query, frame: startFrame, previousFrame: previousStepFrame,
                     recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
-                switch resolution.decision {
+                var decision = resolution.decision
+                var note: String?
+                var byName = false
+                // The words are nowhere to be read, or in several places: what the app calls its controls may tell.
+                if let named, case .click = step.action {
+                    switch decision {
+                    case .found: break
+                    case .none:
+                        let find = try await named(query, [])
+                        (decision, note, byName) = (find.decision, find.note, true)
+                    case .ambiguous(let places):
+                        if case .found(let match) = try await named(query, places).decision { decision = .found(match) }
+                    }
+                }
+                switch decision {
                 case .found(let match):
                     current = resolution.frame // what the next step compares with
                     resolvedPoints = [VNCBatchPoint(x: match.centerX, y: match.centerY)]
                 case .ambiguous(let matches):
-                    let reason = "STOPPED: \(matches.count) matches, none new; look again"
+                    let reason = byName
+                        ? "STOPPED: \(matches.count) things have that name; say more of it"
+                        : "STOPPED: \(matches.count) matches, none new; look again"
                     report(
                         VNCBatchReport.stepLine(
                             number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
@@ -502,6 +519,7 @@ public enum VNCBatchRunner {
                         lastPointer: pointer)
                 case .none:
                     let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(query))"
+                        + (note.map { "; \($0)" } ?? "")
                     report(
                         VNCBatchReport.stepLine(
                             number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))

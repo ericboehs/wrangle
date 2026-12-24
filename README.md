@@ -559,7 +559,11 @@ wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the 
 ```
 
 A click reads the front app's own windows and the menu bar, never another app's. If several places say the text it
-takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
+takes the exact one or the one that just appeared, and otherwise stops and lists them. When no text says it (after
+about 2 s), or several places do, it goes by the accessibility names in the app's focused window: a button's, link's,
+row's, tab's or open menu item's title, description, shown value or help. Two of one name stop it, and so do a control
+that is turned off or covered, a risky word in the name that you did not say, and a window too big or slow to read whole
+in 1.5 s. For the voice agent, everything the control says of itself is checked for risky words. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
 Scrolling turns the wheel over the front window, and says so if nothing moved. A click says so if nothing on the

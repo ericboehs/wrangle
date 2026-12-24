@@ -272,6 +272,19 @@ class InstantTest < Minitest::Test
     end
   end
 
+  # With --front the app is looked up, but only for a request where it matters.
+  def test_the_front_app_is_looked_up_for_a_tab_by_number_only
+    asked = 0
+    front = ->(name) { Wrangle::Instant.new(here: true, front: -> { (asked += 1) && name }) }
+    assert_raises(Wrangle::Instant::NotUnderstood) { front.call("Notes").steps("second tab") }
+    assert_equal "super+2", front.call("Safari").steps("second tab")[0]["key"]
+    assert_equal 2, asked
+    ["next tab", "click Save", "go to the 2nd tab in Safari", "open Safari then tab two"].each do |request|
+      front.call("Notes").steps(request)
+    end
+    assert_equal 2, asked
+  end
+
   def test_tabs_by_number
     here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
     ["go to the second tab", "Okay, go to the 2nd tab.", "switch to tab two", "tab 2", "second tab",

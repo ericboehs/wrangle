@@ -39,6 +39,33 @@ class CliTest < Minitest::Test
     assert_match(/\A\d+\.\d+\.\d+/, Wrangle::VERSION)
   end
 
+  # The Mac tool stands in for itself: it says which app is in front, or what it was given.
+  def with_mac_tool(front)
+    skip "this Mac's own path" if Wrangle::Platform.linux?
+    Dir.mktmpdir do |home|
+      tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))
+      FileUtils.mkdir_p(File.dirname(tool))
+      File.write(tool, <<~SH, perm: 0o755)
+        #!/bin/sh
+        [ "$2" = --front-name ] && echo "#{front}" && exit
+        echo "$@"
+      SH
+      yield("WRANGLE_HOME" => home, "WRANGLE_SHOW_POINTER" => "0")
+    end
+  end
+
+  def test_a_tab_by_number_with_front_needs_an_app_known_to_have_tabs
+    with_mac_tool("Notes") do |env|
+      out, status = run_cli("do", "second tab", "--front", env:)
+      assert_equal 2, status
+      assert_equal "Notes is not known to have tabs that a key picks by number; nothing was sent\n", out
+      assert_match(/--front$/, run_cli("do", "next tab", "--front", env:).first)
+    end
+    with_mac_tool("Safari") do |env|
+      assert_match(/super\+2.* --app Safari --require-front$/, run_cli("do", "second tab", "--front", env:).first)
+    end
+  end
+
   def test_help_is_offered_for_every_spelling_and_for_no_command_at_all
     [[], ["help"], ["-h"], ["--help"]].each do |argv|
       out, status = run_cli(*argv)

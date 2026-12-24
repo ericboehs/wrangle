@@ -3,6 +3,7 @@
 
 require "fileutils"
 require "json"
+require "open3"
 require "optparse"
 
 require_relative "../lib/wrangle"
@@ -206,8 +207,8 @@ module Wrangle
       here = argv.delete("--here") || argv.any?(/\A--(?:app|front)(?:=|\z)/)
       mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
       linux = here && Wrangle::Platform.linux?
-      front = argv[argv.index("--app") + 1] if argv.include?("--app")
-      rules = Wrangle::Instant.new(mac:, here:, linux:, front:, launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
+      rules = Wrangle::Instant.new(mac:, here:, linux:, front: front_app(argv, look: !linux && !dry_run),
+                                   launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
       steps = rules.steps(request)
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
@@ -217,6 +218,22 @@ module Wrangle
       exec(Wrangle::VncTool.binary, *instant_tool(here), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE
+    end
+
+    def front_app(argv, look:)
+      return argv[argv.index("--app") + 1] if argv.include?("--app")
+
+      -> { pin_front(argv) } if look && argv.include?("--front")
+    end
+
+    # "Second tab" with --front: the app in front now, and from here on only that one.
+    def pin_front(argv)
+      text, status = Open3.capture2(Wrangle::VncTool.binary, "this-mac", "--front-name")
+      name = text.lines.first.to_s.strip
+      raise Wrangle::Instant::NotUnderstood, "cannot tell which app is in front" unless status.success? && !name.empty?
+
+      argv[argv.index("--front"), 1] = ["--app", name, "--require-front"]
+      name
     end
 
     def instant_tool(here)

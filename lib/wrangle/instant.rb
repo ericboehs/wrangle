@@ -91,7 +91,7 @@ module Wrangle
     ].freeze
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
-    # front: the app the first step acts in, when it is known.
+    # front: the app the first step acts in, when it is known, or a callable that finds it out when that matters.
     def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil)
       @here = here
       @mac = (mac || here) && !linux
@@ -150,9 +150,8 @@ module Wrangle
     def tab(phrase)
       which, app = TabPhrase.read(phrase)
       return unless which
-      if @mac && !app && @now && (which.is_a?(Integer) || which == :last) && !TabPhrase.tabbed?(@now)
-        raise NotUnderstood, "#{@now} is not known to have tabs that a key picks by number"
-      end
+
+      numbered!(which) if @mac && !app
 
       key = case which
             when Integer, :last then "#{@mac ? "super" : "alt"}+#{which == :last ? 9 : which}"
@@ -160,6 +159,16 @@ module Wrangle
             end
       opening = app ? opened("open #{app_name(app)}") : []
       [*opening, { "action" => "key", "key" => key, "wait" => 0.3 }] if opening
+    end
+
+    # Elsewhere Command and a digit does something else, such as setting a paragraph's style in Mail.
+    def numbered!(which)
+      return unless which.is_a?(Integer) || which == :last
+
+      @now = @now.call if @now.respond_to?(:call)
+      return if @now.nil? || TabPhrase.tabbed?(@now)
+
+      raise NotUnderstood, "#{@now} is not known to have tabs that a key picks by number"
     end
 
     def app_name(app) = @mac ? TabPhrase::SHORT.fetch(app, app) : app

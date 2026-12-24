@@ -11,6 +11,7 @@ class VoiceCommandTest < Minitest::Test
     @command.define_singleton_method(:linux?) { false }
     @command.define_singleton_method(:macos_version) { "26.0" }
     @command.define_singleton_method(:bundle) { "/tmp/Wrangle Voice.app" }
+    @command.define_singleton_method(:prepare) { nil }
     @command.define_singleton_method(:exec) { |*args| args }
     @command.define_singleton_method(:relay) { "/fake/relay" }
   end

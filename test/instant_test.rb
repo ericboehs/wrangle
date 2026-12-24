@@ -14,6 +14,13 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_spoken_lead_ins_and_hesitations_are_skipped
+    rules = Wrangle::Instant.new(here: true)
+    assert_equal rules.steps("open Notes"), rules.steps("Alright, can you open Notes, please?")
+    assert_equal rules.steps("click Study Bible"), rules.steps("Wrangle, click uh Study Bible")
+    assert_equal "um please hold", rules.steps("okay type um please hold")[0]["text"]
+  end
+
   def test_a_shortcut_uses_the_guests_own_keys
     ["next tab", "Next tab.", "go to next tab", "switch to the next tab"].each do |request|
       assert_equal [%w[key ctrl+Tab]], linux(request), request

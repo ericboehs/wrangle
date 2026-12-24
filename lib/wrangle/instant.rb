@@ -53,6 +53,10 @@ module Wrangle
     }.freeze
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
+    # How people start a spoken request, and what they say while thinking.
+    LEAD_IN = /\A(?:(?:alright|all\s?right|okay|ok|so|hey|yeah|oh|um+|uh+|now|please|wrangle|can\syou|could\syou|would\syou|
+                    will\syou)\b[,.!]?\s*)+/ix
+    HESITATION = /\b(?:um+|uh+)\b,?\s*/i
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})
               (?::\d+)?(?:[/?#]\S*)?\z}ix
@@ -77,7 +81,7 @@ module Wrangle
       request = request.to_s.dup.force_encoding(Encoding::UTF_8)
       raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
 
-      parts = split(request.strip)
+      parts = split(without_lead_in(request.strip))
       raise NotUnderstood, "nothing to do" if parts.empty?
 
       steps = parts.flat_map { |part| part_steps(part) }
@@ -87,6 +91,12 @@ module Wrangle
     end
 
     private
+
+    # "Alright, can you open Notes, please?" is "open Notes". Words to type are kept as said.
+    def without_lead_in(request)
+      said = request.sub(LEAD_IN, "")
+      said.match?(/\btype\b|["“]/i) ? said : said.sub(/,?\s+please[.?!]*\z/i, "").gsub(HESITATION, "")
+    end
 
     # Splits at "then", "and" and commas, but never inside quotes.
     def split(request)

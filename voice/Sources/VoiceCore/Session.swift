@@ -378,7 +378,7 @@ public struct Session: Equatable, Sendable {
 
     /// "Stop" (or "cancel"), alone or with the small words people put around it, never "stop the music".
     public static func isStop(_ words: String) -> Bool {
-        words.wholeMatch(of: /(?:(?:no|wait|please|ok|okay|oh|hey|now|just) )*(?:stop|cancel)(?: (?:stop|cancel|now|it|that|this|please|right now))*/) != nil
+        words.wholeMatch(of: /(?:(?:no|wait|please|ok|okay|oh|hey|now|just|alright|all right|so|yeah|um|uh) )*(?:stop|cancel)(?: (?:stop|cancel|now|it|that|this|please|right now))*/) != nil
     }
 
     /// While something runs, a short sentence with "stop" in it is a stop ("stop typing", "I said stop"): stopping
@@ -396,7 +396,7 @@ public struct Session: Equatable, Sendable {
     }
 
     public static func isStopListening(_ words: String) -> Bool {
-        words.wholeMatch(of: /(?:(?:no|please|ok|okay) )*stop listening(?: (?:please|now))*/) != nil
+        words.wholeMatch(of: /(?:(?:no|please|ok|okay|alright|all right|so|yeah|um|uh|oh|hey|now) )*stop listening(?: (?:please|now))*/) != nil
     }
 
     /// Nothing but a yes, in any wording.

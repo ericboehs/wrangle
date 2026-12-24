@@ -211,7 +211,16 @@ module Wrangle
         return warn("wrangle voice requires macOS 26 or later; this Mac runs #{version}") || 5
       end
 
-      launch(options[:test] ? bundle(test: true) : bundle, options)
+      app = options[:test] ? bundle(test: true) : bundle
+      prepare unless options[:file]
+      launch(app, options)
+    end
+
+    # The screen tool is built now, not during the first request, where it looks like a long silence.
+    def prepare
+      VncTool.binary
+    rescue DriverError => e
+      warn "the screen tool could not be built yet: #{e.message}"
     end
 
     def relay = AgentLink.locate.to_s

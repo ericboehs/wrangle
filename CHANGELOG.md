@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
+  "alright, stop listening") run directly instead of going to the agent.
+- `wrangle voice` builds its screen tool before the app starts, not during the first request after an update, which
+  could sit for over twenty seconds.
+
 ## [0.11.0] - 2026-12-23
 
 Wrangle Voice works in sessions on the Mac: start one and just talk. It has a first Linux version on Omarchy, clicking

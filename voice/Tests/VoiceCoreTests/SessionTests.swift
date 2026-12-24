@@ -59,6 +59,15 @@ private func risky() throws -> Plan {
     #expect(session.phase == .listening)
 }
 
+@Test func aRightClickAndWhatToPickAfterItStayOneRequest() {
+    for sentence in ["Right-click on Rose and close the session.", "Right click on Rose, and close the session."] {
+        var session = started()
+        let request = clean(VoiceCore.spoken(sentence))
+        #expect(request.hasPrefix("Right click on Rose") && request.hasSuffix("and close the session"))
+        do { let r = session.heard(said(VoiceCore.spoken(sentence), from: 1)); #expect(r == [.act(request, answering: false)]) }
+    }
+}
+
 @Test func aSentenceDuringALocalCommandRunsNext() throws {
     var session = started()
     _ = session.heard(said("open safari", from: 1))

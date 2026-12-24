@@ -11,13 +11,21 @@ module Wrangle
       if @selected && (step["action"] == "type" || replaces?(key))
         over = @selected == "text" ? "replaces the selected text" : "after select all replaces everything"
         ask("this key or typing #{over}")
-      elsif @selected && @selected != "text" && %i[cut paste].include?(clipboard_verb(key))
+      elsif @selected && @selected != "text" && cuts_or_pastes?(step)
         ask("cut or paste after select all replaces everything")
       end
       # This-mac may refuse a later key, so only a click or an open, never a key that may not have run, clears it.
       @selected = "all" if all
-      @selected = false if %w[click open].include?(step["action"])
+      # A right click keeps the selection, and its menu may cut it.
+      @selected = false if %w[click open].include?(step["action"]) && step["button"] != "right"
       @selected ||= "text" if step["action"] == "select"
+    end
+
+    # By its key, or by the item of a menu.
+    def cuts_or_pastes?(step)
+      return step["says"].to_s.match?(/\A\W*(?:cut|paste)\b/i) if step["action"] == "click"
+
+      %i[cut paste].include?(clipboard_verb(step["key"].to_s))
     end
 
     MOVES = %w[Up Down Left Right Home End Page_Up Page_Down Escape].freeze

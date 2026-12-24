@@ -32,6 +32,8 @@ enum ThisMac {
     private static var allowedAsks: [String] = []
     /// With --check-only: the one step's checks run and report every reason to ask, and no input is ever sent.
     private static var checkOnly = false
+    /// With --after-right-click: the agent's last click was one, so this one may pick in a menu the page draws.
+    private static var afterRightClick = false
     private static var onScreen: [OCRLine] = []
     private static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -78,6 +80,7 @@ enum ThisMac {
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
+            if flag == "--after-right-click" { afterRightClick = true; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
@@ -750,10 +753,10 @@ enum ThisMac {
     private static var readDeadline = Date.distantFuture
     private static var expired: Bool { Date() > readDeadline }
 
-    private static func ancestors(of control: AXUIElement) -> [AXUIElement]? {
+    private static func ancestors(of control: AXUIElement, limit: Int = 40) -> [AXUIElement]? {
         var found: [AXUIElement] = []
         var node = control
-        while found.count < 40, let parent = element(attribute(node, kAXParentAttribute)) {
+        while found.count < limit, let parent = element(attribute(node, kAXParentAttribute)) {
             if expired { return nil }
             found.append(parent)
             node = parent
@@ -917,11 +920,21 @@ enum ThisMac {
             guard let refused else { break }
             reasons += lineReasons(at: target)
             reasons += controlReasons(at: point, target: target, refused: refused)
+            let pick = try pickReason(at: point, target: target)
+            // With its menu gone, a yes to an item must not go to whatever says the same now.
+            guard pick != nil || !opening || !allowedAsks.contains(where: OpenMenu.isPick) else {
+                throw VNCTransportError("the menu that was asked about is gone; nothing was clicked")
+            }
+            reasons.append(pick)
             // A yes to one of several alike is for the one that was there: were the page to move, it asks again.
             if step.number != nil, checkOnly || !allowedAsks.isEmpty || reasons.contains(where: { $0 != nil }) {
                 reasons.append((arrived ?? place(at: point, target: target)).reason(at: point))
             }
         case .key(_, let keysyms):
+            if strict, nativeMenu().open {
+                guard OpenMenu.closes(keysyms) else { throw VNCTransportError(OpenMenu.noKeys) }
+                return []
+            }
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if strict, let clip = ClipboardKey(keysyms) { reasons += try clipboardReasons(clip) }
             if !strict, ClipboardKey(keysyms) == .paste { try checkPasteTarget() }
@@ -951,6 +964,7 @@ enum ThisMac {
                 }
             }
             guard !characters.isEmpty else { break }
+            guard !strict || !nativeMenu().open else { throw VNCTransportError(OpenMenu.noKeys) }
             try checkNoPassword()
             reasons += try SystemDialogs.keyReasons(
                 presses: characters.contains("\n") || characters.contains(" "), front: expected, agent: strict,
@@ -1039,8 +1053,8 @@ enum ThisMac {
         let named = try namedReasons(at: point)
         guard let refused else { return }
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
-        switch FocusGuard.verdict(named + controlReasons(at: point, target: target, refused: refused), allowed: allowedAsks,
-                                  askable: askable) {
+        let found = named + controlReasons(at: point, target: target, refused: refused) + [try pickReason(at: point, target: target)]
+        switch FocusGuard.verdict(found, allowed: allowedAsks, askable: askable) {
         case .proceed: return
         case .ask(let reason): throw AskFirst(reason)
         case .block(let reason):
@@ -1066,6 +1080,81 @@ enum ThisMac {
                                     dialog: { dialogTexts(around: hit) }, refused: refused),
             menuItem.flatMap(pasteMenuReason),
         ]
+    }
+
+    // MARK: Open menus
+
+    private static func blocked(_ reason: String) -> VNCTransportError {
+        VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+    }
+
+    /// The windows of the app in front that float where menus do.
+    private static func menuWindows() -> [CGRect] {
+        windows().filter {
+            $0[kCGWindowOwnerPID as String] as? pid_t == expected && $0[kCGWindowLayer as String] as? Int == OpenMenu.layer
+        }.map(bounds)
+    }
+
+    /// What a click of the agent's would pick, when it lands in an open menu: see OpenMenu.
+    private static func pickReason(at point: CGPoint, target: VNCBatchPoint) throws -> String? {
+        guard strict else { return nil }
+        limitAccessibility()
+        let window = menuWindows().contains { $0.contains(point) }
+        var hit = hitElement(at: point)
+        // A menu that has just opened may not answer at once.
+        for _ in 0..<3 where hit == nil && window {
+            usleep(50_000)
+            hit = hitElement(at: point)
+        }
+        // Far up, as only the web area tells a page's menu from a native one.
+        let chain = hit.flatMap { hit in ancestors(of: hit, limit: 200).map { [hit] + $0 } }?.map { node in
+            let role = role(node)
+            guard role == "AXMenuItem" else { return OpenMenu.Node(role) }
+            let names = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(node, $0) as? String }
+            return OpenMenu.Node(role, name: FocusGuard.nonBlank(names).first,
+                                 enabled: attribute(node, kAXEnabledAttribute) as? Bool ?? true)
+        }
+        let finder = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.finder"
+        switch OpenMenu.answer(chain: chain, window: window, lines: linesAt(target), after: afterRightClick,
+                               said: afterRightClick ? controlTexts(at: point) : [], finder: finder) {
+        case .none: return nil
+        case .ask(let reason): return reason
+        case .refuse(let reason): throw blocked(reason)
+        }
+    }
+
+    /// Whether a native menu of the app in front is open, and the outermost one. One that cannot be read counts as
+    /// open; a window that floats as high and holds something else, such as a list that completes what is typed, does not.
+    private static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
+        var open = false
+        limitAccessibility()
+        for box in menuWindows() {
+            var other = false
+            for share in [0.5, 0.2, 0.8] {
+                var pid: pid_t = 0
+                guard let hit = hitElement(at: CGPoint(x: box.midX, y: box.minY + box.height * share)),
+                    AXUIElementGetPid(hit, &pid) == .success, pid == expected, let above = ancestors(of: hit)
+                else { continue }
+                if let root = ([hit] + above).last(where: { role($0) == "AXMenu" }) { return (true, root) }
+                other = true
+            }
+            if !other { open = true }
+        }
+        return (open, nil)
+    }
+
+    /// Asks the menu itself to close. No key is sent: Wrangle Voice holds Escape as its stop while the agent works.
+    private static func closeMenu(_ root: AXUIElement?) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        guard let root else { throw VNCTransportError("the open menu cannot be read, so it is not closed; tell the user") }
+        // An app busy with its menu may answer late or not at all: whether the menu goes is what counts.
+        AXUIElementPerformAction(root, kAXCancelAction as CFString)
+        let deadline = Date().addingTimeInterval(1)
+        while nativeMenu().open {
+            guard Date() < deadline else { throw VNCTransportError("the open menu did not close; tell the user") }
+            try await pause(0.05)
+        }
+        remark = "the menu is closed"
     }
 
     /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks.
@@ -1134,6 +1223,10 @@ enum ThisMac {
         // Waited for here, so that nothing comes between the last check and the key.
         await overlayStarted()
         try askAll(try await preInput(step, to: target))
+        if strict, case .key(_, let keysyms) = step.action, OpenMenu.closes(keysyms) {
+            let menu = nativeMenu()
+            if menu.open { return try await closeMenu(menu.root) }
+        }
         switch step.action {
         case .key(_, let keysyms):
             pointer.keys(AgentPointer.caption(key: keysyms, secret: AgentPointer.types(keysyms) && secretFocus()))

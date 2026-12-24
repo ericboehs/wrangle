@@ -12,12 +12,13 @@ module Wrangle
     # Set for a tool that was started with both pipes.
     PIPES = "WRANGLE_AGENT_PIPES"
 
-    attr_reader :said, :pins, :selected, :pending, :drawing, :asks
+    attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu
     attr_writer :approved
 
     # pins: [name, bundle id] pairs. selected: "all", "text" or nil. asks: someone is there to say yes.
+    # menu: the last click was a right click, so the next one may pick in a menu that a page draws.
     def initialize(said: "", pins: [], selected: nil, pending: nil, approved: nil, asks: false, held: false,
-                   input: nil, report: nil)
+                   menu: false, input: nil, report: nil) # rubocop:disable Metrics/ParameterLists
       @said = said
       @pins = pins
       @selected = selected
@@ -25,6 +26,7 @@ module Wrangle
       @approved = approved
       @asks = asks
       @held = held
+      @menu = menu
       @input = input
       @report = report
     end
@@ -45,7 +47,7 @@ module Wrangle
 
     # For the tool about to start. A question and its yes are for one call only, so both are gone afterwards.
     def hand_over(held:)
-      line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:)
+      line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:, menu:)
       @pending = @approved = nil
       line
     end
@@ -58,6 +60,7 @@ module Wrangle
         @selected = change["selected"] if change.key?("selected")
         @pending = change["pending"] if change.key?("pending")
         @drawing = change["drawing"] if change.key?("drawing")
+        @menu = change["menu"] if change.key?("menu")
       rescue JSON::ParserError
         next
       end
@@ -95,6 +98,13 @@ module Wrangle
     def selected=(what)
       @selected = what
       tell(selected: what)
+    end
+
+    def menu=(open)
+      return if @menu == open
+
+      @menu = open
+      tell(menu: open)
     end
 
     def ask(pending)

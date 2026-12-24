@@ -834,7 +834,7 @@ front, its window title, what has the keyboard, the reasons asked about and a on
 **Never, with no question:** any button in a system password, permission or downloaded-app prompt, in a blocked app's
 dialog, or in another process's dialog that cannot be read, password stores and password fields, terminals, editors, launchers, System Settings
 and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
-Command–Space, Control–F-keys, Force Quit, a right click, single letter, digit or sign keys, Command–L, –T, –N,
+Command–Space, Control–F-keys, Force Quit, any key but Escape while a menu of the Mac is open, single letter, digit or sign keys, Command–L, –T, –N,
 –D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:
 the question cannot show the dialog or the selection they act on), copy, cut or paste you did not ask for, a locked screen, the browser's address field, keys whose target can't be
 read, and another app coming to the front. In Finder no double click, Command–O, Command–Down or Open (they open
@@ -842,6 +842,12 @@ the selected file). In more detail:
 
 - It stays in the app that was in front when you confirmed, plus the apps and pages it opens itself. Any other app
   in front stops it.
+- It may right-click what it may click, and pick from the menu that opens. An item goes without a question only when
+  your own words name it (“right click Rose and close the session” names Close Session). Any other item is asked about,
+  and so is a risky one even when you named it: delete, archive, quit, move to the trash, share, services, send, or Get
+  Info in Finder. Open in Finder, an item that is turned off, and one that cannot be read or that the screen and
+  accessibility name differently are refused. In a menu a page draws itself, the first click after the right click
+  follows the same rule.
 - Return and typed newlines go without a question only in TextEdit and Notes. Pages are reached with
   `open ADDRESS`, never by typing into the address bar.
 - It opens only `http(s)` addresses. Without a question, only for the site you said: the name with its ending

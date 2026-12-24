@@ -73,12 +73,44 @@ module Wrangle
       return paused(index) if @run.held?
       return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
-      err, status = mac(guard, checked, approved)
-      asked = status.exitstatus == ASK && self.class.asked(err)
+      err, status, asked = answered(guard, checked, approved)
+      clicked(checked.step, status.exitstatus)
+      # Nothing was sent when it asks, and what the user is saying may change the request.
+      return paused(index) if asked && @run.held?
       return ask(guard, checked, index, (checked.asks + Array(approved) + asked).uniq) if asked
       return 0 if status.success?
 
       not_done(checked.step, err, status.exitstatus)
+    end
+
+    # Runs the step. An item of a menu that the user's own words name needs no question: the step runs again with
+    # that very reason waived, so another item under the pointer by then is still asked about.
+    def answered(guard, checked, approved)
+      waived = Array(approved)
+      loop do
+        err, status = mac(guard, checked, waived)
+        asked = status.exitstatus == ASK && self.class.asked(err)
+        named = asked && (asked - waived).any? && asked.all? { waived.include?(_1) || guard.names_pick?(_1, checked) }
+        return [err, status, asked] if !named || @run.held?
+
+        waived += asked
+      end
+    end
+
+    # After a right click the next click may pick in a menu that a page draws, which nothing but this tells the Mac
+    # tool. One that failed may have been sent all the same.
+    def clicked(step, code)
+      return unless %w[click open].include?(step["action"])
+
+      if step["button"] == "right"
+        @run.menu = true unless [ASK, UNFOUND].include?(code)
+      elsif code&.zero?
+        @run.menu = false
+      end
+    end
+
+    def after_right_click(checked)
+      @run.menu && checked.step["action"] == "click" ? ["--after-right-click"] : []
     end
 
     # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
@@ -88,7 +120,8 @@ module Wrangle
       return ask(guard, checked, index, checked.asks) unless CHECKABLE.include?(checked.step["action"])
 
       out, err, status = @mac.call(guard.look + guard.strict(checked) +
-                                   ["--check-only", "--batch", JSON.generate([checked.step])])
+                                   after_right_click(checked) + ["--check-only", "--batch",
+                                                                 JSON.generate([checked.step])])
       found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))
       return ask(guard, checked, index, (checked.asks + found).uniq) if found
 
@@ -107,7 +140,7 @@ module Wrangle
     def mac(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
-      out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + batch)
+      out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) + batch)
       $stdout.print(out)
       [err, status]
     end

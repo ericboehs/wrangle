@@ -254,6 +254,17 @@ class InstantTest < Minitest::Test
     assert_equal [%w[key ctrl+l], ["type", "127.0.0.1:8123\n"]], linux("open 127.0.0.1:8123")
   end
 
+  # A part nobody here understands refuses all of it, so the voice app hands the agent the whole sentence and does not
+  # right click by itself first.
+  def test_a_right_click_and_what_to_pick_after_it_stay_one_request
+    here = Wrangle::Instant.new(here: true)
+    ["right click on Rose and close the session", "Right click on Rose, and close the session",
+     "right click on Rose then close the session"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { here.steps(request) }
+    end
+    assert_equal(%w[click Rose right], short(here.steps("right click on Rose").first))
+  end
+
   # What the voice app sends after its cleanup of Parakeet's sentences (voice/Sources/VoiceCore/Spoken.swift).
   def test_the_voice_apps_cleaned_transcripts
     here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }

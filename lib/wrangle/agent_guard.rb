@@ -8,6 +8,7 @@ require "digest"
 require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
 require_relative "agent_dialogs"
+require_relative "agent_menus"
 require_relative "clipboard_words"
 require_relative "scroll_phrase"
 require_relative "agent_words"
@@ -18,6 +19,7 @@ module Wrangle
   class AgentGuard
     include AgentClipboard
     include AgentAiApps
+    include AgentMenus
     extend AgentWords
 
     class Refused < Error; end
@@ -260,6 +262,7 @@ module Wrangle
       when "type"
         ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
         ask("you did not say this text") unless said?(step["text"])
+        ask("typing may pick in the menu a right click opened") if @run&.menu
       when "open" then check_open(step)
       when "wheel", "select", "place" then nil
       else refuse("unknown action")
@@ -275,6 +278,7 @@ module Wrangle
       ask("#{combo} may quit or send") if unsafe_key?(combo)
       ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
       check_ai_key(key, app, bundle)
+      ask("#{key} may pick in the menu a right click opened") if @run&.menu && %w[Return space].include?(key)
       # What a letter does depends on the page, which the question cannot show: a yes would not be informed.
       if !held.intersect?(%w[super ctrl]) && !NAMED_KEYS.include?(key) && !key.match?(/\AF\d+\z/)
         refuse("a letter, digit or sign key is a shortcut in many web apps; use type for text")
@@ -298,7 +302,6 @@ module Wrangle
 
     def check_click(step, finder)
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
-      refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
       ask("the label may send, delete or buy") if step["says"].match?(/#{RISK}/i)
       ask("the label may archive, clear, quit or sign out") if step["says"].match?(LABELS)
       check_clipboard_label(step["says"].to_s)

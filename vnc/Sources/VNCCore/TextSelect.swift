@@ -215,10 +215,12 @@ public enum ClipboardKey: Equatable, Sendable {
 extension FocusGuard {
     /// Where a press may put the cursor to select text: on text, never on a control that does something when clicked.
     /// `roles`: the element under the pointer first, then what it is in. Nothing readable refuses.
-    public static func selectableText(_ roles: [String]) -> Bool {
+    /// `pressable`: something there or around it can be pressed, or would not say.
+    public static func selectableText(_ roles: [String], pressable: Bool = false) -> Bool {
+        if pressable { return false }
         guard let hit = roles.first else { return false }
         let text: Set<String> = ["AXStaticText", "AXHeading", "AXWebArea", "AXGroup", "AXTextArea", "AXTextField", "AXParagraph"]
-        let never = controlRoles.union(["AXMenu", "AXMenuBar", "AXTabGroup", "AXToolbar"])
+        let never = controlRoles.union(["AXMenu", "AXMenuBar", "AXTabGroup", "AXToolbar", "AXRow", "AXCell"])
         return text.contains(hit) && !roles.contains(where: never.contains)
     }
 }

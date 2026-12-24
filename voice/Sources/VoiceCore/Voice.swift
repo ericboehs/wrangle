@@ -79,6 +79,24 @@ public struct Plan: Equatable, Sendable {
             }.joined(separator: "-")
         }
 
+        var pastes: Bool {
+            switch action {
+            case "click": (says ?? "").lowercased().hasPrefix("paste")
+            case "key":
+                (key ?? "").lowercased().hasSuffix("+v") && (key ?? "").lowercased().split(separator: "+").contains("super")
+            default: false
+            }
+        }
+
+        /// Whether it can send what is there: Return, however it is held, or typed.
+        var returns: Bool {
+            switch action {
+            case "key": (key ?? "").lowercased().split(separator: "+").last == "return"
+            case "type": (text ?? "").contains(where: \.isNewline) || (text ?? "").contains("\\n")
+            default: false
+            }
+        }
+
         func risky(in app: Risk.App) -> Bool {
             switch action {
             case "click": Risk.click(says ?? "")
@@ -91,6 +109,20 @@ public struct Plan: Equatable, Sendable {
 
     public let request, batch, app, summary: String
     public let risky: Bool
+    /// It pastes, so what is on the clipboard matters.
+    public let pastes: Bool
+    /// The first Return comes with no paste of its own before it, so one from an earlier request counts.
+    private let returnsUnpasted: Bool
+    /// It goes somewhere else or sends, after which an earlier paste is no longer what is in front.
+    private let leaves: Bool
+
+    /// Whether to ask first. `secret`: the clipboard is marked secret. `pasted`: an earlier request pasted.
+    public func asks(secretClipboard secret: Bool, pasted: Bool) -> Bool {
+        risky || (pastes && secret) || (pasted && returnsUnpasted)
+    }
+
+    /// Whether something pasted still waits to be sent once this has run.
+    public func leavesPaste(_ pasted: Bool) -> Bool { pastes || (pasted && !leaves) }
 
     /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
     public var arguments: [String] { [request, "--app", app, "--require-front"] }
@@ -110,11 +142,21 @@ public struct Plan: Equatable, Sendable {
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
         var front = Risk.App(name: app, bundle: bundle)
-        risky = steps.reduce(false) { risky, step in
+        var risky = false, pasting = false, unpasted = false
+        for step in steps {
             // What follows an open happens in the app it opens; an address goes to a browser.
             if step.action == "open" { front = Risk.App(name: step.app ?? "browser") }
-            return step.risky(in: front) || risky
+            if step.risky(in: front) { risky = true }
+            // A terminal runs what is pasted into it, and Return after a paste sends what nobody read out.
+            if step.pastes, front.terminal { risky = true }
+            if step.returns, pasting { risky = true }
+            if step.returns, !pasting { unpasted = true }
+            if step.pastes { pasting = true }
         }
+        self.risky = risky
+        pastes = pasting
+        returnsUnpasted = unpasted
+        leaves = steps.contains { ["open", "click", "hide"].contains($0.action) || $0.returns }
     }
 }
 /// Under the HUD in a session: how to go on.

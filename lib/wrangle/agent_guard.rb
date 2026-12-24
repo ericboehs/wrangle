@@ -378,7 +378,16 @@ module Wrangle
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
       refuse("no right click: its menu runs commands nothing checks") if step["button"] == "right"
       ask("the label may send, delete or buy") if step["says"].match?(/#{RISK}/i)
+      check_clipboard_label(step["says"].to_s)
       refuse("no Open in Finder: it opens the selected file") if finder && step["says"].to_s.match?(/\bopen\b/i)
+    end
+
+    # A Cut or Copy menu item or button is the key by another way. One that pastes asks, in this-mac.
+    def check_clipboard_label(label)
+      verb = label[/\A\W*(cut|copy)\b/i, 1] or return
+      return if ClipboardWords.asked?(verb.downcase.to_sym, @spoken)
+
+      refuse("the user did not say to #{verb.downcase}; they can ask for it in their own words")
     end
 
     def check_open(step)

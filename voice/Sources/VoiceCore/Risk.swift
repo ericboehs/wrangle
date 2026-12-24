@@ -22,6 +22,19 @@ public enum Risk {
     /// Command-Return sends in most apps that take it at all, but not in these.
     static let writers: Set<String> = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"]
 
+    /// Apps that run what is pasted into them.
+    static let terminals: Set<String> = ["terminal", "iterm", "iterm2", "ghostty", "kitty", "alacritty", "wezterm",
+                                         "warp", "hyper", "tabby", "rex"]
+    static let terminalBundles: Set<String> = [
+        "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
+        "org.alacritty", "com.github.wez.wezterm", "dev.warp.warp-stable", "co.zeit.hyper", "org.tabby",
+    ]
+
+    /// The marks password managers put on what they copy (VNCCore's ClipboardKey has the same).
+    static let secretTypes: Set<String> = ["org.nspasteboard.concealedtype", "com.agilebits.onepassword"]
+
+    public static func secret(_ types: [String]) -> Bool { types.contains { secretTypes.contains($0.lowercased()) } }
+
     /// An app as a plan knows it: the front one with its bundle id, or one the plan opens, by the name said.
     struct App {
         let name: String
@@ -33,6 +46,9 @@ public enum Risk {
         var chat: Bool {
             chatBundles.contains(bundle.lowercased()) || words.contains(where: chats.contains)
                 || chats.contains(words.joined())
+        }
+        var terminal: Bool {
+            terminalBundles.contains(bundle.lowercased()) || words.contains(where: terminals.contains)
         }
         var mail: Bool { bundle.lowercased() == "com.apple.mail" || name.lowercased() == "mail" }
         var writer: Bool { writers.contains(bundle.isEmpty ? words.joined(separator: " ") : bundle.lowercased()) }

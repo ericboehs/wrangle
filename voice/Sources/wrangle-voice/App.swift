@@ -21,6 +21,8 @@ final class App: NSObject {
     private let inputWatch = InputWatch()
     /// Which other process has the microphone.
     private var otherMic: String?
+    /// A plain request pasted, and nothing has moved on since: Return would send it.
+    private var pasted = false
     private var session = Session()
     private var ticker, timer: Task<Void, Never>?
     /// The agent's run and any other job, apart, so a stop reaches both.
@@ -283,6 +285,7 @@ final class App: NSObject {
         bubble.hide(now: true)
         appNote = ""
         lastSaid = nil
+        pasted = false
         otherMic = nil
         ear.muted = false
         // Fed words and files need no microphone.
@@ -637,9 +640,11 @@ final class App: NSObject {
             guard status == 0 else { throw Problem(batch) }
             let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
-            if plan.risky {
+            // Only the kinds of data on the clipboard are looked at, never what it holds.
+            let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
+            if plan.asks(secretClipboard: secret, pasted: pasted) {
                 guard session.ask(.plan(plan)) else { return }
-                putQuestion(plan.summary, detail: "In \(app)")
+                putQuestion(plan.summary, detail: secret ? "In \(app). The clipboard holds something marked secret, such as a password." : "In \(app)")
                 return
             }
             await run(plan, number: number)
@@ -655,6 +660,7 @@ final class App: NSObject {
         do {
             let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
             guard status == 0 else { throw Problem(output) }
+            pasted = plan.leavesPaste(pasted)
             done(plan.report(output), as: .done, number: number)
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }

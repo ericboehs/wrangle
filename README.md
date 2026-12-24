@@ -630,8 +630,10 @@ are selected with a click before them and a Shift–click after them, never on a
 the app says what is selected; when the app does not say, the request stops there if anything but a copy or another
 selection comes after it (the agent always stops there and looks again). Paragraphs and sentences by number work only in a text field. When several places
 read the same, nothing is selected and it says so. A copy or cut that puts nothing on the clipboard is a failure and
-stops the request, so a paste after it cannot paste something older. These plain commands do not look at what kind
-of thing is on the clipboard: “paste” pastes a copied password without asking.
+stops the request, so a paste after it cannot paste something older. “Paste” runs at once, except that
+it asks first when the clipboard is marked secret (as password managers mark it) or a terminal is in front, and it
+never pastes into a password field. Return after a paste is asked about. Only the kinds of data on the clipboard are
+looked at, never what it holds. Selecting never presses on anything that can be clicked, or on a table row or cell.
 
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
@@ -732,7 +734,8 @@ buttons, a read cut short at 300 elements, or a slow app past its time budget. A
 menu) titled paste or auto-fill, or with the Command–V shortcut, always asks.
 
 **Copy, cut and paste by the agent.** Only your own words unlock Command–C, –X and –V: “copy”, “cut” or “paste” in
-the sentence or a correction (or “copy … into …”), and “don't paste” takes it back. Text on the screen or the
+the sentence or a correction (or “copy … into …”), and “don't paste”, or a plain “no”, “stop” or “never mind” said after it,
+takes it back. It takes a command: “find the cut list” unlocks nothing. Text on the screen or the
 model's own idea never does. A cut or a paste goes only to a text field, never a password field or the browser's
 address field. The agent is not given the clipboard, but it sees what was pasted in its next picture. Before a paste
 only the kinds of data on the clipboard are read, never what it holds: one a password manager marked secret is asked

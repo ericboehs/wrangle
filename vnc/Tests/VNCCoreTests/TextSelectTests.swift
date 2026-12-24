@@ -99,3 +99,11 @@ final class TextSelectTests: XCTestCase {
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"select"}]"#))
     }
 }
+
+final class SelectPressTests: XCTestCase {
+    func testNeverPressesOnSomethingThatDoesSomething() {
+        XCTAssertTrue(FocusGuard.selectableText(["AXStaticText", "AXGroup", "AXWebArea"]))
+        XCTAssertFalse(FocusGuard.selectableText(["AXStaticText", "AXGroup", "AXWebArea"], pressable: true))
+        XCTAssertFalse(FocusGuard.selectableText(["AXStaticText", "AXCell", "AXRow", "AXTable"]))
+    }
+}

@@ -693,6 +693,7 @@ enum ThisMac {
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if strict, let clip = ClipboardKey(keysyms) { reasons += try clipboardReasons(clip) }
+            if !strict, ClipboardKey(keysyms) == .paste { try checkPasteTarget() }
             if let input = FocusGuard.input(forKey: keysyms) {
                 let activates = FocusGuard.activates(keysyms)
                 wantsPicture = false
@@ -735,6 +736,15 @@ enum ThisMac {
         guard clip == .paste else { return reasons }
         let board = NSPasteboard.general
         return reasons + [ClipboardKey.secretReason((board.types ?? []).map(\.rawValue), change: board.changeCount)]
+    }
+
+    /// A plain paste never goes into a password field either.
+    private static func checkPasteTarget() throws {
+        try checkNoPassword()
+        let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
+        if focused.map(isPassword) == true {
+            throw VNCTransportError("a password field has the keyboard; wrangle does not paste there")
+        }
     }
 
     private static func isPassword(_ field: AXUIElement) -> Bool {
@@ -1173,10 +1183,18 @@ enum ThisMac {
 
     private static func checkText(at point: CGPoint) throws {
         limitAccessibility()
-        guard let hit = hitElement(at: point), !isPassword(hit),
-            FocusGuard.selectableText(([hit] + (ancestors(of: hit) ?? [])).map { role($0) ?? "" }),
+        guard let hit = hitElement(at: point), !isPassword(hit), let above = ancestors(of: hit),
+            FocusGuard.selectableText(([hit] + above).map { role($0) ?? "" }, pressable: ([hit] + above).contains(where: pressable)),
             !FocusGuard.isAddressField(identifier: attribute(hit, kAXIdentifierAttribute) as? String, texts: texts(of: hit))
         else { throw VNCTransportError("that text is on a link, a button or something unreadable; nothing was selected") }
+    }
+
+    /// Whether a click there would do something. A page or a window that takes clicks says nothing about its text.
+    private static func pressable(_ element: AXUIElement) -> Bool {
+        if ["AXWebArea", "AXWindow", "AXApplication"].contains(role(element) ?? "") { return false }
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success else { return true }
+        return (names as? [String])?.contains(kAXPressAction) ?? true
     }
 
     /// One press of the left button on text; with Shift it stretches the selection to there.

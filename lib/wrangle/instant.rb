@@ -54,8 +54,8 @@ module Wrangle
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     # How people start a spoken request, and what they say while thinking.
-    LEAD_IN = /\A(?:(?:alright|all\s?right|okay|ok|so|hey|yeah|oh|um+|uh+|now|please|wrangle|can\syou|could\syou|would\syou|
-                    will\syou)\b[,.!]?\s*)+/ix
+    LEAD_IN = /\A(?:(?:alright|all\s?right|okay|ok|so|hey|yeah|oh|um+|uh+|now|please|wrangle|
+                    (?:can|could|would|will)\syou)\b[,.!]?\s*)+/ix
     HESITATION = /\b(?:um+|uh+)\b,?\s*/i
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})

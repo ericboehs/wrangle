@@ -30,13 +30,14 @@ struct VoiceMain {
             #endif
             try App(launch, Runner(Seal.own())).run()
         } catch let refusal as Refusal {
-            // `open` shows nobody what the app prints.
+            // Before the dialog, which waits for a click. `open` shows nobody what the app prints.
+            complain(refusal)
             let alert = NSAlert()
             alert.messageText = "Wrangle Voice did not start"
             alert.informativeText = refusal.localizedDescription
             NSApplication.shared.activate()
             alert.runModal()
-            fail(refusal)
+            exit(1)
         } catch {
             fail(error)
         }
@@ -67,8 +68,12 @@ struct VoiceMain {
         return text
     }
 
-    private static func fail(_ error: Error) -> Never {
+    private static func complain(_ error: Error) {
         FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+    }
+
+    private static func fail(_ error: Error) -> Never {
+        complain(error)
         exit(1)
     }
 }

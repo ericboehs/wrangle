@@ -1640,6 +1640,15 @@ ref's own frame, never from a model. For Safari scrolls the arrow moves to the v
 an animated mouse shows the direction and Wrangle waits for smooth scrolling to settle before
 observing again. Disabling the pointer keeps scrolling instant.
 
+A request on this Mac borrows your mouse for its clicks and scrolls. When it ends, or is stopped, the mouse goes back to
+where you left it: once, not between its steps, and for the voice agent at the end of the whole request. That is done
+without a mouse event, so it closes no menu. If you moved the mouse meanwhile, it stays where you have it. While the
+blue pointer shows, the macOS cursor is hidden; it is back as soon as you move the mouse, when the blue pointer fades or
+at the end, also if wrangle is killed (then the mouse may stay at the click). It can show for an instant when a menu
+opens. macOS has no public way to hide the cursor from the background; where the one used here is missing, the cursor
+stays visible. With `WRANGLE_SHOW_POINTER=0`, `WRANGLE_POINTER_WARP=1` or no overlay running it is never hidden, but the
+mouse still goes back.
+
 Requests on this Mac show keys as a menu writes them (`⌘T`, `⏎ Return`) and typed text up to its first Tab or Return.
 Where the field with the keyboard is a password's, is named like one, or cannot be read (some web and Electron apps),
 the caption is only a character count. The overlay is never in the pictures the agent or the text reader gets.
@@ -1664,7 +1673,7 @@ change of only numbers or symbols, or to text that holds the old one (Ann to Joa
 | `WRANGLE_OVERLAY_CURSOR=1` | the overlay draws the arrow itself, for a VM window that shows the host's cursor instead of the guest's |
 
 The overlay reads lines from a FIFO in the per-user temp directory (opened `O_NOFOLLOW`, written
-only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes
+only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes `rest` (the blue pointer goes now),
 `scroll up|down` (an animated wheel and chevrons beside the pointer) and `hud A || B || C` (a panel in the top-right
 corner that stays until the next `hud` line), which the bench uses for its on-screen stats.
 

@@ -640,6 +640,11 @@ Background audio helpers that use no input device do not count as a call; if mac
 counts as a call for about five seconds at most. When headphones come or go and stop the microphone, or no sound
 arrives for two seconds (four after a change), it is opened again, and a question that was up is a no.
 
+**Opened without `wrangle voice`.** When macOS reopens the app (“Quit & Reopen” after a permission change) or you open
+it from Finder, it starts with the options `wrangle voice` last used: `--key`, `--speech`, `--no-vocabulary`,
+`--no-speak` and the agent's. It never remembers `--keep`, or anything of a dry run. If it already runs, the second copy
+quits by itself within about five seconds. Options it cannot use are refused with a message, not replaced.
+
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
 your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and spoken at least 1.2 s after
 the question appeared, so nothing said before it (a sentence already under way, a late transcript, an earlier

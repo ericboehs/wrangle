@@ -84,6 +84,9 @@
 - When the permission to control the Mac is missing, Wrangle Voice and `wrangle do` also give the name macOS 27.3 has
   for it, System & App Protection Override: Privacy & Security has no Accessibility there.
 - Wrangle Voice writes why it did not start to stderr at once, not only after its message is closed.
+- Wrangle Voice starts again as it last did when macOS reopens it (“Quit & Reopen” after a permission change) or you open
+  it from Finder. It said “Wrangle Voice did not start”. It remembers the shortcut, the speech and agent options, and
+  nothing else; if it already runs, the second copy quits.
 - `wrangle voice --build-only` no longer starts the pointer overlay.
 - `wrangle do "open ADDRESS" --here` on Linux no longer reports a failure when the page opened but no window title
   changed, as when it was open already. It goes by how `xdg-open` ended and says that nothing changed; when `xdg-open`

@@ -9,7 +9,15 @@ struct VoiceMain {
     @MainActor static func main() {
         SpeechModel.forgetVariables()
         do {
-            let args = try Hearing.shared.configure(Array(CommandLine.arguments.dropFirst()))
+            var given = Array(CommandLine.arguments.dropFirst())
+            #if !WRANGLE_VOICE_TEST
+            if given.isEmpty {
+                // Opened by macOS or from Finder. The copy that runs already is the one to use.
+                if olderCopyStays() { exit(0) }
+                given = try LastOptions.args(UserDefaults.standard.object(forKey: LastOptions.key))
+            }
+            #endif
+            let args = try Hearing.shared.configure(given)
             if args.first == "--transcribe" {
                 guard args.count == 2 else { throw Problem("Expected --transcribe FILE") }
                 Task {
@@ -28,7 +36,11 @@ struct VoiceMain {
             #else
             let launch = try Launch(args, test: false)
             #endif
-            try App(launch, Runner(Seal.own())).run()
+            let app = try App(launch, Runner(Seal.own()))
+            #if !WRANGLE_VOICE_TEST
+            if let kept = LastOptions.toKeep(given) { UserDefaults.standard.set(kept, forKey: LastOptions.key) }
+            #endif
+            app.run()
         } catch let refusal as Refusal {
             // Before the dialog, which waits for a click. `open` shows nobody what the app prints.
             complain(refusal)
@@ -42,6 +54,27 @@ struct VoiceMain {
             fail(error)
         }
     }
+
+    #if !WRANGLE_VOICE_TEST
+    /// Whether a copy started before this one is still there after five seconds: “Quit & Reopen” may start the new one
+    /// while the old one is quitting.
+    @MainActor private static func olderCopyStays() -> Bool {
+        guard let bundle = Bundle.main.bundleIdentifier else { return false }
+        let mine = NSRunningApplication.current
+        let deadline = Date().addingTimeInterval(5)
+        while true {
+            let older = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).contains { other in
+                guard other.processIdentifier != mine.processIdentifier, !other.isTerminated else { return false }
+                guard let theirs = other.launchDate, let own = mine.launchDate else { return true }
+                return theirs <= own
+            }
+            if !older { return false }
+            if Date() >= deadline { return true }
+            // The list of running apps is only kept up to date while the run loop runs.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+    }
+    #endif
 
     /// The chosen recognizer's words for a file, and on stderr how long it took.
     @MainActor private static func transcribe(_ path: String) async throws -> String {

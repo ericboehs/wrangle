@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- When the permission to control the Mac is missing, Wrangle Voice and `wrangle do` also give the name macOS 27.3 has
+  for it, System & App Protection Override: Privacy & Security has no Accessibility there.
+- Wrangle Voice writes why it did not start to stderr at once, not only after its message is closed.
+- `wrangle voice --build-only` no longer starts the pointer overlay.
+
 ## [0.11.1] - 2026-12-24
 
 ### Security

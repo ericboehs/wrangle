@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-24
+
 ### Security
 - Wrangle Voice no longer lends its Accessibility and Screen Recording permissions to any program that starts it. In
   0.11.0 it ran the interpreter, script and pi its command line named. What it may run is now fixed in the app when
@@ -51,10 +53,12 @@
 - `wrangle voice` and `wrangle do --here` place the front window on the Mac by plain words, with the positions Raycast
   has: halves, quarters, thirds, fourths and sixths ("put this on the top half of my screen", "first two thirds"),
   maximize and almost maximize, center, bigger and smaller, "move the window left", next or previous display, full
-  screen, minimize and restore. "Next space" switches spaces. The voice agent can do the same.
+  screen, minimize and restore. "Next space" switches spaces. The voice agent can do the same. Each window has
+  an earlier place of its own to restore, and a size or place an app did not take is said.
 - `wrangle do` and `wrangle voice` go to a browser tab by number: "go to the second tab", "click the 2nd tab", "tab two",
   "switch to the last tab", and with an app, "go to the 2nd tab in Safari", which brings it forward first.
-  "Next tab in Chrome" and "close this tab" work too. "Last tab" alone still means the previous one.
+  "Next tab in Chrome" and "close this tab" work too. "Last tab" alone still means the previous one. In an app not known to have tabs a number
+  is refused.
 - Scrolling by an amount, without a model: “scroll up just a little bit”, “slightly”, “a bit more”, “scroll way down”,
   “a lot”, “half a page”, “two pages”, and “scroll to the top”, in `wrangle voice` and `wrangle do` on the Mac and
   Linux. The voice agent can ask for the same amounts.
@@ -71,7 +75,6 @@
   A yes to such a click is for that button in that row.
 - The voice agent asks before a click on Archive, Clear, Quit, Disable, Sign Out or Log Out too.
 - `WRANGLE_VOICE_TRACE=1` also says why a step of the agent's failed.
-
 - A click by name also finds a dialog another process has on top of the screen, such as the App Store's “Close This
   App to Update”, and the voice agent's pictures show it. In `wrangle voice` every button there but Cancel, Not Now,
   Later and the like asks for your yes; `wrangle do` in a terminal stops instead. Password and Touch ID prompts are
@@ -109,11 +112,6 @@
   more right before the button goes down.
 - Shortcuts on this Mac, such as a tab by number, were now and then lost while reported as done; the keys are sent with
   short pauses.
-- “Restore” brings back the window minimized last when the app has others open, and works in Finder. It moved another
-  window, or failed. Each window has an earlier place of its own, also from before full screen. With a sheet open, its
-  window is placed, not the sheet. A size or place an app did not take is said.
-- After a yes to a button in a system dialog that has closed since, `wrangle do` says that it is gone.
-- `wrangle do "second tab" --front` is refused in apps not known to have tabs, as it was with `--app`.
 
 ## [0.11.0] - 2026-12-23
 

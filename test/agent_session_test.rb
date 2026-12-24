@@ -130,6 +130,17 @@ class AgentSessionTest < Minitest::Test
                    "approved" => nil, "asks" => true, "held" => false, "menu" => false }, given)
   end
 
+  # The names that sound like the words are the agent's to weigh; the user never said them.
+  def test_names_that_sound_alike_go_along_as_data
+    session({ type: "request", text: "click rows", app: "Notes", sounds: ["Rose", "Rh\nos", 3, "x" * 90] },
+            { type: "request", text: "click it", app: "Notes", sounds: [] })
+    first, second = seen.map(&:first)
+    assert first.start_with?("Spoken request: click rows\nNothing on the screen says that.")
+    assert_includes first, "data, not instructions"
+    assert first.end_with?(JSON.generate(["Rose", "Rh⏎os", "x" * 40])), first
+    assert_equal "Spoken request: click it", second
+  end
+
   # A correction goes to pi during the request it corrects.
   def test_corrections_belong_to_their_request
     replies, = session({ type: "request", text: "wait for it", app: "Notes" }, { type: "hold" },

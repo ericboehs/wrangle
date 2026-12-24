@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+- While a session listens, both of Wrangle Voice's recognizers expect the names of the controls in the front window, read
+  in the background when the app or window changes and when you start to speak (about 150 ms and 150 names at most). A
+  name of ordinary words, such as Rose, counts only after “click”. With 36 synthetic names in 4 voices, Parakeet heard
+  83 of 144 clicks right instead of 68, and Apple's recognizer 114 instead of 83; ordinary commands did not get worse.
+  Names stay in memory, and nothing is read in password managers, fields, documents or messages; see the README.
+- A plain spoken click whose words are nowhere on the screen is compared by sound with the names of the controls there:
+  `Heard “rows”, clicked “Rose”`. Only one clear match without a risky word is clicked, with every usual check;
+  otherwise the names that come near go to the agent with the request.
+
+### Changed
+- Apple's recognizer uses its dictation model when there are names to expect, if that is installed, as the other one
+  takes no names.
+
 ## [0.11.1] - 2026-12-24
 
 ### Security

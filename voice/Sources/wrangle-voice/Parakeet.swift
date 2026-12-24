@@ -6,6 +6,7 @@ import VoiceCore
 actor Parakeet {
     private let manager = AsrManager(config: .default)
     private var names: [String]?
+    private var screen = Expected()
 
     static func load(names: [String]?, progress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> Parakeet {
         let folder = AsrModels.defaultCacheDirectory(for: .ultra)
@@ -28,11 +29,12 @@ actor Parakeet {
         try? FileManager.default.removeItem(at: folder.appending(path: ".fluidaudio-revision"))
     }
 
-    /// 16 kHz mono samples. `names`: app names to listen for, or nil for none.
-    func transcribe(_ samples: [Float], names: [String]?) async throws -> String {
-        if names != self.names {
+    /// 16 kHz mono samples. `names`: app names to listen for, or nil for none. `screen`: the names on the screen.
+    func transcribe(_ samples: [Float], names: [String]?, screen: Expected = Expected()) async throws -> String {
+        if names != self.names || screen != self.screen {
             self.names = names
-            let terms = names.map { Vocabulary.terms($0, isWord: Self.dictionary()) } ?? []
+            self.screen = screen
+            let terms = (names.map { Vocabulary.terms($0, isWord: WordList.has) } ?? []) + screen.parakeet
             await manager.setCustomVocabulary(terms.map { CustomVocabularyTerm(text: $0) })
         }
         // The shortest audio Parakeet takes is 0.3 s; a tap with nothing said is padded with silence.
@@ -40,13 +42,6 @@ actor Parakeet {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         return try await manager.transcribe(audio, decoderState: &state, language: .english).text
             .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Ordinary English words, read only when the app names change.
-    private static func dictionary() -> (String) -> Bool {
-        let text = (try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)) ?? ""
-        let words = Set(text.split(separator: "\n").map { $0.lowercased() })
-        return { words.contains($0) }
     }
 
     /// Installed and running apps, running first. Listing the folders takes a few milliseconds.
@@ -64,6 +59,16 @@ actor Parakeet {
     }
 }
 
+/// Ordinary English words, read once.
+enum WordList {
+    private static let words: Set<String> = {
+        let text = (try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8)) ?? ""
+        return Set(text.split(separator: "\n").map { $0.lowercased() })
+    }()
+
+    static func has(_ word: String) -> Bool { words.contains(word) }
+}
+
 enum Engine: String { case parakeet, apple }
 
 /// Which recognizer's words are used, and the state of Parakeet's model.
@@ -78,9 +83,23 @@ final class Hearing {
     var vocabulary = true
     /// Tells the user something while the app is idle.
     var announce: ((String, Panel.Style) -> Void)?
-    private var state = State.off
+    private var state = State.off { didSet { prepareApple() } }
     private var note: String?
+    private var screen = Expected()
+    private let apple = AppleSpeech()
 
+    /// The names on the screen now, for the sentences from here on.
+    func expect(_ names: Expected) {
+        screen = vocabulary ? names : Expected()
+        prepareApple()
+    }
+
+    /// Apple's recognizer gets them ready only while it is the one that hears.
+    private func prepareApple() {
+        var hears = true
+        if engine == .parakeet, keep == nil, case .ready = state { hears = false }
+        apple.expect(hears && !screen.isEmpty ? screen.apple : [])
+    }
 
     /// Takes the leading `--speech ENGINE`, `--keep DIR` and `--no-vocabulary` and returns the rest.
     func configure(_ args: [String]) throws -> [String] {
@@ -137,7 +156,7 @@ final class Hearing {
             switch state {
             case .ready(let parakeet):
                 let names = vocabulary ? Parakeet.appNames() : nil
-                do { heard = try await parakeet.transcribe(samples, names: names) } catch {
+                do { heard = try await parakeet.transcribe(samples, names: names, screen: screen) } catch {
                     problem = "Parakeet failed: \(error.localizedDescription)"
                 }
             case .loading(let step): problem = "The speech model is still \(step)."
@@ -147,29 +166,29 @@ final class Hearing {
         }
         // Dropped meanwhile (a call began, the session ended): nothing of it is kept.
         guard !Task.isCancelled else { return "" }
-        var apple = ""
+        var second = ""
         if heard == nil || keep != nil {
-            do { apple = try await Recognition().samples(samples) } catch {
+            do { second = try await apple.samples(samples) } catch {
                 problem = [problem, error.localizedDescription].compactMap { $0 }.joined(separator: " ")
             }
         }
         if let keep, !Task.isCancelled {
             let name = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             do {
-                try VoiceCore.keep(samples, heard: ["apple": apple, "parakeet": heard ?? problem ?? ""],
+                try VoiceCore.keep(samples, heard: ["apple": second, "parakeet": heard ?? problem ?? ""],
                                    in: keep, name: name)
             } catch { note = "Could not keep the recording: \(error.localizedDescription)" }
         }
         if let heard { return heard }
         if engine == .parakeet, let problem { note = "Used Apple's speech. " + problem }
-        return apple
+        return second
     }
 
     /// What was said so far, for the live text: Parakeet only, never Apple, and nothing when it is busy.
     func guess(_ samples: [Float]) async -> String? {
         guard engine == .parakeet, case .ready(let parakeet) = state else { return nil }
         let names = vocabulary ? Parakeet.appNames() : nil
-        return try? await parakeet.transcribe(samples, names: names)
+        return try? await parakeet.transcribe(samples, names: names, screen: screen)
     }
 
     /// What the last recording's panel should add, once.

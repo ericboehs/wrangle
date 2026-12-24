@@ -39,6 +39,26 @@ public func spoken(_ transcript: String) -> String {
     return result + plain(transcript[start...])
 }
 
+/// The names on the screen to listen for. One with a word of its own (Botsun Builder) counts wherever it is said, as an
+/// app's does. One of ordinary words (Rose, Earl) would replace them in other speech, so it counts only after “click”.
+public struct Expected: Equatable, Sendable {
+    public var unusual = [String](), ordinary = [String]()
+    public init(unusual: [String] = [], ordinary: [String] = []) { self.unusual = unusual; self.ordinary = ordinary }
+
+    public var isEmpty: Bool { unusual.isEmpty && ordinary.isEmpty }
+
+    /// Parakeet favours the next piece of a term once the pieces before it were heard.
+    public var parakeet: [String] {
+        unusual + (unusual + ordinary).flatMap { ["click \($0)", "click on \($0)", "click the \($0)"] }
+    }
+
+    /// Apple's dictation takes about 9 ms a phrase to get ready, so fewer.
+    public static let mostForApple = 50
+    public var apple: [String] {
+        Vocabulary.commands + (unusual + ordinary.map { "click \($0)" }).prefix(Self.mostForApple)
+    }
+}
+
 /// What the recognizer is told to listen for: the words of a command, and app names it would not otherwise spell.
 /// Decode-time bias cannot be undone, so an app named with ordinary words (Notes, Slack, Visual Studio Code) is left
 /// out: it would only pull ordinary speech towards its name, and the recognizer already spells those words.
@@ -63,6 +83,21 @@ public enum Vocabulary {
             kept.append(name)
         }
         return commands + kept
+    }
+
+    /// What to listen for of the names on the screen. Never a risky one: nothing is to be heard as Send that was not.
+    public static func screen(_ names: [String], isWord: (String) -> Bool) -> Expected {
+        var seen = Set<String>()
+        var unusual = [String](), ordinary = [String]()
+        for raw in names {
+            guard let name = ScreenNames.usable(raw), !Risk.mentions(name), seen.insert(name.lowercased()).inserted
+            else { continue }
+            let words = name.split(separator: " ").map { $0.lowercased() }
+            if name.count >= 4, words.contains(where: { !Self.ordinary($0, isWord) }) { unusual.append(name) }
+            else { ordinary.append(name) }
+        }
+        unusual = Array(unusual.prefix(ScreenNames.most))
+        return Expected(unusual: unusual, ordinary: Array(ordinary.prefix(ScreenNames.most - unusual.count)))
     }
 
     /// A word list holds "note" and "share", not "Notes" or "Sharing".

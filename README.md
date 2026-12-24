@@ -676,7 +676,25 @@ download and at every start, before loading them (about half a second, in the ba
 model and says so. A model you already have stays if it is the same.
 Parakeet listens a little harder for the names of your installed and running apps and for the command words; names
 made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they can't replace what you said.
-`--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
+
+While a session listens, both recognizers also expect the **names of the controls in the front window**: buttons, links,
+tabs, rows, labelled groups such as a sidebar's, and the titles in the menu bar. A name with an unusual word (“Botsun
+Builder”) counts wherever you say it; one of ordinary words (“Rose”, “Save”) only right after “click”, “click on” or
+“click the”, so it can't replace words in other sentences. Names with a risky word (Send, Delete, Allow…) are never
+expected. They are read in the background when the front app or window changes and when you start to speak, for about
+150 ms and 1,500 elements at most; up to 150 names of three words and 30 characters are kept, and what was read last is
+used, so neither the microphone nor a result waits for them. Chrome's pages give no names until something else has
+turned their accessibility on. Apple's recognizer takes up to 50 of them and uses its dictation model for that
+(the plain one ignores names); a sentence that comes before it is ready is heard without them.
+
+These names **stay in this app's memory** until the next reading or the end of the session: they are never written to
+disk, a log or the trace, and never leave the Mac, with one exception you can see below: when a click finds nothing,
+up to four names that sound like it go to the agent with your request, which gets a picture of that window anyway.
+Nothing is read in a password manager (the ones the agent may not use), and never what a field holds, a secure field,
+or the text of a document or message: only what a control is called, and of a row its first text, such as who wrote.
+What you say is still written where you ask for it (`--keep`, `WRANGLE_VOICE_TRACE`), also when it is such a name.
+
+`--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns all these names off. To
 compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
 `--keep DIR` saves each sentence as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
 With `--dry-run`, `--heard TEXT` takes TEXT as one sentence once you press the shortcut, and ends the session; the
@@ -704,6 +722,15 @@ stops the request, so a paste after it cannot paste something older. “Paste”
 it asks first when the clipboard is marked secret (as password managers mark it) or a terminal is in front, and it
 never pastes into a password field. Return after a paste is asked about. Only the kinds of data on the clipboard are
 looked at, never what it holds. Selecting never presses on anything that can be clicked, or on a table row or cell.
+
+**A name heard as other words.** When a spoken “click …” is the whole request and its words are nowhere on the screen, in
+a control's name neither, they are compared by sound with the names of the controls there. If exactly one is a clear
+match it is clicked, with every usual check before a click, and the card says so: `Heard “rows”, clicked “Rose”`. Two
+that sound alike, a weak match, another number (“Build 5” for “build nine”), an opposite (“Unlock” for “lock”), a risky
+word in what you said or in the name, or a window that could not be read whole are not clicked: the request goes to the
+agent, or is shown as not done, with the names that come near. Nothing else goes by sound: not typing, opening or
+selecting, no right or double click, no click that is part of a longer request, nothing that asks first, and no spoken
+yes. `wrangle do` in a terminal and the agent's own clicks never do. The rules for sounds are for English.
 
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in

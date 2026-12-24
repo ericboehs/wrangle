@@ -19,6 +19,7 @@ final class App: NSObject {
     private let ear = Ear()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
+    private let nameWatch = NameWatch()
     /// What the Mac plays while a question is up: a spoken yes counts only in the quiet.
     private let soundWatch = SoundWatch()
     /// Which other process has the microphone.
@@ -79,6 +80,7 @@ final class App: NSObject {
     private struct Request {
         let number: Int
         let text, app: String
+        var sounds = [String]()
         /// The agent has said something about it, so it was read.
         var known = false
         var again = false
@@ -208,6 +210,7 @@ final class App: NSObject {
     }
 
     private func connectWatchers() {
+        nameWatch.changed = { Hearing.shared.expect($0) }
         micWatch.changed = { [weak self] other in
             guard let self, session.active else { return }
             trace("other microphone user: \(other ?? "none")")
@@ -232,6 +235,7 @@ final class App: NSObject {
     private func connectEar() {
         ear.started = { [weak self] in
             guard let self else { return }
+            nameWatch.refresh()
             trace("speech starts")
             desk.hush()
             apply(session.speechStarted())
@@ -296,6 +300,7 @@ final class App: NSObject {
         showListening()
         micWatch.start()
         inputWatch.start()
+        if Hearing.shared.vocabulary { nameWatch.start() }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -330,6 +335,7 @@ final class App: NSObject {
         ear.muted = false
         micWatch.stop()
         inputWatch.stop()
+        nameWatch.stop()
         let work = stopWork()
         endAgent()
         leaving = Task { await work?.value }
@@ -546,7 +552,7 @@ final class App: NSObject {
     /// A request has ended: what came of it shows in the bubble, nothing when there is nothing to say.
     private func done(_ said: Said?, number: Int, reply: String? = nil) {
         guard number == current, session.active else { return }
-        trace("done \(said.map { "\($0.title): \($0.text)" } ?? "")")
+        trace("done \(said.map { "\($0.title): \(Plan.withoutNames($0.text))" } ?? "")")
         session.finished(reply: reply)
         appNote = Hearing.shared.take() ?? ""
         lastSaid = said
@@ -666,10 +672,10 @@ final class App: NSObject {
             // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
             if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
-                startAgent(plan.request, app: plan.app, number: number)
+                startAgent(plan.request, app: plan.app, number: number, sounds: Plan.sounds(output))
                 return
             }
-            guard status == 0 else { throw Problem(output) }
+            guard status == 0 else { throw Problem(Plan.failure(output)) }
             pasted = plan.leavesPaste(pasted)
             done(plan.report(output), as: .done, number: number)
         } catch {
@@ -698,14 +704,15 @@ final class App: NSObject {
 
     // MARK: The agent
 
-    private func startAgent(_ request: String, app: String, number: Int) {
+    /// `sounds`: names on the screen that sound like what was to be clicked.
+    private func startAgent(_ request: String, app: String, number: Int, sounds: [String] = []) {
         guard let agent, !dry else { return }
         steps = []
         // What was heard stays in view: with --agent-direct this is the first sight of it.
         panel.show(.agent, "Asking the agent…", detail: "“\(brief(request, lines: 3, characters: 300))”",
                    hint: Hint.working(chord))
         do {
-            try send(Request(number: number, text: request, app: app), to: agent)
+            try send(Request(number: number, text: request, app: app, sounds: sounds), to: agent)
             apply(session.agentStarted())
         } catch {
             done(error.localizedDescription, as: .failure, number: number)
@@ -716,7 +723,7 @@ final class App: NSObject {
     private func send(_ request: Request, to agent: String) throws {
         if agentProcess?.isRunning != true { try launchAgent(agent) }
         agentRequest = request
-        tell(.request(request.number, request.text, app: request.app))
+        tell(.request(request.number, request.text, app: request.app, sounds: request.sounds))
     }
 
     private func tell(_ reply: AgentReply) {

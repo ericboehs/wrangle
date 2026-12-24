@@ -593,11 +593,18 @@ accessibility; your mouse is not touched. It works for buttons, links, checkboxe
 of a table or sidebar with no control of that name is selected instead, and read back: that row and no other. It is
 pressed only if the windows of the app were read whole within half a second, nothing else visible there has that name,
 nothing covers its middle, and right before the press it, the text of its row and the windows on the screen are still the
-same. A control that is turned off is refused. In all other cases the click goes the way described above, up to about
-half a second later: with a number (“the second …”), a double or right click, a later step that looks for words, only
-part of a name, a risky word in the name you did not say, an “OK” in a dialog that says something risky or cannot be read,
-a system dialog, password prompt, open menu or a sheet over it, web pages, browsers and Electron apps, pop-up buttons,
-text fields, a row that is selected already, and a row with more steps after it.
+same. A control that is turned off is refused. In all other cases the click goes the way described above, usually up to
+about half a second later: with a number (“the second …”), a double or right click, a click after a key or typed text
+(until the request opens something or scrolls), a click with a later step that waits for text or is a click of another kind, only part of a name, a risky word in the
+name you did not say, an “OK” in a dialog that says something risky or cannot be read, a system dialog, password prompt,
+open menu, a sheet or a dialog drawn in the window over it, web pages, browsers and Electron apps, pop-up buttons, text
+fields, a row that is selected already, and a row with more steps after it.
+In a request with several clicks, the next one waits until the press has changed something outside the control it pressed
+and the window has then stayed the same for a quarter of a second, or until a second has passed; for the same name twice
+it always waits the second. If its name is not there yet, it looks for about one more second before the mouse takes over;
+the mouse then does the rest of those steps, and knows what was on the screen before the press. A window that pauses
+longer than a quarter of a second while it loads may still show an old control of that name, which is then pressed.
+A see-through cover over a control that accessibility does not report is not noticed, and the control under it is pressed.
 A press is never sent twice, even when macOS says it may have failed. If nothing shows within a second that it worked,
 the result says so and a longer request stops there; say the same again by voice and the mouse does it. There is less time
 to say “stop” than with the mouse; risky words still ask first. An app is taken at its word: one that names a control
@@ -708,8 +715,9 @@ between files `--audio question`, `idle` or `working` waits (in silence) until a
 nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. Only your own files that no one
 else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
 counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included), and
-why a step of the agent's failed. For each click it also says whether it was a press or the mouse, why the mouse, and
-the milliseconds each stage took. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
+why a step of the agent's failed. For a click it also says whether it was a press or the mouse, why the mouse, and the
+milliseconds each stage took. Once the mouse takes over, that click and the steps after it share one line; steps that
+start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
 
 **Select, copy and paste.** Say “select all”, “select the word budget”, “select the second paragraph” (or sentence, or
 word), then “copy”, “cut” or “paste”; “select the word budget and copy it” works too. `wrangle do --here` also takes

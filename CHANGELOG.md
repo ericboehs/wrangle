@@ -6,16 +6,26 @@
 - A plain click by name on this Mac (“click Rose” by voice, or `wrangle do`; not the agent's) presses the control through
   accessibility when it can, without moving your mouse or reading the screen's text. It has to be the only visible thing in
   the app with that whole name, a button, link, checkbox or tab of the app itself, and not covered, turned off or behind a
-  sheet. It is checked again right before the press. A row of a table or sidebar is selected, and read back.
-  Web pages, browsers, Electron apps and everything in doubt go by the mouse as before, up to about half a second later.
+  sheet or dialog. It is checked again right before the press. A row of a table or sidebar is selected, and read back,
+  if it is the last step. Web pages, browsers, Electron apps, clicks after a key or typed text and everything in doubt go
+  by the mouse as before, usually up to about half a second later.
+- In a request with several clicks, the next one waits until the press shows an effect outside its control and the window
+  is still, or for a second, and always for a second when it has the same name. If its name is not there then, it looks
+  for about one more second before the mouse takes over.
 - A press is never repeated, even when macOS says it may have failed. If nothing shows that it worked, the result says so
   and the rest of the request is not done. The same request said again by voice then uses the mouse.
 - A control of that name that is turned off is not clicked.
+- Known limit: a see-through cover that accessibility does not report is not noticed, and the control under it is pressed.
+- Known limit: when a window pauses for longer than a quarter of a second while it loads, the next click may press an old
+  control of that name.
+- A request that is stopped lets go of the mouse and keys, then gives a picture being taken up to 0.3 s to finish, so that
+  macOS is less likely to ask about screen recording again.
 
 ### Added
 - `wrangle voice --mouse` and `WRANGLE_DIRECT_PRESS=0` make all clicks go by the mouse, as in 0.11.1.
-- `WRANGLE_VOICE_TRACE=1` says which way each click took, why, and how many milliseconds each stage took, and its times
-  now have fractions of a second. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
+- `WRANGLE_VOICE_TRACE=1` says whether a click was a press or the mouse, why, and how many milliseconds each stage took,
+  and its times now have fractions of a second. Once the mouse takes over, the steps left share one line, and steps that
+  start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ## [0.11.1] - 2026-12-24
 

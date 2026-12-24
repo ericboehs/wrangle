@@ -1289,8 +1289,13 @@ enum ThisMac {
             now.insert(modifier.flag)
             post(modifier.code, down: true, flags: now)
         }
-        post(code, down: true, flags: now)
-        post(code, down: false, flags: now)
+        // Sent all at once, the app now and then never got a shortcut (12 in 100 in a VM with the blue pointer up, and
+        // none with these pauses). Too short for the keyboard to go anywhere else, so nothing is checked again.
+        for down in [true, false] {
+            usleep(15_000)
+            post(code, down: down, flags: now)
+        }
+        usleep(15_000)
         for modifier in modifiers.reversed() {
             now.remove(modifier.flag)
             post(modifier.code, down: false, flags: now)

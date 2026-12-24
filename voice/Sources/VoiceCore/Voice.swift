@@ -119,6 +119,8 @@ public struct Plan: Equatable, Sendable {
 }
 /// Under the HUD in a session: how to go on.
 public enum Hint {
+    /// Until sound arrives: nothing said now is heard.
+    public static func opening(_ chord: String) -> String { "Not listening yet  ·  \(keys(chord)) to cancel" }
     public static func listening(_ chord: String) -> String {
         "Just speak  ·  \(keys(chord)) or “stop listening” to end"
     }
@@ -127,7 +129,7 @@ public enum Hint {
     }
     public static func question(echoFree: Bool) -> String {
         echoFree ? "Say “yes” to allow just this  ·  anything else, or esc, is no"
-            : "Spoken yes is off: voice processing is unavailable  ·  esc for no"
+            : "Spoken yes is off: voice processing is not on  ·  esc for no"
     }
     /// A yes that did not count: begun too soon, or not just "yes".
     public static let again = "Not counted yet: say just “yes” again  ·  “no” or esc for no"

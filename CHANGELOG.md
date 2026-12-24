@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- `wrangle voice` no longer freezes while macOS opens the microphone: the panel says "Opening microphone…" until sound
+  arrives, and the shortcut cancels. When voice processing takes more than two seconds, the session listens without it
+  (spoken yes off, and the panel says so) and changes over once it is ready, between sentences.
 - `wrangle voice` shows what the agent says, and what came of a request, in a card of its own just below the panel, with
   room for a long answer. It stays while you go on talking, until the next result, a question, a click or the end of
   the session. The panel keeps the state and the questions; the agent's card is violet and titled "Agent says".

@@ -38,6 +38,8 @@ final class App: NSObject {
     /// The request now being worked on. Whatever reports for an older one is ignored.
     private var current = 0
     private var steps = [String]()
+    /// The microphone is not heard yet: just started, or being opened again.
+    private var micOpening = false
     /// The question on the panel, to show it again.
     private var questionShown = (heading: "", detail: "")
     /// The app's own note ("Skipped: …", no spoken yes), shown under "Listening". Results go to the bubble.
@@ -235,21 +237,24 @@ final class App: NSObject {
             panel.show(.listening, text, hint: Hint.listening(chord))
         }
         ear.level = { [weak self] value in
-            guard let self, session.active, session.phase == .listening else { return }
+            guard let self, session.active, session.phase == .listening, !micOpening else { return }
             panel.level(value)
         }
         ear.sentence = { [weak self] heard in self?.hear(heard) }
         ear.lost = { [weak self] in
             guard let self, session.active else { return }
             trace("the microphone changed")
+            micOpening = true
             apply(session.soundLost())
+            refreshPanel()
         }
-        ear.reopened = { [weak self] processed in
+        ear.opened = { [weak self] processed in
             guard let self, session.active else { return }
-            trace("microphone open again, voice processing \(processed)")
+            trace("microphone open, voice processing \(processed)")
             opened(processed)
             refreshPanel()
         }
+        ear.settled = { [weak self] in self?.session.question == nil }
         ear.failed = { [weak self] message in
             guard let self, session.active else { return }
             endSession()
@@ -278,7 +283,15 @@ final class App: NSObject {
         lastSaid = nil
         otherMic = nil
         ear.muted = false
-        panel.show(.listening, "Listening…", hint: Hint.listening(chord))
+        // Fed words and files need no microphone.
+        #if WRANGLE_VOICE_TEST
+        micOpening = heard == nil && feed == nil
+        #else
+        micOpening = heard == nil
+        #endif
+        // Until voice processing is known to be on.
+        session.echoFree = false
+        showListening()
         micWatch.start()
         inputWatch.start()
         ticker = Task { [weak self] in
@@ -301,25 +314,14 @@ final class App: NSObject {
             return
         }
         #endif
-        Task {
-            do {
-                let processed = try await ear.microphone()
-                guard session.active else { ear.stop(); return }
-                trace("microphone open, voice processing \(processed)")
-                opened(processed)
-                if !processed { refreshPanel() }
-            } catch {
-                guard session.active else { return }
-                endSession()
-                note(error.localizedDescription, as: .failure)
-            }
-        }
+        ear.microphone()
     }
 
-    private static let noYes = "Voice processing is unavailable, so a spoken yes is off: questions can only be no."
+    private static let noYes = "Voice processing is not on, so a spoken yes is off: questions can only be no."
 
-    /// The microphone is open. Only what takes the Mac's own sound out of it may say yes.
+    /// The microphone hears. Only what takes the Mac's own sound out of it may say yes.
     private func opened(_ processed: Bool) {
+        micOpening = false
         session.echoFree = processed
         if !processed {
             appNote = Self.noYes
@@ -483,6 +485,10 @@ final class App: NSObject {
 
     private func showListening() {
         guard session.active else { return }
+        if micOpening, !session.micBusy {
+            panel.show(.working, "Opening microphone…", detail: appNote, hint: Hint.opening(chord))
+            return
+        }
         panel.show(session.micBusy ? .failure : .listening, session.micBusy ? callHeading : "Listening…",
                    detail: appNote, hint: session.micBusy ? Hint.paused(chord, esc: false) : Hint.listening(chord))
     }

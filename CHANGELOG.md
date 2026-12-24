@@ -71,7 +71,7 @@
 
 ### Added
 - The voice agent can right-click and pick from the menu (“right click on Rose and close the session”). It asks before
-  an item you did not name and before a risky one such as Delete, Move to Trash or Share.
+  an item you did not name and before a risky one such as Delete, Move to Trash or Share. A yes is only for the menu that was open then.
 - `wrangle voice` and `wrangle do --here` place the front window on the Mac by plain words, with the positions Raycast
   has: halves, quarters, thirds, fourths and sixths ("put this on the top half of my screen", "first two thirds"),
   maximize and almost maximize, center, bigger and smaller, "move the window left", next or previous display, full

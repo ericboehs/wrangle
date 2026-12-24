@@ -74,10 +74,10 @@ module Wrangle
       return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
       err, status, asked = answered(guard, checked, approved)
-      clicked(checked.step, status.exitstatus)
+      follow_menu(checked.step, status.exitstatus)
       # Nothing was sent when it asks, and what the user is saying may change the request.
       return paused(index) if asked && @run.held?
-      return ask(guard, checked, index, (checked.asks + Array(approved) + asked).uniq) if asked
+      return ask(guard, checked, index, (checked.asks + still_open(approved, asked) + asked).uniq) if asked
       return 0 if status.success?
 
       not_done(checked.step, err, status.exitstatus)
@@ -97,9 +97,15 @@ module Wrangle
       end
     end
 
+    # The reasons already said yes to, for the next question. An item of a menu that has gone is not one any more.
+    def still_open(approved, asked)
+      asked.grep(AgentMenus::PICK).any? ? Array(approved).grep_v(AgentMenus::PICK) : Array(approved)
+    end
+
     # After a right click the next click may pick in a menu that a page draws, which nothing but this tells the Mac
     # tool. One that failed may have been sent all the same.
-    def clicked(step, code)
+    def follow_menu(step, code)
+      return @run.menu = false if step["key"] == "Escape" && @out.to_s.include?("the menu is closed")
       return unless %w[click open].include?(step["action"])
 
       if step["button"] == "right"
@@ -141,7 +147,7 @@ module Wrangle
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
       out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) + batch)
-      $stdout.print(out)
+      $stdout.print(@out = out)
       [err, status]
     end
 

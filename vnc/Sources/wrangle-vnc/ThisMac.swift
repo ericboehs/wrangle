@@ -1097,20 +1097,20 @@ enum ThisMac {
     }
 
     /// The windows of the app in front that float where menus do.
-    static func menuWindows() -> [CGRect] {
+    static func menuWindows() -> [(number: Int, box: CGRect)] {
         windows().filter {
             $0[kCGWindowOwnerPID as String] as? pid_t == expected && $0[kCGWindowLayer as String] as? Int == OpenMenu.layer
-        }.map(bounds)
+        }.map { ($0[kCGWindowNumber as String] as? Int ?? 0, bounds(of: $0)) }
     }
 
     /// What a click of the agent's would pick, when it lands in an open menu: see OpenMenu.
     private static func pickReason(at point: CGPoint, target: VNCBatchPoint) throws -> String? {
         guard strict else { return nil }
         limitAccessibility()
-        let window = menuWindows().contains { $0.contains(point) }
+        let window = menuWindows().first { $0.box.contains(point) }?.number
         var hit = hitElement(at: point)
         // A menu that has just opened may not answer at once.
-        for _ in 0..<3 where hit == nil && window {
+        for _ in 0..<3 where hit == nil && window != nil {
             usleep(50_000)
             hit = hitElement(at: point)
         }
@@ -1136,7 +1136,7 @@ enum ThisMac {
     private static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
         var open = false
         limitAccessibility()
-        for box in menuWindows() {
+        for (_, box) in menuWindows() {
             var other = false
             for share in [0.5, 0.2, 0.8] {
                 var pid: pid_t = 0
@@ -1149,6 +1149,21 @@ enum ThisMac {
             if !other { open = true }
         }
         return (open, nil)
+    }
+
+    /// Whether the mouse rests on an item of a native menu that has a submenu, and that is open. macOS opens it for the
+    /// mouse alone, a moment after it comes: a click adds nothing, and what comes up beside the item looks like another row.
+    private static func submenuOpened(at point: CGPoint) async throws -> Bool {
+        limitAccessibility()
+        guard let under = menuWindows().first(where: { $0.box.contains(point) }), let hit = hitElement(at: point),
+            role(hit) == "AXMenuItem", let submenu = children(hit).first(where: { role($0) == "AXMenu" })
+        else { return false }
+        let deadline = Date().addingTimeInterval(1)
+        while true {
+            if let box = frame(of: submenu), OpenMenu.shows(box, beside: under.number, windows: menuWindows()) { return true }
+            guard Date() < deadline else { return false }
+            try await pause(0.05)
+        }
     }
 
     /// Asks the menu itself to close. No key is sent: Wrangle Voice holds Escape as its stop while the agent works.
@@ -1281,6 +1296,10 @@ enum ThisMac {
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
             let sure = try await glide(to: point, saying: query, numbered: step.number != nil) {
                 try askAll(try await preInput(step, to: target))
+            }
+            if button != 4, try await submenuOpened(at: point) {
+                remark = "its submenu is open"
+                return
             }
             // With `expect` the step already says what must follow.
             guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count, sure: sure) }

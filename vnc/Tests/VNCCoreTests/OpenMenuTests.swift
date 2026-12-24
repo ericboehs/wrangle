@@ -10,9 +10,9 @@ final class OpenMenuTests: XCTestCase {
     private let app = Node("AXApplication")
     private let page = Node("AXWebArea")
 
-    private func answer(_ chain: [Node]?, window: Bool = true, lines: [String] = [], after: Bool = false,
-                        said: [String] = [], finder: Bool = false) -> OpenMenu.Answer {
-        OpenMenu.answer(chain: chain, window: window, lines: lines, after: after, said: said, finder: finder)
+    private func answer(_ chain: [Node]?, window: Bool = true, number: Int = 7, lines: [String] = [],
+                        after: Bool = false, said: [String] = [], finder: Bool = false) -> OpenMenu.Answer {
+        OpenMenu.answer(chain: chain, window: window ? number : nil, lines: lines, after: after, said: said, finder: finder)
     }
     private func asked(_ answer: OpenMenu.Answer) -> String {
         if case .ask(let reason) = answer { return reason }
@@ -23,14 +23,24 @@ final class OpenMenuTests: XCTestCase {
     /// The form lib/wrangle/agent_menus.rb reads; its test has the same line.
     func testANativeItemIsNamedInAFixedForm() {
         XCTAssertEqual(asked(answer([item("Close Session"), menu, app], lines: ["Close Session ⌘W"])),
-                       "it picks \"Close Session\" in a menu (#\(FocusGuard.tag(["Close Session"])))")
+                       "it picks \"Close Session\" in a menu (#\(FocusGuard.tag(["Close Session", "window 7"])))")
         XCTAssertEqual(asked(answer([item("Archive"), menu, item("Move To"), menu, app])),
-                       "it picks \"Move To\" > \"Archive\" in a menu (#\(FocusGuard.tag(["Move To", "Archive"])))")
+                       "it picks \"Move To\" > \"Archive\" in a menu (#\(FocusGuard.tag(["Move To", "Archive", "window 7"])))")
         // The menu bar's own title is no submenu.
-        XCTAssertTrue(asked(answer([item("Export…"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app]))
+        XCTAssertTrue(asked(answer([item("Export…"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app], after: true))
             .hasPrefix("it picks \"Export…\" in a menu (#"))
+        // Without a right click the menu bar's and a pop-up button's go by the other checks, as before.
+        XCTAssertEqual(answer([item("Bold"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app]), .none)
+        XCTAssertEqual(answer([item("Germany"), menu, Node("AXPopUpButton"), Node("AXWindow"), app]), .none)
         // Right after a right click too: the same words, so a yes or a waiver holds.
         XCTAssertEqual(answer([item("Rename"), menu, app]), answer([item("Rename"), menu, app], after: true, said: ["x"]))
+    }
+
+    /// The user may open the menu of another row while the question is up.
+    func testAYesIsForTheMenuThatWasOpen() {
+        let delete = [item("Delete Session"), menu, app]
+        XCTAssertEqual(answer(delete, number: 7), answer(delete, number: 7))
+        XCTAssertNotEqual(answer(delete, number: 7), answer(delete, number: 8))
     }
 
     func testANameCannotWriteTheFormNorHideItsEnd() {
@@ -83,6 +93,8 @@ final class OpenMenuTests: XCTestCase {
         // A page's own menu without a right click before it, as today.
         XCTAssertEqual(answer([item("Close"), menu, page, app], window: false), .none)
         XCTAssertEqual(answer([Node("AXMenuBarItem"), Node("AXMenuBar"), app], window: false, after: true, said: ["File"]), .none)
+        XCTAssertTrue(asked(answer([Node("AXMenuBarItem"), Node("AXMenuBar"), page, app], window: false, after: true,
+                                   said: ["Delete all"])).hasPrefix("it picks \"Delete all\""))
     }
 
     func testAfterARightClickAPagesMenuIsNamedTheSameWay() {
@@ -96,6 +108,18 @@ final class OpenMenuTests: XCTestCase {
         XCTAssertTrue(refuses(answer(drawn, window: false, after: true)))
         let two = asked(answer(drawn, window: false, lines: ["Remove all"], after: true, said: ["Close session"]))
         XCTAssertTrue(two.hasPrefix("it picks something in a menu that reads \"Remove all\""), two)
+    }
+
+    /// macOS opens a submenu for the mouse alone; the click that would follow finds other text beside the item.
+    func testASubmenuIsOpenOnceAWindowOfItsOwnShowsIt() {
+        let menu = (number: 7, box: CGRect(x: 307, y: 194, width: 303, height: 291))
+        let other = (number: 8, box: CGRect(x: 455, y: 242, width: 218, height: 208))
+        let submenu = CGRect(x: 493, y: 282, width: 142, height: 60)
+        XCTAssertTrue(OpenMenu.shows(submenu, beside: 7, windows: [other, menu]))
+        XCTAssertFalse(OpenMenu.shows(submenu, beside: 7, windows: [menu]))
+        XCTAssertFalse(OpenMenu.shows(.zero, beside: 7, windows: [other, menu]))
+        // The submenu of another item is still up.
+        XCTAssertFalse(OpenMenu.shows(submenu.offsetBy(dx: 0, dy: 300), beside: 7, windows: [other, menu]))
     }
 
     func testOnlyEscapeAloneClosesAMenu() {

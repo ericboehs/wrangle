@@ -87,7 +87,7 @@ module Wrangle
       # Only a click, a key or typing has checks of the Mac tool's own; an address has the guard's reasons alone.
       return ask(guard, checked, index, checked.asks) unless CHECKABLE.include?(checked.step["action"])
 
-      out, err, status = @mac.call(guard.look + AgentGuard::STRICT +
+      out, err, status = @mac.call(guard.look + guard.strict(checked) +
                                    ["--check-only", "--batch", JSON.generate([checked.step])])
       found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))
       return ask(guard, checked, index, (checked.asks + found).uniq) if found
@@ -100,7 +100,7 @@ module Wrangle
     def mac(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
-      out, err, status = @mac.call(guard.look + AgentGuard::STRICT + waive + batch)
+      out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + batch)
       $stdout.print(out)
       [err, status]
     end

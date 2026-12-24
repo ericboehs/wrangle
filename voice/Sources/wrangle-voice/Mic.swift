@@ -102,8 +102,16 @@ final class Mic: @unchecked Sendable {
         try set(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, format.streamDescription.pointee)
         // Both only confirm what the unit does by itself.
         try? set(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1, Int32(0))
-        try? set(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, UInt32(Capture.most))
-        let capture = try Capture(unit: unit, format: format) { [weak self] in self?.heard($0) }
+        let buffer: UInt32? = Self.read(device, kAudioDevicePropertyBufferFrameSize, 0)
+        try? set(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
+                 UInt32(Microphone.room(device: buffer, unit: nil)))
+        // What the unit made of it.
+        var most: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let known = AudioUnitGetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
+                                         &most, &size) == noErr
+        let room = Microphone.room(device: buffer, unit: known ? most : nil)
+        let capture = try Capture(unit: unit, format: format, most: room) { [weak self] in self?.heard($0) }
         self.capture = capture
         try set(unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, capture.callback)
         try check(AudioUnitInitialize(unit))
@@ -189,14 +197,14 @@ private final class Capture: @unchecked Sendable {
     enum Event { case sound, chunk([Float], ContinuousClock.Instant, loudness: Float) }
 
     /// Frames in one buffer at most, and how many buffers may wait.
-    static let most = 4096
+    private let most: Int
     private static let slots = 64
 
     private let unit: AudioUnit
     private let format: AVAudioFormat
     private let converter: AVAudioConverter
     private let deliver: (Event) -> Void
-    private let frames = UnsafeMutablePointer<Float>.allocate(capacity: most * slots)
+    private let frames: UnsafeMutablePointer<Float>
     /// Each slot's length, and the hardware's time of its first sample (0: not known).
     private let about = UnsafeMutablePointer<(count: Int, time: UInt64)>.allocate(capacity: slots)
     private let written = Atomic<Int>(0), taken = Atomic<Int>(0)
@@ -206,10 +214,12 @@ private final class Capture: @unchecked Sendable {
     private var pending = [Float]()
     private var pendingAt = ContinuousClock.now
 
-    init(unit: AudioUnit, format: AVAudioFormat, deliver: @escaping (Event) -> Void) throws {
+    init(unit: AudioUnit, format: AVAudioFormat, most: Int, deliver: @escaping (Event) -> Void) throws {
         guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: format, to: mono) else { throw Problem("No usable microphone.") }
         self.unit = unit; self.format = format; self.converter = converter; self.deliver = deliver
+        self.most = most
+        frames = .allocate(capacity: most * Self.slots)
         about.initialize(repeating: (0, 0), count: Self.slots)
         signal = DispatchSource.makeUserDataAddSource(queue: DispatchQueue(label: "wrangle.voice.sound", qos: .userInitiated))
         signal.setEventHandler { [weak self] in self?.drain() }
@@ -235,10 +245,10 @@ private final class Capture: @unchecked Sendable {
                         _ count: UInt32) -> OSStatus {
         let next = written.load(ordering: .relaxed)
         // Full: this buffer is lost, and the gap shows in the times.
-        guard count <= Self.most, next - taken.load(ordering: .acquiring) < Self.slots else { return noErr }
+        guard count <= most, next - taken.load(ordering: .acquiring) < Self.slots else { return noErr }
         let slot = next % Self.slots
         var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
-            mNumberChannels: 1, mDataByteSize: count * UInt32(MemoryLayout<Float>.size), mData: frames + slot * Self.most))
+            mNumberChannels: 1, mDataByteSize: count * UInt32(MemoryLayout<Float>.size), mData: frames + slot * most))
         let status = AudioUnitRender(unit, flags, time, 1, count, &list)
         guard status == noErr else { return status }
         about[slot] = (Int(count), time.pointee.mFlags.contains(.hostTimeValid) ? time.pointee.mHostTime : 0)
@@ -256,7 +266,7 @@ private final class Capture: @unchecked Sendable {
             let ago = time == 0 ? nil : AVAudioTime.seconds(forHostTime: mach_absolute_time()) - AVAudioTime.seconds(forHostTime: time)
             if count > 0, let at = Microphone.captured(ago: ago, now: .now) {
                 deliver(.sound)
-                add(UnsafeBufferPointer(start: frames + slot * Self.most, count: count), at)
+                add(UnsafeBufferPointer(start: frames + slot * most, count: count), at)
             }
             next += 1
             taken.store(next, ordering: .releasing)

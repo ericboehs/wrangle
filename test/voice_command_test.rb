@@ -152,6 +152,9 @@ class VoiceCommandTest < Minitest::Test
     list = risk[/static let words = \[(.*?)\]\n/m, 1]
     missing = Wrangle::AgentGuard::WORDS.reject { list.include?("\"#{_1}\"") }
     assert_empty missing
+    words = ->(name) { risk[/static let #{name}(?:: Set<String>)? = \[(.*?)\]\n/m, 1].scan(/"([^"]+)"/).flatten }
+    assert_equal Wrangle::AgentAiApps::AI_APPROVAL_WORDS, words.call("approvals")
+    assert_equal Wrangle::AgentAiApps::AI_APPS, words.call("ais") + words.call("aiBundles")
     app = File.read(File.join(Wrangle::VoiceCommand::ROOT, "Sources/wrangle-voice/App.swift"))
     assert_includes app, Wrangle::VoiceCommand::TEST_MARK
   end

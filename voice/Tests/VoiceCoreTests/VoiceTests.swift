@@ -70,6 +70,39 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(try risky(#"\#(enter),{"action":"open","app":"Notes"}"#, app: "Messages"))
 }
 
+// What approves, sends or may press a button asks in the Claude and ChatGPT apps, and only there; moving around never.
+@Test func aiAppsAskBeforeAnApproval() throws {
+    let click = { (label: String) in #"{"action":"click","says":"\#(label)"}"# }
+    let key = { (combo: String) in #"{"action":"key","key":"\#(combo)"}"# }
+    for (app, bundle) in [("Claude", ""), ("ChatGPT", ""), ("Codex", ""), ("X", "com.anthropic.claudefordesktop"),
+                          ("X", "com.openai.chat"), ("X", "com.openai.codex")] {
+        for label in ["Approve", "Run", "Run tests", "Yes", "Continue", "Always allow", "Allow once", "OK", "Try again", "Send"] {
+            #expect(try risky(click(label), app: app, bundle: bundle), "\(app): \(label)")
+        }
+        for combo in ["space", "Return", "super+Return", "1", "y"] {
+            #expect(try risky(key(combo), app: app, bundle: bundle), "\(app): \(combo)")
+        }
+        #expect(try risky(#"{"action":"type","text":"1"}"#, app: app, bundle: bundle))
+        for free in [click("New chat"), click("Wrangle icon"), click("Settings"), key("Tab"), key("Escape"), key("Down"),
+                     key("super+n"), key("super+1"), key("shift+Return"), #"{"action":"type","text":"yes run it"}"#,
+                     #"{"action":"wheel","to":"down"}"#] {
+            #expect(try !risky(free, app: app, bundle: bundle), "\(app): \(free)")
+        }
+    }
+    for free in [click("Run"), click("Continue"), click("Yes"), key("space"), key("1")] {
+        #expect(try !risky(free, app: "Safari"), "\(free)")
+        #expect(try risky(#"{"action":"open","app":"Claude"},\#(free)"#, app: "Safari"), "\(free)")
+    }
+}
+
+@Test func roomForTheLargestBufferTheMicrophoneHandsOver() {
+    #expect(Microphone.room(device: nil, unit: nil) == 4096)
+    #expect(Microphone.room(device: 512, unit: 4096) == 4096)
+    #expect(Microphone.room(device: 8192, unit: nil) == 8192)
+    #expect(Microphone.room(device: 8192, unit: 16384) == 16384)
+    #expect(Microphone.room(device: .max, unit: nil) == 65_536)
+}
+
 @Test func questionsNameTheAppAndAgentTextIsMarked() {
     #expect(keys("ctrl+option+space") == "⌃⌥Space")
     #expect(keys("cmd+shift+j") == "⌘⇧J")

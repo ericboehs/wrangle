@@ -18,6 +18,9 @@ class InstantTest < Minitest::Test
     rules = Wrangle::Instant.new(here: true)
     assert_equal rules.steps("open Notes"), rules.steps("Alright, can you open Notes, please?")
     assert_equal rules.steps("click Study Bible"), rules.steps("Wrangle, click uh Study Bible")
+    assert_equal rules.steps("open https://uh.edu"), rules.steps("open uh.edu")
+    assert_equal rules.steps("open https://uh.edu"), rules.steps("um, open uh uh.edu")
+    assert_equal "uh-oh", rules.steps("click uh-oh")[0]["says"]
     assert_equal "um please hold", rules.steps("okay type um please hold")[0]["text"]
   end
 

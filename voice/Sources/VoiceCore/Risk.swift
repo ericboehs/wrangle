@@ -11,14 +11,22 @@ public enum Risk {
                         #"sign\s+out"#, #"log\s*out"#]
     private static let label = #"(?i)\b(?:"# + words.joined(separator: "|") + #")\b"#
 
+    /// The Claude and ChatGPT apps can run code on this Mac, so there an approval asks too, and so does a key that may
+    /// press one. The apps and words of lib/wrangle/agent_ai_apps.rb; test/voice_command_test.rb compares them.
+    static let approvals = ["approve", "accept", "agree", "allow", "always", "run", "execute", "proceed", "confirm",
+                            "continue", "connect", "enable", "yes", "ok", "okay", "retry", "regenerate",
+                            #"try\s+again"#]
+    private static let approval = #"(?i)\b(?:"# + approvals.joined(separator: "|") + #")\b"#
+    static let ais: Set<String> = ["claude", "chatgpt", "codex"]
+    static let aiBundles: Set<String> = ["com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex"]
+
     /// Apps where Return sends, by the words of their names: "Microsoft Teams" and "teams" alike.
     static let chats: Set<String> = ["messages", "imessage", "slack", "teams", "mail", "outlook", "discord", "whatsapp",
-                                     "signal", "telegram", "claude", "chatgpt"]
+                                     "signal", "telegram"]
     static let chatBundles: Set<String> = [
         "com.apple.mobilesms", "com.tinyspeck.slackmacgap", "com.microsoft.teams", "com.microsoft.teams2",
         "com.apple.mail", "com.microsoft.outlook", "com.hnc.discord", "net.whatsapp.whatsapp",
         "org.whispersystems.signal-desktop", "ru.keepcoder.telegram", "org.telegram.desktop",
-        "com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex",
     ]
     /// Command-Return sends in most apps that take it at all, but not in these.
     static let writers: Set<String> = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"]
@@ -45,9 +53,10 @@ public enum Risk {
             name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         }
         var chat: Bool {
-            chatBundles.contains(bundle.lowercased()) || words.contains(where: chats.contains)
+            ai || chatBundles.contains(bundle.lowercased()) || words.contains(where: chats.contains)
                 || chats.contains(words.joined())
         }
+        var ai: Bool { aiBundles.contains(bundle.lowercased()) || words.contains(where: ais.contains) }
         var terminal: Bool {
             terminalBundles.contains(bundle.lowercased()) || words.contains(where: terminals.contains)
         }
@@ -55,7 +64,10 @@ public enum Risk {
         var writer: Bool { writers.contains(bundle.isEmpty ? words.joined(separator: " ") : bundle.lowercased()) }
     }
 
-    static func click(_ says: String) -> Bool { says.range(of: label, options: .regularExpression) != nil }
+    static func click(_ says: String, in app: App) -> Bool {
+        says.range(of: label, options: .regularExpression) != nil
+            || (app.ai && says.range(of: approval, options: .regularExpression) != nil)
+    }
 
     static func key(_ combo: String, in app: App) -> Bool {
         let parts = combo.lowercased().split(separator: "+").map(String.init)
@@ -64,6 +76,8 @@ public enum Risk {
         if held.contains("super"), ["delete", "backspace"].contains(key) { return true }
         // Shift-Command-D sends the message in Mail.
         if app.mail, key == "d", held.isSuperset(of: ["super", "shift"]) { return true }
+        // Space presses the button that has the keyboard, and a bare letter or digit may pick an answer.
+        if app.ai, key == "space" || (key.count == 1 && held.isDisjoint(with: ["super", "ctrl"])) { return true }
         guard key == "return" else { return false }
         if held.contains("super"), !app.writer { return true }
         // Shift or Option with Return only starts a new line.
@@ -72,6 +86,8 @@ public enum Risk {
 
     /// The Mac tool also types the two characters backslash-n as Return.
     static func typing(_ text: String, in app: App) -> Bool {
-        app.chat && (text.contains(where: \.isNewline) || text.contains("\\n"))
+        // One character alone is that same key.
+        if app.ai, text.trimmingCharacters(in: .whitespacesAndNewlines).count <= 1 { return true }
+        return app.chat && (text.contains(where: \.isNewline) || text.contains("\\n"))
     }
 }

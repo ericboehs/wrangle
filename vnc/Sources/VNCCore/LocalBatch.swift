@@ -57,6 +57,14 @@ public enum LocalBatch {
         }
     }
 
+    /// Only one plain click by its words may go by how they sound: nothing after it lands in a place guessed so.
+    public static func mayGoBySound(_ parts: [LocalPart]) -> Bool {
+        guard parts.count == 1, case .steps(let steps, _) = parts[0], steps.count == 1, steps[0].number == nil,
+            steps[0].expect == nil, case .click(.says, let button, let count) = steps[0].action
+        else { return false }
+        return button == 1 && count == 1
+    }
+
     public static func parse(_ json: String) throws -> [LocalPart] {
         guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
         else { throw VNCUsageError("--batch must be a JSON list of steps") }

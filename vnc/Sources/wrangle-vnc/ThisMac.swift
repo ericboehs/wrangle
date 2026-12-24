@@ -81,6 +81,7 @@ enum ThisMac {
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
+            if flag == "--by-sound" { NamedElements.bySound = true; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
@@ -126,6 +127,9 @@ enum ThisMac {
             guard FocusGuard.checkOnlyUsable(strict: strict, pinned: pinned, app: app != nil, waivers: allowedAsks.count,
                                              shot: shot != nil, steps: steps)
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
+        }
+        guard !NamedElements.bySound || (!strict && allowedAsks.isEmpty && LocalBatch.mayGoBySound(parts)) else {
+            throw VNCUsageError("--by-sound takes one plain click by its words, and nothing else")
         }
         switch parts[0] {
         case .steps, .wheel, .select, .place:
@@ -580,6 +584,10 @@ enum ThisMac {
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
             unfound = outcome.unresolved && outcome.completed == 0 && allowedAsks.isEmpty
                 && !SystemDialogs.passwordPrompt(front: expected)
+            if outcome.stoppedAt == nil, let (heard, name) = NamedElements.sounded { print("Heard “\(heard)”, clicked “\(name)”") }
+            if unfound, !NamedElements.near.isEmpty, let near = try? JSONEncoder().encode(NamedElements.near) {
+                print("Sounds like: \(String(decoding: near, as: UTF8.self))")
+            }
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)
@@ -604,12 +612,14 @@ enum ThisMac {
         }
         let asleep = !woken.contains(expected)
         wake(app)
-        let look = { NamedElements.find(query, in: app, places: places, strict: strict, display: display, scale: scale) }
-        var found = look()
+        let look = { last in
+            NamedElements.find(query, in: app, places: places, strict: strict, display: display, scale: scale, bySound: last)
+        }
+        var found = look(!asleep)
         // A Chromium app asked for the first time builds its tree now.
         if asleep, places.isEmpty, case .none = found.decision {
             try await pause(0.4)
-            found = look()
+            found = look(true)
         }
         try checkFront()
         return found
@@ -1020,6 +1030,9 @@ enum ThisMac {
     private static func askAll(_ reasons: [String]) throws {
         let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
         guard !open.isEmpty else { return }
+        if let sounded = NamedElements.sounded {
+            throw VNCTransportError("“\(sounded.name)” only sounds like what was said, and needs your yes; say its name")
+        }
         // A yes to a plain request runs it again, so a step already sent would be sent twice.
         guard opening else { throw VNCTransportError("\(open[0]), which needs your yes; ask for that step by itself") }
         throw AskFirst(open)

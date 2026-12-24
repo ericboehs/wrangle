@@ -237,6 +237,49 @@ public struct NamedTree: Sendable {
         return .found(first)
     }
 
+    /// The names of what a click may press, for one the recognizer spelled as other words. Of a row only the first text:
+    /// what follows may be a message.
+    func spokenNames() -> [String] {
+        var rows = Set<Int>()
+        return nodes.indices.flatMap { index -> [String] in
+            let node = nodes[index]
+            guard node.shown != nil, node.enabled, !FocusGuard.textRoles.contains(node.role), node.subrole != "AXSecureTextField",
+                !names(of: node).isEmpty
+            else { return [] }
+            let names = names(of: node)
+            guard let control = control(of: index) else {
+                // A Catalyst app gives the items of a sidebar as plain groups. On a web page one is any piece of it.
+                let page = ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
+                return node.role == "AXGroup" && !page ? names : []
+            }
+            guard nodes[control].enabled, !FocusGuard.textRoles.contains(nodes[control].role) else { return [] }
+            guard Self.rows.contains(nodes[control].role) else { return names }
+            return rows.insert(control).inserted ? names : []
+        }
+    }
+
+    private func names(of node: NamedNode) -> [String] { FocusGuard.nonBlank(node.names) }
+
+    /// What `query` sounds like when nothing has it as its name: the element to click and its name, and the names that
+    /// come near. Nothing to click in a tree that was not read whole, as another may sound just like it.
+    public func bySound(_ query: String) -> (found: (index: Int, name: String)?, near: [String]) {
+        switch SoundMatch.choose(query, among: spokenNames()) {
+        case .clear(let name): (sure(name), [name])
+        case .likely(let names): (nil, names)
+        }
+    }
+
+    private func sure(_ name: String) -> (index: Int, name: String)? {
+        guard complete,
+            case .found(let index) = choose(name, strict: false),
+            // All the button says of itself, its help too.
+            Self.unsaid("", in: label(of: index, byHelp: true), strict: true) == nil,
+            Self.match(name, anyOf: nodes[index].names) == .exact
+        else { return nil }
+        // Turned off controls were left out by `choose`.
+        return (index, name)
+    }
+
     private func unsaid(_ query: String, among found: [Int], byHelp: Bool) -> String? {
         found.lazy.compactMap { Self.unsaid(query, in: self.label(of: $0, byHelp: byHelp), strict: false) }.first
     }

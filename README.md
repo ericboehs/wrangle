@@ -557,8 +557,10 @@ is in front: "reload" sends `ctrl+r` to whatever has the focus.
 included, up to a "then" (`type hello, world and more then press Return` is two steps). An "and" or a comma also ends
 it when a command comes right after: press, hit, click, scroll, type, open, launch, hide or switch to with a word
 after it, "go to" an address or a tab, or a whole phrase such as "select all", "copy it" or "close this tab". So
-`type hi and press enter` presses Return, and `type we sang and hit the road` is refused. A single word such as "save"
-or "paste" is text there; say "then save". Quotes keep any text whole.
+`type hi and press enter` presses Return, and `type we sang and hit the road` is refused. A single word such as "paste"
+is text there; say "then paste". A send, submit, post, delete, undo, save, reply or publish at the very end of the text
+("and send it", "and save", "and post the message") is neither typed nor done: the request is refused, or goes to the
+agent where there is one. `type we should post it on Friday` is text. Quotes keep any text whole.
 
 The same requests work on this Mac, with no VM:
 

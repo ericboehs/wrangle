@@ -174,6 +174,27 @@ class InstantTest < Minitest::Test
       .each { refused(_1) }
   end
 
+  # A send, save or delete at the very end was most likely meant as a command, and wrangle knows none like it.
+  def test_a_send_at_the_end_of_the_text_is_never_typed
+    ["send it", "submit", "post it", "delete it", "undo", "undo that", "save", "save this", "reply", "publish it",
+     "send the message", "Send it.", "now send it", "send it, please", "uh, send it", "send it to Bob",
+     "please go ahead and send it"].each do |ending|
+      ["type I'm running late and #{ending}", "open Slack and type I'm running late, #{ending}",
+       "type I'm running late, and #{ending}", "type I'm late and #{ending} then press enter",
+       "type say \"hi\" and #{ending}", "type \"hi\" and #{ending}"].each do |request|
+        [{ here: true }, {}, { here: true, linux: true }].each do |options|
+          assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new(**options).steps(request) }
+        end
+      end
+    end
+    assert_match(/and send it/, refused("type I'm running late and send it"))
+    ["we should send it to Bob and post it on Friday", "send it and thank them", "save and close", "send it",
+     "I will send it", "bread and postcards", '"we pack and send it"'].each do |text|
+      assert_equal [["type", text.delete('"')]], linux("type #{text}"), text
+    end
+    assert_equal [%w[type hi], %w[key ctrl+s]], linux("type hi then save")
+  end
+
   def test_one_part_that_is_not_understood_refuses_everything
     assert_match(/"make it bold"/, refused("select all then make it bold"))
     refused("")

@@ -18,6 +18,18 @@ module Wrangle
     VERB = /\A(?:select|close|reopen|zoom|reset|copy|cut|paste|page)\s+\S/
     GO_TO = /\Ago\s+to\s+(.+)\z/i
 
+    # "And send it" at the very end of the text was most likely meant as a command. Wrangle knows none like it, so it
+    # is cut off as a part of its own, with its "and", which refuses the request or hands it to the agent. When in
+    # doubt it counts: refusing is better than typing it. "Post it on Friday" is text.
+    ENDING = /(?:,\s*(?:and\s+)?|\band\s+)
+              (?<command>(?:(?:please|now|just|also|uh+|um+|go\s+ahead\s+and)\b,?\s+)*
+                (?:send|submit|post|delete|undo|save|reply|publish)
+                (?:\s+(?:it|this|that|them|these|those|everything|(?:the|this|that|these|those|my)\s+\S+(?:\s+\S+)?))?
+                (?:\s+(?:off|away|again))?
+                (?:\s+(?:to|in)\s+\S+(?:\s+\S+){0,2})?
+                (?:,?\s+(?:please|now|right\s+away|for\s+me|thanks|thank\s+you|ok|okay))*)
+              [\s,.!?;]*\z/ix
+
     module_function
 
     def parts(request)
@@ -31,7 +43,12 @@ module Wrangle
         start = to
         part
       end
-      [*parts, request[start..]]
+      [*parts, request[start..]].flat_map { |part| part.match?(TYPING) ? ending(part) : [part] }
+    end
+
+    def ending(part)
+      found = part.match(ENDING) or return [part]
+      [found.pre_match, "and #{found[:command]}"]
     end
 
     # Whether what follows a gap is more of the text being typed. A gap at the very end is the text's own too.

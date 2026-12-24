@@ -43,8 +43,7 @@ class AgentSessionTest < Minitest::Test
         case message['type']
         when 'prompt'
           text = message['message']
-          seen = [text, File.read(ENV['WRANGLE_AGENT_SAID']), File.read(ENV['WRANGLE_AGENT_PINS']),
-                  File.read(File.join(dir, 'turn')), ENV['WRANGLE_AGENT_REQUEST'], File.exist?(File.join(dir, 'hold'))]
+          seen = [text, File.read(File.join(dir, 'turn')), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
           File.open(__FILE__ + '.seen', 'a') { _1.puts(JSON.generate(seen)) }
           File.write(File.join(dir, 'hold'), '')
           exit 3 if text.include?('crash')
@@ -101,9 +100,9 @@ class AgentSessionTest < Minitest::Test
     assert_equal [{ "type" => "done", "text" => "Did Spoken request: open the report?" },
                   { "type" => "done", "text" => "Did Spoken request: no, the other one?" }], replies
     first, second = seen
-    assert_equal ["Spoken request: open the report", "open the report", "Notes\tcom.apple.Notes\n", "1", "", false],
-                 first
-    assert_equal ["no, the other one", "Notes\tcom.apple.Notes\n", "2", false], second[1..3] + [second[5]]
+    # The folder holds nothing the guard goes by.
+    assert_equal ["Spoken request: open the report", "1", false, %w[turn]], first
+    assert_equal ["Spoken request: no, the other one", "2", false, %w[turn]], second
     args = JSON.parse(File.read("#{@fake}.args"))
     prompt = args[args.index("--system-prompt") + 1]
     assert_includes prompt, "spoken conversation"
@@ -114,7 +113,24 @@ class AgentSessionTest < Minitest::Test
     assert_equal ["--model", "test/model"], args.last(2)
   end
 
-  # Corrections count as said for the request they correct, and no longer.
+  # Nor does anything the guard goes by carry over: the apps, the words, the question and its yes.
+  def test_the_guard_starts_clean_too
+    session = Wrangle::AgentSession.new(binary: @fake, front: nil)
+    session.instance_variable_set(:@dir, @dir)
+    session.send(:fresh, %w[Notes com.apple.Notes], "write it")
+    run = session.instance_variable_get(:@run)
+    run.correct("the blue one")
+    run.learn(%({"pin":["Mail",""]}\n{"selected":"all"}\n{"pending":{"from":0}}\n{"pend))
+    run.approved = "abc"
+    assert_equal ["write it\nthe blue one", [%w[Notes com.apple.Notes], ["Mail", ""]], "all", { "from" => 0 }],
+                 [run.said, run.pins, run.selected, run.pending]
+    session.send(:fresh, %w[Mail com.apple.mail], "type hello")
+    given = JSON.parse(session.instance_variable_get(:@run).hand_over(held: false))
+    assert_equal({ "said" => "type hello", "pins" => [%w[Mail com.apple.mail]], "selected" => nil, "pending" => nil,
+                   "approved" => nil, "asks" => true, "held" => false }, given)
+  end
+
+  # A correction goes to pi during the request it corrects.
   def test_corrections_belong_to_their_request
     replies, = session({ type: "request", text: "wait for it", app: "Notes" }, { type: "hold" },
                        { type: "say", text: "the blue one" }, { type: "stop" },
@@ -122,7 +138,7 @@ class AgentSessionTest < Minitest::Test
     assert_equal [{ "type" => "failed", "text" => "Stopped" },
                   { "type" => "done", "text" => "Did Spoken request: type hello?" }], replies
     assert_equal ["steer", "The user corrects you (spoken, may be misheard): the blue one"], seen[1]
-    assert_equal "type hello", seen[2][1]
+    assert_equal "Spoken request: type hello", seen[2][0]
   end
 
   # pi keeps queued corrections after an abort: they are dropped on a stop and before each request.

@@ -82,8 +82,7 @@ test("asks with the guard's words and resumes from the step asked about", async 
     if (cmd === "/usr/bin/sips") return;
     files.set("/run/screen.jpg", "fake");
     if (args.includes("--from")) return { stdout: "step 1 click \"Send\" ok\n" };
-    files.set("/run/pending.json", JSON.stringify(pending));
-    return { code: 4, stdout: "step 1 click \"To\" ok\n" };
+    return { code: 4, stdout: "step 1 click \"To\" ok\n", pending };
   };
   const asked: string[][] = [];
   for (const yes of [true, false]) {

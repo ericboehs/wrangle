@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-// From `wrangle agent-tool`: a question is waiting in the run's folder, or the user is speaking.
+// From `wrangle agent-tool`: a question is waiting, or the user is speaking.
 const ASK = 4;
 const PAUSED = 6;
 
@@ -27,12 +27,15 @@ export default function (pi: ExtensionAPI) {
 
   // `wrangle agent` runs the tool, so pi never needs the Mac's permissions: asked for as an input request, whose
   // answer is what came of it (agent_broker.rb). A question or a pause comes back as its exit code, anything else
-  // that fails throws. On a stop `wrangle agent` ends the tool, and says "Stopped" only once it has gone.
+  // that fails throws. The question comes too, but the yes to it never passes through here. On a stop `wrangle agent` ends the tool, and says "Stopped" only once it has gone.
   async function call(args: string[], ctx: ExtensionContext, signal?: AbortSignal) {
     const answer = await ctx.ui.input("wrangle-tool", JSON.stringify(args), { signal });
     if (answer === undefined || signal?.aborted) throw new Error("Stopped");
-    const { stdout, stderr, code } = JSON.parse(answer) as { stdout: string; stderr: string; code: number | null };
-    if (code === 0 || code === ASK || code === PAUSED) return { stdout, code };
+    const { stdout, stderr, code, pending } = JSON.parse(answer) as {
+      stdout: string; stderr: string; code: number | null;
+      pending?: { from: number; question: string; detail: string; done: string };
+    };
+    if (code === 0 || code === PAUSED || (code === ASK && pending)) return { stdout, pending: code === ASK ? pending : undefined };
     // Both: stdout says which step stopped and lists the places to choose from, stderr what else went wrong.
     const why = [stdout.replace(/^(shot|display) .*$/gm, ""), stderr].map((text) => text.trim()).filter(Boolean).join("\n");
     throw new Error(why || `Exit ${code}`);
@@ -87,11 +90,10 @@ export default function (pi: ExtensionAPI) {
       let output = "";
       let args = ["act", request];
       for (;;) {
-        const { stdout, code } = await call(args, ctx, signal);
+        const { stdout, pending } = await call(args, ctx, signal);
         output += stdout;
-        if (code !== ASK) return result(output, signal);
-        // The words are the guard's, from the step it checked; `wrangle agent` reads them from the same file.
-        const pending = JSON.parse(await read("pending.json"));
+        if (!pending) return result(output, signal);
+        // The words are the guard's, from the step it checked; `wrangle agent` shows its own copy of them.
         if (!(await ctx.ui.confirm(pending.question, pending.detail, { signal }))) {
           return result(`${output}\nThe user said no to: ${pending.detail.split("\n")[0]}. That step and the rest were not done. ${pending.done ? `${pending.done} ` : ""}` +
             "Do not try another way to do the same thing; ask in your answer if it is still needed.", signal);

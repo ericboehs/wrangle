@@ -47,17 +47,11 @@ module Wrangle
       problem(data["result"]) if data["toolName"] == "act" && data["isError"]
     end
 
-    # What the draw tool placed goes to the app once, checked again here; the file is gone afterwards.
+    # What the draw tool placed goes to the app once, checked again here.
     def drawn
-      file = path("drawing.json")
-      return unless File.exist?(file)
-
-      drawing = JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub)
-      File.delete(file)
+      drawing = @run.take_drawing or return
       marks = AgentDraw.clean(drawing["marks"])
       emit("draw", marks:, avoid: AgentDraw.boxes(drawing["avoid"])) if marks.any?
-    rescue JSON::ParserError, EncodingError, NoMethodError, TypeError
-      FileUtils.rm_f(file)
     end
 
     # Why an act step failed, for the voice app's trace: the tool's own lines, without the list of places on the
@@ -124,7 +118,9 @@ module Wrangle
     def self.tool(argv)
       return 5 unless VoiceCommand.mac?
 
-      return exec(VncTool.binary, *AgentGuard.new.look, "--shot", ENV.fetch("WRANGLE_AGENT_SHOT")) if argv == ["look"]
+      if argv == ["look"]
+        return exec(VncTool.binary, *AgentGuard.new.look, "--shot", ENV.fetch("WRANGLE_AGENT_SHOT"), in: File::NULL)
+      end
       return AgentDraw.tool(argv) if argv.first == "draw"
 
       from = argv.size == 4 && argv[2] == "--from" && argv[3].match?(/\A\d+\z/)
@@ -167,13 +163,8 @@ module Wrangle
       @asks = @protocol || @input.tty?
       Dir.mktmpdir("wrangle-agent") do |dir|
         @dir = dir
-        pins = path("pins")
-        AgentGuard.pin(pins, *front)
-        File.write(path("said"), "", perm: 0o600)
-        @tool_env = { "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_PINS" => pins,
-                      "WRANGLE_AGENT_REQUEST" => request, "WRANGLE_AGENT_DIR" => dir,
-                      "WRANGLE_AGENT_SAID" => path("said"), "WRANGLE_AGENT_ASKS" => @asks ? "1" : "0",
-                      "WRANGLE_AGENT_DRAWS" => @protocol ? "1" : "0" }
+        @run = AgentRun.new(said: request, pins: [front], asks: @asks)
+        @pi_env = pi_env(draws: @protocol)
         converse(command(options["--model"]), "Spoken request: #{request}")
       end
     rescue Errno::ENOENT, Errno::EACCES
@@ -183,6 +174,12 @@ module Wrangle
     end
 
     private
+
+    # Where the pictures go, and how pi hears that the user speaks. Nothing the guard goes by.
+    def pi_env(draws:)
+      { "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_DIR" => @dir,
+        "WRANGLE_AGENT_DRAWS" => draws ? "1" : "0" }
+    end
 
     # With no language set, as in an app that `open` started, these arrive marked as plain ASCII.
     def parse(argv)
@@ -215,7 +212,7 @@ module Wrangle
 
     # pi in a group of its own; from the voice app, without the app's permissions.
     def start_pi(args, input, writer)
-      env, command, options = Sealed.outside(@pi, *args, env: @tool_env)
+      env, command, options = Sealed.outside(@pi, *args, env: @pi_env)
       @pid = Process.spawn(env, *command, in: input, out: writer, pgroup: true, **options)
     end
 
@@ -366,7 +363,7 @@ module Wrangle
       return tool_request(data) if data["method"] == "input" && data["title"] == TOOL
       return unless %w[select confirm input editor].include?(data["method"])
 
-      pending = File.exist?(path("pending.json")) && JSON.parse(File.read(path("pending.json")))
+      pending = @run.pending
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless
         data["method"] == "confirm" && pending && @asks && !@asked && !@held
 
@@ -406,14 +403,15 @@ module Wrangle
     def answered(id, yes)
       return unless @asked && @asked[:id] == id
 
-      File.write(path("approved"), @asked[:digest], perm: 0o600) if yes
+      @run.approved = @asked[:digest] if yes
       to_pi(type: "extension_ui_response", id: @asked[:pi], confirmed: yes)
       @asked = nil
     end
 
-    # While the user speaks no further step runs: the extension and the tool wait for this file to go.
+    # While the user speaks no further step runs: the tool is told, and the extension waits for this file to go.
     def hold(held)
       @held = held
+      tell_tool(held ? "hold" : "resume")
       held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
     end
 
@@ -422,7 +420,7 @@ module Wrangle
       answered(@asked[:id], false) if @asked
       return hold(false) if text.empty?
 
-      File.write(path("said"), "\n#{text}", mode: "a")
+      @run.correct(text)
       @corrections = @corrections.to_i + 1
       File.write(path("corrections"), @corrections.to_s)
       hold(false)

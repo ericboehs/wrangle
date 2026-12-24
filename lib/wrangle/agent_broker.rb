@@ -7,7 +7,8 @@ require "rbconfig"
 module Wrangle
   # Runs the agent's Mac tool for pi, which asks for it over the line it already talks on (agent/extension.ts). So the
   # tool, which looks at the screen and clicks, is never pi's own child: under Wrangle Voice pi runs without the app's
-  # permissions, and whatever pi asks for goes through AgentGuard. Part of AgentCommand.
+  # permissions, and whatever pi asks for goes through AgentGuard. What the guard goes by (AgentRun) passes over pipes
+  # between the two, so a changed pi cannot write a yes, or words the user never said. Part of AgentCommand.
   module AgentBroker
     TOOL = "wrangle-tool"
     VERBS = %w[look act draw].freeze
@@ -20,12 +21,27 @@ module Wrangle
         args && working? && !group(0, tool_group)
 
       Sealed.unchanged!
-      input, *outputs, @tool = Open3.popen3(@tool_env, RbConfig.ruby, AgentCommand::EXE, "agent-tool", *args,
-                                            pgroup: true)
-      input.close
-      Thread.new(data["id"], @tool) { |id, tool| @queue << [:tool, [id, *finished(outputs, tool)]] }
+      outputs = start_tool(args)
+      Thread.new(data["id"], @run, @tool) { |id, run, tool| @queue << [:tool, [id, run, *finished(outputs, tool)]] }
     rescue DriverError => e
-      tool_done(data["id"], "", e.message, 1)
+      tool_done(data["id"], @run, "", e.message, "", 1)
+    end
+
+    def start_tool(args)
+      report, its_end = IO.pipe
+      @tell_tool, *outputs, @tool = Open3.popen3(@pi_env.merge(AgentRun::PIPES => "1"), RbConfig.ruby, AgentCommand::EXE,
+                                                 "agent-tool", *args, pgroup: true, AgentRun::REPORT => its_end)
+      its_end.close
+      tell_tool(@run.hand_over(held: @held))
+      [*outputs, report]
+    end
+
+    # Its stdin stays open while it runs, for "hold" and "resume".
+    def tell_tool(line)
+      @tell_tool&.puts(line)
+      @tell_tool&.flush
+    rescue IOError, Errno::EPIPE
+      nil
     end
 
     def finished(outputs, tool)
@@ -34,8 +50,19 @@ module Wrangle
       [*texts, tool.value.exitstatus]
     end
 
-    def tool_done(id, stdout, stderr, code)
-      to_pi(type: "extension_ui_response", id:, value: JSON.generate(stdout:, stderr:, code:))
+    def tool_done(id, run, stdout, stderr, report, code)
+      run.learn(report)
+      forget_tool
+      # For pi to put the question and go on from there; the yes stays here.
+      pending = run.pending&.slice("from", "question", "detail", "done")
+      to_pi(type: "extension_ui_response", id:, value: JSON.generate({ stdout:, stderr:, code:, pending: }.compact))
+    end
+
+    # Its process group may be another program's once it has gone, so a later stop must not signal it.
+    def forget_tool
+      @tell_tool&.close
+      @tell_tool = nil
+      @tool = nil unless group(0, tool_group)
     end
 
     def tool_args(text)

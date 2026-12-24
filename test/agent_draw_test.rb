@@ -11,22 +11,15 @@ class AgentDrawTest < Minitest::Test
 
   def setup
     super
-    @dir = Dir.mktmpdir
-    @pins = File.join(@dir, "pins")
-    Wrangle::AgentGuard.pin(@pins, "Notes", "com.apple.Notes")
+    @run = Wrangle::AgentRun.new(said: "where", pins: [%w[Notes com.apple.Notes]])
     @calls = []
     @found = { "Save" => { "x" => -1300, "y" => 40, "w" => 30, "h" => 14, "count" => 1 },
                "Font" => { "x" => -1000, "y" => 100, "w" => 28, "h" => 14, "count" => 3 } }
   end
 
-  def teardown
-    FileUtils.remove_entry(@dir)
-    super
-  end
-
   def draw(request, status: 0)
-    guard = -> { Wrangle::AgentGuard.new(front: %w[Notes com.apple.Notes], spoken: "where", pins: @pins) }
-    tool = Wrangle::AgentDraw.new(dir: @dir, guard:, mac: lambda { |args|
+    guard = -> { Wrangle::AgentGuard.new(front: %w[Notes com.apple.Notes], run: @run) }
+    tool = Wrangle::AgentDraw.new(run: @run, guard:, mac: lambda { |args|
       @calls << args
       queries = JSON.parse(args[args.index("--locate") + 1])
       report = { display: [-1440, 0, 1440, 900], found: queries.map { @found[_1] },
@@ -40,7 +33,7 @@ class AgentDrawTest < Minitest::Test
     [result, out, err]
   end
 
-  def drawing = JSON.parse(File.read(File.join(@dir, "drawing.json")))["marks"]
+  def drawing = @run.drawing["marks"]
 
   DISPLAY = [-1440, 0, 1440, 900].freeze
 
@@ -55,7 +48,7 @@ class AgentDrawTest < Minitest::Test
     assert_match(/Asked the app to draw a circle on “Save” labelled “here”/, out)
     # The other text on the screen goes too, for the app to keep labels off it.
     assert_equal [[-1300, 40, 30, 14], [-1000, 100, 28, 14]],
-                 JSON.parse(File.read(File.join(@dir, "drawing.json")))["avoid"]
+                 @run.drawing["avoid"]
     assert_match(/3 places read so; the first is marked/, out)
     assert_match(/Do not click for them/, out)
   end
@@ -78,7 +71,7 @@ class AgentDrawTest < Minitest::Test
                                   { shape: "box", x: 0, y: 0, w: 1400, h: 875 }, { shape: "arrow", x: 5000, y: 1 },
                                   { shape: "circle", x: 3 }] })
     assert_equal 1, result
-    refute_path_exists File.join(@dir, "drawing.json")
+    assert_nil @run.drawing
     assert_match(/“Nope” is not on the screen/, out)
     assert_match(/shape must be one of/, out)
     assert_match(/mark one control, not an area/, out)
@@ -99,7 +92,7 @@ class AgentDrawTest < Minitest::Test
     result, _, err = draw({ marks: [{ shape: "circle", text: "Save" }] }, status: 1)
     assert_equal 2, result
     assert_match(/cannot see the screen: the screen is locked/, err)
-    tool = Wrangle::AgentDraw.new(dir: @dir, guard: -> {}, mac: ->(_) {})
+    tool = Wrangle::AgentDraw.new(run: @run, guard: -> {}, mac: ->(_) {})
     _, err = capture_io { assert_equal 2, tool.run("{nope") }
     assert_match(/not JSON/, err)
   end

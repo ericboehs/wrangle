@@ -10,30 +10,35 @@ class AgentToolTest < Minitest::Test
 
   def setup
     super
-    @dir = Dir.mktmpdir
-    @pins = File.join(@dir, "pins")
-    Wrangle::AgentGuard.pin(@pins, "Mail", "com.apple.mail")
+    # The tool's end of what `wrangle agent` tells it while it runs.
+    @input, @user = IO.pipe
+    @run = run_with
     @calls = []
     @answers = []
   end
 
   def teardown
-    FileUtils.remove_entry(@dir)
+    [@input, @user].each(&:close)
     super
   end
 
+  def run_with(**) = Wrangle::AgentRun.new(pins: [%w[Mail com.apple.mail]], input: @input, **)
+
+  # As `wrangle agent` hands it over after a question, with a yes to it.
+  def say_yes(asked = pending) = @run = run_with(pending: asked, approved: asked["digest"])
+
   def tool(front: %w[Mail com.apple.mail], spoken: "write to bob")
     guard = lambda {
-      Wrangle::AgentGuard.new(front:, spoken:, pins: @pins, browser: -> { %w[Safari com.apple.Safari] }, asks: true)
+      Wrangle::AgentGuard.new(front:, spoken:, run: @run, browser: -> { %w[Safari com.apple.Safari] }, asks: true)
     }
-    Wrangle::AgentTool.new(dir: @dir, shot: File.join(@dir, "screen.jpg"), guard:, mac: lambda { |args|
+    Wrangle::AgentTool.new(run: @run, shot: "/run/screen.jpg", guard:, mac: lambda { |args|
       @calls << args
       @answers.shift || ["step 1 ok\n", "", Status.new(0)]
     })
   end
 
-  def file(name) = File.join(@dir, name)
-  def pending = JSON.parse(File.read(file("pending.json")))
+  def pending = @run.pending
+  def yes = @run.instance_variable_get(:@approved)
   def batches = @calls.map { JSON.parse(_1[_1.index("--batch") + 1]).first }
   def strict?(call) = call.include?("--refuse-text")
 
@@ -59,7 +64,7 @@ class AgentToolTest < Minitest::Test
     assert_equal "Let the agent do this in your browser?", pending["question"]
     assert_match(/Why ask:/, pending["detail"])
 
-    File.write(file("approved"), pending["digest"])
+    say_yes
     status, = run_tool(request, 0, spoken: "open example dot org")
     assert_equal 0, status
     assert_equal 1, @calls.size
@@ -87,15 +92,14 @@ class AgentToolTest < Minitest::Test
     assert_equal "Let the agent do this in Mail?", pending["question"]
     assert_match(/\AClick “Send”\nWhy ask: the label may send/, pending["detail"])
 
-    # pi's yes alone is nothing: only `wrangle agent` writes the approval, for that digest.
+    # pi's yes alone is nothing: only `wrangle agent` gives the approval, for that digest.
     asked = pending
     status, _, err = run_tool('click "To" then click "Send" then click "Close"', 1)
     assert_equal 2, status
     assert_includes err, "the screen changed"
-    refute_path_exists file("pending.json")
+    assert_nil pending
 
-    File.write(file("pending.json"), JSON.generate(asked))
-    File.write(file("approved"), asked["digest"])
+    say_yes(asked)
     @calls.clear
     status, = run_tool('click "To" then click "Send" then click "Close"', 1)
     assert_equal 0, status
@@ -107,7 +111,7 @@ class AgentToolTest < Minitest::Test
                  @calls[0].values_at(@calls[0].index("--allow-ask"), @calls[0].index("--allow-ask") + 1)
     refute_includes @calls[1], "--allow-ask"
     assert(@calls.all? { _1.include?("--require-front") })
-    refute_path_exists file("approved")
+    assert_nil yes
 
     # Used once: the same resume again has nothing to go on.
     status, _, err = run_tool('click "To" then click "Send" then click "Close"', 1)
@@ -121,8 +125,7 @@ class AgentToolTest < Minitest::Test
     asked = pending
     [['click "Delete"', 0, {}], ['click "Send"', 0, { front: %w[Mail com.apple.other] }],
      ['click "Sender" then click "Send"', 1, {}]].each do |request, from, options|
-      File.write(file("pending.json"), JSON.generate(asked.merge("from" => from)))
-      File.write(file("approved"), asked["digest"])
+      say_yes(asked.merge("from" => from))
       @calls.clear
       status, _, err = run_tool(request, from, **options)
       assert_equal 2, status, request
@@ -130,10 +133,9 @@ class AgentToolTest < Minitest::Test
       assert_empty @calls
     end
     # A new call clears any leftover yes.
-    File.write(file("pending.json"), JSON.generate(asked))
-    File.write(file("approved"), asked["digest"])
+    say_yes(asked)
     assert_equal Wrangle::AgentTool::ASK, run_tool('click "Send"').first
-    refute_path_exists file("approved")
+    assert_nil yes
     refute_equal asked["nonce"], pending["nonce"]
   end
 
@@ -146,9 +148,7 @@ class AgentToolTest < Minitest::Test
     assert_equal ['the text there reads "Send"'], pending["reasons"]
 
     # After a yes the step runs with its checks and waives exactly that reason; a new one is asked again.
-    asked = pending
-    File.write(file("pending.json"), JSON.generate(asked))
-    File.write(file("approved"), asked["digest"])
+    say_yes
     @calls.clear
     @answers << ["", "Ask: the control there reads \"Delete\"\n", Status.new(4)]
     status, = run_tool('click "Go"', 0)
@@ -161,7 +161,7 @@ class AgentToolTest < Minitest::Test
     @answers << ["", "something\n", Status.new(4)]
     status, = run_tool('click "Go"')
     assert_equal 1, status
-    refute_path_exists file("pending.json")
+    assert_nil pending
     @answers << ["", "Blocked: a password field has the keyboard\n", Status.new(5)]
     status, _, err = run_tool('click "Go"')
     assert_equal 5, status
@@ -189,7 +189,7 @@ class AgentToolTest < Minitest::Test
     status, out, = run_tool('click "Delete"')
     assert_equal 7, status
     assert_match(/click the second "Delete"/, out)
-    refute_path_exists file("pending.json")
+    assert_nil pending
   end
 
   # A live run asked three times about one click on "Delete account": the guard's reason, then the text's, then
@@ -208,7 +208,7 @@ class AgentToolTest < Minitest::Test
                  pending["detail"]
 
     # One yes: the step runs once with a waiver for each reason, and nothing is asked again.
-    File.write(file("approved"), pending["digest"])
+    say_yes
     @calls.clear
     status, = run_tool('click "Delete account"', 0)
     assert_equal 0, status
@@ -216,7 +216,7 @@ class AgentToolTest < Minitest::Test
     refute_includes @calls.first, "--check-only"
     waived = @calls.first.each_index.select { @calls.first[_1] == "--allow-ask" }.map { @calls.first[_1 + 1] }
     assert_equal [label, text, control], waived
-    refute_path_exists file("pending.json")
+    assert_nil pending
   end
 
   def test_a_failed_check_asks_nothing_and_runs_nothing
@@ -225,20 +225,20 @@ class AgentToolTest < Minitest::Test
     assert_equal 5, status
     assert_includes err, "password field"
     assert_equal 1, @calls.size
-    refute_path_exists file("pending.json")
+    assert_nil pending
     # A 4 with no readable question is a failure too.
     @answers << ["", "Asks: [1]\n", Status.new(4)]
     assert_equal 1, run_tool('click "Send"').first
-    refute_path_exists file("pending.json")
+    assert_nil pending
   end
 
   def test_nothing_runs_while_the_user_speaks
-    File.write(file("hold"), "")
+    @user.puts "hold"
     status, out, = run_tool('click "To"')
     assert_equal Wrangle::AgentTool::PAUSED, status
     assert_includes out, "Paused before step 1"
     refute_includes out, "Already done"
-    File.delete(file("hold"))
+    @user.puts "resume"
     @answers << ["ok\n", "", Status.new(0)] << ["", "Ask: the text there reads \"Send\"\n", Status.new(4)]
     run_tool('click "To" then click "Go"')
     assert_equal "Already done, do not do again: Click “To”.", pending["done"]
@@ -249,7 +249,7 @@ class AgentToolTest < Minitest::Test
     mac = tool
     mac.instance_variable_set(:@mac, lambda { |args|
       @calls << args
-      File.write(file("hold"), "")
+      @user.puts "hold"
       ["ok\n", "", Status.new(0)]
     })
     status = nil

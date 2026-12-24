@@ -403,18 +403,92 @@ private func risky() throws -> Plan {
     do { let r = idle.soundLost(); #expect(r.isEmpty) }
 }
 
-@Test func theMicrophoneOpensWithoutVoiceProcessingWhenItMust() throws {
-    struct Broken: Error {}
-    var tried = [Bool]()
-    let plain = try Microphone.open { processing in
-        tried.append(processing)
-        if processing { throw Broken() }
-        return ("engine", processed: false)
+private typealias Opening = Microphone.Opening
+
+@Test func voiceProcessingInTimeIsAllThatIsOpened() {
+    var opening = Opening(began: t0)
+    func step(_ processed: Opening.State, _ plain: Opening.State = .none, using: Opening.Kind? = nil,
+              at now: Double) -> Opening.Step? {
+        opening.step(processed: processed, plain: plain, using: using, settled: true, now: t0 + .seconds(now))
     }
-    #expect(tried == [true, false] && plain.0 == "engine" && !plain.echoFree)
-    #expect(try Microphone.open { ("engine", processed: $0) }.echoFree)
-    #expect(try !Microphone.open { _ in ("engine", processed: false) }.echoFree)
-    #expect(throws: Broken.self) { try Microphone.open { _ -> (Int, processed: Bool) in throw Broken() } }
+    do { let r = step(.none, at: -0.1); #expect(r == nil) }
+    do { let r = step(.none, at: 0); #expect(r == .open(.processed)) }
+    do { let r = step(.opening(since: t0), at: 1.9); #expect(r == nil) }
+    // Running is not hearing.
+    do { let r = step(.silent(since: at(1)), at: 1.9); #expect(r == nil) }
+    do { let r = step(.sounding, at: 1.9); #expect(r == .use(.processed)) }
+    do { let r = step(.sounding, using: .processed, at: 60); #expect(r == nil) }
+}
+
+@Test func aPlainMicrophoneFillsInForSlowVoiceProcessing() {
+    var opening = Opening(began: t0)
+    func step(_ processed: Opening.State, _ plain: Opening.State, using: Opening.Kind? = nil, settled: Bool = true,
+              _ now: Double) -> Opening.Step? {
+        opening.step(processed: processed, plain: plain, using: using, settled: settled, now: at(now))
+    }
+    let slow = Opening.State.opening(since: t0)
+    _ = step(.none, .none, 0)
+    do { let r = step(slow, .none, 2.1); #expect(r == .open(.plain)) }
+    do { let r = step(slow, .opening(since: at(2.1)), 2.2); #expect(r == nil) }
+    do { let r = step(slow, .sounding, 2.6); #expect(r == .use(.plain)) }
+    do { let r = step(slow, .sounding, using: .plain, 8); #expect(r == nil) }
+    // Never while someone speaks or a question is up; then voice processing takes over and the plain one goes.
+    do { let r = step(.sounding, .sounding, using: .plain, settled: false, 8.1); #expect(r == nil) }
+    do { let r = step(.sounding, .sounding, using: .plain, 8.2); #expect(r == .use(.processed)) }
+    do { let r = step(.sounding, .sounding, using: .processed, 8.3); #expect(r == .close(.plain)) }
+    // It never came: closed, and the session goes on without it.
+    do { let r = step(.failed, .sounding, using: .plain, 9); #expect(r == .close(.processed)) }
+    do { let r = step(.silent(since: at(8)), .sounding, using: .plain, 12.1); #expect(r == .close(.processed)) }
+    do { let r = step(slow, .sounding, using: .plain, 30.1); #expect(r == .close(.processed)) }
+    do { let r = step(.none, .sounding, using: .plain, 31); #expect(r == nil) }
+}
+
+@Test func aMicrophoneThatCannotOpenIsTriedAgainOnlyWhenNothingElseMayCome() {
+    var opening = Opening(began: t0)
+    func step(_ processed: Opening.State, _ plain: Opening.State, _ now: Double) -> Opening.Step? {
+        opening.step(processed: processed, plain: plain, using: nil, settled: true, now: at(now))
+    }
+    _ = step(.none, .none, 0)
+    // Voice processing failed: no reason to wait.
+    do { let r = step(.failed, .none, 0.2); #expect(r == .open(.plain)) }
+    do { let r = step(.opening(since: t0), .failed, 3); #expect(r == nil) }
+    do { let r = step(.failed, .failed, 3); #expect(r == .again) }
+    do { let r = step(.failed, .silent(since: at(1)), 5.1); #expect(r == .again) }
+    // Started again: it has its time once more.
+    opening.again(now: at(10))
+    do { let r = step(.opening(since: at(10)), .none, 11); #expect(r == nil) }
+    do { let r = step(.opening(since: at(10)), .none, 12.1); #expect(r == .open(.plain)) }
+    // Given up for the session: only a plain one is opened.
+    var without = Opening(began: t0, voiceProcessing: false)
+    do {
+        let r = without.step(processed: .none, plain: .none, using: nil, settled: true, now: t0)
+        #expect(r == .open(.plain))
+    }
+}
+
+@Test func aChangeVoiceProcessingCausedDoesNotOpenItAllOver() {
+    func after(_ running: Bool, _ unchanged: Bool, same: Bool = true, restarts: Int = 0) -> Microphone.AfterChange {
+        Microphone.afterChange(running: running, unchanged: unchanged, sameDevices: same, restarts: restarts)
+    }
+    #expect(after(true, true) == .keep)
+    #expect(after(true, true, same: false, restarts: 9) == .keep)
+    #expect(after(false, true) == .restart)
+    #expect(after(true, false, restarts: 1) == .restart)
+    // Other headphones, or an engine that will not stay up: a new one.
+    #expect(after(false, true, same: false) == .reopen)
+    #expect(after(false, true, restarts: 2) == .reopen)
+}
+
+@Test func listeningIsSaidOnlyOnceSoundKeepsArriving() {
+    let beat = Microphone.Beat()
+    #expect(!beat.steady(now: t0))
+    beat.beat(t0)
+    #expect(!beat.steady(now: at(0.1)))
+    beat.beat(at(0.25))
+    #expect(beat.steady(now: at(0.3)))
+    #expect(!beat.steady(now: at(0.8)))
+    beat.clear()
+    #expect(beat.last == nil && !beat.steady(now: at(0.3)))
 }
 
 @Test func aSilentMicrophoneIsOpenedAgainButNotForever() {
@@ -568,16 +642,11 @@ private func risky() throws -> Plan {
 
 @Test func aSlowMicrophoneIsKeptWhenSomethingChanges() {
     var health = Microphone.Health(opened: t0)
-    // Changes at start, before any sound, and with the last sound a second old.
-    #expect(health.keeps(running: true, unchanged: true, last: nil, now: at(1)))
-    #expect(health.keeps(running: true, unchanged: true, last: at(1), now: at(2)))
-    #expect(!health.keeps(running: false, unchanged: true, last: at(1.9), now: at(2)))
-    #expect(!health.keeps(running: true, unchanged: false, last: at(1.9), now: at(2)))
     // A change gives its next sound four seconds, but only once: changes without sound do not hide a dead one.
     health.settling(last: at(1), now: at(2))
     health.settling(last: at(1), now: at(5))
-    #expect(health.keeps(running: true, unchanged: true, last: at(1), now: at(5.9)))
-    #expect(!health.keeps(running: true, unchanged: true, last: at(1), now: at(6.1)))
+    #expect(!health.silent(last: at(1), now: at(5.9)))
+    #expect(health.silent(last: at(1), now: at(6.1)))
     #expect(!health.struggling)
 }
 
@@ -602,6 +671,17 @@ private func risky() throws -> Plan {
     ear.muted = true
     ear.stop()
     #expect(ear.muted)
+}
+
+/// A microphone closed before its turn never makes an engine. Nothing here opens one.
+@Test func aMicrophoneClosedBeforeItOpensNeverOpens() async {
+    let (_, source) = AsyncStream.makeStream(of: Mic.Chunk.self)
+    for processed in [true, false] {
+        let mic = Mic(id: 1, voiceProcessing: processed, source: source, level: { _, _ in }, changed: { _ in })
+        mic.close()
+        await #expect(throws: CancellationError.self) { try await mic.open() }
+        #expect(await !mic.look().running)
+    }
 }
 
 @MainActor @Test func aStopRightAfterAYesKeepsTheCommandFromStarting() async {

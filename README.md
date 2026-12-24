@@ -595,7 +595,10 @@ allows nothing but leaves the question up, and the panel asks for a plain “yes
 of quiet is no. The
 microphone uses macOS voice processing, which takes the Mac's own sound out of it, so a video or a reply read
 aloud cannot answer (other apps are ducked as little as macOS allows); if voice processing cannot be turned on, the
-panel says so and spoken yes is off: every question is then a no. Someone else in the room saying “yes” while a
+panel says so and spoken yes is off: every question is then a no. With some USB devices macOS takes many seconds to
+set it up: after two, the session listens without it (spoken yes off, and the panel says so) and changes over once it
+is ready, between sentences and never while a question is up. “Listening…” shows only once sound arrives; until then
+the panel says “Opening microphone…”, and the shortcut cancels. Someone else in the room saying “yes” while a
 question is up is not ruled out. Answers from your agent sessions are only shown, not read aloud, during a session.
 
 **Speech.** FluidAudio's voice detector finds where each sentence starts and ends; [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)

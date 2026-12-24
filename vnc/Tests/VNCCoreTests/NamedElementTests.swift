@@ -83,7 +83,7 @@ final class NamedElementTests: XCTestCase {
         func may(_ batch: String) throws -> Bool { LocalBatch.mayGoBySound(try LocalBatch.parse(batch)) }
         XCTAssertTrue(try may("[\(click)]"))
         for batch in ["[\(click),\(click)]", "[\(click),{\"action\":\"type\",\"text\":\"a\"}]", #"[{"action":"type","text":"rows"}]"#,
-                      #"[{"action":"open","app":"Rows"}]"#, #"[{"action":"click","says":"rows","number":2}]"#,
+                      #"[{"action":"open","app":"Rows"},{"action":"type","text":"a"}]"#, #"[{"action":"click","says":"rows","number":2}]"#,
                       #"[{"action":"click","says":"rows","button":"right"}]"#, #"[{"action":"click","says":"rows","count":2}]"#,
                       #"[{"action":"key","key":"Return"}]"#] {
             XCTAssertFalse(try may(batch), batch)

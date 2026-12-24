@@ -23,20 +23,29 @@ public enum SoundMatch {
 
     public static func choose(_ heard: String, among names: [String]) -> Choice {
         // What sends, deletes or approves is only ever clicked by its own words, heard as such.
-        guard NamedTree.unsaid("", in: [heard], strict: true) == nil else { return .likely([]) }
-        let said = asked(heard).flatMap(readings)
-        var seen = Set<String>()
-        let scored = names.filter { usable($0) && seen.insert(VNCSays.normalize($0)).inserted }
-            .map { (name: $0, score: score(said, $0)) }
-            .filter { $0.score >= near }
-            .sorted { ($0.score, $1.name) > ($1.score, $0.name) }
+        guard harmless(heard) else { return .likely([]) }
+        let scored = ranked(heard, among: names)
         let likely = Choice.likely(scored.prefix(mostLikely).map(\.name))
         guard let best = scored.first, best.score >= clear,
             scored.count == 1 || best.score - scored[1].score >= ahead,
-            numbers(heard) == numbers(best.name), !opposite(heard, best.name),
-            NamedTree.unsaid("", in: [best.name], strict: true) == nil
+            same(heard, best.name), harmless(best.name)
         else { return likely }
         return .clear(best.name)
+    }
+
+    static func harmless(_ text: String) -> Bool { NamedTree.unsaid("", in: [text], strict: true) == nil }
+
+    /// Nothing in them says that they are different things, however alike they sound.
+    static func same(_ heard: String, _ name: String) -> Bool { numbers(heard) == numbers(name) && !opposite(heard, name) }
+
+    /// The names that come near, best first, each once.
+    static func ranked(_ heard: String, among names: [String]) -> [(name: String, score: Double)] {
+        let said = asked(heard).flatMap(readings)
+        var seen = Set<String>()
+        return names.filter { usable($0) && seen.insert(VNCSays.normalize($0)).inserted }
+            .map { (name: $0, score: score(said, $0)) }
+            .filter { $0.score >= near }
+            .sorted { ($0.score, $1.name) > ($1.score, $0.name) }
     }
 
     static func usable(_ name: String) -> Bool {
@@ -180,6 +189,31 @@ public enum SoundMatch {
         // Doubled letters are one sound.
         return found.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
     }
+
+    /// Whether the words heard may stand for an app. An app's name is checked harder than a control's, as the one meant
+    /// may not be installed and then a real one that sounds much alike would open: Box is as near to Books (0.93) as
+    /// Cloud is to Claude, Photomator to Automator (0.91) and VS Code to Xcode (0.84). So it must begin with the same
+    /// sound, or one close to it, and a name of up to four sounds must sound the same.
+    /// One that is the beginning of the other was heard as a word of its own: Ghost, Blend and Calendars are other apps
+    /// than Ghostty, Blender and Calendar.
+    static func mayBeApp(_ heard: String, _ name: String) -> Bool {
+        let (one, other) = (words(heard).joined(), words(name).joined())
+        guard one == other || !(one.hasPrefix(other) || other.hasPrefix(one)), !otherApps.contains(one) else { return false }
+        return readings(heard).contains { said in
+            readings(name).contains { there in
+                let begins = said[0] == there[0] || (vowels.contains(said[0]) && vowels.contains(there[0]))
+                    || close.contains([said[0], there[0]])
+                return begins && alike(said, there) >= (max(said.count, there.count) <= shortApp ? sameSound : clear)
+            }
+        }
+    }
+
+    /// Real apps that no rule tells from another by sound, as they were found: Mosaic from Music, Ghostery from
+    /// Ghostty, Cloudy from Claude, Shortcut from Shortcat, Magnify from
+    /// Magnifier.
+    static let otherApps: Set<String> = ["mosaic", "ghostery", "cloudy", "shortcut", "magnify"]
+    static let shortApp = 4
+    static let sameSound = 0.95
 
     // MARK: How far apart
 

@@ -15,7 +15,8 @@ enum NamedElements {
     }
 
     static var picked: Picked?
-    /// `--by-sound`, from Wrangle Voice for one plain click: words that are nowhere may be a name heard wrongly.
+    /// `--by-sound`, from Wrangle Voice for one plain click, or one app to open or hide: a name that is nowhere may have
+    /// been heard wrongly.
     static var bySound = false
     /// The name clicked in place of the words heard, and the names that came near when none was.
     static var sounded: (heard: String, name: String)?

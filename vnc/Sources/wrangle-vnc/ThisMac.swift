@@ -129,7 +129,10 @@ enum ThisMac {
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
         }
         guard !NamedElements.bySound || (!strict && allowedAsks.isEmpty && LocalBatch.mayGoBySound(parts)) else {
-            throw VNCUsageError("--by-sound takes one plain click by its words, and nothing else")
+            throw VNCUsageError("--by-sound takes one plain click by its words, or one app to open or hide, and nothing else")
+        }
+        if NamedElements.bySound, let name = LocalBatch.appToFind(parts[0]), let app = try heardApp(name, part: parts[0]) {
+            if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
         case .steps, .wheel, .select, .place:
@@ -214,12 +217,36 @@ enum ThisMac {
     // MARK: Apps
 
     private static func path(of name: String) throws -> String {
+        if let soundedApp, soundedApp.app.name == name { return soundedApp.app.path }
+        guard let path = try installedPath(of: name) else { throw VNCUsageError(AppNames.missing(name)) }
+        return path
+    }
+
+    /// The app that opens or hides in place of the name heard, which no app has.
+    private static var soundedApp: (heard: String, app: NamedApp)?
+
+    private static func identity(_ app: NamedApp) -> String { Bundle(path: app.path)?.bundleIdentifier ?? app.path }
+
+    /// With --by-sound: nil when an app has the name, else the one that sounds like it. Throws when that is not clear.
+    private static func heardApp(_ name: String, part: LocalPart) throws -> NamedApp? {
+        let running = regular()
+        if case .hideApp = part, try find(name, among: running) != nil { return nil }
+        guard try installedPath(of: name) == nil else { return nil }
+        let there = running.compactMap { app in
+            app.bundleURL.map { NamedApp(name: app.localizedName ?? "", path: $0.path) }
+        }
+        switch AppNames.bySound(name, in: there + installed(), identity: identity) {
+        case .clear(let app):
+            soundedApp = (FocusGuard.quoteLine(name), app)
+            return app
+        case .near(let names): throw VNCUsageError(AppNames.missing(name, near: names))
+        }
+    }
+
+    private static func installedPath(of name: String) throws -> String? {
         // The exact name wins; only when there is none do spaces and hyphens stop counting.
         if let path = NSWorkspace.shared.fullPath(forApplication: name) { return path }
-        if let app = try AppNames.match(name, in: installed(), identity: { Bundle(path: $0.path)?.bundleIdentifier ?? $0.path }) {
-            return app.path
-        }
-        throw VNCUsageError("there is no app named \"\(name)\"")
+        return try AppNames.match(name, in: installed(), identity: identity)?.path
     }
 
     /// The apps in the usual folders and one folder down (such as /Applications/Utilities), each by its file name
@@ -272,12 +299,28 @@ enum ThisMac {
         }
         try await settle(on: running.processIdentifier, named: app)
         if announced { print("open \"\(running.localizedName ?? app)\" ok") }
+        sayHeard("opened", running.localizedName ?? app)
+    }
+
+    private static func sayHeard(_ done: String, _ name: String) {
+        guard let soundedApp else { return }
+        print("Heard “\(soundedApp.heard)”, \(done) “\(FocusGuard.quoteLine(name))”")
+    }
+
+    private static func regular() -> [NSRunningApplication] {
+        CFRunLoopRunInMode(.defaultMode, 0.005, false)
+        return NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
     }
 
     private static func running(named name: String) throws -> NSRunningApplication {
-        CFRunLoopRunInMode(.defaultMode, 0.005, false)
-        let regular = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-        guard let found = try find(name, among: regular) else { throw VNCUsageError("\(name) is not running") }
+        if let soundedApp, soundedApp.app.name == name {
+            // By the app itself: its file may be called something else than what macOS shows.
+            let id = identity(soundedApp.app)
+            guard let found = regular().first(where: { $0.bundleURL?.path == soundedApp.app.path || $0.bundleIdentifier == id })
+            else { throw VNCUsageError("\(AppNames.missing(soundedApp.heard)); \"\(name)\" sounds like it and is not running") }
+            return found
+        }
+        guard let found = try find(name, among: regular()) else { throw VNCUsageError("\(name) is not running") }
         return found
     }
 
@@ -297,6 +340,7 @@ enum ThisMac {
         guard isHidden(target) else { throw VNCTransportError("could not hide \(name)") }
         if !pinned, expected == target.processIdentifier { expected = frontmost() }
         print("hide \"\(target.localizedName ?? name)\" ok")
+        sayHeard("hid", target.localizedName ?? name)
     }
 
     /// Moves and sizes the front app's window. Nothing is typed or clicked.

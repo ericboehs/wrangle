@@ -74,4 +74,15 @@ final class LocalBatchTests: XCTestCase {
         XCTAssertEqual(parts.count, 2)
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"hide"}]"#))
     }
+
+    func testOnlyALoneClickOrAppGoesBySound() throws {
+        func may(_ steps: String) throws -> Bool { LocalBatch.mayGoBySound(try LocalBatch.parse("[\(steps)]")) }
+        let click = #"{"action":"click","says":"Rose"}"#
+        let open = #"{"action":"open","app":"Botswana"}"#, hide = #"{"action":"hide","app":"Botswana"}"#
+        for step in [click, open, hide] { XCTAssertTrue(try may(step), step) }
+        for steps in ["\(open),\(click)", "\(hide),\(open)", "\(click),\(hide)", #"{"action":"open","url":"https://example.com"}"#,
+                      #"{"action":"key","key":"super+q"}"#, #"{"action":"type","text":"a"}"#, #"{"action":"place","to":"left-half"}"#] {
+            XCTAssertFalse(try may(steps), steps)
+        }
+    }
 }

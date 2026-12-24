@@ -56,7 +56,11 @@ public enum Risk {
             ai || chatBundles.contains(bundle.lowercased()) || words.contains(where: chats.contains)
                 || chats.contains(words.joined())
         }
-        var ai: Bool { aiBundles.contains(bundle.lowercased()) || words.contains(where: ais.contains) }
+        /// However the name is spaced: speech gives "Chat GPT" as often as "ChatGPT".
+        var ai: Bool {
+            let joined = words.joined()
+            return aiBundles.contains(bundle.lowercased()) || ais.contains(where: joined.contains)
+        }
         var terminal: Bool {
             terminalBundles.contains(bundle.lowercased()) || words.contains(where: terminals.contains)
         }

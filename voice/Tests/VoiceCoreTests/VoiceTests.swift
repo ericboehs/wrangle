@@ -74,8 +74,8 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
 @Test func aiAppsAskBeforeAnApproval() throws {
     let click = { (label: String) in #"{"action":"click","says":"\#(label)"}"# }
     let key = { (combo: String) in #"{"action":"key","key":"\#(combo)"}"# }
-    for (app, bundle) in [("Claude", ""), ("ChatGPT", ""), ("Codex", ""), ("X", "com.anthropic.claudefordesktop"),
-                          ("X", "com.openai.chat"), ("X", "com.openai.codex")] {
+    for (app, bundle) in [("Claude", ""), ("ChatGPT", ""), ("chat GPT", ""), ("Chat G.P.T.", ""), ("Codex", ""),
+                          ("X", "com.anthropic.claudefordesktop"), ("X", "com.openai.chat"), ("X", "com.openai.codex")] {
         for label in ["Approve", "Run", "Run tests", "Yes", "Continue", "Always allow", "Allow once", "OK", "Try again", "Send"] {
             #expect(try risky(click(label), app: app, bundle: bundle), "\(app): \(label)")
         }

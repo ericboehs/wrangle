@@ -206,6 +206,7 @@ module Wrangle
       return unless @request
 
       end_tool if @request[:halted]
+      release_pointer
       hold(false)
       @failure ? failed(@failure) : reply
       @request = nil

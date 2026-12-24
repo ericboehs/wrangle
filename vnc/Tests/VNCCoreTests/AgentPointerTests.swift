@@ -35,6 +35,21 @@ final class AgentPointerTests: XCTestCase {
         XCTAssertEqual(told(), "move 10 -21 350\nclick 10 21\nscroll down\nkeys a click 1 1\n")
     }
 
+    func testTheMacCursorIsHiddenOnlyWhileABluePointerCanShow() {
+        XCTAssertTrue(pointer().leads)
+        XCTAssertEqual(pointer().shown, 5.35, accuracy: 0.001)
+        pointer().rest()
+        XCTAssertEqual(told(), "rest\n")
+        for off in ["WRANGLE_SHOW_POINTER": "0", "WRANGLE_POINTER_WARP": "1"] {
+            XCTAssertFalse(pointer([off.key: off.value]).leads)
+            pointer([off.key: off.value]).rest()
+        }
+        XCTAssertEqual(told(), "")
+        close(reader)
+        reader = -1
+        XCTAssertFalse(pointer().leads)
+    }
+
     func testTurnedOffNothingIsSentAndNothingWaits() {
         let off = pointer(["WRANGLE_SHOW_POINTER": "0", "WRANGLE_OVERLAY_STARTING": "1"])
         XCTAssertFalse(off.move(to: .zero))

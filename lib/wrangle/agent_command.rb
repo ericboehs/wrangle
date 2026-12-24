@@ -26,6 +26,8 @@ module Wrangle
       false
     end
 
+    def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
     # Returns once the tool has exited: TERM lets it release keys and buttons, KILL if it is still there after GRACE.
     def end_tool
       id = tool_group or return
@@ -263,7 +265,7 @@ module Wrangle
         stop("Agent stopped")
         Process.wait(@pid)
       end
-      end_tool
+      end_steps
       [*threads, @terminal_reader].compact.each(&:kill)
       traps&.each { |sig, previous| Signal.trap(sig, previous) }
       pipes.each { _1&.close unless _1&.closed? }
@@ -327,8 +329,6 @@ module Wrangle
       sleep 0.05 until clock > @stopping + GRACE
       signal("KILL")
     end
-
-    def clock = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     def pi_event(data)
       case data["type"]
@@ -431,6 +431,7 @@ module Wrangle
     end
 
     def answer
+      release_pointer
       message = @message || {}
       text = Array(message["content"]).filter_map { |part| part["text"] if part["type"] == "text" }.join("\n")
       if text.strip.empty? || %w[error aborted length toolUse].include?(message["stopReason"])

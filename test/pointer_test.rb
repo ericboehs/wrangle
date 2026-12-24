@@ -58,6 +58,17 @@ class PointerAutostartTest < Minitest::Test
     assert_equal 2, @children.size
   end
 
+  # this-mac waits for an overlay only when this very request started it.
+  def test_a_request_says_whether_it_started_the_overlay
+    Wrangle::Pointer.show_here(env: @env, process: self)
+    assert_equal "1", @env.delete("WRANGLE_OVERLAY_STARTING")
+    Wrangle::Pointer.show_here(env: @env, process: self)
+    refute @env.key?("WRANGLE_OVERLAY_STARTING")
+    @children.first.close
+    Wrangle::Pointer.show_here(env: @env.merge!("WRANGLE_SHOW_POINTER" => "0"), process: self)
+    refute @env.key?("WRANGLE_OVERLAY_STARTING")
+  end
+
   def test_no_spawn_when_disabled_or_already_reading
     %w[WRANGLE_SHOW_POINTER WRANGLE_OVERLAY_AUTOSTART].each do |key|
       Wrangle::Pointer.autostart(env: @env.merge(key => "0"), process: self)

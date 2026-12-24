@@ -217,7 +217,9 @@ module Wrangle
     end
 
     # The screen tool is built now, not during the first request, where it looks like a long silence.
+    # The overlay that shows its pointer and keys is built and started too, in the background.
     def prepare
+      Pointer.autostart
       VncTool.binary
     rescue DriverError => e
       warn "the screen tool could not be built yet: #{e.message}"

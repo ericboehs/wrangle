@@ -1001,6 +1001,8 @@ enum ThisMac {
             }
             let copies = [.copy, .cut].contains(ClipboardKey(keysyms))
             let change = NSPasteboard.general.changeCount
+            await overlayStarted()
+            pointer.keys(AgentPointer.caption(key: keysyms, secret: AgentPointer.types(keysyms) && secretFocus()))
             try press(keysyms, combo: combo)
             if copies { try await copied(since: change) }
             if FocusGuard.rereadsFront(strict: strict, keysyms: keysyms) {
@@ -1008,6 +1010,14 @@ enum ThisMac {
                 expected = frontmost()
             }
         case .type(_, let runs):
+            await overlayStarted()
+            let typed = runs.map { run -> String in
+                switch run {
+                case .keys(let keysyms): return keysyms.map(text(of:)).joined()
+                case .paste(let text): return text
+                }
+            }
+            pointer.keys(AgentPointer.caption(typed: typed.joined(), secret: secretFocus()))
             for (number, run) in runs.enumerated() {
                 switch run {
                 case .keys(let keysyms): try await type(keysyms.map(text(of:)), first: number == 0)
@@ -1017,6 +1027,7 @@ enum ThisMac {
         case .click(_, let button, let count):
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            try await glide(to: point)
             // With `expect` the step already says what must follow.
             guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count) }
             move(to: point)
@@ -1033,6 +1044,48 @@ enum ThisMac {
         default:
             throw VNCUsageError(usage)
         }
+    }
+
+    // MARK: Showing the user
+
+    private static let pointer = AgentPointer(environment: ProcessInfo.processInfo.environment)
+    private static var waitedForOverlay = false
+
+    /// Gives an overlay started for this request a moment to come up, once.
+    private static func overlayStarted() async {
+        guard !waitedForOverlay else { return }
+        waitedForOverlay = true
+        let deadline = Date().addingTimeInterval(pointer.patience)
+        while !pointer.ready, Date() < deadline { try? await pause(0.02) }
+    }
+
+    /// The blue pointer goes there first. The page may change on the way: then nothing is clicked.
+    private static func glide(to point: CGPoint) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        await overlayStarted()
+        guard pointer.ready else { return }
+        limitAccessibility()
+        let before = controlTexts(at: point)
+        guard pointer.move(to: point) else { return }
+        try await pause(Double(pointer.milliseconds) / 1000)
+        guard controlTexts(at: point) == before else {
+            throw VNCTransportError("what is under the pointer changed; nothing was clicked")
+        }
+    }
+
+    /// Whether a caption may only count what is typed: a password field, one named like it, or no field that reads.
+    private static func secretFocus() -> Bool {
+        limitAccessibility()
+        guard !IsSecureEventInputEnabled(),
+            let field = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)),
+            FocusGuard.textRoles.contains(role(field) ?? ""), !isPassword(field)
+        else { return true }
+        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
+            .compactMap { attribute(field, $0) as? String }
+        if let label = element(attribute(field, kAXTitleUIElementAttribute)) {
+            names += [kAXTitleAttribute, kAXValueAttribute].compactMap { attribute(label, $0) as? String }
+        }
+        return AgentPointer.namesSecret(names)
     }
 
     private static func pause(_ seconds: Double) async throws {
@@ -1178,6 +1231,7 @@ enum ThisMac {
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
             if pinned { try checkFront() }
             try checkControl(at: point, askable: number == 1)
+            if number == 1 { pointer.click(at: point) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))
@@ -1274,6 +1328,7 @@ enum ThisMac {
         }
         // Both ends are looked at before either is pressed.
         for point in points { try checkText(at: point) }
+        try await glide(to: points[0])
         try await press(at: points[0], extending: false)
         try await pause(0.15)
         try await press(at: points[1], extending: true)
@@ -1351,6 +1406,8 @@ enum ThisMac {
         defer { if let home { move(to: home) } }
         try await pause(0.05)
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+        _ = pointer.move(to: point)
+        pointer.scroll(up: to == .up || to == .top)
         for turn in to.turns(by: share, height: window.height) {
             try checkFront()
             CGEvent(
@@ -1412,10 +1469,13 @@ enum ThisMac {
         }?[kCGWindowOwnerPID as String] as? pid_t
     }
 
-    /// Front to back.
+    /// Front to back, without the overlay that shows the pointer: clicks pass through it.
     private static func windows() -> [[String: Any]] {
-        CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).filter {
+                !AgentPointer.isOverlay(owner: $0[kCGWindowOwnerName as String] as? String,
+                                        layer: $0[kCGWindowLayer as String] as? Int)
+            }
     }
 
     private static func windowNumbers() -> Set<Int> {

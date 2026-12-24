@@ -22,11 +22,15 @@
   maximize and almost maximize, center, bigger and smaller, "move the window left", next or previous display, full
   screen, minimize and restore. "Next space" switches spaces. The voice agent can do the same.
 - `wrangle do` and `wrangle voice` go to a browser tab by number: "go to the second tab", "click the 2nd tab", "tab two",
-  "switch to the last tab", and with an app, "go to the 2nd tab in Safari", which brings it forward first. "Next tab in Chrome" and
-  "close this tab" work too. "Last tab" alone still means the previous one.
+  "switch to the last tab", and with an app, "go to the 2nd tab in Safari", which brings it forward first.
+  "Next tab in Chrome" and "close this tab" work too. "Last tab" alone still means the previous one.
 - Scrolling by an amount, without a model: “scroll up just a little bit”, “slightly”, “a bit more”, “scroll way down”,
   “a lot”, “half a page”, “two pages”, and “scroll to the top”, in `wrangle voice` and `wrangle do` on the Mac and
   Linux. The voice agent can ask for the same amounts.
+- `wrangle voice`, its agent and `wrangle do` on this Mac show what they do, as the Safari and desktop drivers do: the
+  blue pointer glides to a click before it lands (350 ms; `WRANGLE_POINTER_MS`), and a caption shows keys (`⌘T`) and
+  typed text. In a password field, or one that cannot be read, it shows only a character count.
+  `WRANGLE_SHOW_POINTER=0` turns it all off.
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 

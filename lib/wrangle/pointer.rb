@@ -35,9 +35,16 @@ module Wrangle
         pid = launch_overlay(path, lock, process)
         lock.truncate(0)
         lock.puts(pid)
+        pid
       end
     rescue SystemCallError, IOError
       nil
+    end
+
+    # For a request on this Mac (`wrangle do`, the voice agent), whose clicks and keys this-mac sends. When the
+    # overlay had to be started, this-mac's first event waits a moment for it.
+    def show_here(env: ENV, process: Process)
+      env["WRANGLE_OVERLAY_STARTING"] = "1" if autostart(env:, process:)
     end
 
     def missing_reader?(path)

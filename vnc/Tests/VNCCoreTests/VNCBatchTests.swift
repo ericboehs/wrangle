@@ -393,6 +393,58 @@ final class VNCBatchTests: XCTestCase {
         XCTAssertGreaterThan(clicked.looks, 3)
     }
 
+    /// Clicks "Sort", which the screen says in `places`, with `more` in the step.
+    private func clickOneOf(_ places: [(Int, Int)], _ more: [String: Any] = [:]) async throws
+        -> (at: [VNCBatchPoint], outcome: VNCBatchOutcome, reports: [String])
+    {
+        let step = ["action": "click", "says": "Sort"].merging(more) { $1 }
+        let steps = try VNCBatch.parse(try json([step, ["action": "key", "key": "a"]]), asciiOnly: false)
+        var sent: [VNCBatchPoint] = []
+        var reports: [String] = []
+        let outcome = try await VNCBatchRunner.run(
+            steps: steps, baseline: screen(), state: nil, lastPointer: nil,
+            send: { _, targets in sent += targets }, refresh: { self.screen() }, pace: { _ in },
+            report: { reports.append($0) },
+            recognize: { _ in places.map { OCRLine(text: "Sort", confidence: 1, x: $0.0, y: $0.1, w: 40, h: 10) } })
+        return (sent, outcome, reports)
+    }
+
+    func testANumberPicksOneOfSeveralPlaces() async throws {
+        let places = [(10, 90), (10, 30), (100, 31)]
+        for (number, x, y) in [(1, 30, 35), (2, 120, 36), (3, 30, 95), (-1, 30, 95)] {
+            let ran = try await clickOneOf(places, ["number": number])
+            XCTAssertEqual(ran.at, [VNCBatchPoint(x: x, y: y)])
+            XCTAssertEqual(ran.outcome.completed, 2)
+        }
+        let second = try await clickOneOf(places, ["number": 2])
+        XCTAssertEqual(second.reports[0], "step 1 click #2 \"Sort\" at 120,36 ok")
+    }
+
+    func testSeveralPlacesAreListedAsANumberCountsThem() async throws {
+        let ran = try await clickOneOf([(10, 90), (10, 30)])
+        XCTAssertTrue(ran.at.isEmpty)
+        XCTAssertTrue(ran.outcome.unresolved)
+        XCTAssertEqual(ran.reports, [
+            "step 1 click \"Sort\" STOPPED: 2 places on the screen say that, none new; say which by its number",
+            "  1. \"Sort\" at 10,30 40x10", "  2. \"Sort\" at 10,90 40x10",
+        ])
+        let far = try await clickOneOf([(10, 90)], ["number": 2])
+        XCTAssertTrue(far.outcome.unresolved && far.at.isEmpty)
+        XCTAssertEqual(far.reports.first, "step 1 click #2 \"Sort\" STOPPED: only 1 on the screen says that")
+        let none = try await clickOneOf([])
+        XCTAssertTrue(none.outcome.unresolved && none.at.isEmpty)
+    }
+
+    func testANumberGoesOnlyWithWordsToClick() throws {
+        for bad: [String: Any] in [
+            ["action": "click", "says": "Sort", "number": 0], ["action": "click", "says": "Sort", "number": -2],
+            ["action": "click", "says": "Sort", "number": "2"], ["action": "click", "x": 1, "y": 1, "number": 2],
+            ["action": "scroll", "says": "Sort", "number": 2],
+        ] { XCTAssertThrowsError(try VNCBatch.parse(try json([bad]), asciiOnly: false), "\(bad)") }
+        XCTAssertEqual(FocusGuard.placeReason(x: 401, y: 699), FocusGuard.placeReason(x: 398, y: 702))
+        XCTAssertNotEqual(FocusGuard.placeReason(x: 400, y: 300), FocusGuard.placeReason(x: 400, y: 700))
+    }
+
     /// Clicks, then types, with an `expect` on the click that comes true after `opensAfter` looks.
     private func expectDialog(opensAfter: Int) async throws -> (sent: Int, outcome: VNCBatchOutcome, reports: [String]) {
         let steps = try VNCBatch.parse(
@@ -431,6 +483,7 @@ final class VNCBatchTests: XCTestCase {
         XCTAssertEqual(ran.sent, 1, "nothing after the step that missed is sent")
         XCTAssertEqual(ran.outcome.completed, 0)
         XCTAssertEqual(ran.outcome.stoppedAt, 0)
+        XCTAssertFalse(ran.outcome.unresolved, "it was sent")
         XCTAssertEqual(ran.reports, ["step 1 click 5,5 STOPPED: sent, but the screen does not say \"Sort\""])
     }
 

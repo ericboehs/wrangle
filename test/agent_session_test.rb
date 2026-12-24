@@ -5,6 +5,10 @@ require "open3"
 require "timeout"
 
 class AgentSessionTest < Minitest::Test
+  SAID = "step 1 click STOPPED: 2 places say that\n  1. \"Private\" at 1,2 3x4\nNothing was clicked."
+  FAILED = JSON.generate(type: "tool_execution_end", toolName: "act", isError: true,
+                         result: { content: [{ type: "text", text: SAID }] })
+
   def setup
     super
     skip "macOS only" unless Wrangle::VoiceCommand.mac?
@@ -45,6 +49,7 @@ class AgentSessionTest < Minitest::Test
           File.write(File.join(dir, 'hold'), '')
           exit 3 if text.include?('crash')
           next if text.include?('wait')
+          puts #{FAILED.inspect}, #{FAILED.sub("true", "false").inspect} if text.include?('fail')
           reply = text.include?('mumble') ? '(silent)' : "Did \#{text}?"
           puts JSON.generate(type: 'message_end', message: { role: 'assistant', stopReason: 'stop',
                                                              content: [{ type: 'text', text: reply }] })
@@ -156,6 +161,13 @@ class AgentSessionTest < Minitest::Test
       end
     end
     assert_equal "true", File.read("#{@fake}.held")
+  end
+
+  # For the app's trace: why an act step failed, without what else the screen says.
+  def test_a_failed_step_says_why
+    lines, = session({ type: "request", id: 4, text: "fail", app: "Notes" })
+    problems = lines.select { _1["type"] == "problem" }.map { _1.values_at("request", "text") }
+    assert_equal [[4, "step 1 click STOPPED: 2 places say that\nNothing was clicked."]], problems
   end
 
   def test_every_line_names_its_request

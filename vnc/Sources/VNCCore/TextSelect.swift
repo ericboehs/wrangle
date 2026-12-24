@@ -167,20 +167,23 @@ public struct TextSelection: Equatable, Sendable {
     static func places(_ query: String, in lines: [OCRLine]) -> [VNCSaysMatch] {
         let found = VNCSays.matches(query: query, in: lines)
         guard found.isEmpty else { return found }
-        let bare = { (text: String) in
-            text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .punctuationCharacters) }
-                .filter { !$0.isEmpty }.joined(separator: " ")
+        return VNCSays.matches(query: bare(query), in: lines.map(bare))
+    }
+
+    static func bare(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    static func bare(_ line: OCRLine) -> OCRLine {
+        var line = line
+        line.text = bare(line.text)
+        line.words = line.words.compactMap { word in
+            var word = word
+            word.text = bare(word.text)
+            return word.text.isEmpty ? nil : word
         }
-        return VNCSays.matches(query: bare(query), in: lines.map { line in
-            var line = line
-            line.text = bare(line.text)
-            line.words = line.words.compactMap { word in
-                var word = word
-                word.text = bare(word.text)
-                return word.text.isEmpty ? nil : word
-            }
-            return line
-        })
+        return line
     }
 }
 
@@ -213,6 +216,12 @@ public enum ClipboardKey: Equatable, Sendable {
 }
 
 extension FocusGuard {
+    /// Asked with whatever else is asked about a click on one of several places alike. Coarse: OCR moves a little.
+    public static func placeReason(x: Double, y: Double) -> String {
+        let near = { (value: Double) in Int((value / 20).rounded()) * 20 }
+        return "several places say it; this is the one near \(near(x)),\(near(y)) on the screen"
+    }
+
     /// Where a press may put the cursor to select text: on text, never on a control that does something when clicked.
     /// `roles`: the element under the pointer first, then what it is in. Nothing readable refuses.
     /// `pressable`: something there or around it can be pressed, or would not say.

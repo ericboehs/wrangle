@@ -37,6 +37,7 @@ module Wrangle
       return ask("this may approve or start something in #{app}") if label.match?(AI_APPROVALS)
 
       ask("you did not name this in #{app}") unless said?(label)
+      ask("several places in #{app} say this, and the agent picked one") if step["number"]
     end
 
     # Space presses whatever button has the keyboard.

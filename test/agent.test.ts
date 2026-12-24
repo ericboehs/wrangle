@@ -130,3 +130,14 @@ test("draws on text or on a point of the last picture", async () => {
   (globalThis as any).respond = () => ({ code: 1, stdout: "Not drawn: “Nope” is not on the screen.\nNothing was drawn.\n" });
   await assert.rejects(tools.get("draw").execute("id", { marks: [{ shape: "box", text: "Nope" }] }), /not on the screen/);
 });
+
+// The model picks one of several from the places the tool lists, so they reach it whole, with what else went wrong.
+test("a failed step says why, with the places to choose from", async () => {
+  const tools = await load();
+  (globalThis as any).respond = (cmd: string) => cmd === "/usr/bin/sips" ? undefined
+    : { code: 7, stdout: "step 1 click \"M6\" STOPPED: 2 places\n  1. \"M6\" at 1,2 3x4\nshot /run/screen.jpg 9x9\n", stderr: "no picture: gone\n" };
+  await assert.rejects(tools.get("act").execute("id", { request: 'click "M6"' }, undefined, undefined, {}), (error: Error) => {
+    assert.equal(error.message, "step 1 click \"M6\" STOPPED: 2 places\n  1. \"M6\" at 1,2 3x4\nno picture: gone");
+    return true;
+  });
+});

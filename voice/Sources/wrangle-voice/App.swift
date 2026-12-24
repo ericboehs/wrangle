@@ -681,6 +681,11 @@ final class App: NSObject {
         panel.show(.working, plan.request, detail: "Running…", hint: Hint.working(chord))
         do {
             let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
+            if agent != nil, !dry, Plan.handsOver(status, direct: direct), session.delegate() {
+                trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
+                startAgent(plan.request, app: plan.app, number: number)
+                return
+            }
             guard status == 0 else { throw Problem(output) }
             pasted = plan.leavesPaste(pasted)
             done(plan.report(output), as: .done, number: number)
@@ -820,6 +825,7 @@ final class App: NSObject {
                 let hud = panel.isVisible ? panel.frame : .zero
                 overlay.show(marks, avoiding: avoid, panel: bubble.place.map { hud.isEmpty ? $0 : hud.union($0) } ?? hud)
             }
+        case .problem: break
         case .done(let text): return (text, 0)
         case .failed(let text): return (text, 1)
         }

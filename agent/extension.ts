@@ -33,7 +33,9 @@ export default function (pi: ExtensionAPI) {
   async function call(args: string[], signal?: AbortSignal) {
     const { stdout, stderr, code } = await tool([script, "agent-tool", ...args], signal);
     if (code === 0 || code === ASK || code === PAUSED) return { stdout, code };
-    throw new Error(stderr.trim() || stdout.trim() || `Exit ${code}`);
+    // Both: stdout says which step stopped and lists the places to choose from, stderr what else went wrong.
+    const why = [stdout.replace(/^(shot|display) .*$/gm, ""), stderr].map((text) => text.trim()).filter(Boolean).join("\n");
+    throw new Error(why || `Exit ${code}`);
   }
 
   // The tool leads a process group of its own, whose number it leaves in the run's folder for `wrangle agent`. A stop
@@ -110,7 +112,7 @@ export default function (pi: ExtensionAPI) {
   });
   pi.registerTool({
     name: "act", label: "Act", executionMode: "sequential",
-    description: 'Act and see the result. Use click "label", double click, type "text", select "words" (or select from "words" to "words", select the second paragraph), copy, cut, paste, press cmd+f, scroll down/up (also with an amount: a little, half a page, two pages, a lot; or to the top/bottom), window positions (left half, top right quarter, first third, center, maximize, next display, restore…), open APP or URL (with a path or query, in full: https://site.com/path?q=1). Join with then.',
+    description: 'Act and see the result. Use click "words on screen" (when several places say them: click the second "words", counted from the top, then left to right; also first, 4th, last), double click, type "text", select "words" (or select from "words" to "words", select the second paragraph), copy, cut, paste, press cmd+f, scroll down/up (also with an amount: a little, half a page, two pages, a lot; or to the top/bottom), window positions (left half, top right quarter, first third, center, maximize, next display, restore…), open APP or URL (with a path or query, in full: https://site.com/path?q=1). Join with then.',
     parameters: Type.Object({ request: Type.String({ minLength: 1 }) }),
     async execute(_, { request }, signal, __, ctx) {
       const now = await read("turn");

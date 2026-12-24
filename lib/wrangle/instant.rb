@@ -14,6 +14,8 @@ module Wrangle
   # request with any part that is not understood is refused whole, before anything is sent.
   class Instant
     class NotUnderstood < Error; end
+    # A click whose target is told by what it is like, not by its label.
+    class Describes < NotUnderstood; end
 
     # phrase => [Linux key, macOS key]
     KEYS = {
@@ -68,6 +70,25 @@ module Wrangle
     # On this computer an app is brought forward by opening it. "focus on the search bar" is not an app.
     FOCUS = /\A(?:switch to|focus(?: on)?|bring up)\s+(?!(?:the|this|that|my|a|an|on)\b)(\S+(?:\s+\S+){0,2})\z/i
     MAX_STEPS = 16
+    QUOTED = /\A(?:"[^"]*"|“[^”]*”)\z/
+    # 'click the second "Add to cart"': one of several places that say it, counted from the top.
+    WHICH = /\A(?:the\s+)?(?<number>#{(SelectPhrase::NUMBERS.keys - ["only"]).join("|")}|[1-9]\d{0,2}(?:st|nd|rd|th))\s+
+             (?<says>"[^"]+"|“[^”]+”)\z/ix
+    # A target told by what it is like or where it stands, which takes eyes: "the one with the M6 chip in the title",
+    # "the second Add to cart", "the top result". Speech writes names with capitals, so "The Last Kingdom", "First
+    # Name" and "The One Show" stay labels.
+    THING = "(?:ones?|results?|links?|buttons?|items?|options?|entry|entries|rows?|pictures?|images?|photos?|videos?|" \
+            "titles?|products?|articles?|stor(?:y|ies)|posts?|messages?|emails?|tabs?|icons?|box|field|checkbox)"
+    ORDINAL = "(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\\d+(?:st|nd|rd|th))"
+    DESCRIBES = [
+      /\A(?:the|this|that)\s+ones?\z/,
+      /\A(?:the|this|that|an?|any)\s+(?:\S+\s+){0,2}?#{THING}\s+
+         (?:with|without|that|which|whose|who|where|saying|says|called|named|containing|showing|about|from|for|by|
+            in|on|at|under|below|above|next\s+to|beside|near)\s/x,
+      /\Athe\s+(?:very\s+)?#{ORDINAL}\s/,
+      /\Athe\s+(?:top|bottom|upper|lower|topmost)\s+(?:\S+\s+)?#{THING}\z/,
+      /\A(?:#{ORDINAL}|top|bottom)\s+(?:one|result|link|button)\z/
+    ].freeze
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
     def initialize(mac: false, launcher: nil, here: false, linux: false)
@@ -189,10 +210,21 @@ module Wrangle
       return unless verb
 
       # Speech ends a sentence with a full stop; one inside quotes, or an ellipsis, belongs to the name.
-      label = unquote(target.sub(/(?<!\.)\.\z/, ""))
+      target = target.sub(/(?<!\.)\.\z/, "")
+      which = target.match(WHICH) unless @here && @linux
+      label = unquote(which ? which[:says] : target)
       return if label.empty?
 
-      [{ "action" => "click", "says" => label, **CLICKS.fetch(verb.downcase), "wait" => 0.2 }]
+      describes!(target) unless which
+      { "action" => "click", "says" => label, "number" => (SelectPhrase.number(which[:number]) if which),
+        **CLICKS.fetch(verb.downcase), "wait" => 0.2 }.compact.then { [_1] }
+    end
+
+    def describes!(target)
+      return if target.match?(QUOTED) || DESCRIBES.none? { target.sub(/\AThe\b/, "the").match?(_1) }
+
+      raise Describes, "#{target.inspect} describes what to click, which takes eyes; give the exact words in " \
+                       "quotes, such as click \"Save\" or, when several places say it, click the second \"Save\""
     end
 
     # Only on this Mac, which finds the text by accessibility or on the screen.

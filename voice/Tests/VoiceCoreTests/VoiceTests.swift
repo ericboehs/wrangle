@@ -158,6 +158,7 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(AgentMessage(#"{"type":"ask","id":2,"question":"q","detail":"d"}"#) == .ask(id: 2, question: "q", detail: "d"))
     #expect(AgentMessage(#"{"type":"done","text":"{\"type\":\"ask\",\"id\":1}"}"#) == .done(#"{"type":"ask","id":1}"#))
     #expect(AgentMessage(#"{"type":"failed","text":"x"}"#) == .failed("x"))
+    #expect(AgentMessage(#"{"type":"problem","text":"x"}"#) == .problem("x"))
     #expect(AgentMessage("Tap to send") == .other("Tap to send"))
     #expect(AgentMessage(#"{"type":"ask","question":"no id"}"#) == .other(#"{"type":"ask","question":"no id"}"#))
     #expect(AgentReply.answer(2, yes: true).line == #"{"id":2,"type":"answer","yes":true}"# + "\n")
@@ -190,4 +191,21 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(text == forged && status == nil)
     #expect(agentOutcome(ended: nil, stderr: " ", steps: ["a", "b"]).0 == "a\nb")
     #expect(agentOutcome(ended: ("done", 0), stderr: "x", steps: []).1 == 0)
+}
+
+@Test func aClickThatDescribesKeepsItsWords() throws {
+    for said in ["click the first link", "click the second Add to Cart button", "click the one with the gear button",
+                 "click the button that opens the menu"] {
+        #expect(clean(said + ".") == said)
+    }
+    #expect(clean("Click the Last Name link") == "click Last Name")
+    #expect(clean("Click the Sign in with Apple button") == "click Sign in with Apple")
+    let plan = try Plan(request: "r", batch: #"[{"action":"click","says":"Buy","number":2},{"action":"click","says":"a","number":-1}]"#, app: "Safari")
+    #expect(plan.summary == "Click #2 “Buy”\nClick the last “a”" && plan.risky)
+}
+
+@Test func onlyAClickThatFoundNothingToClickGoesOnToTheAgent() {
+    #expect(Plan.handsOver(7, direct: true))
+    #expect(!Plan.handsOver(7, direct: false))
+    for status: Int32 in [0, 1, 2, 4, 5] { #expect(!Plan.handsOver(status, direct: true)) }
 }

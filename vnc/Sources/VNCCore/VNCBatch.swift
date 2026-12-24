@@ -24,11 +24,14 @@ public struct VNCBatchStep: Equatable, Sendable {
     public var wait: Double?
     /// Text the screen must show once this step has worked, or the batch stops there.
     public var expect: String?
+    /// Which of several places that say a click's words, as `VNCSays.places` counts them; -1 is the last.
+    public var number: Int?
 
-    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil) {
+    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil) {
         self.action = action
         self.wait = wait
         self.expect = expect
+        self.number = number
     }
 
     /// Every ref this step would act on, in the order it would use them.
@@ -94,7 +97,7 @@ public enum VNCBatch {
         var allowed: Set<String>
         switch actionName {
         case "click":
-            allowed = ["action", "ref", "x", "y", "says", "button", "count", "wait"]
+            allowed = ["action", "ref", "x", "y", "says", "button", "count", "number", "wait"]
         case "type":
             allowed = ["action", "text", "wait"]
         case "key":
@@ -176,7 +179,13 @@ public enum VNCBatch {
                     "step \(number): drag needs from_ref and to_ref, or from_x/from_y/to_x/to_y")
             }
         }
-        return VNCBatchStep(action: action, wait: wait, expect: expect)
+        let which = try optionalInt(fields["number"], "number", step: number)
+        if let which {
+            guard which == -1 || (1...999).contains(which), case .click(.says, _, _) = action else {
+                throw VNCUsageError("step \(number): number goes with says, from 1, or -1 for the last")
+            }
+        }
+        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which)
     }
 
     /// Parses a ref, an x/y pair or a says text; `required` is true for actions that always need
@@ -370,6 +379,12 @@ public enum VNCBatchReport {
         "  \(quoted(shorten(match.text))) at \(match.x),\(match.y) \(match.w)x\(match.h)"
     }
 
+    /// The places a click may mean, numbered as `number` counts them.
+    public static func numberedLines(_ matches: [VNCSaysMatch], limit: Int = 12) -> [String] {
+        matches.prefix(limit).enumerated().map { "  \($0 + 1)." + matchLine($1).dropFirst() }
+            + (matches.count > limit ? ["  and \(matches.count - limit) more"] : [])
+    }
+
     public static func quotedText(_ text: String) -> String { quoted(shorten(text)) }
 
     public static func batchLine(completed: Int, total: Int) -> String {
@@ -379,7 +394,8 @@ public enum VNCBatchReport {
     public static func describe(_ step: VNCBatchStep, state: ObserveState?) -> String {
         switch step.action {
         case .click(let target, _, _):
-            return "click \(label(target, state: state))"
+            let which = step.number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
+            return "click \(which)\(label(target, state: state))"
         case .type(let text, _):
             return "type \(quoted(shorten(text)))"
         case .key(let combo, _):
@@ -434,6 +450,8 @@ public struct VNCBatchOutcome: Sendable {
     /// The frame that caused a stop, so the caller can still observe and report it.
     public var finalFrame: Framebuffer?
     public var lastPointer: VNCBatchPoint?
+    /// It stopped because the words of a step are on the screen nowhere, or in several places: that step sent nothing.
+    public var unresolved = false
 }
 
 /// Runs the validated steps in order: refreshes and compares before every later ref step, sends
@@ -485,21 +503,23 @@ public enum VNCBatchRunner {
                 guard let recognize else { throw VNCUsageError("says needs text recognition") }
                 let startFrame = current ?? baseline
                 let resolution = try await resolveSays(
-                    query: query, frame: startFrame, previousFrame: previousStepFrame,
+                    query: query, number: step.number, frame: startFrame, previousFrame: previousStepFrame,
                     recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
                 switch resolution.decision {
                 case .found(let match):
                     current = resolution.frame // what the next step compares with
                     resolvedPoints = [VNCBatchPoint(x: match.centerX, y: match.centerY)]
                 case .ambiguous(let matches):
-                    let reason = "STOPPED: \(matches.count) matches, none new; look again"
+                    let reason = step.number == nil
+                        ? "STOPPED: \(matches.count) places on the screen say that, none new; say which by its number"
+                        : "STOPPED: only \(matches.count) on the screen say\(matches.count == 1 ? "s" : "") that"
                     report(
                         VNCBatchReport.stepLine(
                             number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
-                    for match in matches { report(VNCBatchReport.matchLine(match)) }
+                    VNCBatchReport.numberedLines(matches).forEach(report)
                     return VNCBatchOutcome(
                         completed: completed, stoppedAt: index, finalFrame: resolution.frame,
-                        lastPointer: pointer)
+                        lastPointer: pointer, unresolved: true)
                 case .none:
                     let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(query))"
                     report(
@@ -507,7 +527,7 @@ public enum VNCBatchRunner {
                             number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
                     return VNCBatchOutcome(
                         completed: completed, stoppedAt: index, finalFrame: resolution.frame,
-                        lastPointer: pointer)
+                        lastPointer: pointer, unresolved: true)
                 }
             }
             let targets = try resolvedPoints ?? points(
@@ -584,8 +604,9 @@ public enum VNCBatchRunner {
 
     /// Reads the current screen for a says step, retries for about 2 s when nothing matches (only
     /// re-reading after the screen changed), and only OCRs the previous screen when several match.
+    /// With `number` that one is taken, new or not. An ambiguous result holds every place, in the order it counts.
     public static func resolveSays(
-        query: String, frame: Framebuffer, previousFrame: Framebuffer?,
+        query: String, number: Int? = nil, frame: Framebuffer, previousFrame: Framebuffer?,
         recognize: (Framebuffer) async throws -> [OCRLine],
         refresh: () async throws -> Framebuffer,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
@@ -593,16 +614,17 @@ public enum VNCBatchRunner {
     ) async throws -> SaysResolution {
         var currentFrame = frame
         var lines = try await recognize(currentFrame)
-        var matches = VNCSays.matches(query: query, in: lines)
+        var matches = VNCSays.places(query: query, in: lines)
         // The menu may still be opening while the same words stand in the document behind it.
+        func missing() -> Bool { number.map { VNCSays.pick($0, of: matches) == nil } ?? matches.isEmpty }
         func onlyAnOldMatch() -> Bool {
-            guard matches.count == 1, let previousFrame else { return false }
+            guard number == nil, matches.count == 1, let previousFrame else { return false }
             let box = ObservedBox(ref: 0, text: "", confidence: 1,
                 x: matches[0].x, y: matches[0].y, w: matches[0].w, h: matches[0].h)
             return !ScreenChange.materiallyChanged(before: previousFrame, after: currentFrame, box: box)
         }
-        if matches.isEmpty || onlyAnOldMatch() {
-            let patience = matches.isEmpty ? VNCSays.retrySeconds : VNCSays.staleSeconds
+        if missing() || onlyAnOldMatch() {
+            let patience = missing() ? VNCSays.retrySeconds : VNCSays.staleSeconds
             let deadline = Date().addingTimeInterval(patience)
             var lastHash = FrameHash.shortHash(currentFrame)
             while Date() < deadline {
@@ -621,12 +643,16 @@ public enum VNCBatchRunner {
                 currentFrame = next
                 lastHash = hash
                 lines = try await recognize(currentFrame)
-                matches = VNCSays.matches(query: query, in: lines)
-                if !matches.isEmpty && !onlyAnOldMatch() { break }
+                matches = VNCSays.places(query: query, in: lines)
+                if !missing() && !onlyAnOldMatch() { break }
             }
         }
         guard !matches.isEmpty else {
             return SaysResolution(decision: .none, frame: currentFrame)
+        }
+        if let number {
+            let decision = VNCSays.pick(number, of: matches).map(VNCSaysDecision.found) ?? .ambiguous(matches)
+            return SaysResolution(decision: decision, frame: currentFrame)
         }
         if matches.count == 1 {
             return SaysResolution(decision: .found(matches[0]), frame: currentFrame)
@@ -637,8 +663,11 @@ public enum VNCBatchRunner {
         } else {
             previousLines = []
         }
-        let old = VNCSays.matches(query: query, in: previousLines)
-        return SaysResolution(decision: VNCSays.choose(matches: matches, previous: old), frame: currentFrame)
+        let old = VNCSays.places(query: query, in: previousLines)
+        var decision = VNCSays.choose(matches: matches, previous: old)
+        // All of them, so that the numbers listed are the numbers a step may give.
+        if case .ambiguous = decision { decision = .ambiguous(matches) }
+        return SaysResolution(decision: decision, frame: currentFrame)
     }
 
     static func points(

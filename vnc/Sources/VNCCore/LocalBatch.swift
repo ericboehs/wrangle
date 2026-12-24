@@ -36,6 +36,10 @@ public enum WheelMove: String, Sendable {
 }
 
 public enum LocalBatch {
+    /// Exit code of `this-mac` when its very first step names words that are on the screen nowhere, or in several
+    /// places, so that nothing at all was sent. The voice app may then hand the request to the agent.
+    public static let unfound: Int32 = 7
+
     /// After a selection nobody could check, only another selection or a plain copy may follow: a cut, a paste,
     /// typing or anything else would act on what may be the wrong text. `single`: the agent's runs, one step at a
     /// time, cannot see what comes next, so they always stop and the agent looks at the picture first.

@@ -135,6 +135,8 @@ module Wrangle
       pin(rest)
       remember_selection
       result
+    rescue Instant::Describes => e # Wording, not a limit: the agent may put it another way.
+      raise Refused, "Nothing was done: #{e.message}"
     rescue Instant::NotUnderstood => e
       refuse(e.message)
     end
@@ -175,9 +177,10 @@ module Wrangle
       case step["action"]
       when "click"
         verb = { "right" => "Right-click" }.fetch(step["button"]) { step["count"].to_i > 1 ? "Double-click" : "Click" }
-        "#{verb} “#{step["says"]}”"
+        "#{verb} “#{step["says"]}”#{SelectPhrase.which(step["number"])}"
       when "key"
-        "Press #{step["key"].split("+").map { |key| KEY_NAMES[key] || (key.size == 1 ? key.upcase : key) }.join("-")}"
+        keys = step["key"].split("+").map { |key| KEY_NAMES.fetch(key) { key.size == 1 ? key.upcase : key } }
+        "Press #{keys.join("-")}"
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
       when "open" then "Open #{step["app"] || step["url"]}"
       when "wheel" then ScrollPhrase.words(step)

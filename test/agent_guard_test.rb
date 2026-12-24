@@ -16,6 +16,23 @@ class AgentGuardTest < Minitest::Test
     assert_match(/Blocked: .+Do not try to get around this.*by hand/m, error.message)
   end
 
+  def test_a_click_on_one_of_several_is_judged_by_its_own_words
+    batch = JSON.parse(arguments('click the second "Add to cart"').last)
+    assert_equal({ "action" => "click", "says" => "Add to cart", "number" => 2, "wait" => 0.2 }, batch.first)
+    blocked('click the second "Delete"')
+    guard = Wrangle::AgentGuard.new(front: "Safari", spoken: "delete it", pins: nil, asks: true)
+    { "second" => "number 2 of several, from the top", "last" => "the last of several" }.each do |which, words|
+      _, detail = Wrangle::AgentGuard.question(guard.checked(%(click the #{which} "Delete")).first)
+      assert_equal "Click “Delete” (#{words})", detail.lines.first.chomp
+    end
+    # Wording the agent may put another way, not a limit.
+    error = assert_raises(Wrangle::AgentGuard::Refused) { arguments("click the top result") }
+    assert_match(/\ANothing was done: .*in quotes/, error.message)
+    claude = Wrangle::AgentGuard.new(front: "Claude", spoken: "click Notes", pins: nil, asks: true)
+    assert_empty claude.checked('click "Notes"').first.asks
+    assert_match(/several places/, claude.checked('click the second "Notes"').first.asks.first)
+  end
+
   def test_every_click_form_and_late_refusals
     labels = %w[delete send buy pay purchase remove erase empty submit post restart order checkout subscribe
                 unsubscribe transfer install allow trust authorize discard trash reset publish merge deploy]

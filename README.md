@@ -564,11 +564,16 @@ wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the 
 ```
 
 A click reads the front app's own windows and the menu bar, never another app's. If several places say the text it
-takes the exact one or the one that just appeared, and otherwise stops and lists them; `click the second "Add to cart"`
-then takes that one, counted from the top. When the very first click finds its words nowhere, or in several places,
-nothing was sent and the exit code is 7. A target that is described and not named (“click the one with the M6 chip”,
-“click the top result”) is refused before anything is sent, as it takes eyes; quotes make any words a label. Names
-written with capitals (“The Last Kingdom”) are taken as labels. A request also stops when
+takes the exact one or the one that just appeared. When no text says it (after about 2 s), or several places do, it goes
+by the accessibility names in the app's focused window: a button's, link's, row's, tab's or open menu item's title,
+description, shown value or help. Two of one name stop it, and so do a control that is turned off or covered, a risky
+word in the name that you did not say, and a window too big or slow to read whole in 1.5 s. For the voice agent,
+everything the control says of itself is checked for risky words. If several places still say it, it stops and lists
+them; `click the second "Add to cart"` then takes that one, counted from the top by what the screen says and never by
+those names. When the very first click finds its words nowhere, or in several places, and no name settles it, nothing was
+sent and the exit code is 7; when a check stopped it, the code is 1. A target that is described and not named (“click
+the one with the M6 chip”, “click the top result”) is refused before anything is sent, as it takes eyes; quotes make any
+words a label. Names written with capitals (“The Last Kingdom”) are taken as labels. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app

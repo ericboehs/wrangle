@@ -488,7 +488,8 @@ enum ThisMac {
     /// What to add to the line about the step just sent.
     private static var remark: String?
 
-    /// The steps just run stopped at their first one, whose words are nowhere or in several places: nothing was sent.
+    /// The steps just run stopped at their first one, whose words are nowhere or in several places, by the names of
+    /// controls too, with no check in the way: nothing was sent.
     private static var unfound = false
 
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
@@ -512,7 +513,8 @@ enum ThisMac {
                     onScreen = try await read(frame)
                     return onScreen
                 },
-                remark: { remark })
+                remark: { remark },
+                named: { try await findNamed($0, places: $1) })
             unfound = outcome.unresolved && outcome.completed == 0
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
@@ -523,6 +525,50 @@ enum ThisMac {
             print("step \(number) nothing to ask; not sent")
             return true
         }
+    }
+
+    private static var display: CGRect { CGRect(origin: origin, size: displaySize) }
+
+    /// The words of a click by what the app calls its controls: see NamedElements.
+    private static func findNamed(_ query: String, places: [VNCSaysMatch]) async throws -> NamedFind {
+        try checkFront()
+        let app = AXUIElementCreateApplication(expected)
+        limitAccessibility()
+        let asleep = !woken.contains(expected)
+        wake(app)
+        let look = { NamedElements.find(query, in: app, places: places, strict: strict, display: display, scale: scale) }
+        var found = look()
+        // A Chromium app asked for the first time builds its tree now.
+        if asleep, places.isEmpty, case .none = found.decision {
+            try await pause(0.4)
+            found = look()
+        }
+        try checkFront()
+        return found
+    }
+
+    /// For a click aimed by name: it must still be there and uncovered, and an agent's is judged by everything the
+    /// element says, on top of what is under the point.
+    private static func namedReasons(at point: CGPoint) throws -> [String?] {
+        guard let picked = NamedElements.picked else { return [] }
+        limitAccessibility()
+        var hit = hitElement(at: point)
+        // An app asked for the first time may not answer at once.
+        for _ in 0..<3 where hit == nil {
+            usleep(50_000)
+            hit = hitElement(at: point)
+        }
+        let texts = try NamedElements.check(picked, hit: hit, display: display)
+        guard let refused else { return [] }
+        return [
+            FocusGuard.reason("the control there reads", texts: texts, refused: refused),
+            FocusGuard.dialogReason("the control there reads", control: texts,
+                                    dialog: { dialogTexts(around: picked.element) }, refused: refused),
+            NamedTree.unsaid(picked.query, in: texts, strict: true).map {
+                "the control's name also says \($0) (#\(FocusGuard.tag(texts)))"
+            },
+            pasteMenuReason(picked.control),
+        ]
     }
 
     /// What the model calls a button says nothing of what it does: the whole line under the click is read.
@@ -794,9 +840,11 @@ enum ThisMac {
         var reasons: [String?] = []
         switch step.action {
         case .click:
-            guard let target, let refused else { break }
-            reasons += lineReasons(at: target)
+            guard let target else { break }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            reasons += try namedReasons(at: point)
+            guard let refused else { break }
+            reasons += lineReasons(at: target)
             reasons += controlReasons(at: point, target: target, refused: refused)
             // A yes to one of several alike is for the one that was there: were the page to move, it asks again.
             if step.number != nil, checkOnly || !allowedAsks.isEmpty || reasons.contains(where: { $0 != nil }) {
@@ -906,9 +954,10 @@ enum ThisMac {
     /// `askable`: no click of this step was sent yet. A risk found on a later click of a double click blocks:
     /// a yes would rerun the step and click again.
     private static func checkControl(at point: CGPoint, askable: Bool) throws {
+        let named = try namedReasons(at: point)
         guard let refused else { return }
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
-        switch FocusGuard.verdict(controlReasons(at: point, target: target, refused: refused), allowed: allowedAsks,
+        switch FocusGuard.verdict(named + controlReasons(at: point, target: target, refused: refused), allowed: allowedAsks,
                                   askable: askable) {
         case .proceed: return
         case .ask(let reason): throw AskFirst(reason)
@@ -999,6 +1048,7 @@ enum ThisMac {
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         precondition(!checkOnly, "--check-only never sends")
+        defer { NamedElements.picked = nil }
         try askAll(try await preInput(step, to: target))
         try checkFront()
         switch step.action {

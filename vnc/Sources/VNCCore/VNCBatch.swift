@@ -450,7 +450,8 @@ public struct VNCBatchOutcome: Sendable {
     /// The frame that caused a stop, so the caller can still observe and report it.
     public var finalFrame: Framebuffer?
     public var lastPointer: VNCBatchPoint?
-    /// It stopped because the words of a step are on the screen nowhere, or in several places: that step sent nothing.
+    /// It stopped because the words of a step are on the screen nowhere, or in several places, and no control's name
+    /// settled it: that step sent nothing. False when what has the name was found and may not be clicked.
     public var unresolved = false
 }
 
@@ -471,6 +472,7 @@ public enum VNCBatchRunner {
         recognize: ((Framebuffer) async throws -> [OCRLine])? = nil,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
         remark: () -> String? = { nil },
+        named: ((String, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
         var completed = 0
@@ -505,29 +507,54 @@ public enum VNCBatchRunner {
                 let resolution = try await resolveSays(
                     query: query, number: step.number, frame: startFrame, previousFrame: previousStepFrame,
                     recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
-                switch resolution.decision {
+                var decision = resolution.decision
+                var find: NamedFind?
+                // The words are nowhere to be read, or in several places: what the app calls its controls may tell.
+                // Never for a number: it counts places on the screen, and one name is not the second of anything.
+                if let named, step.number == nil, case .click = step.action {
+                    switch decision {
+                    case .found: break
+                    case .none:
+                        find = try await named(query, [])
+                        if let find { decision = find.decision }
+                    case .ambiguous(let places):
+                        find = try await named(query, places)
+                        if let found = find?.decision, case .found = found { decision = found }
+                    }
+                }
+                // A name that was found but may not be clicked is no reason to try it another way.
+                let unresolved = find?.refused != true
+                switch decision {
                 case .found(let match):
                     current = resolution.frame // what the next step compares with
                     resolvedPoints = [VNCBatchPoint(x: match.centerX, y: match.centerY)]
                 case .ambiguous(let matches):
-                    let reason = step.number == nil
-                        ? "STOPPED: \(matches.count) places on the screen say that, none new; say which by its number"
-                        : "STOPPED: only \(matches.count) on the screen say\(matches.count == 1 ? "s" : "") that"
+                    let numbered = find?.numbered ?? true
+                    let reason = if resolution.decision == .none {
+                        "STOPPED: \(matches.count) things have that name; say more of it"
+                    } else if step.number != nil {
+                        "STOPPED: only \(matches.count) on the screen say\(matches.count == 1 ? "s" : "") that"
+                    } else {
+                        "STOPPED: \(matches.count) places on the screen say that, none new; say "
+                            + (numbered ? "which by its number" : "more of the words")
+                    }
                     report(
                         VNCBatchReport.stepLine(
                             number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
-                    VNCBatchReport.numberedLines(matches).forEach(report)
+                    // Only what a number would count is numbered.
+                    (numbered ? VNCBatchReport.numberedLines(matches) : matches.map(VNCBatchReport.matchLine)).forEach(report)
                     return VNCBatchOutcome(
                         completed: completed, stoppedAt: index, finalFrame: resolution.frame,
-                        lastPointer: pointer, unresolved: true)
+                        lastPointer: pointer, unresolved: unresolved)
                 case .none:
                     let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(query))"
+                        + (find?.note.map { "; \($0)" } ?? "")
                     report(
                         VNCBatchReport.stepLine(
                             number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
                     return VNCBatchOutcome(
                         completed: completed, stoppedAt: index, finalFrame: resolution.frame,
-                        lastPointer: pointer, unresolved: true)
+                        lastPointer: pointer, unresolved: unresolved)
                 }
             }
             let targets = try resolvedPoints ?? points(

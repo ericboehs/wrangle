@@ -48,6 +48,11 @@
   app named"; `wrangle voice` hands them to the agent.
 - Clicking by name finds a title of four or more words that wraps over lines, and words with punctuation on the screen
   that was not given (“M6 chip” for “M6 chip,”).
+- A click by name on this Mac (`wrangle voice`, its agent, `wrangle do --here`) also goes by what the front window's
+  controls are called to accessibility, when the screen's text does not show the words or shows them in several
+  places. "click Wrangler" can find an icon with a label too small to read. Two controls of one name stop it. An
+  agent's click is judged by everything the control says of itself; a plain one stops at a risky word in the name that
+  you did not say. A window that cannot be read whole in 1.5 s is not clicked this way.
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.
 - “open uh.edu” keeps its “uh”: hesitations are not taken out of names and addresses.

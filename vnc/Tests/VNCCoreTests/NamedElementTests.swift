@@ -1,0 +1,238 @@
+import CoreGraphics
+import XCTest
+
+@testable import VNCCore
+
+final class NamedElementTests: XCTestCase {
+    private let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
+
+    /// A tree as an app gives it.
+    private final class Item {
+        let node: NamedNode
+        let children: [Item]
+        init(_ role: String, _ names: [String] = [], value: String = "", help: String = "", subrole: String = "",
+             in frame: CGRect = CGRect(x: 10, y: 10, width: 80, height: 60), hidden: Bool = false, enabled: Bool = true,
+             presses: Bool = false, holds children: [Item] = []) {
+            node = NamedNode(role: role, subrole: subrole, names: names, value: value, help: help, frame: frame,
+                             hidden: hidden, enabled: enabled, presses: presses)
+            self.children = children
+        }
+    }
+
+    private func at(_ x: Double, _ y: Double, _ w: Double = 80, _ h: Double = 30) -> CGRect {
+        CGRect(x: x, y: y, width: w, height: h)
+    }
+
+    private func tree(_ children: [Item], limit: Int = 1000, expired: () -> Bool = { false }) -> NamedTree {
+        let window = Item("AXWindow", ["Botsun"], in: CGRect(x: 0, y: 0, width: 600, height: 500), holds: children)
+        return NamedTree.walk([window], display: display, limit: limit, expired: expired,
+                              read: { ($0.node, $0.children) }).tree
+    }
+
+    private func name(_ choice: NamedTree.Choice, in tree: NamedTree) -> String? {
+        if case .found(let index) = choice { return tree.nodes[index].names.first ?? tree.nodes[index].help }
+        return nil
+    }
+
+    func testAnIconButtonIsFoundByWordsOfItsDescription() {
+        let tree = tree([Item("AXButton", ["Build 412 is in TestFlight · Update"]), Item("AXButton", ["Settings"], in: at(10, 90))])
+        XCTAssertEqual(name(tree.choose("update", strict: false), in: tree), "Build 412 is in TestFlight · Update")
+        XCTAssertEqual(tree.choose("upda", strict: false), .none(nil))
+    }
+
+    func testASidebarItemThatIsAPlainGroupIsFoundByItsWholeNameOnly() {
+        let tree = tree([Item("AXGroup", ["Wrangler"], value: "Working"), Item("AXGroup", ["Uploader Retry"], in: at(10, 90))])
+        XCTAssertEqual(name(tree.choose("Wrangler", strict: false), in: tree), "Wrangler")
+        XCTAssertEqual(tree.choose("Uploader", strict: false), .none(nil))
+    }
+
+    func testHelpIsTheLastThingLookedAt() {
+        let helped = Item("AXButton", help: "Reload the page", in: at(10, 90))
+        let one = tree([helped])
+        XCTAssertEqual(name(one.choose("reload", strict: false), in: one), "Reload the page")
+        let two = tree([helped, Item("AXButton", ["Reload"])])
+        XCTAssertEqual(name(two.choose("reload", strict: false), in: two), "Reload")
+    }
+
+    func testANameOnTwoElementsIsAmbiguous() {
+        let tree = tree([Item("AXButton", ["Save"]), Item("AXButton", ["Save"], in: at(200, 10)), Item("AXButton", ["Save All"], in: at(10, 90))])
+        XCTAssertEqual(tree.choose("save", strict: false), .several([1, 2]))
+    }
+
+    func testAButtonAndTheTextInItAreOneButTwoInARowAreTwo() {
+        let text = Item("AXStaticText", ["Update"], in: at(20, 20, 40, 10))
+        let button = tree([Item("AXButton", ["Update"], holds: [text])])
+        XCTAssertEqual(button.choose("update", strict: false), .found(2))
+        let twice = [text, Item("AXStaticText", ["Update"], in: at(20, 40, 40, 10))]
+        XCTAssertEqual(name(tree([Item("AXButton", holds: twice)]).choose("update", strict: false), in: button), "Update")
+        XCTAssertEqual(tree([Item("AXRow", holds: twice)]).choose("update", strict: false), .several([2, 3]))
+        XCTAssertEqual(tree([Item("AXGroup", ["Panel"], presses: true, holds: twice)]).choose("update", strict: false), .several([2, 3]))
+    }
+
+    func testHiddenOffscreenAndPasswordFieldsAreLeftOut() {
+        let tree = tree([
+            Item("AXButton", ["Go"], hidden: true),
+            Item("AXGroup", hidden: true, holds: [Item("AXButton", ["Go"])]),
+            Item("AXButton", ["Go"], in: at(700, 10)),
+            Item("AXButton", ["Go"], in: .zero),
+            Item("AXScrollArea", in: at(0, 100, 200, 100), holds: [Item("AXButton", ["Go"], in: at(10, 300))]),
+            Item("AXTextField", ["Go"], subrole: "AXSecureTextField"),
+        ])
+        XCTAssertEqual(tree.choose("go", strict: false), .none(nil))
+    }
+
+    func testTheShownPartOfAScrolledElementIsKept() {
+        let tree = tree([Item("AXScrollArea", in: at(0, 100, 200, 100), holds: [Item("AXButton", ["Go"], in: at(10, 180, 80, 40))])])
+        XCTAssertEqual(tree.nodes[2].shown, at(10, 180, 80, 20))
+    }
+
+    func testAFieldsTextIsNoName() {
+        let field = Item("AXTextField", ["Search"], value: "")
+        XCTAssertEqual(tree([field]).choose("search", strict: false), .found(1))
+    }
+
+    func testAnElementTurnedOffIsNotSwappedForAnother() {
+        let tree = tree([Item("AXButton", ["Update"], enabled: false), Item("AXButton", ["Update All"], in: at(10, 90))])
+        XCTAssertEqual(tree.choose("update", strict: false), .refused("what has that name is turned off"))
+    }
+
+    func testATreeCutShortNeverPicks() {
+        let items = [Item("AXButton", ["Go"]), Item("AXButton", ["Go"], in: at(200, 10))]
+        XCTAssertEqual(tree(items, limit: 2).choose("go", strict: false), .none(NamedTree.unread))
+        var reads = 0
+        let slow = tree(items, expired: { reads += 1; return reads > 2 })
+        XCTAssertFalse(slow.complete)
+        XCTAssertEqual(slow.choose("go", strict: true), .none(NamedTree.unread))
+        let dumb = NamedTree.walk([1], display: display, limit: 9, expired: { false }, read: { _ in nil }).tree
+        XCTAssertFalse(dumb.complete)
+    }
+
+    func testAPlainClickStopsAtARiskyWordNobodySaid() {
+        let tree = tree([Item("AXButton", ["Delete Wrangler"])])
+        XCTAssertEqual(tree.choose("wrangler", strict: false),
+                       .refused("what has that in its name also says \"Delete\"; say its whole name"))
+        XCTAssertEqual(tree.choose("delete wrangler", strict: false), .found(1))
+        // The agent's goes on to be asked about.
+        XCTAssertEqual(tree.choose("wrangler", strict: true), .found(1))
+    }
+
+    func testAnAgentsClickIsJudgedByEverythingTheElementSays() throws {
+        let tree = tree([
+            Item("AXButton", ["Next"], value: "Pay now", help: "Deletes nothing",
+                 holds: [Item("AXStaticText", ["Next"], in: at(20, 20, 20, 10)), Item("AXImage", ["Send"], in: at(700, 20))]),
+        ])
+        guard case .found(let index) = tree.choose("next", strict: true) else { return XCTFail("not found") }
+        XCTAssertEqual(tree.texts(of: index), ["Next", "Pay now", "Deletes nothing", "Next", "Send"])
+        let refused = try NSRegularExpression(pattern: #"(?i)\b(?:send|pay)\b"#)
+        XCTAssertTrue(FocusGuard.reason("the control there reads", texts: tree.texts(of: index), refused: refused)!
+            .hasPrefix("the control there reads \"Pay\", \"Send\" (#"))
+        XCTAssertEqual(NamedTree.unsaid("claude", in: ["Allow Claude always"], strict: true), "\"Allow\", \"always\"")
+        XCTAssertEqual(NamedTree.unsaid("report", in: ["Open report"], strict: true), "\"Open\"")
+        XCTAssertNil(NamedTree.unsaid("report", in: ["Open report"], strict: false))
+    }
+
+    func testSeveralPlacesOnTheScreenAreSettledOnlyWhenAllAreAccountedFor() {
+        let button = Item("AXButton", ["Save"])
+        let text = Item("AXStaticText", ["Save your work"], in: at(200, 200, 100, 20))
+        let onButton = CGPoint(x: 50, y: 40), onText = CGPoint(x: 220, y: 210), elsewhere = CGPoint(x: 400, y: 400)
+        XCTAssertEqual(tree([button, text]).settle("save", among: [onButton, onText]), 1)
+        XCTAssertNil(tree([button, text]).settle("save", among: [onButton, elsewhere]))
+        XCTAssertNil(tree([button, text]).settle("save", among: [onText, elsewhere]))
+        XCTAssertNil(tree([button, Item("AXLink", ["Save as draft"], in: at(200, 200, 100, 20))]).settle("save", among: [onButton, onText]))
+        XCTAssertNil(tree([button, text], limit: 2).settle("save", among: [onButton, onText]))
+    }
+
+    // MARK: In a batch
+
+    private func run(_ json: String, lines: [OCRLine] = [], find: NamedFind) async throws -> (sent: [VNCBatchPoint], said: [String], asked: Int, unresolved: Bool) {
+        var sent: [VNCBatchPoint] = [], said: [String] = [], asked = 0
+        let frame = Framebuffer(width: 100, height: 100)
+        let outcome = try await VNCBatchRunner.run(
+            steps: try VNCBatch.parse(json, asciiOnly: false), baseline: frame, state: nil, lastPointer: nil,
+            send: { sent += $1 }, refresh: { frame }, pace: { _ in }, report: { said.append($0) },
+            recognize: { _ in lines }, named: { _, _ in asked += 1; return find })
+        return (sent, said, asked, outcome.unresolved)
+    }
+
+    private func match(_ text: String, _ x: Int) -> VNCSaysMatch {
+        VNCSaysMatch(text: text, exact: true, x: x, y: 10, w: 20, h: 10, lineX: x, lineY: 10, lineW: 20, lineH: 10)
+    }
+
+    private let click = #"[{"action":"click","says":"Update"}]"#
+
+    func testABatchClicksWhatTheTreeNamesWhenTheScreenDoesNotSayIt() async throws {
+        let ran = try await run(click, find: NamedFind(.found(match("Update", 40))))
+        XCTAssertEqual(ran.sent, [VNCBatchPoint(x: 50, y: 15)])
+    }
+
+    func testABatchStopsOnTwoOfThatNameAndSaysWhyOnNone() async throws {
+        let two = try await run(click, find: NamedFind(.ambiguous([match("Update", 0), match("Update", 40)])))
+        XCTAssertTrue(two.sent.isEmpty)
+        XCTAssertTrue(two.said[0].contains("STOPPED: 2 things have that name"), two.said[0])
+        let none = try await run(click, find: NamedFind(.none, note: "what has that name is turned off"))
+        XCTAssertTrue(none.sent.isEmpty)
+        XCTAssertTrue(none.said[0].hasSuffix("nothing on the screen says \"Update\"; what has that name is turned off"), none.said[0])
+    }
+
+    func testTextOnTheScreenIsClickedWithoutLookingAtTheTree() async throws {
+        let line = OCRLine(text: "Update", confidence: 1, x: 0, y: 0, w: 20, h: 10)
+        let ran = try await run(click, lines: [line], find: NamedFind(.none))
+        XCTAssertEqual(ran.asked, 0)
+        XCTAssertEqual(ran.sent, [VNCBatchPoint(x: 10, y: 5)])
+    }
+
+    // MARK: With numbers, and handing on to the agent
+
+    private func lines(_ xs: Int...) -> [OCRLine] {
+        xs.map { OCRLine(text: "Update", confidence: 1, x: $0, y: 0, w: 20, h: 10) }
+    }
+    private let second = #"[{"action":"click","says":"Update","number":2}]"#
+
+    /// A name found once is not the second of anything.
+    func testANumberIsNeverAnsweredByAName() async throws {
+        let named = NamedFind(.found(match("Update", 70)))
+        for seen in [[], lines(0)] {
+            let ran = try await run(second, lines: seen, find: named)
+            XCTAssertEqual(ran.asked, 0)
+            XCTAssertTrue(ran.sent.isEmpty)
+            XCTAssertTrue(ran.unresolved)
+        }
+        let ran = try await run(second, lines: lines(0, 40), find: named)
+        XCTAssertEqual(ran.sent, [VNCBatchPoint(x: 50, y: 5)])
+    }
+
+    func testSeveralPlacesAreSettledByANameOrListedByNumber() async throws {
+        let settled = try await run(click, lines: lines(0, 40), find: NamedFind(.found(match("Update", 40))))
+        XCTAssertEqual(settled.sent, [VNCBatchPoint(x: 50, y: 15)])
+        let places = VNCSays.places(query: "Update", in: lines(0, 40))
+        let open = try await run(click, lines: lines(0, 40), find: NamedFind(.ambiguous(places), numbered: true))
+        XCTAssertTrue(open.unresolved)
+        XCTAssertTrue(open.said[0].contains("2 places on the screen say that, none new; say which by its number"), open.said[0])
+        XCTAssertTrue(open.said[1].hasPrefix("  1. "), open.said[1])
+        // A dialog looked at alone counts otherwise than the whole picture does.
+        let dialog = try await run(click, lines: lines(0, 40), find: NamedFind(.ambiguous(places)))
+        XCTAssertTrue(dialog.said[0].contains("say more of the words"), dialog.said[0])
+        XCTAssertFalse(dialog.said[1].contains("1. "), dialog.said[1])
+    }
+
+    /// Two of one name are not places a number counts, so they get none.
+    func testOnlyWhatNothingRefusedGoesOnToTheAgent() async throws {
+        let two = try await run(click, find: NamedFind(.ambiguous([match("Update", 0), match("Update", 40)])))
+        XCTAssertTrue(two.unresolved)
+        XCTAssertFalse(two.said[1].contains("1. "), two.said[1])
+        let nowhere = try await run(click, find: NamedFind(.none, note: NamedTree.unread))
+        XCTAssertTrue(nowhere.unresolved)
+        let refused = try await run(click, find: NamedFind(.none, note: "also says \"Delete\"", refused: true))
+        XCTAssertFalse(refused.unresolved)
+        XCTAssertTrue(refused.sent.isEmpty)
+    }
+
+    /// The words the agent is asked about in the Claude and ChatGPT apps, kept the same in lib/wrangle/agent_ai_apps.rb.
+    func testAPlainClickStopsAtAnApprovalNobodySaid() throws {
+        for word in NamedTree.approvals.map({ $0.replacingOccurrences(of: "\\s+", with: " ") }) {
+            let tree = tree([Item("AXButton", ["\(word) tests"])])
+            guard case .refused = tree.choose("tests", strict: false) else { XCTFail(word); continue }
+            XCTAssertEqual(tree.choose("\(word) tests", strict: false), .found(1), word)
+        }
+    }
+}

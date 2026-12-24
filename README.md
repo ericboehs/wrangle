@@ -541,6 +541,7 @@ shortcut takes about a second:
 export WRANGLE_VNC=127.0.0.1:5912 WRANGLE_VNC_PASSWORD_FILE=~/.wrangle/vnc/vm.pass
 wrangle do "next tab"
 wrangle do "new tab, then open example.com"
+wrangle do "go to the second tab"     # the first to the eighth, or the last
 wrangle do 'click File, then click "Save As", type "report" and press enter'
 wrangle do "open calculator"          # Linux: WRANGLE_VNC_LAUNCHER=super+space (the guest's launcher key)
 wrangle do "undo" --dry-run           # prints the steps instead
@@ -555,6 +556,7 @@ The same requests work on this Mac, with no VM:
 wrangle do 'open TextEdit, then type "Howdy"' --here     # the request opens the app itself
 wrangle do "select all, then click Format" --app TextEdit
 wrangle do "scroll down" --front                         # whichever app is in front
+wrangle do "go to the 2nd tab in Safari" --here          # brings Safari forward first
 wrangle do "click Issues" --app Safari --shot after.jpg  # and a picture of the app at the end
 ```
 
@@ -562,6 +564,9 @@ A click reads the front app's own windows and the menu bar, never another app's.
 takes the exact one or the one that just appeared, and otherwise stops and lists them. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
+“Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app
+names and addresses; for something on the screen (“go to the pricing page”) `wrangle do` refuses and the voice app
+turns to its agent. Put quotes around an app name that reads like that.
 Scrolling turns the wheel over the front window, and says so if nothing moved. A click says so if nothing on the
 screen changed within a second, on a VM too; it says nothing when the screen was already moving by itself. Your terminal needs **Accessibility**, and **Screen & System Audio Recording** for clicks. The first click after
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look

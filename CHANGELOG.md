@@ -14,10 +14,15 @@
   either app is asked about too.
 
 ### Added
+- `wrangle do` and `wrangle voice` go to a browser tab by number: "go to the second tab", "tab two", "switch to the
+  last tab", and with an app, "go to the 2nd tab in Safari", which brings it forward first. "Next tab in Chrome" and
+  "close this tab" work too. "Last tab" alone still means the previous one.
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 
 ### Fixed
+- "Go to the pricing page", "open my chat" and the like are no longer taken for app names, which ended in "there is no
+  app named"; `wrangle voice` hands them to the agent.
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.
 - `wrangle voice` builds its screen tool before the app starts, not during the first request after an update, which

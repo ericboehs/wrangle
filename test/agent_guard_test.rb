@@ -148,6 +148,16 @@ class AgentGuardTest < Minitest::Test
      'press cmd+l then type "evil.tld"'].each { blocked(_1, spoken: "#{_1} evil.tld") }
   end
 
+  def test_open_tabs_need_no_question
+    ["go to the second tab", "go to the last tab", "next tab", "previous tab"].each do |request|
+      assert_equal [[]], asks(request, "Safari"), request
+      arguments(request, "Google Chrome")
+    end
+    assert_equal [[], []], asks("go to the second tab in Safari", "Notes")
+    blocked("go to the second tab in Ghostty", "Safari")
+    blocked("go to the second tab", "Ghostty")
+  end
+
   # What is typed must have been said: nothing read off the screen or the clipboard goes into a form.
   def test_typed_text_was_spoken
     arguments('type "Hello  World"', "Notes", spoken: "please type hello world in my note")

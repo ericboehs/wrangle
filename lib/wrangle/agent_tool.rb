@@ -79,10 +79,7 @@ module Wrangle
       return ask(guard, checked, index, (checked.asks + Array(approved) + asked).uniq) if asked
       return 0 if status.success?
 
-      warn(err)
-      how_to_choose(checked.step) if status.exitstatus == UNFOUND
-      # 4 means a question is waiting; with no Ask line there is none, so it is a plain failure.
-      status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
+      not_done(checked.step, err, status.exitstatus)
     end
 
     # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
@@ -97,9 +94,15 @@ module Wrangle
       return ask(guard, checked, index, (checked.asks + found).uniq) if found
 
       $stdout.print(out)
+      not_done(checked.step, err, status.exitstatus)
+    end
+
+    # The Mac tool failed or refused: say why, and give the call's exit status, never zero.
+    def not_done(step, err, code)
       warn(err)
-      how_to_choose(checked.step) if status.exitstatus == UNFOUND
-      status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
+      how_to_choose(step) if code == UNFOUND
+      # 4 means a question is waiting; with no Ask line there is none, so it is a plain failure.
+      code.nil? || code == ASK ? 1 : code
     end
 
     def mac(guard, checked, approved)

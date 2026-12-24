@@ -55,6 +55,19 @@ module Wrangle
       problem(data["result"]) if data["toolName"] == "act" && data["isError"]
     end
 
+    # What the draw tool placed goes to the app once, checked again here; the file is gone afterwards.
+    def drawn
+      file = path("drawing.json")
+      return unless File.exist?(file)
+
+      drawing = JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub)
+      File.delete(file)
+      marks = AgentDraw.clean(drawing["marks"])
+      emit("draw", marks:, avoid: AgentDraw.boxes(drawing["avoid"])) if marks.any?
+    rescue JSON::ParserError, EncodingError, NoMethodError, TypeError
+      FileUtils.rm_f(file)
+    end
+
     # Why an act step failed, for the voice app's trace: the tool's own lines, without the list of places on the
     # screen (indented) that goes with them.
     def problem(result)
@@ -340,19 +353,6 @@ module Wrangle
       when "extension_ui_request" then ui_request(data)
       when "agent_settled" then settle(data)
       end
-    end
-
-    # What the draw tool placed goes to the app once, checked again here; the file is gone afterwards.
-    def drawn
-      file = path("drawing.json")
-      return unless File.exist?(file)
-
-      drawing = JSON.parse(File.read(file, encoding: Encoding::UTF_8).scrub)
-      File.delete(file)
-      marks = AgentDraw.clean(drawing["marks"])
-      emit("draw", marks:, avoid: AgentDraw.boxes(drawing["avoid"])) if marks.any?
-    rescue JSON::ParserError, EncodingError, NoMethodError, TypeError
-      FileUtils.rm_f(file)
     end
 
     # The run is over: pi has nothing more to do.

@@ -9,6 +9,7 @@ require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
 require_relative "clipboard_words"
 require_relative "scroll_phrase"
+require_relative "agent_words"
 
 module Wrangle
   # Check the entire parsed batch before handing anything to the Mac. Only explicit opens change targets.
@@ -16,6 +17,7 @@ module Wrangle
   class AgentGuard
     include AgentClipboard
     include AgentAiApps
+    extend AgentWords
 
     class Refused < Error; end
 
@@ -172,35 +174,6 @@ module Wrangle
         format("\\u{%X}", char.ord)
       end
     end
-
-    def self.words(step)
-      case step["action"]
-      when "click"
-        verb = { "right" => "Right-click" }.fetch(step["button"]) { step["count"].to_i > 1 ? "Double-click" : "Click" }
-        "#{verb} “#{step["says"]}”#{SelectPhrase.which(step["number"])}"
-      when "key"
-        keys = step["key"].split("+").map { |key| KEY_NAMES.fetch(key) { key.size == 1 ? key.upcase : key } }
-        "Press #{keys.join("-")}"
-      when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
-      when "open" then "Open #{step["app"] || step["url"]}"
-      when "wheel" then ScrollPhrase.words(step)
-      when "place" then WindowWords.describe(step["to"])
-      when "select" then "Select #{selection(step)}"
-      else step["action"].to_s
-      end
-    end
-
-    def self.selection(step)
-      return "#{step["unit"]} #{step["number"]}" if step["unit"] && !step["says"] && step["number"] != -1
-
-      which = { nil => "", -1 => "last " }.fetch(step["number"]) { "##{step["number"]} " }
-      return "#{which}from “#{step["says"]}” to “#{step["to"]}”" if step["to"]
-
-      [which + step["unit"].to_s, ("“#{step["says"]}”" if step["says"])].reject { _1.to_s.empty? }.join(" ")
-    end
-
-    KEY_NAMES = { "super" => "Command", "ctrl" => "Control", "alt" => "Option", "shift" => "Shift", "space" => "Space",
-                  "BackSpace" => "Delete", "Delete" => "Forward Delete" }.freeze
 
     # Binds a yes to this one step, here, now: a fresh nonce each question, the app in front, its window and what
     # has the keyboard, the step itself and the reasons asked about.

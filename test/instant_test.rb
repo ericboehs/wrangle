@@ -162,7 +162,7 @@ class InstantTest < Minitest::Test
       'select the 3rd "x y"' => { "says" => "x y", "number" => 3 },
       'select from "Dear Ann" to "Yours"' => { "says" => "Dear Ann", "to" => "Yours" }
     }.each { |request, step| assert_equal [{ "action" => "select", **step }], here.steps(request), request }
-    assert_equal %w[select key], here.steps("select the word budget and copy it").map { _1["action"] }
+    assert_equal(%w[select key], here.steps("select the word budget and copy it").map { _1["action"] })
     assert_equal "super+a", here.steps("select all").first["key"]
     ["select the first row", "select Settings", "select the paragraph", "select the paragraph with the address",
      "select the paragraph about money"].each do |request|

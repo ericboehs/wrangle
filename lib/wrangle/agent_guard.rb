@@ -5,11 +5,15 @@ require "fileutils"
 require "uri"
 require "json"
 require "digest"
+require_relative "agent_clipboard"
+require_relative "clipboard_words"
 
 module Wrangle
   # Check the entire parsed batch before handing anything to the Mac. Only explicit opens change targets.
   # Apps match by name or by bundle identifier, which stays the same in every language.
   class AgentGuard
+    include AgentClipboard
+
     class Refused < Error; end
 
     STORES = ["1password", "1password 7", "passwords", "keychain access", "bitwarden", "keepassxc", "authy",
@@ -264,52 +268,6 @@ module Wrangle
       end
     end
 
-    # Select all, then Delete or typed text, replaces a whole document, and Notes saves it at once. Across calls too.
-    # "text": only what a select step chose, which the user asked to cut or paste over when they asked for that.
-    def check_selection(step)
-      key = step["key"].to_s
-      all = key.split("+").sort == %w[a super]
-      if @selected && (step["action"] == "type" || replaces?(key))
-        ask(@selected == "text" ? "this key or typing replaces the selected text" :
-              "this key or typing after select all replaces everything")
-      elsif @selected && @selected != "text" && %i[cut paste].include?(clipboard_verb(key))
-        ask("cut or paste after select all replaces everything")
-      end
-      # This-mac may refuse a later key, so only a click or an open, never a key that may not have run, clears it.
-      @selected = "all" if all
-      @selected = false if %w[click open].include?(step["action"])
-      @selected ||= "text" if step["action"] == "select"
-    end
-
-    MOVES = %w[Up Down Left Right Home End Page_Up Page_Down Escape].freeze
-
-    # Whether a key may put something in the place of selected text, or delete it: Return, Tab, Space, Delete and
-    # Control-D, -H, -K and the like. Moving does not, nor do Command shortcuts: cut and paste have a rule of their own.
-    def replaces?(combo)
-      *held, key = combo.split("+")
-      return false if key.nil? || MOVES.include?(key) || key.match?(/\AF\d+\z/)
-      return true if %w[Delete BackSpace].include?(key)
-      return false if key == "Tab" && held.intersect?(%w[ctrl super])
-
-      held.include?("ctrl") || !held.include?("super")
-    end
-
-    def clipboard_verb(combo)
-      *held, key = combo.split("+")
-      return unless held.include?("super") && !held.include?("ctrl")
-      return :paste if key == "v"
-
-      { "c" => :copy, "x" => :cut }[key] if held == ["super"]
-    end
-
-    # Without a question only when the user's own words plainly ask; this-mac then checks the field and whether the clipboard is secret.
-    def check_clipboard(combo)
-      verb = clipboard_verb(combo) or return
-      return if ClipboardWords.asked?(verb, @spoken)
-
-      ask("you did not plainly say to #{verb}")
-    end
-
     def kept_selection
       return unless @pins && File.exist?(selection_file)
 
@@ -446,10 +404,14 @@ module Wrangle
       (key == "space" && (held.include?("alt") || held.include?("super"))) ||
         (key.match?(/\AF\d+\z/) && held.include?("ctrl")) ||
         (key == "Escape" && held.include?("super") && held.include?("alt")) ||
-        (held.include?("super") && (%w[l t n d Delete BackSpace].include?(key) ||
-                                    (key == "v" && held.include?("ctrl")) ||
-                                    (key == "a" && held.include?("ctrl")) ||
-                                    (key == "j" && held.intersect?(%w[shift alt]))))
+        never_with_command?(held, key)
+    end
+
+    def never_with_command?(held, key)
+      return false unless held.include?("super")
+
+      %w[l t n d Delete BackSpace].include?(key) || (%w[v a].include?(key) && held.include?("ctrl")) ||
+        (key == "j" && held.intersect?(%w[shift alt]))
     end
 
     # Asked: the question names the app it quits or the field it sends from, which the user can see.

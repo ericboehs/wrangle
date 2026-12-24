@@ -31,7 +31,7 @@ module Wrangle
         "unit" => fields["unit"]&.downcase, "number" => number(fields["number"]) }.compact
     end
 
-    def plain(text) = text&.delete_prefix('"')&.delete_suffix('"')&.delete_prefix("“")&.delete_suffix("”")
+    def plain(text) = text && text.delete_prefix('"').delete_suffix('"').delete_prefix("“").delete_suffix("”")
 
     def number(word) = word && (NUMBERS[word.downcase] || word.to_i)
   end

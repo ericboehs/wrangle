@@ -98,9 +98,12 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || selected(part) ||
-        hidden(part) || opened(part.delete_suffix(".")) || raise(NotUnderstood,
-                                                 "#{part.inspect} is not something wrangle does without a model")
+      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || selected(part) || hidden(part) ||
+        opened(part.delete_suffix(".")) || unknown(part)
+    end
+
+    def unknown(part)
+      raise NotUnderstood, "#{part.inspect} is not something wrangle does without a model"
     end
 
     def named_key(phrase)

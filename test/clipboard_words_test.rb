@@ -23,9 +23,8 @@ class ClipboardWordsTest < Minitest::Test
   def test_anything_with_a_no_is_asked_about
     ["paste it, actually don't paste it", "i don't want you to paste it", "do not, under any circumstances, paste",
      "no, don't, paste it", "paste it\nno, leave it alone", "paste it\nno, i changed my mind",
-     "paste it\nno, just copy it", "paste it\nhold on", "paste it\nstop", "instead of pasting it, type it"].each do |said|
-      refute asked?(:paste, said), said
-    end
+     "paste it\nno, just copy it", "paste it\nhold on", "paste it\nstop",
+     "instead of pasting it, type it"].each { refute asked?(:paste, _1), _1 }
   end
 
   def test_words_that_only_happen_to_be_there_are_asked_about

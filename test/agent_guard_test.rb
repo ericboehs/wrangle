@@ -170,7 +170,7 @@ class AgentGuardTest < Minitest::Test
         arguments(request, "Notes", spoken: "please #{verb} it")
         blocked(request, "Notes", spoken: "what does this page say")
         blocked(request, "Notes", spoken: "#{verb} it\nno, don’t #{verb} it")
-        ["Terminal", "1Password"].each { blocked(request, _1, spoken: "#{verb} it") }
+        %w[Terminal 1Password].each { blocked(request, _1, spoken: "#{verb} it") }
       end
     end
     blocked("press ctrl+cmd+v", "Notes", spoken: "paste it")
@@ -178,7 +178,8 @@ class AgentGuardTest < Minitest::Test
     arguments('select "12 Main Street" then copy then click "Notes" then paste', "Safari", spoken: both)
     arguments("paste", "Notes", spoken: "copy the address into the notes field")
     blocked("cut", "Notes", spoken: both)
-    ["copy it to my clipboard", "move to the next tab", "don't copy and paste", "read it without pasting"].each do |said|
+    ["copy it to my clipboard", "move to the next tab", "don't copy and paste",
+     "read it without pasting"].each do |said|
       blocked("paste", "Notes", spoken: said)
     end
     # Return after a paste is asked about as after typing.

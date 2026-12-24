@@ -9,7 +9,6 @@
 - A spoken "yes" counts only if no app had its sound output on from when the question appeared until the yes ended.
   Otherwise the panel names the app and puts the question again. An app that keeps an output open in silence blocks it
   too.
-
 - The voice agent can use the Claude and ChatGPT apps, which it refused before. It asks before Return or space, before
   a Send, Run, Approve or similar button, and before a click on anything you did not name. A plain spoken Return in
   either app is asked about too.

@@ -118,10 +118,10 @@ module Wrangle
     def arguments(request = nil)
       return look unless request
 
-      look + STRICT + ["--batch", JSON.generate(checked(request).map(&:step))]
+      checked(request).then { |steps| look + strict(*steps) + ["--batch", JSON.generate(steps.map(&:step))] }
     end
 
-    Checked = Struct.new(:step, :asks, :app, :selected, keyword_init: true)
+    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, keyword_init: true)
 
     # Each step from `from` on, with what about it needs the user's yes (empty when nothing), the app it acts in,
     # and whether Select All was in effect before it. Anything never allowed refuses the whole rest at once.
@@ -264,7 +264,7 @@ module Wrangle
         @reasons = []
         check(step, *app)
         check_selection(step)
-        Checked.new(step:, asks: @reasons, app: app.first, selected: before || false)
+        Checked.new(step:, asks: @reasons, app: app.first, bundle: app.last, selected: before || false)
       end
     end
 

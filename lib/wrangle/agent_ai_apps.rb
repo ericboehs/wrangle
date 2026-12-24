@@ -5,11 +5,29 @@ module Wrangle
   # request to another agent: the voice agent may move around in them, and asks before anything that could send,
   # start or approve something. Part of AgentGuard.
   module AgentAiApps
-    AI_APPS = %w[claude chatgpt com.anthropic.claudefordesktop com.openai.chat com.openai.codex].freeze
-    AI_APPROVALS = /\b(?:approve|accept|allow|always|run|confirm|continue|connect|enable|yes|ok|retry|regenerate|
-                        try\s+again)\b/ix
+    AI_APPS = %w[claude chatgpt codex com.anthropic.claudefordesktop com.openai.chat com.openai.codex].freeze
+    AI_APPROVAL_WORDS = ["approve", "accept", "agree", "allow", "always", "run", "execute", "proceed", "confirm",
+                         "continue", "connect", "enable", "yes", "ok", "okay", "retry", "regenerate",
+                         'try\\s+again'].freeze
+    AI_APPROVALS = /\b(?:#{AI_APPROVAL_WORDS.join("|")})\b/i
+
+    # What the Mac tool looks for in the button a click really lands on: the label "tests" is found in "Run tests" too.
+    # Only a click or a key that presses a button gets the wider list there, so moving around and typing do not ask.
+    def strict(*checked)
+      return self.class::STRICT unless checked.any? { ai_press?(_1) }
+
+      ["--refuse-text", "(?i)(?:#{self.class::RISK}|\\b(?:#{AI_APPROVAL_WORDS.join("|")})\\b)"]
+    end
 
     private
+
+    def ai_press?(checked)
+      return false unless listed?(AI_APPS, checked.app, checked.bundle)
+
+      step = checked.step
+      step["action"] == "click" || (step["action"] == "key" && step["key"].match?(/(?:\A|\+)(?:Return|space)\z/)) ||
+        (step["action"] == "type" && newline?(step["text"]))
+    end
 
     # A click on what the user did not name could be a ready-made prompt that sends itself, or an approval.
     def check_ai_click(step, app, bundle)

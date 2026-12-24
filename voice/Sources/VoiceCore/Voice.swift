@@ -102,7 +102,7 @@ public struct Plan: Equatable, Sendable {
 
         func risky(in app: Risk.App) -> Bool {
             switch action {
-            case "click": Risk.click(says ?? "")
+            case "click": Risk.click(says ?? "", in: app)
             case "key": Risk.key(key ?? "", in: app)
             case "type": Risk.typing(text ?? "", in: app)
             default: false

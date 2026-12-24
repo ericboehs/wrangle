@@ -56,11 +56,12 @@ module Wrangle
     }.freeze
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
-    # How people start a spoken request, and what they say while thinking.
+    # How people start a spoken request, and what they say while thinking. Never part of a name: "uh.edu", "uh-oh".
     LEAD_IN = /\A(?:(?:alright|all\s?right|okay|ok|so|hey|yeah|oh|um+|uh+|now|please|wrangle|
-                    (?:can|could|would|will)\syou|(?:awesome|great|cool|nice|perfect|thanks)(?=[,.!]))\b[,.!]?\s*)+/ix
+                    (?:can|could|would|will)\syou|(?:awesome|great|cool|nice|perfect|thanks)(?=[,.!]))
+                    \b(?![.-]\w)[,.!]?\s*)+/ix
     THE_APP = /\A((?:open|launch|switch\s+to)\b.*?),\s*the\s+(?:desktop\s+|mac\s+)?app[.?!]*\z/i
-    HESITATION = /\b(?:um+|uh+)\b,?\s*/i
+    HESITATION = /(?<![.-])\b(?:um+|uh+)\b(?![.-]\w),?\s*/i
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})
               (?::\d+)?(?:[/?#]\S*)?\z}ix

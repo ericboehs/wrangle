@@ -803,8 +803,11 @@ the selected file). In more detail:
   Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs or
   Docker, matched by name and by bundle identifier, and takes no picture of a password store.
 - The Claude and ChatGPT apps can run code on the Mac, so there the agent asks before Return, before space, before a
-  Send, Run, Approve or similar button, and before clicking anything you did not name. It moves around in them and
-  types your own words without asking.
+  Send, Run, Approve or similar button, and before clicking anything you did not name. The button a click lands on is
+  read too, so “tests” asks when it finds “Run tests”; a button that cannot be read, or a label on several lines, can
+  still slip through. It moves around in them and types your own words without asking.
+- Plain spoken commands in those two apps ask before Return, space, a single letter or digit, and a click on such a
+  button. They go by the words you say: “click tests” is not asked about, even if it finds “Run tests”.
 
 What it does **not** do: **this is not a sandbox.** A button may be only an icon, an app may report no label for what
 has the keyboard, text on a page can steer the model, and a site you named can still receive what is typed into

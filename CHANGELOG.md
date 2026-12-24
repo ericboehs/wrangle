@@ -10,8 +10,10 @@
   Otherwise the panel names the app and puts the question again. An app that keeps an output open in silence blocks it
   too.
 - The voice agent can use the Claude and ChatGPT apps, which it refused before. It asks before Return or space, before
-  a Send, Run, Approve or similar button, and before a click on anything you did not name. A plain spoken Return in
-  either app is asked about too.
+  a Send, Run, Approve or similar button (also when the click named only another part of its text, as far as the
+  button can be read), and before a click on anything you did not name.
+- Plain spoken commands in either app ask before Return, space, a single letter or digit, and a click on Run, Approve,
+  Yes, Continue, Always or similar. They go by the words you say, not by the button found.
 
 ### Added
 - `wrangle voice` and `wrangle do --here` place the front window on the Mac by plain words, with the positions Raycast
@@ -29,6 +31,8 @@
   app named"; `wrangle voice` hands them to the agent.
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.
+- “open uh.edu” keeps its “uh”: hesitations are not taken out of names and addresses.
+- `wrangle voice` opens microphones that hand over more than 4096 frames at a time.
 - `wrangle voice` builds its screen tool before the app starts, not during the first request after an update, which
   could sit for over twenty seconds.
 

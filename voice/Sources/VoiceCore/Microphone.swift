@@ -12,6 +12,12 @@ public enum Microphone {
         return now - .seconds(max(0, ago))
     }
 
+    /// Frames to make room for in one buffer: the most the audio unit says it hands over, never less than the device's
+    /// own buffer or 4096. A larger buffer than this would be lost.
+    public static func room(device: UInt32?, unit: UInt32?) -> Int {
+        Int(min(max(device ?? 0, unit ?? 0, 4096), 65_536))
+    }
+
     /// Whether to open the microphone, use it, or start over.
     public struct Opening: Equatable, Sendable {
         public enum State: Equatable, Sendable {

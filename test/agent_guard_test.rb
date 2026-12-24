@@ -277,6 +277,27 @@ class AgentGuardTest < Minitest::Test
     assert_equal [[]], asks("press space", "Safari", spoken: "press space")
   end
 
+  # "tests" is found inside "Run tests": the Mac tool reads the button itself, so it must know the approvals too.
+  def test_the_mac_tool_looks_for_approvals_in_ai_apps_only
+    pattern = lambda do |request, front|
+      guard = Wrangle::AgentGuard.new(front:, spoken: request, pins: nil, asks: true)
+      flag, text = guard.strict(*guard.checked(request))
+      assert_equal "--refuse-text", flag
+      Regexp.new(text.delete_prefix("(?i)"), Regexp::IGNORECASE)
+    end
+    labels = ["Run tests", "Yes, and don't ask again for npm tests", "Always", "Continue", "Try again"]
+    [%w[Claude com.anthropic.claudefordesktop], %w[X com.openai.codex], ["ChatGPT", ""]].each do |front|
+      ['click "tests"', "press return", "press space"].each do |request|
+        (labels + %w[Send Delete]).each { assert_match pattern.call(request, front), _1 }
+        ["New chat", "Runway notes"].each { refute_match pattern.call(request, front), _1 }
+      end
+      ["press tab", 'type "hello"'].each { refute_match pattern.call(_1, front), "Continue" }
+    end
+    labels.each { refute_match pattern.call('click "tests"', "Safari"), _1 }
+    assert_match pattern.call('open Claude then click "tests"', "Safari"), "Run tests"
+    assert_match(/try\\s\+again/, arguments('click "tests"', "Claude")[5])
+  end
+
   # Select all, then Delete or typing, wipes the document; Notes saves it at once.
   def test_select_all_then_erase
     ["select all then press delete", "select all then press backspace", 'select all then type "x"',

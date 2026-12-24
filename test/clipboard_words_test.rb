@@ -27,6 +27,28 @@ class ClipboardWordsTest < Minitest::Test
     assert asked?(:copy, "copy it but don't paste it")
   end
 
+  def test_a_correction_is_not_a_refusal
+    assert asked?(:copy, "copy the title. No, the second title.")
+    assert asked?(:paste, "paste it into notes\nno, into TextEdit")
+    ["go copy the title", "select the address and then in Notes paste it"].each do |said|
+      assert asked?(:copy, said) || asked?(:paste, said), said
+    end
+    assert asked?(:cut, "move the last paragraph to the top")
+  end
+
+  def test_a_refusal_split_by_commas_still_refuses
+    ["do not, under any circumstances, paste", "no, don't, paste it", "paste it\nno, leave it"].each do |said|
+      refute asked?(:paste, said), said
+    end
+  end
+
+  def test_and_counts_only_after_a_command
+    ["read the copy and paste section", "how do I copy and paste in this app",
+     "search for paper and cut flowers"].each do |said|
+      %i[cut paste].each { |verb| refute asked?(verb, said), "#{verb}: #{said}" }
+    end
+  end
+
   def test_unrelated_words_never_unlock
     ["move the window to the left", "find the cut list", "read what it says next to paste here",
      "it says, paste here", 'type "paste it"', "make a copy of the file"].each do |said|

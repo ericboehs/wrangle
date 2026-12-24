@@ -1184,7 +1184,7 @@ enum ThisMac {
     private static func checkText(at point: CGPoint) throws {
         limitAccessibility()
         guard let hit = hitElement(at: point), !isPassword(hit), let above = ancestors(of: hit),
-            FocusGuard.selectableText(([hit] + above).map { role($0) ?? "" }, pressable: ([hit] + above).contains(where: pressable)),
+            FocusGuard.selectableText(([hit] + above).map { role($0) ?? "" }, pressable: ([hit] + above).prefix(3).contains(where: pressable)),
             !FocusGuard.isAddressField(identifier: attribute(hit, kAXIdentifierAttribute) as? String, texts: texts(of: hit))
         else { throw VNCTransportError("that text is on a link, a button or something unreadable; nothing was selected") }
     }

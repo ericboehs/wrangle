@@ -919,7 +919,7 @@ enum ThisMac {
             reasons += controlReasons(at: point, target: target, refused: refused)
             // A yes to one of several alike is for the one that was there: were the page to move, it asks again.
             if step.number != nil, checkOnly || !allowedAsks.isEmpty || reasons.contains(where: { $0 != nil }) {
-                reasons.append(place(at: point, target: target).reason(at: point))
+                reasons.append((arrived ?? place(at: point, target: target)).reason(at: point))
             }
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
@@ -1178,8 +1178,6 @@ enum ThisMac {
             }
             // With `expect` the step already says what must follow.
             guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count, sure: sure) }
-            move(to: point)
-            try await pause(0.05)
             let shown = windowNumbers()
             let effect = try await ClickEffect.watch(
                 x: target.x, y: target.y, scale: max(1, Int(scale)),
@@ -1209,9 +1207,15 @@ enum ThisMac {
 
     private static let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
 
-    /// The blue pointer goes there first. The page may change on the way, or while its picture was being read: then
-    /// nothing is clicked. So the words must still be there in a new picture, what is there is compared, and every
-    /// check made before is made again. Returns the check to make once more right before the button goes down.
+    /// What the click was found on, while a step is checked again with the mouse over it. A yes to one of several
+    /// alike was for that: a hover must not make it another question.
+    private static var arrived: ClickPlace?
+
+    /// The blue pointer goes there first, then the mouse. The page may change on the way, or while its picture was
+    /// being read: then nothing is clicked. What is there is compared before the mouse comes. With the mouse there,
+    /// which may light it up or lift it, it is recorded anew: the words must still be there in a new picture, it must
+    /// be the same thing as at first, and every check made before is made again. Returns the check to make once more
+    /// right before the button goes down.
     @discardableResult
     private static func glide(to point: CGPoint, saying query: String? = nil, numbered: Bool = false,
                               recheck: () async throws -> Void) async throws -> () throws -> Void {
@@ -1223,19 +1227,29 @@ enum ThisMac {
         let before = place(at: point, target: target)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
-        let same = {
-            let still = under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false
-            guard place(at: point, target: target).same(as: before, element: still) else { throw changed }
-        }
+        let still = { under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false }
         if pointer.ready, pointer.move(to: point) { try await pause(Double(pointer.milliseconds) / 1000) }
+        guard place(at: point, target: target).same(as: before, element: still()) else { throw changed }
+        try checkFront()
+        move(to: point)
+        try await pause(0.15)
         onScreen = try await read(try await capture())
         guard shows == (origin, scale) else { throw changed }
         if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) { throw changed }
-        try same()
+        let hovered = place(at: point, target: target)
+        guard hovered.hovered(from: before, element: still()) else { throw changed }
+        arrived = before
+        defer { arrived = nil }
         try await recheck()
         guard SystemDialogs.target == dialog else { throw changed }
         try checkFront()
-        return same
+        return {
+            let now = place(at: point, target: target)
+            let element = still()
+            // Also with the first record, so that small changes do not add up.
+            guard now.hovered(from: hovered, element: element), now.hovered(from: before, element: element)
+            else { throw changed }
+        }
     }
 
     /// What a click at a point would land on, to tell it from what is there later.

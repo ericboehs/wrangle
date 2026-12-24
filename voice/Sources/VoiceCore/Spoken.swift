@@ -11,17 +11,26 @@ public func spoken(_ transcript: String) -> String {
         (#"(?i)(^|,\s*|\b(?:then|and)\s+)(open)(?=[a-z0-9-]+\.(?:com|org|net|io|dev|app|gov|edu|co|ai|us)\b)"#, "$1$2 "),
         // A sentence that ends before another command, as Parakeet writes two of them.
         (#"(?i)[.!?;]+\s+(?=(?:then|press|hit|click|(?:double|right)\s+click|type|open|hide|scroll|switch\s+to|go\s+to\s+\S+\.\w+)\b)"#, ", "),
-        // "And", "go" and the like begin ordinary sentences too, so after "type" they are left as said.
-        (#"(?is)\G((?:(?!\btype\b).)*?)[.!?;]+\s+(?=(?:and|go|switch|double|right)\b)"#, "$1, "),
         (#"\s{2,}"#, " "),
     ]
+    // "And", "go" and the like begin ordinary sentences too, so after "type" they are left as said.
+    let sentence = #"(?is)\G((?:(?!\btype\b).)*?)[.!?;]+\s+(?=(?:and|go|switch|double|right)\b)"#
+    // Where words to type that hold a quote are over: a "then", or another command.
+    let typed = #"(?i)\bthen\b|(?:[,.!?;]|\band)\s+(?:press|hit|(?:(?:double|right)\s+)?click|open|launch|hide|scroll|switch\s+to)\b"#
+    var typing = false
     var result = ""
     var start = transcript.startIndex
     // command-shift-T: keys held together, as the words "command shift T". "shift-work" is a word.
     let held = /(?i)\b(?:command|cmd|control|ctrl|option|alt|shift)(?:-(?:command|cmd|control|ctrl|option|alt|shift))*-(?:[a-z0-9]|f\d{1,2}|enter|return|escape|esc|tab|space|backspace|delete|up|down|left|right|home|end)\b/
     func plain(_ part: Substring) -> String {
         let keys = String(part).replacing(held) { $0.output.replacingOccurrences(of: "-", with: " ") }
-        return rules.reduce(keys) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression) }
+        let text = rules.reduce(keys) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression) }
+        guard let from = typing ? text.range(of: typed, options: .regularExpression)?.lowerBound : text.startIndex
+        else { return text }
+        let rest = String(text[from...]).replacingOccurrences(of: sentence, with: "$1, ", options: .regularExpression)
+        let type = rest.matches(of: /(?i)\btype\b/).last?.range.lowerBound
+        typing = type.map { String(rest[$0...]).range(of: typed, options: .regularExpression) == nil } ?? false
+        return text[..<from] + rest
     }
     for quote in transcript.matches(of: /"[^"]*"|“[^”]*”/) {
         result += plain(transcript[start..<quote.range.lowerBound]) + quote.output

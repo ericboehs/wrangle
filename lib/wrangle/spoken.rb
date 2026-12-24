@@ -17,10 +17,13 @@ module Wrangle
       # A sentence that ends before another command, as Parakeet writes two of them.
       [/[.!?;]+\s+(?=(?:then|press|hit|click|(?:double|right)\s+click|type|open|hide|scroll|switch\s+to|
                     go\s+to\s+\S+\.\w+)\b)/ix, ", "],
-      # "And", "go" and the like begin ordinary sentences too, so after "type" they are left as said.
-      [/\G((?:(?!\btype\b).)*?)[.!?;]+\s+(?=(?:and|go|switch|double|right)\b)/im, '\1, '],
       [/\s{2,}/, " "]
     ].freeze
+    # "And", "go" and the like begin ordinary sentences too, so after "type" they are left as said.
+    SENTENCE = /\G((?:(?!\btype\b).)*?)[.!?;]+\s+(?=(?:and|go|switch|double|right)\b)/im
+    # Where words to type that hold a quote are over: a "then", or another command.
+    TYPED = /\bthen\b|(?:[,.!?;]|\band)\s+(?:press|hit|(?:(?:double|right)\s+)?click|open|launch|hide|scroll|
+             switch\s+to)\b/ix
     # Names Parakeet spells as it hears them, on Linux. Only whole words outside quotes.
     NAMES = { /\bghost(?:y|ie|ee)\b/i => "Ghostty" }.freeze
     # command-shift-T: keys held together, as the words "command shift T". "shift-work" is a word.
@@ -36,11 +39,23 @@ module Wrangle
     def request(transcript) = clean(spoken(transcript.to_s))
 
     def spoken(transcript)
+      typing = false
       outside_quotes(transcript) do |part|
         text = part.gsub(HELD) { _1.tr("-", " ") }
         text = RULES.reduce(text) { |done, (pattern, with)| done.gsub(pattern, with) }
+        text, typing = sentences(text, typing)
         NAMES.reduce(text) { |done, (pattern, name)| done.gsub(pattern, name) }
       end
+    end
+
+    # Text between two quotes, and whether what comes after it is still being typed.
+    def sentences(text, typing)
+      from = typing ? text.index(TYPED) : 0
+      return [text, true] unless from
+
+      rest = text[from..].gsub(SENTENCE, '\1, ')
+      typed = rest.rindex(/\btype\b/i)
+      [text[0...from] + rest, !typed.nil? && !rest[typed..].match?(TYPED)]
     end
 
     # No closing full stop, and "click the Send button" as "click Send", in whole clauses only.

@@ -34,7 +34,7 @@ class SpokenTest < Minitest::Test
 
   def test_ordinary_text_is_left_alone
     ["Type Dear Ann. I am well.", "Type I stayed. And slept. Go home. Right now.", "Type a dot com bubble",
-     "Type the shift-work rota"]
+     "Type the shift-work rota", "Type “Hello” he said. And left. Go home.", "Type “a” or “b” now. And go."]
       .each do |text|
       assert_equal text, Wrangle::Spoken.spoken(text)
     end
@@ -43,6 +43,9 @@ class SpokenTest < Minitest::Test
   def test_a_sentence_before_a_command_ends_in_a_comma
     { "Click Save. And go back. Go to the next tab. Right click File." =>
         "Click Save, And go back, Go to the next tab, Right click File",
+      "Type “a”, then click “b”. And go back." => "Type “a”, then click “b”, And go back",
+      "Type “a”, then click Save. And go back." => "Type “a”, then click Save, And go back",
+      "Click “type”. And go back." => "Click “type”, And go back",
       "Type hi. Press Enter." => "Type hi, Press Enter", "Type hi. Hide Slack." => "Type hi, Hide Slack",
       "Type hi. Go to example.com." => "Type hi, Go to example.com" }
       .each { |said, request| assert_equal request, Wrangle::Spoken.request(said) }

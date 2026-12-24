@@ -212,6 +212,13 @@ class AgentGuardTest < Minitest::Test
     blocked(request, "Mail", spoken: request)
   end
 
+  # Whatever was said, the guard sees the send at the end too, and nothing is typed.
+  def test_a_send_at_the_end_of_unquoted_text_is_refused
+    ["type running late and send it", "type running late, submit",
+     "type running late and delete the message"].each { blocked(_1, "Notes", spoken: _1) }
+    arguments("type running late", "Notes", spoken: "type running late and send it")
+  end
+
   # Only the user's own words unlock the clipboard, and the last word on it counts.
   def test_copy_cut_and_paste_need_the_users_words
     keys = { "copy" => ["copy", "press cmd+c"], "cut" => ["cut", "press cmd+x"],

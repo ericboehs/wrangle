@@ -15,6 +15,7 @@
 - A press is never repeated, even when macOS says it may have failed. If nothing shows that it worked, the result says so
   and the rest of the request is not done. The same request said again by voice then uses the mouse.
 - A control of that name that is turned off is not clicked.
+- When you stop listening, Wrangle Voice says “Take care now” instead of “Session ended”.
 - Known limit: a see-through cover that accessibility does not report is not noticed, and the control under it is pressed.
 - Known limit: when a window pauses for longer than a quarter of a second while it loads, the next click may press an old
   control of that name.

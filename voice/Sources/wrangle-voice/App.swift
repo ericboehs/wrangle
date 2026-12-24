@@ -342,7 +342,7 @@ final class App: NSObject {
         overlay.clear()
         refreshEscape()
         guard was else { return }
-        note("Session ended", as: .done)
+        note("Take care now", as: .done)
         bubble.hide()
         refreshEscape()
         // Fed words: what came of them stays in view.

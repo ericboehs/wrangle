@@ -90,8 +90,12 @@
   after asking as it always does for them.
 - `wrangle do` and `wrangle voice` take unquoted text after "type" whole: "type hello, world and more" was refused or cut
   up at the comma and the "and". A "then" ends it, and so does an "and" or a comma right before a command ("type hi and
-  press enter"). A single word such as "save" after "and" is now text; say "then save". Several quoted pieces
-  (`type "a", "b"`) keep all their quotes, and a spoken sentence that begins with "And" or "Go" keeps its full stop.
+  press enter"). A single word such as "paste" after "and" is now text; say "then paste". A send, submit,
+  post, delete, undo, save, reply or publish at the very end ("type I'm running late and send it") is not typed: the
+  request is refused, or goes to the agent. Several quoted pieces (`type "a", "b"`) keep all their quotes, and a spoken
+  sentence that begins with "And" or "Go" keeps its full stop, also after a quote.
+- `wrangle do "second tab" --front --dry-run` on the Mac looks up the app in front as the real run does. It showed a
+  key for apps where the run refuses.
 - "Go to the pricing page", "open my chat" and the like are no longer taken for app names, which ended in "there is no
   app named"; `wrangle voice` hands them to the agent.
 - Clicking by name finds a title of four or more words that wraps over lines, and words with punctuation on the screen
@@ -109,7 +113,8 @@
   could sit for over twenty seconds.
 - A click by name on this Mac no longer lands on another row when the list moves while its picture is being read: the
   words must still be at that place in a second picture, with the pointer on or off, and what is there is compared once
-  more right before the button goes down.
+  more right before the button goes down. It is recorded again once the mouse is there, so a row that shows its time or
+  a card that lifts under the mouse does not stop the click.
 - Shortcuts on this Mac, such as a tab by number, were now and then lost while reported as done; the keys are sent with
   short pauses.
 

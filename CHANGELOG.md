@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
+Wrangle Voice works in sessions on the Mac: start one and just talk. It has a first Linux version on Omarchy, clicking
+by name gets past Omarchy's dock and notifications, and long Mac lists such as Mail's messages can be read and picked.
+
 ### Changed
 - `wrangle do` on Linux checks a voice preview against the run, as on the Mac: a request whose steps changed
   between the two sends nothing.

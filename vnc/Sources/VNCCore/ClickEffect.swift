@@ -74,6 +74,16 @@ public enum ClickEffect {
         }
     }
 
+    /// Whether two pictures of the same place look the same.
+    public static func alike(_ one: Framebuffer, _ other: Framebuffer) -> Bool {
+        guard one.width == other.width, one.height == other.height else { return false }
+        return one.pixels.withUnsafeBufferPointer { old in
+            other.pixels.withUnsafeBufferPointer { new in
+                !old.indices.contains { old[$0] != new[$0] && differs(old[$0], new[$0]) }
+            }
+        }
+    }
+
     private static func differs(_ a: UInt32, _ b: UInt32) -> Bool {
         // Typed and in steps: as one expression, Swift 6.3 and older give up type-checking it.
         let shifts: [UInt32] = [16, 8, 0]

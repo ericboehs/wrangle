@@ -105,6 +105,123 @@ final class ClickPlaceTests: XCTestCase {
                                             now: screen(["Invoice 100", "Invoice 101", "Invoice 102"], button: "View")))
     }
 
+    /// Rows that differ only in a time, in a list that moved while the first picture was read.
+    func testAnotherTimeIsAnotherRowWhereSeveralAreAlike() {
+        let was = screen(["Book 9:00", "Book 10:00"], button: "View")
+        let now = screen(["Book 8:00", "Book 9:00", "Book 10:00"], button: "View")
+        XCTAssertTrue(ClickPlace.several("View", was))
+        for numbered in [true, false] {
+            XCTAssertTrue(ClickPlace.stillSays("View", numbered: numbered, at: second, was: was, now: was))
+            XCTAssertFalse(ClickPlace.stillSays("View", numbered: numbered, at: second, was: was, now: now))
+        }
+        // Read as one line with its button.
+        func joined(_ rows: [String]) -> [OCRLine] {
+            rows.enumerated().map { OCRLine(text: "\($0.element) View", confidence: 1, x: 100, y: 100 + $0.offset * 100, w: 360, h: 30) }
+        }
+        let at = VNCBatchPoint(x: 430, y: 215)
+        XCTAssertTrue(ClickPlace.stillSays("View", numbered: true, at: at, was: joined(["Book 9:00", "Book 10:00"]), now: joined(["Book 9:00", "Book 10:00"])))
+        XCTAssertFalse(ClickPlace.stillSays("View", numbered: true, at: at, was: joined(["Book 9:00", "Book 10:00"]), now: joined(["Book 8:00", "Book 9:00"])))
+    }
+
+    func testAReusedElementIsNoProofWhereSeveralAreAlike() {
+        func row(_ name: String, read: Bool) -> ClickPlace {
+            ClickPlace(frame: box, said: ["View"], row: read ? [name] : [], beside: [name], lines: ["View"])
+        }
+        for read in [true, false] {
+            for (one, other) in [("Invoice 101", "Invoice 102"), ("Book 9:00", "Book 10:00"), ("C++", "C#"), ("$5", "€5"),
+                                 ("Build 🔴", "Build 🟢"), ("Cedar", "Birch"), ("Vote +1", "Vote -1")]
+            {
+                XCTAssertFalse(row(one, read: read).same(as: row(other, read: read), element: true, alike: true), one)
+                XCTAssertFalse(row(one, read: read).hovered(from: row(other, read: read), element: true, alike: true), one)
+                XCTAssertTrue(row(one, read: read).hovered(from: row(one, read: read), element: true, alike: true), one)
+            }
+            XCTAssertTrue(row("May 2:31 PM", read: read).hovered(from: row("May", read: read), element: true, alike: true))
+            XCTAssertFalse(row("May 2:31 PM", read: read).same(as: row("May", read: read), element: false, alike: true))
+        }
+    }
+
+    func testSymbolsTellRowsApart() {
+        for (one, other) in [("C++", "C#"), ("$5", "€5"), ("Build 🔴", "Build 🟢")] {
+            let was = screen(["Alpha", one], button: "View")
+            XCTAssertTrue(ClickPlace.stillSays("View", numbered: true, at: second, was: was, now: was))
+            XCTAssertFalse(ClickPlace.stillSays("View", numbered: true, at: second, was: was, now: screen(["Alpha", other], button: "View")))
+        }
+    }
+
+    /// The only button of its kind, on the newest row.
+    func testASingleButtonThatCameToAnotherRowIsNotClicked() {
+        func reply(_ beside: [String]) -> [OCRLine] {
+            [OCRLine(text: "Reply", confidence: 1, x: 300, y: 200, w: 160, h: 30),
+             OCRLine(text: "Inbox", confidence: 1, x: 5, y: 200, w: 40, h: 30)]
+                + beside.enumerated().map { OCRLine(text: $0.element, confidence: 1, x: 100 + 400 * $0.offset, y: 200, w: 120, h: 30) }
+        }
+        func still(_ was: [String], _ now: [String]) -> Bool {
+            ClickPlace.stillSays("Reply", numbered: false, at: second, was: reply(was), now: reply(now))
+        }
+        XCTAssertFalse(still(["Ann"], ["Zoe"]))
+        XCTAssertTrue(still(["Ann"], ["Ann"]))
+        XCTAssertTrue(still(["45 % done"], ["46 % done"]))
+        XCTAssertTrue(still(["Ann"], ["Ann", "Archive"]))
+        XCTAssertTrue(still(["Ann", "Yesterday"], ["Ann"]))
+        let joined = { (name: String) in [OCRLine(text: "\(name) Reply", confidence: 1, x: 100, y: 200, w: 360, h: 30)] }
+        let at = VNCBatchPoint(x: 430, y: 215)
+        XCTAssertFalse(ClickPlace.stillSays("Reply", numbered: false, at: at, was: joined("Ann"), now: joined("Zoe")))
+        XCTAssertTrue(ClickPlace.stillSays("Reply", numbered: false, at: at, was: joined("Ann"), now: joined("Ann")))
+    }
+
+    // MARK: The strip level with the point
+
+    private func strip(_ texts: [(String, Int)]) -> [OCRLine] {
+        texts.map { OCRLine(text: $0.0, confidence: 1, x: $0.1, y: 25, w: 160, h: 30) }
+    }
+    private let middle = VNCBatchPoint(x: 380, y: 40)
+
+    func testTheStripTellsRowsApartWithoutAccessibility() {
+        func still(_ query: String?, alike: Bool, _ was: String, _ now: String) -> Bool {
+            ClickPlace.stillLevel(query, alike: alike, at: middle, was: strip([(was, 100), ("View", 300)]), now: strip([(now, 100), ("View", 300)]))
+        }
+        // The strip shows one row, so that there are several is known from the whole picture.
+        for (one, other) in [("Invoice 101", "Invoice 102"), ("Book 9:00", "Book 10:00"), ("C++", "C#"), ("Cedar", "Birch")] {
+            XCTAssertFalse(still("View", alike: true, one, other), one)
+            XCTAssertTrue(still("View", alike: true, one, one), one)
+        }
+        XCTAssertTrue(still("View", alike: true, "May", "May 2:31 PM"))
+        XCTAssertFalse(still("View", alike: false, "Cedar", "Birch"))
+        XCTAssertFalse(still(nil, alike: false, "Cedar", "Birch"))
+        XCTAssertTrue(still("View", alike: false, "45 % done", "46 % done"))
+        XCTAssertTrue(still(nil, alike: false, "45 % done", "46 % done"))
+        // The words themselves went away, or are a title that goes on below the strip.
+        XCTAssertFalse(ClickPlace.stillLevel("View", alike: false, at: middle, was: strip([("View", 300)]), now: strip([])))
+        XCTAssertTrue(ClickPlace.stillLevel("The quiet island nobody locks", alike: false, at: middle, was: strip([("The quiet island", 300)]), now: strip([("The quiet island", 300)])))
+        XCTAssertFalse(ClickPlace.stillLevel("The quiet island nobody locks", alike: false, at: middle, was: strip([("The quiet island", 300)]), now: strip([("Another story", 300)])))
+    }
+
+    func testAPlayersTimeReadWithItsButtonIsNoChange() {
+        func joined(_ text: String) -> [OCRLine] { [OCRLine(text: text, confidence: 1, x: 300, y: 25, w: 560, h: 30)] }
+        let now = joined("Pause 0:12 / 3:40")
+        XCTAssertTrue(ClickPlace.stillLevel("pause", alike: false, at: middle, was: strip([("Pause", 300)]), now: now))
+        XCTAssertTrue(ClickPlace.stillLevel("pause", alike: false, at: middle, was: now, now: joined("Pause 0:13 / 3:40")))
+    }
+
+    func testTheStripHoldsItsLinesWholeOnWholePoints() throws {
+        let lines = screen(["Alpha", "Bravo"])
+        let area = try XCTUnwrap(ClickPlace.strip(second, lines: lines, width: 801, height: 1000, step: 2))
+        XCTAssertEqual(area, Framebuffer.Rect(x: 0, y: 160, width: 801, height: 110))
+        XCTAssertEqual(ClickPlace.strip(VNCBatchPoint(x: 5, y: 5), lines: [], width: 800, height: 600, step: 2)?.y, 0)
+        XCTAssertNil(ClickPlace.strip(VNCBatchPoint(x: 5, y: 900), lines: [], width: 800, height: 600, step: 2))
+    }
+
+    func testPicturesAlike() {
+        let one = Framebuffer(width: 4, height: 2)
+        var other = one
+        XCTAssertTrue(ClickEffect.alike(one, other))
+        other.set(x: 1, y: 1, color: 0x040404)
+        XCTAssertTrue(ClickEffect.alike(one, other))
+        other.set(x: 1, y: 1, color: 0x400000)
+        XCTAssertFalse(ClickEffect.alike(one, other))
+        XCTAssertFalse(ClickEffect.alike(one, Framebuffer(width: 2, height: 4)))
+    }
+
     /// The text beside it is as old as the last picture, so another button with no row of its own is not clicked.
     func testAnOldPictureDoesNotProveTheRowBeforeThePress() {
         let bare = ClickPlace(frame: box, said: ["View"], row: [], beside: ["Birch report"], lines: ["View"])

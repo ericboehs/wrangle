@@ -1215,10 +1215,10 @@ enum ThisMac {
     /// being read: then nothing is clicked. What is there is compared before the mouse comes. With the mouse there,
     /// which may light it up or lift it, it is recorded anew: the words must still be there in a new picture, it must
     /// be the same thing as at first, and every check made before is made again. Returns the check to make once more
-    /// right before the button goes down.
+    /// right before the button goes down: false when it took the time to read, and all others are due again.
     @discardableResult
     private static func glide(to point: CGPoint, saying query: String? = nil, numbered: Bool = false,
-                              recheck: () async throws -> Void) async throws -> () throws -> Void {
+                              recheck: () async throws -> Void) async throws -> () async throws -> Bool {
         precondition(!checkOnly, "--check-only never sends")
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         limitAccessibility()
@@ -1229,27 +1229,68 @@ enum ThisMac {
         let shows = (origin, scale)
         let still = { under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false }
         if pointer.ready, pointer.move(to: point) { try await pause(Double(pointer.milliseconds) / 1000) }
-        guard place(at: point, target: target).same(as: before, element: still()) else { throw changed }
+        var alike = query.map { ClickPlace.several($0, was) } ?? numbered
+        guard place(at: point, target: target).same(as: before, element: still(), alike: alike) else { throw changed }
         try checkFront()
         move(to: point)
         try await pause(0.15)
-        onScreen = try await read(try await capture())
+        var picture = try await capture()
+        onScreen = try await read(picture)
+        if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) {
+            // Something may only have passed by there.
+            try await pause(0.1)
+            picture = try await capture()
+            onScreen = try await read(picture)
+            guard ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) else { throw changed }
+        }
         guard shows == (origin, scale) else { throw changed }
-        if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) { throw changed }
+        if let query { alike = ClickPlace.several(query, was, onScreen) }
         let hovered = place(at: point, target: target)
-        guard hovered.hovered(from: before, element: still()) else { throw changed }
+        guard hovered.hovered(from: before, element: still(), alike: alike) else { throw changed }
         arrived = before
         defer { arrived = nil }
         try await recheck()
         guard SystemDialogs.target == dialog else { throw changed }
         try checkFront()
+        // Accessibility may give a row's button to another row, or tell nothing: a new picture of the strip level with
+        // the point costs little, and its text is read only when it looks different.
+        guard let area = ClickPlace.strip(target, lines: onScreen, width: picture.width, height: picture.height,
+                                          step: Int(scale.rounded(.up))) else { throw changed }
+        let level = VNCBatchPoint(x: target.x, y: target.y - area.y)
+        let first = picture.cropped(to: area)
+        var known = first
+        var texts: [OCRLine]?
+        var reads = 0
+        var renewed = false
         return {
+            // What never stands still, such as a progress bar, is read twice and no more.
+            for last in [false, true] where reads < 2 {
+                let strip = try await capture(only: area)
+                if ClickEffect.alike(strip, known) { break }
+                let old = if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
+                texts = old
+                if ClickPlace.stillLevel(query, alike: alike, at: level, was: old, now: try await WrangleVNC.recognizeText(strip)) {
+                    known = strip
+                    reads += 1
+                    return false
+                }
+                if last { throw changed }
+                try await pause(0.1)
+            }
+            // Last, as it is the quickest: a row may have come while that picture was taken.
+            try checkFront()
             let now = place(at: point, target: target)
             let element = still()
             // Also with the first record, so that small changes do not add up.
-            guard now.hovered(from: hovered, element: element), now.hovered(from: before, element: element),
-                now.provable(element: element)
+            guard now.hovered(from: hovered, element: element, alike: alike),
+                now.hovered(from: before, element: element, alike: alike), now.provable(element: element)
             else { throw changed }
+            // Another thing that says the same may be in another row that says the same: a newer picture tells.
+            if alike, !element, !renewed {
+                renewed = true
+                return false
+            }
+            return true
         }
     }
 
@@ -1431,22 +1472,26 @@ enum ThisMac {
             .post(tap: .cghidEventTap)
     }
 
-    /// `sure` throws when what is under the point is not what was checked.
-    private static func click(at point: CGPoint, right: Bool, count: Int, sure: () throws -> Void) async throws {
+    /// `sure` throws when what is under the point is not what was checked, and is false when that took long enough for
+    /// the other checks to be made again.
+    private static func click(at point: CGPoint, right: Bool, count: Int, sure: () async throws -> Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left
         move(to: point)
         try await pause(0.05)
         for number in 1...max(1, count) {
-            try checkFront()
-            let other = try await owner(at: point)
-            let lines = linesAt(VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale)))
-            let inDialog = try SystemDialogs.takes(point, other: other, front: expected, lines: lines, agent: strict,
-                                                   allowed: allowedAsks)
-            if !inDialog, let other { throw Moved(to: other, covers: true) }
-            if pinned { try checkFront() }
-            try checkControl(at: point, askable: number == 1)
-            if number == 1 { try sure() }
+            var done = false
+            while !done {
+                try checkFront()
+                let other = try await owner(at: point)
+                let lines = linesAt(VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale)))
+                let inDialog = try SystemDialogs.takes(point, other: other, front: expected, lines: lines, agent: strict,
+                                                       allowed: allowedAsks)
+                if !inDialog, let other { throw Moved(to: other, covers: true) }
+                if pinned { try checkFront() }
+                try checkControl(at: point, askable: number == 1)
+                done = number == 1 ? try await sure() : true
+            }
             if number == 1 { pointer.click(at: point) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
@@ -1719,23 +1764,40 @@ enum ThisMac {
         else { throw VNCTransportError("there is no display") }
         let filter = SCContentFilter(display: display, including: held.apps, exceptingWindows: held.without)
         if #available(macOS 14.2, *) { filter.includeMenuBar = true }
-        let configuration = SCStreamConfiguration()
         scale = Double(filter.pointPixelScale)
         origin = display.frame.origin
         displaySize = display.frame.size
+        looked = filter
+        return try await picture(filter, of: CGRect(origin: .zero, size: display.frame.size))
+    }
+
+    /// What the last picture was taken of. Finding that out again takes longer than a small picture.
+    private static var looked: SCContentFilter?
+
+    private static func picture(_ filter: SCContentFilter, of part: CGRect) async throws -> CGImage {
+        let configuration = SCStreamConfiguration()
         // Without this macOS crops to what it draws and moves it to the corner: with no menu bar in the
         // picture, a window halfway down the display showed at the top, and every click landed above its text.
-        configuration.sourceRect = CGRect(origin: .zero, size: display.frame.size)
-        configuration.width = Int(display.frame.width * scale)
-        configuration.height = Int(display.frame.height * scale)
+        configuration.sourceRect = part
+        configuration.width = Int(part.width * scale)
+        configuration.height = Int(part.height * scale)
         configuration.showsCursor = false
         // The menu bar is see-through: grey keeps its text readable whether the wallpaper makes it black or white.
         configuration.backgroundColor = grey
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 
-    private static func capture() async throws -> Framebuffer {
-        let image = try await picture()
+    private static func capture() async throws -> Framebuffer { try frame(of: try await picture()) }
+
+    /// A part of what the last picture showed, as it is now.
+    private static func capture(only area: Framebuffer.Rect) async throws -> Framebuffer {
+        guard let looked else { throw VNCTransportError("cannot read the screen") }
+        let part = CGRect(x: Double(area.x) / scale, y: Double(area.y) / scale, width: Double(area.width) / scale,
+                          height: Double(area.height) / scale)
+        return try frame(of: try await picture(looked, of: part))
+    }
+
+    private static func frame(of image: CGImage) throws -> Framebuffer {
         var pixels = [UInt32](repeating: 0, count: image.width * image.height)
         let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(

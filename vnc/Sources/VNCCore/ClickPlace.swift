@@ -29,17 +29,49 @@ public struct ClickPlace: Equatable, Sendable {
 
     /// The lines level with a point, other than the one it is on, left to right.
     public static func beside(_ target: VNCBatchPoint, lines: [OCRLine]) -> [String] {
-        lines.filter { line in
-            let level = (line.y - line.h / 2...line.y + line.h + line.h / 2).contains(target.y)
-            return level && !(line.x - 4...line.x + line.w + 4).contains(target.x)
-        }.sorted { $0.x < $1.x }.map(\.text)
+        level(target, lines: lines).filter { !on(target, $0) }.map(\.text)
+    }
+
+    private static func on(_ target: VNCBatchPoint, _ line: OCRLine) -> Bool {
+        (line.x - 4...line.x + line.w + 4).contains(target.x)
+    }
+
+    /// The lines level with a point in reading order: two one above the other start at the same x, give or take a pixel.
+    private static func level(_ target: VNCBatchPoint, lines: [OCRLine]) -> [OCRLine] {
+        var rows: [[OCRLine]] = []
+        let level = lines.filter { ($0.y - $0.h / 2...$0.y + $0.h + $0.h / 2).contains(target.y) }
+        for line in level.sorted(by: { $0.y * 2 + $0.h < $1.y * 2 + $1.h }) {
+            if let first = rows.last?.first, line.y * 2 + line.h - first.y * 2 - first.h <= min(first.h, line.h) {
+                rows[rows.count - 1].append(line)
+            } else {
+                rows.append([line])
+            }
+        }
+        return rows.flatMap { $0.sorted { $0.x < $1.x } }
+    }
+
+    /// The part of the picture level with a point, as wide as the picture, with its lines whole. `step`: pixels per
+    /// point, as only whole points can be captured.
+    public static func strip(_ target: VNCBatchPoint, lines: [OCRLine], width: Int, height: Int, step: Int)
+        -> Framebuffer.Rect?
+    {
+        let level = level(target, lines: lines)
+        let margin = max(20 * step, (level.map(\.h).max() ?? 0) / 2)
+        let top = max(0, (level.map(\.y) + [target.y]).min()! - margin) / step * step
+        let bottom = (level.map { $0.y + $0.h } + [target.y]).max()! + margin
+        return Framebuffer.Rect(x: 0, y: top, width: width, height: (bottom - top + step - 1) / step * step)
+            .clipped(width: width, height: height)
     }
 
     /// `element`: accessibility gives the very same thing there. With nothing to go by from it the screen's text must
     /// be the same. A player's time runs on, so only letters count, and for another thing its numbers too: Invoice 101
-    /// is not Invoice 102.
-    public func same(as other: ClickPlace, element: Bool) -> Bool {
+    /// is not Invoice 102. `alike`: several places say the words, so everything in the row counts for the very same
+    /// thing too, as a list may use it again for another row.
+    public func same(as other: ClickPlace, element: Bool, alike: Bool = false) -> Bool {
         guard frame == other.frame, said == other.said, Self.steady(row) == Self.steady(other.row) else { return false }
+        if alike {
+            guard Self.whole(row, other.row, hover: element), Self.whole(beside, other.beside, hover: element) else { return false }
+        }
         guard element || (Self.numbers(row) == Self.numbers(other.row) && Self.numbers(beside) == Self.numbers(other.beside))
         else { return false }
         if frame == nil || said.isEmpty { return lines == other.lines && Self.steady(beside) == Self.steady(other.beside) }
@@ -49,9 +81,12 @@ public struct ClickPlace: Equatable, Sendable {
     /// Whether this, read with the mouse over it, is still what was found before the mouse came. A hover may show or
     /// hide a time, or lift a card by a few points, but only when accessibility gives the very same thing, it says the
     /// same, and so do the letters of its row: anything else may be another row.
-    public func hovered(from first: ClickPlace, element: Bool) -> Bool {
-        if same(as: first, element: element) { return true }
+    public func hovered(from first: ClickPlace, element: Bool, alike: Bool = false) -> Bool {
+        if same(as: first, element: element, alike: alike) { return true }
         guard element, said == first.said, Self.near(frame, first.frame), Self.kept(row, first.row) else { return false }
+        if alike {
+            guard Self.whole(row, first.row, hover: true), Self.whole(beside, first.beside, hover: true) else { return false }
+        }
         if frame == nil || said.isEmpty { return lines == first.lines && Self.kept(beside, first.beside) }
         // With no row to tell it by, a list that moved may have put its next row there.
         return frame == first.frame || !Self.split(row).rest.isEmpty || Self.kept(beside, first.beside)
@@ -96,21 +131,94 @@ public struct ClickPlace: Equatable, Sendable {
         /(?i)\b\d{1,2}(?:(?::\d{2}){1,2}(?:\s*[ap]\.?m\b)?|\s*[ap]\.?m\b)/
     }
 
+    /// The same text but for spaces and the marks a picture is read with or without, with the same numbers and times.
+    /// `hover`: a time may be there on one side only. `timed` false: a time may run on.
+    private static func whole(_ texts: [String], _ first: [String], hover: Bool, timed: Bool = true) -> Bool {
+        func rest(_ texts: [String]) -> String {
+            texts.map(withoutTimes).joined().lowercased().filter { !$0.isWhitespace && !loose.contains($0) }
+        }
+        func times(_ texts: [String]) -> [String] {
+            texts.flatMap { $0.matches(of: time).map { String($0.output).lowercased() } }
+                .map { $0.filter { $0.isLetter || (timed && $0.isNumber) } }.filter { !$0.isEmpty }
+        }
+        let (now, was) = (times(texts), times(first))
+        return rest(texts) == rest(first) && numbers(texts) == numbers(first)
+            && (now == was || (hover && (now.isEmpty || was.isEmpty)))
+    }
+
+    private static let loose = Set(".,:;'\"`´‘’“”…·•|-–—")
+
+    /// Whether more than one place in either picture says the words.
+    public static func several(_ query: String, _ was: [OCRLine], _ now: [OCRLine] = []) -> Bool {
+        VNCSays.places(query: query, in: was).count > 1 || VNCSays.places(query: query, in: now).count > 1
+    }
+
     /// Whether a new picture still has the words at the point they were found at. The page may have moved while the
     /// first picture was read, before anything there could be compared. Where several places say them, the text
-    /// level with this one must be the same too.
+    /// level with this one must be the same too; where only one does, it must not have come to another row.
     public static func stillSays(_ query: String, numbered: Bool, at target: VNCBatchPoint, was: [OCRLine], now: [OCRLine])
         -> Bool
     {
-        let old = VNCSays.places(query: query, in: was)
-        let new = VNCSays.places(query: query, in: now)
-        func here(_ places: [VNCSaysMatch]) -> VNCSaysMatch? {
-            places.first { ($0.x...$0.x + $0.w).contains(target.x) && ($0.y...$0.y + $0.h).contains(target.y) }
+        guard let first = here(query, target, was), let second = here(query, target, now),
+            second.exact || !first.exact || onlyTimes(besides: query, in: second.text)
+        else { return false }
+        let several = several(query, was, now)
+        let level = (now: level(target, lines: now).map(\.text), was: level(target, lines: was).map(\.text))
+        if numbered || several { return whole(level.now, level.was, hover: true, timed: several) }
+        return !moved(query, target, was: was, now: now)
+    }
+
+    /// The same for two pictures of only the strip level with the point. A title wrapped over lines is not whole in it,
+    /// and what was found by its name has no words: then the line at the point must say the same, if there is one.
+    public static func stillLevel(_ query: String?, alike: Bool, at target: VNCBatchPoint, was: [OCRLine], now: [OCRLine])
+        -> Bool
+    {
+        if let query, here(query, target, was) != nil {
+            guard stillSays(query, numbered: false, at: target, was: was, now: now) else { return false }
+        } else {
+            let (line, first) = (pointed(target, now), pointed(target, was))
+            guard line == first || (!line.isEmpty && !first.isEmpty && (line.contains(first) || first.contains(line)))
+            else { return false }
         }
-        guard let first = here(old), let second = here(new), second.exact || !first.exact else { return false }
-        guard numbered || old.count > 1 || new.count > 1 else { return true }
-        let level = (now: beside(target, lines: now), was: beside(target, lines: was))
-        return kept(level.now, level.was) && numbers(level.now) == numbers(level.was)
+        guard alike else { return !moved(query ?? "", target, was: was, now: now) }
+        return whole(level(target, lines: now).map(\.text), level(target, lines: was).map(\.text), hover: true)
+    }
+
+    private static func here(_ query: String, _ target: VNCBatchPoint, _ lines: [OCRLine]) -> VNCSaysMatch? {
+        VNCSays.places(query: query, in: lines).first {
+            ($0.x...$0.x + $0.w).contains(target.x) && ($0.y...$0.y + $0.h).contains(target.y)
+        }
+    }
+
+    /// A player's time is now read as one line with its button, now as another.
+    private static func onlyTimes(besides query: String, in text: String) -> Bool {
+        let left = VNCSays.normalize(withoutTimes(text)).filter { !$0.isWhitespace && $0 != "/" }
+        return left == VNCSays.normalize(query).filter { !$0.isWhitespace }
+    }
+
+    private static func letters(_ texts: [String]) -> String { steady(texts.map(withoutTimes)).joined().lowercased() }
+
+    private static func pointed(_ target: VNCBatchPoint, _ lines: [OCRLine]) -> String {
+        letters(level(target, lines: lines).filter { on(target, $0) }.map(\.text))
+    }
+
+    /// Whether the text nearest to the words was put in place of another. Its numbers may count on beside a single
+    /// button, and a hover may show or hide some of the text there.
+    private static func moved(_ query: String, _ target: VNCBatchPoint, was: [OCRLine], now: [OCRLine]) -> Bool {
+        func near(_ lines: [OCRLine]) -> (text: String, all: String) {
+            let level = level(target, lines: lines)
+            let all = letters(level.map(\.text))
+            let (line, words) = (pointed(target, lines), letters([query]))
+            // Read as one line with the words, or beside them.
+            let left = words.isEmpty || words.contains(line) ? "" : line.split(separator: words, maxSplits: 1).joined()
+            guard left.isEmpty else { return (left, all) }
+            let gaps = level.filter { !on(target, $0) && !letters([$0.text]).isEmpty }
+                .map { (gap: max($0.x - target.x, target.x - $0.x - $0.w), text: letters([$0.text])) }
+            return (gaps.min { $0.gap < $1.gap }?.text ?? "", all)
+        }
+        let (first, second) = (near(was), near(now))
+        if first.text == second.text || first.text.isEmpty || second.text.isEmpty { return false }
+        return !second.all.contains(first.text) && !first.all.contains(second.text)
     }
 
     private static func steady(_ texts: [String]) -> [String] {

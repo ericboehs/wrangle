@@ -124,7 +124,7 @@ enum ThisMac {
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
         }
         switch parts[0] {
-        case .steps, .wheel, .select:
+        case .steps, .wheel, .select, .place:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -158,6 +158,9 @@ enum ThisMac {
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url): try await open(url: url)
             case .hideApp(let name): try await hide(app: name)
+            case .place(let to, _):
+                if expected == 0 { expected = frontmost() }
+                try await place(to)
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
                 if try await run(part, before: Array(parts[(index + 1)...])) == false {
@@ -286,6 +289,107 @@ enum ThisMac {
         guard isHidden(target) else { throw VNCTransportError("could not hide \(name)") }
         if !pinned, expected == target.processIdentifier { expected = frontmost() }
         print("hide \"\(target.localizedName ?? name)\" ok")
+    }
+
+    /// Moves and sizes the front app's window. Nothing is typed or clicked.
+    private static func place(_ to: Placement) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        try checkFront()
+        let owner = name(of: expected)
+        let app = AXUIElementCreateApplication(expected)
+        // A minimized window is not the focused one, so restore looks at them all.
+        let minimized = (attribute(app, kAXWindowsAttribute) as? [AXUIElement])?
+            .first { attribute($0, kAXMinimizedAttribute) as? Bool == true }
+        guard let window = element(attribute(app, kAXFocusedWindowAttribute)) ?? (to.name == "restore" ? minimized : nil)
+        else { throw VNCTransportError("\(owner) has no window to move") }
+        let full = attribute(window, "AXFullScreen") as? Bool == true
+        if to.name == "exit-fullscreen", !full { throw VNCTransportError("the window is not full screen") }
+        if to.name == "fullscreen" || to.name == "exit-fullscreen" {
+            let value: CFBoolean = full ? kCFBooleanFalse : kCFBooleanTrue
+            guard AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, value) == .success
+            else { throw VNCTransportError("\(owner)'s window has no full screen") }
+            return print("window \(to.name) ok")
+        }
+        if to.name == "minimize" {
+            guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
+            else { throw VNCTransportError("\(owner) would not minimize its window") }
+            return print("window \(to.name) ok")
+        }
+        if to.name == "restore", attribute(window, kAXMinimizedAttribute) as? Bool == true {
+            AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            return print("window \(to.name) ok")
+        }
+        if full { throw VNCTransportError("the window is full screen; say full screen to leave it first") }
+        guard let origin = point(window, kAXPositionAttribute), let size = extent(window)
+        else { throw VNCTransportError("\(owner) has no window to move") }
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { throw VNCTransportError("there is no screen") }
+        // AppKit counts from the bottom of the main screen, accessibility from its top.
+        let areas = screens.map { screen in
+            let visible = screen.visibleFrame
+            return CGRect(x: visible.minX, y: primary.frame.maxY - visible.maxY, width: visible.width, height: visible.height)
+        }
+        let before = CGRect(origin: origin, size: size)
+        let key = "\(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier ?? owner) \(expected)"
+        var frames = WindowFrames.load()
+        let target: CGRect
+        if to.name == "restore" {
+            guard let saved = frames[key] else { throw VNCTransportError("there is no earlier place for \(owner)'s window") }
+            // The display it was on may be gone.
+            target = areas.contains { $0.intersects(saved) } ? saved : Placement.inside(saved, areas: areas)
+        } else {
+            guard let frame = to.frame(for: before, areas: areas)
+            else { throw VNCTransportError("there is no other display") }
+            target = frame
+        }
+        // Size, place, size again: an app may hold the size back while the window would not fit where it is.
+        set(window, size: target.size)
+        set(window, position: target.origin)
+        set(window, size: target.size)
+        try await pause(0.2)
+        var now = CGRect(origin: point(window, kAXPositionAttribute) ?? origin, size: extent(window) ?? size)
+        // An app may keep its window larger than asked: then it is moved back onto the screen it was sent to.
+        if to.name != "restore", now.width > target.width || now.height > target.height,
+           let area = areas.first(where: { $0.contains(CGPoint(x: target.midX, y: target.midY)) }) {
+            let fitted = Placement.inside(now, areas: [area])
+            if fitted != now {
+                set(window, position: fitted.origin)
+                now.origin = fitted.origin
+            }
+        }
+        guard now != before || Placement.near(before, target) else {
+            throw VNCTransportError("\(owner) would not move its window")
+        }
+        // Said twice, the place before the first time is still the one to go back to.
+        if now != before {
+            frames[key] = before
+            WindowFrames.save(frames)
+        }
+        print("window \(to.name) ok")
+    }
+
+    private static func point(_ window: AXUIElement, _ name: String) -> CGPoint? {
+        guard let value = axValue(attribute(window, name)) else { return nil }
+        var point = CGPoint.zero
+        return AXValueGetValue(value, .cgPoint, &point) ? point : nil
+    }
+
+    private static func extent(_ window: AXUIElement) -> CGSize? {
+        guard let value = axValue(attribute(window, kAXSizeAttribute)) else { return nil }
+        var size = CGSize.zero
+        return AXValueGetValue(value, .cgSize, &size) ? size : nil
+    }
+
+    private static func set(_ window: AXUIElement, position: CGPoint) {
+        var position = position
+        guard let value = AXValueCreate(.cgPoint, &position) else { return }
+        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+    }
+
+    private static func set(_ window: AXUIElement, size: CGSize) {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return }
+        AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
     }
 
     private static func open(url: URL) async throws {

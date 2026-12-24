@@ -57,6 +57,9 @@ public struct Plan: Equatable, Sendable {
                 return "\(verb) “\(says ?? "")”"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
+            case "place":
+                if to == "exit-fullscreen" { return "Leave full screen" }
+                return to == "full" ? "Maximize the window" : "Window: \((to ?? "").replacingOccurrences(of: "-", with: " "))"
             case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
             case "wheel": return to == "top" || to == "bottom" ? "Scroll to the \(to ?? "")" : "Scroll \(to ?? "")"
             case "select":

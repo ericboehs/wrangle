@@ -567,6 +567,14 @@ screen changed within a second, on a VM too; it says nothing when the screen was
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 
+**Window placement (this Mac only).** With `--here` or `--front`, and by voice, plain words place the front app's
+window, by the positions Raycast has: “left half”, “put this on the top half of my screen”, “top right quarter”, “first
+two thirds”, “second fourth”, “bottom middle sixth”, “maximize”, “almost maximize”, “center this window”, “make it
+bigger”. “Move it to the left” keeps the size; “put it on the left” is the left half. Also “next display”, “toggle full
+screen”, “exit full screen”, “minimize this window”, and “restore”, which goes back to where that app's window was before
+the last move (kept as numbers in `~/.wrangle/window-frames.json`). “Next space” presses Control–Right, so that shortcut
+must be on in System Settings. An app may refuse a size. Your own Raycast layouts are not known here.
+
 **Voice sessions (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
 Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–Option–Space** once: a session
 starts, the microphone stays open and a “Listening” panel stays up at the top of the screen. Each sentence is acted on
@@ -574,7 +582,7 @@ when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), w
 and what an agent answers, shows in a card of its own just below the panel: it stays while you go on talking, until
 the next result, a question, the next click Wrangle makes or the end of the session. “Stop” puts it away when nothing
 runs, and so does Esc for the first 6 to 45 seconds (as long as it takes to read). Your own clicks pass through it. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
-are dropped, except “copy”, “cut” and “paste”, unless the agent just asked you something. A sentence said while a local command still runs waits and
+are dropped, except “copy”, “cut”, “paste”, “maximize” and “minimize”, unless the agent just asked you something. A sentence said while a local command still runs waits and
 runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
 now”, “I said stop”, “stop typing”: any short sentence with “stop” in it, but not “stop the music”, “the video”,
 “the timer” or “recording”), or press Esc, to stop only what is running, even in the

@@ -14,6 +14,10 @@
   either app is asked about too.
 
 ### Added
+- `wrangle voice` and `wrangle do --here` place the front window on the Mac by plain words, with the positions Raycast
+  has: halves, quarters, thirds, fourths and sixths ("put this on the top half of my screen", "first two thirds"),
+  maximize and almost maximize, center, bigger and smaller, "move the window left", next or previous display, full
+  screen, minimize and restore. "Next space" switches spaces. The voice agent can do the same.
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 

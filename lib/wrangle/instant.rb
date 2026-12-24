@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "window_words"
+
 require "json"
 require_relative "errors"
 require_relative "select_phrase"
@@ -55,7 +57,8 @@ module Wrangle
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     # How people start a spoken request, and what they say while thinking.
     LEAD_IN = /\A(?:(?:alright|all\s?right|okay|ok|so|hey|yeah|oh|um+|uh+|now|please|wrangle|
-                    (?:can|could|would|will)\syou)\b[,.!]?\s*)+/ix
+                    (?:can|could|would|will)\syou|(?:awesome|great|cool|nice|perfect|thanks)(?=[,.!]))\b[,.!]?\s*)+/ix
+    THE_APP = /\A((?:open|launch|switch\s+to)\b.*?),\s*the\s+(?:desktop\s+|mac\s+)?app[.?!]*\z/i
     HESITATION = /\b(?:um+|uh+)\b,?\s*/i
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})
@@ -94,7 +97,7 @@ module Wrangle
 
     # "Alright, can you open Notes, please?" is "open Notes". Words to type are kept as said.
     def without_lead_in(request)
-      said = request.sub(LEAD_IN, "")
+      said = request.sub(LEAD_IN, "").sub(THE_APP, '\1')
       said.match?(/\btype\b|["“]/i) ? said : said.sub(/,?\s+please[.?!]*\z/i, "").gsub(HESITATION, "")
     end
 
@@ -108,8 +111,8 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || selected(part) || hidden(part) ||
-        opened(part.delete_suffix(".")) || unknown(part)
+      named_key(phrase) || placed(phrase) || pressed(phrase) || typed(part) || clicked(part) ||
+        selected(part) || hidden(part) || opened(part.delete_suffix(".")) || unknown(part)
     end
 
     def unknown(part)
@@ -127,6 +130,10 @@ module Wrangle
         return [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }] if keys
       end
       nil
+    end
+
+    def placed(phrase)
+      [WindowWords.step(phrase)].compact.then { _1 if _1.any? } if @here && @mac
     end
 
     def pressed(phrase)

@@ -14,6 +14,37 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_the_front_window_is_placed_by_plain_words
+    rules = Wrangle::Instant.new(here: true)
+    { "Awesome. Can you put that as the top half of my screen?" => "top-half", "left half" => "left-half",
+      "snap this window to the right side" => "right-half", "move it to the upper left corner" => "top-left",
+      "first 2/3" => "first-two-thirds", "center third" => "center-third", "middle third" => "middle-third",
+      "put this on the second fourth" => "second-fourth", "bottom middle sixth" => "bottom-center-sixth",
+      "move the window to the right" => "move-right", "maximize this window" => "full",
+      "almost maximize" => "almost-full", "center this window" => "center", "make it bigger" => "larger",
+      "send this to the other monitor" => "next-display", "toggle full screen" => "fullscreen",
+      "exit full screen" => "exit-fullscreen", "move it to the left" => "move-left", "move this right" => "move-right",
+      "put it on the left" => "left-half", "move it to the left half" => "left-half",
+      "minimize this window" => "minimize", "restore the window" => "restore" }.each do |said, to|
+      assert_equal [{ "action" => "place", "to" => to }], rules.steps(said), said
+    end
+    assert_equal "ctrl+Right", rules.steps("switch to the next space")[0]["key"]
+    ["move that paragraph to the top", "top left", "put it in the notes", "move it to the top", "middle left",
+     "middle right", "middle", "put this in the middle left", "move that paragraph to the left"].each do |said|
+      assert_raises(Wrangle::Instant::NotUnderstood, said) { rules.steps(said) }
+    end
+    assert_equal rules.steps("open ChatGPT"), rules.steps("Open ChatGPT, the app.")
+  end
+
+  def test_the_mac_tool_knows_every_window_position
+    swift = File.read(File.expand_path("../vnc/Sources/VNCCore/Placement.swift", __dir__))
+    built = %w[first second third last].flat_map { ["#{_1}-fourth", "top-#{_1}-fourth"] } +
+            %w[left center right].flat_map { ["top-#{_1}-sixth", "bottom-#{_1}-sixth"] }
+    unknown = Wrangle::WindowWords::NAMES.values.uniq.reject { swift.include?(%("#{_1}")) || built.include?(_1) }
+
+    assert_empty unknown
+  end
+
   def test_spoken_lead_ins_and_hesitations_are_skipped
     rules = Wrangle::Instant.new(here: true)
     assert_equal rules.steps("open Notes"), rules.steps("Alright, can you open Notes, please?")

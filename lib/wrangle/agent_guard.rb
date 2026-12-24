@@ -175,14 +175,12 @@ module Wrangle
       when "click"
         verb = { "right" => "Right-click" }.fetch(step["button"]) { step["count"].to_i > 1 ? "Double-click" : "Click" }
         "#{verb} “#{step["says"]}”"
-      when "key" then "Press #{step["key"].split("+").map do |key|
-        KEY_NAMES.fetch(key) do
-          key.size == 1 ? key.upcase : key
-        end
-      end.join("-")}"
+      when "key"
+        "Press #{step["key"].split("+").map { |key| KEY_NAMES[key] || (key.size == 1 ? key.upcase : key) }.join("-")}"
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
       when "open" then "Open #{step["app"] || step["url"]}"
       when "wheel" then "Scroll #{step["to"]}"
+      when "place" then WindowWords.describe(step["to"])
       when "select" then "Select #{selection(step)}"
       else step["action"].to_s
       end
@@ -302,7 +300,7 @@ module Wrangle
         ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
         ask("you did not say this text") unless said?(step["text"])
       when "open" then check_open(step)
-      when "wheel", "select" then nil
+      when "wheel", "select", "place" then nil
       else refuse("unknown action")
       end
     end

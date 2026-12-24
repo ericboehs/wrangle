@@ -54,6 +54,13 @@ public enum PressRules {
         return looks ? .laterWords : nil
     }
 
+    /// Windows that come and go by themselves and take no click: Wrangle's own panel, and what macOS itself draws in the
+    /// corner while the screen is read, which the first picture for a press brings up.
+    public static func passes(owner: String) -> Bool {
+        let owner = owner.lowercased()
+        return owner.hasPrefix("wrangle") || owner == "window server"
+    }
+
     /// An app whose window holds a browser engine builds its tree only when asked, so a tree that seems whole may lack
     /// the page. `schemes`: the addresses it opens.
     public static func drawsPages(schemes: [String], frameworks: [String]) -> Bool {
@@ -147,6 +154,16 @@ extension NamedTree {
             return .mouse(.risky)
         }
         return .target(.select(row: top, table: table))
+    }
+
+    /// What has that whole name in the windows behind the one in front, each with its window.
+    func behind(_ query: String) -> [(index: Int, window: Int)] {
+        nodes.indices.compactMap { index in
+            guard let window = ancestors(of: index).last, window != 0, nodes[index].shown != nil,
+                Self.match(query, anyOf: nodes[index].names) == .exact
+            else { return nil }
+            return (index, window)
+        }
     }
 
     private func kind(of index: Int) -> PressDecline {
@@ -263,6 +280,27 @@ public enum DirectPress {
     static let settling = 0.5
     public static let notSelected = "but the list does not show it as selected"
 
+    /// What another window of the app covers is no second thing of that name: nobody can see it, and a click there would
+    /// not reach it. All four corners and the middle must be covered, and by a window that is known.
+    @MainActor
+    private static func hideCovered<World: PressWorld>(_ query: String, in tree: inout NamedTree, _ elements: [World.Element], _ world: World) {
+        let twins = tree.behind(query)
+        guard twins.count <= 8 else { return }
+        let windows = tree.nodes.indices.filter { tree.nodes[$0].parent == nil }
+        for (index, window) in twins {
+            guard let shown = tree.nodes[index].shown else { continue }
+            let box = shown.insetBy(dx: min(2, shown.width / 4), dy: min(2, shown.height / 4))
+            let points = [CGPoint(x: box.midX, y: box.midY)]
+                + [box.minX, box.maxX].flatMap { x in [box.minY, box.maxY].map { CGPoint(x: x, y: $0) } }
+            let covered = points.allSatisfy { point in
+                let hit = world.hit(at: point)
+                return !hit.contains { world.same($0, elements[window]) }
+                    && hit.contains { found in windows.contains { $0 != window && world.same(found, elements[$0]) } }
+            }
+            if covered { tree.nodes[index].shown = nil }
+        }
+    }
+
     /// `lap` is told each stage and its milliseconds. Whatever `checkFront` throws goes through; nothing was sent then.
     @MainActor
     public static func run<World: PressWorld>(_ query: String, rows: Bool, in world: World, lap: (String, Int) -> Void = { _, _ in })
@@ -277,7 +315,8 @@ public enum DirectPress {
             let scene = world.scene()
             if let why = world.blocked() { throw why }
             done("look")
-            let (tree, elements) = try world.read(query)
+            var (tree, elements) = try world.read(query)
+            hideCovered(query, in: &tree, elements, world)
             done("read")
             let target: PressTarget
             switch tree.press(query, rows: rows) {

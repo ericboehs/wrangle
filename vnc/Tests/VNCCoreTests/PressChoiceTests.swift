@@ -25,6 +25,8 @@ private final class World: PressWorld {
     var prompt: PressDecline?
     var limit = 1000
     var cover: Item?
+    /// The cover says nothing of the window it is in.
+    var coverAlone = false
     var picture = true, front = true, pressable = true
     var selected: [Item]? = []
     var answer = PressAnswer.sent
@@ -50,12 +52,12 @@ private final class World: PressWorld {
     func read(again element: Item, _ query: String) -> (tree: NamedTree, elements: [Item]) { walk([element]) }
     func same(_ one: Item, _ other: Item) -> Bool { one === other }
     func hit(at point: CGPoint) -> [Item] {
-        if let cover { return [cover, windows[0]] }
+        if let cover { return coverAlone ? [cover] : [cover, windows[0]] }
         func find(_ item: Item) -> [Item]? {
             guard item.node.frame.contains(point) else { return nil }
             return (item.children.lazy.compactMap(find).first ?? []) + [item]
         }
-        return find(windows[0]) ?? []
+        return windows.lazy.compactMap(find).first ?? []
     }
     func takesPress(_ element: Item) -> Bool { pressable }
     func selection(of table: Item) -> [Item]? { meanwhile(); return selected }
@@ -207,6 +209,30 @@ final class PressChoiceTests: XCTestCase {
         hidden.pictureChanges = true
         let outcome = try await press(hidden)
         XCTAssertEqual(outcome, .pressed(remark: nil))
+    }
+
+    func testATwinInAWindowBehindCountsOnlyWhereAnyOfItShows() async throws {
+        func behind(_ button: CGRect) -> World {
+            World([rose()], others: [Item("AXWindow", ["Two"], in: at(100, 100, 700, 200), holds: [Item("AXButton", ["Rose"], in: button)])])
+        }
+        let covered = behind(at(200, 150))
+        covered.pictureChanges = true
+        let outcome = try await press(covered)
+        XCTAssertEqual(outcome, .pressed(remark: nil))
+        XCTAssertEqual(covered.pointed, [CGPoint(x: 50, y: 25)])
+        // Its middle is covered, and its right end is not.
+        try await declines(.several, behind(at(550, 150)))
+        try await declines(.several, behind(at(650, 150)))
+        // Under something that is no window of the app: nobody knows what that is.
+        let unknown = behind(at(200, 150))
+        unknown.cover = Item("AXGroup")
+        unknown.coverAlone = true
+        try await declines(.several, unknown)
+    }
+
+    func testOnlyWindowsThatTakeNoClickMayComeAndGo() {
+        for owner in ["Window Server", "Wrangle Voice", "wrangle-vnc"] { XCTAssertTrue(PressRules.passes(owner: owner), owner) }
+        for owner in ["", "UserNotificationCenter", "Finder", "SecurityAgent", "Window"] { XCTAssertFalse(PressRules.passes(owner: owner), owner) }
     }
 
     func testATreeCutShortGoesToTheMouse() async throws {

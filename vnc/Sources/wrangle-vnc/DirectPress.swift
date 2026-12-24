@@ -87,10 +87,7 @@ private final class FrontApp: PressWorld {
     private func focusedWindow() -> AXUIElement? { ThisMac.element(ThisMac.attribute(app, kAXFocusedWindowAttribute)) }
 
     func scene() -> Scene {
-        // Wrangle Voice's own panel comes and goes by itself.
-        let windows = ThisMac.windows().filter {
-            ($0[kCGWindowOwnerName as String] as? String)?.lowercased().hasPrefix("wrangle") != true
-        }
+        let windows = ThisMac.windows().filter { !PressRules.passes(owner: $0[kCGWindowOwnerName as String] as? String ?? "") }
         return Scene(windows: Set(windows.compactMap { $0[kCGWindowNumber as String] as? Int }), window: Same(element: focusedWindow()))
     }
 

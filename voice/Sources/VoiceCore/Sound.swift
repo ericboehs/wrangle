@@ -1,0 +1,43 @@
+import Foundation
+
+/// What the Mac itself played for a while, as far as it matters to a spoken yes.
+public enum Sound: Equatable, Sendable {
+    case quiet
+    /// The name of an app that had its sound output running.
+    case playing(String)
+    /// Nobody looked, or not closely enough: never taken for quiet.
+    case unknown
+}
+
+/// What was playing, looked at again and again while a question is up. A yes counts only if every look from the
+/// question to the end of the yes found nothing, with no gap between them that a "yes" could hide in.
+public struct SoundLog: Sendable {
+    public typealias Instant = ContinuousClock.Instant
+
+    /// From the start of one look to the end of the next: each app was looked at within it, usually twice as often.
+    public static let gap = Duration.milliseconds(500)
+
+    private var looks = [(sound: Sound, began: Instant, ended: Instant)]()
+
+    public init() {}
+
+    public var last: Sound { looks.last?.sound ?? .unknown }
+
+    /// A look takes a while itself, and nobody knows when in it each app was asked.
+    public mutating func note(_ sound: Sound, began: Instant, ended: Instant) {
+        looks.append((sound, began, ended))
+    }
+
+    public func during(_ from: Instant, _ to: Instant) -> Sound {
+        // One that had begun by the end may have seen what played before it.
+        let looks = looks.filter { $0.ended >= from && $0.began <= to }
+        for look in looks { if case .playing = look.sound { return look.sound } }
+        guard looks.allSatisfy({ $0.sound == .quiet }) else { return .unknown }
+        var covered = from
+        for look in looks {
+            guard look.ended - covered <= SoundLog.gap else { return .unknown }
+            covered = max(covered, look.began)
+        }
+        return to - covered <= SoundLog.gap ? .quiet : .unknown
+    }
+}

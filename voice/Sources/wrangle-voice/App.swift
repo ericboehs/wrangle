@@ -19,6 +19,8 @@ final class App: NSObject {
     private let ear = Ear()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
+    /// What the Mac plays while a question is up: a spoken yes counts only in the quiet.
+    private let soundWatch = SoundWatch()
     /// Which other process has the microphone.
     private var otherMic: String?
     /// A plain request pasted, and nothing has moved on since: Return would send it.
@@ -43,10 +45,17 @@ final class App: NSObject {
     private var current = 0
     private var steps = [String]()
     /// The microphone is not heard yet: just started, or being opened again.
-    private var micOpening = false
+    private var micOpening = false {
+        didSet { if micOpening, !oldValue { openingSince = .now } }
+    }
+    private var openingSince = ContinuousClock.now
     /// The question on the panel, to show it again.
     private var questionShown = (heading: "", detail: "")
-    /// The app's own note ("Skipped: …", no spoken yes), shown under "Listening". Results go to the bubble.
+    /// Why the last yes did not count.
+    private var questionNote: String?
+    /// The shortcut for yes, while this app has it.
+    private var yesKey: String?
+    /// The app's own note ("Skipped: …"), shown under "Listening". Results go to the bubble.
     private var appNote = ""
     /// Fed words end their session by themselves: what came of them stays in view.
     private var lastSaid: Said?
@@ -133,6 +142,11 @@ final class App: NSObject {
         status.menu = menu
         hotKeys.change = { [weak self] down in if down { self?.toggle() } }
         hotKeys.cancel = { [weak self] in self?.escape() }
+        hotKeys.confirm = { [weak self] in
+            guard let self else { return }
+            trace("the key for yes")
+            apply(session.confirm())
+        }
         panel.placed = { [weak self] frame in
             guard let self else { return }
             overlay.avoid(panel: frame)
@@ -149,6 +163,11 @@ final class App: NSObject {
         if heard == nil {
             Hearing.shared.warm()
             Ear.warm()
+            #if WRANGLE_VOICE_TEST
+            if feed == nil { Ear.prepare() }
+            #else
+            Ear.prepare()
+            #endif
         }
         connectDesk()
         if !dry { askToControl() }
@@ -220,6 +239,10 @@ final class App: NSObject {
             apply(session.microphone(busy: other != nil))
             refreshPanel()
         }
+        soundWatch.changed = { [weak self] in
+            guard let self, session.question != nil, questionNote == nil else { return }
+            showQuestion()
+        }
         inputWatch.used = { [weak self] in
             guard let self else { return }
             let effects = session.userInput()
@@ -252,13 +275,12 @@ final class App: NSObject {
             apply(session.soundLost())
             refreshPanel()
         }
-        ear.opened = { [weak self] processed in
+        ear.opened = { [weak self] in
             guard let self, session.active else { return }
-            trace("microphone open, voice processing \(processed)")
-            opened(processed)
+            trace("microphone open, \(ContinuousClock.now - openingSince) after it was asked for")
+            micOpening = false
             refreshPanel()
         }
-        ear.settled = { [weak self] in self?.session.question == nil }
         ear.failed = { [weak self] message in
             guard let self, session.active else { return }
             endSession()
@@ -294,8 +316,6 @@ final class App: NSObject {
         #else
         micOpening = heard == nil
         #endif
-        // Until voice processing is known to be on.
-        session.echoFree = false
         showListening()
         micWatch.start()
         inputWatch.start()
@@ -307,7 +327,6 @@ final class App: NSObject {
             }
         }
         if let heard {
-            session.echoFree = false
             hear(Heard(heard, started: .now, ended: .now))
             return
         }
@@ -319,18 +338,8 @@ final class App: NSObject {
             return
         }
         #endif
+        session.echoFree = false
         ear.microphone()
-    }
-
-    private static let noYes = "Voice processing is not on, so a spoken yes is off: questions can only be no."
-
-    /// The microphone hears. Only what takes the Mac's own sound out of it may say yes.
-    private func opened(_ processed: Bool) {
-        micOpening = false
-        session.echoFree = processed
-        if !processed {
-            appNote = Self.noYes
-        } else if appNote == Self.noYes { appNote = "" }
     }
 
     /// Ends the session and stops everything: actions, the agent, the microphone.
@@ -367,9 +376,13 @@ final class App: NSObject {
 
     private func hear(_ heard: Heard) {
         let before = session.phase
-        let effects = session.heard(heard)
+        var sound = Sound.unknown
+        if case let .question(_, shown, _, _) = before {
+            sound = desk.spoke(since: shown) ? .playing("Wrangle Voice") : soundWatch.during(shown, heard.ended)
+        }
+        let effects = session.heard(heard, sound: sound)
         var timing = ""
-        if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question)" }
+        if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question, sound: \(sound))" }
         trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
         // Nothing made of it because the speech model is not ready, or failed: said, not swallowed.
         if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
@@ -393,7 +406,8 @@ final class App: NSObject {
             case .hold: tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
             case let .say(text): tell(.say(text)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
-            case .sayAgain: showQuestion(hint: Hint.again)
+            case .sayAgain: questionNote = Hint.again; showQuestion()
+            case let .refused(sound): questionNote = Hint.refused(sound, yes: yesKey); showQuestion()
             case let .skipped(text):
                 appNote = "Skipped: “\(brief(text, lines: 2, characters: 200))”"
             case let .answer(ask, yes): resolve(ask, yes: yes)
@@ -402,8 +416,14 @@ final class App: NSObject {
         refreshEscape()
     }
 
-    /// Esc is taken only while something runs or a question is up, the desk needs it, or a card is being read.
+    /// Esc is taken only while something runs or a question is up, the desk needs it, or a card is being read. The
+    /// key for yes, and the watch on the Mac's sound, last only as long as a question.
     private func refreshEscape() {
+        let asks = session.question != nil
+        let chord = yesChord(besides: self.chord)
+        yesKey = hotKeys.enableYes(asks, chord) ? chord : nil
+        // Fed words have nobody to say yes, and files cannot hear the Mac.
+        if !asks { soundWatch.stop() } else if heard == nil, !session.echoFree { soundWatch.start() }
         try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session)
             || Said.holdsEscape(up: bubble.place != nil, until: bubbleEscape))
     }
@@ -572,13 +592,15 @@ final class App: NSObject {
         // No words of an agent beside a question.
         bubble.hide(now: true)
         questionShown = (question, detail)
-        showQuestion()
+        questionNote = nil
         refreshEscape()
+        showQuestion()
     }
 
-    private func showQuestion(hint: String? = nil) {
-        let usual = session.micBusy ? Hint.paused(chord, esc: true) : Hint.question(echoFree: session.echoFree)
-        panel.show(.ask, questionShown.heading, detail: questionShown.detail, hint: hint ?? usual)
+    private func showQuestion() {
+        let usual = session.micBusy ? Hint.pausedQuestion(yes: yesKey)
+            : questionNote ?? Hint.question(spoken: heard == nil, yes: yesKey, sound: soundWatch.now)
+        panel.show(.ask, questionShown.heading, detail: questionShown.detail, hint: usual)
     }
 
     /// The agent at work, or why it waits.

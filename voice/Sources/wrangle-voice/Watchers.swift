@@ -1,5 +1,6 @@
 import AppKit
 import CoreAudio
+import Synchronization
 import VoiceCore
 
 /// Another process recording from a microphone (a call, a dictation app): found through CoreAudio's process
@@ -41,14 +42,7 @@ final class MicWatch {
 
     /// The bundle id (or pid) of a process taking the microphone, other than this app and what it started, or nil.
     nonisolated static func otherRecording(_ devices: inout Microphone.Devices) -> String? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
-        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return nil }
+        guard let objects = processes() else { return nil }
         devices.keep(objects)
         for object in objects {
             var running: UInt32 = 0
@@ -63,6 +57,19 @@ final class MicWatch {
         return nil
     }
 
+    /// Every process CoreAudio knows; nil when it does not say.
+    nonisolated fileprivate static func processes() -> [AudioObjectID]? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return nil }
+        return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
     /// How many input devices the process uses; nil when CoreAudio does not say.
     nonisolated private static func inputDevices(_ object: AudioObjectID) -> Int? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyDevices,
@@ -73,7 +80,7 @@ final class MicWatch {
         return Int(size) / MemoryLayout<AudioObjectID>.size
     }
 
-    nonisolated private static func bundleID(_ object: AudioObjectID) -> String? {
+    nonisolated fileprivate static func bundleID(_ object: AudioObjectID) -> String? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
@@ -86,12 +93,82 @@ final class MicWatch {
         return value?.takeRetainedValue() as String?
     }
 
-    nonisolated private static func read<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
+    nonisolated fileprivate static func read<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector,
                                             _ value: inout T) -> Bool {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size = UInt32(MemoryLayout<T>.size)
         return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr
+    }
+}
+
+/// Whether the Mac plays sound while a question is up: every other process CoreAudio lists with its output running.
+/// This app's own voice is known without asking (AgentDesk.spoke), and its open microphone, on a device that also has
+/// an output, could look like sound. An app that holds an output open in silence counts too, as CoreAudio cannot tell the
+/// two apart; so does one that plays only into a virtual device, as that may pass it on to a speaker.
+@MainActor
+final class SoundWatch {
+    /// What plays is no longer the same.
+    var changed: () -> Void = {}
+    private var watch: Watch?
+
+    /// One question's watch, on a thread of its own: reading every process takes about a tenth of a second.
+    private final class Watch: Sendable {
+        let log = Mutex(SoundLog())
+        let ended = Mutex(false)
+    }
+
+    func start() {
+        guard watch == nil else { return }
+        let watch = Watch()
+        self.watch = watch
+        let thread = Thread { [weak self] in
+            var last: String?
+            while !watch.ended.withLock({ $0 }) {
+                let began = ContinuousClock.now
+                let playing = SoundWatch.playing()
+                watch.log.withLock { $0.note(playing, began: began, ended: .now) }
+                let name: String? = if case let .playing(name) = playing { name } else { nil }
+                if name != last {
+                    last = name
+                    Task { @MainActor in
+                        guard let self, self.watch === watch else { return }
+                        self.changed()
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    func stop() {
+        watch?.ended.withLock { $0 = true }
+        watch = nil
+    }
+
+    func during(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Sound {
+        watch?.log.withLock { $0.during(from, to) } ?? .unknown
+    }
+
+    /// The latest look.
+    var now: Sound { watch?.log.withLock { $0.last } ?? .unknown }
+
+    nonisolated private static func playing() -> Sound {
+        guard let objects = MicWatch.processes() else { return .unknown }
+        var sure = true
+        for object in objects {
+            var running: UInt32 = 0
+            guard MicWatch.read(object, kAudioProcessPropertyIsRunningOutput, &running) else { sure = false; continue }
+            guard running != 0 else { continue }
+            var pid: pid_t = -1
+            _ = MicWatch.read(object, kAudioProcessPropertyPID, &pid)
+            if pid == getpid() { continue }
+            let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? MicWatch.bundleID(object) ?? ""
+            return .playing(name.isEmpty ? "Another app" : name)
+        }
+        return sure ? .quiet : .unknown
     }
 }
 

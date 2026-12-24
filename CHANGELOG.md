@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+- `wrangle voice` opens only the input device and no longer uses macOS voice processing, which tied it to the sound
+  output and took 8.5 s with some USB devices. Microphone permission is settled when the app starts. The microphone
+  now hears the Mac's speakers, so speech from a video can be taken for a request.
+- A spoken "yes" counts only if no app had its sound output on from when the question appeared until the yes ended.
+  Otherwise the panel names the app and puts the question again. An app that keeps an output open in silence blocks it
+  too.
+
+### Added
+- Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
+  while a question is up, and counts from 1.2 s after it appeared.
+
 ### Fixed
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.

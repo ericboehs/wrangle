@@ -21,6 +21,7 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     private var answerUntil = ContinuousClock.now
     private var asked = 0
     private let voice = AVSpeechSynthesizer()
+    private var quietSince = ContinuousClock.now
     /// Esc is taken from every app while it is held, so only as long as something here answers it.
     private var holdEscape = ContinuousClock.now
 
@@ -72,8 +73,12 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Any key down, or the microphone opening: the voice stops so it never reaches the microphone.
     func hush() {
+        if voice.isSpeaking { quietSince = .now }
         voice.stopSpeaking(at: .immediate)
     }
+
+    /// Whether it read anything aloud since then: such a yes may be its own.
+    func spoke(since: ContinuousClock.Instant) -> Bool { voice.isSpeaking || quietSince >= since }
 
     /// Esc while the app is idle: stops the voice, or lets the answer go.
     func escape() -> Bool {
@@ -86,7 +91,10 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.letEscapeGo() }
+        Task { @MainActor in
+            quietSince = .now
+            letEscapeGo()
+        }
     }
 
     /// Takes Esc for `seconds`, and the panel with it.

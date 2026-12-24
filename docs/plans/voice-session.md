@@ -16,7 +16,7 @@ As built, differing from this plan:
 - A yes begun too soon, or not just "yes", is neither yes nor no: the question stays and asks for "yes" again.
 - "Stopped" is said once the tool has exited. The agent's tool leads its own process group; a stop goes to that group.
 - Reasons to hold the agent (a call, the user's mouse or keyboard, speech) are kept apart; it goes on when none is left.
-- During a call no sound reaches the voice detector, so only ⌃⌥Space and Esc work. A process with input running but
+- During a call no sound reaches the voice detector, so only ⌃⌥Space, Esc and ⌃⌥Y (on a question) work. A process with input running but
   no input device (Rogue Amoeba's arkaudiod) is no call.
 - One sentence said during a local command waits and runs next.
 - Local plans ask for the agent guard's click words, Return in chat and mail apps, and ⌘Return outside TextEdit/Notes.
@@ -50,6 +50,7 @@ idle ◀── ⌃⌥Space, "stop listening", or 2 quiet minutes ── from any
 | Talking while it acts | It holds at the next step; what you said is a correction |
 | "Stop", or Esc while it acts | Stops that action; the session stays |
 | Esc on a question | No |
+| ⌃⌥Y on a question | Yes, from 1.2 s after it appeared |
 | ⌃⌥Space | Ends the session and stops everything |
 | Moving the mouse or typing | The agent pauses until you say something |
 
@@ -60,7 +61,10 @@ Esc is taken only while something is running or a question is up, so it stays yo
 Only the really risky ones still ask (send, delete, buy). Since the hotkey now means "stop", the yes is **spoken**:
 
 - only a short, exact "yes" / "yes do it", starting at least 1.2 s after the question appeared;
-- the Mac's own sound is removed from the mic (`setVoiceProcessingEnabled`), so a video cannot answer;
+- it counts only if no process had its sound output running from the question until the yes ended, so a video cannot
+  answer; otherwise the panel says so and the question is put again. (The plan was `setVoiceProcessingEnabled`; it ties
+  the mic to the output device and took 8.5 s to open with USB audio.)
+- ⌃⌥Y is the yes by key, held only while a question is up;
 - one yes covers one checked step, as now; 30 s without one is a no.
 
 Left over: someone else in the room saying "yes" while a question is up. Alternative, if that is not good enough:
@@ -98,7 +102,10 @@ without speaking; screen actions only in the VM. Security review before it is tu
 
 ## To check early
 
-- Voice processing on macOS can lower other apps' volume.
+- How long the microphone takes to open without voice processing (`WRANGLE_VOICE_TRACE=1` says), and which apps keep
+  an output open in silence, which blocks the spoken yes. CoreAudio's notifications for a process's output did not
+  arrive in a trial on macOS 27.3, so it is polled (about 0.13 s a look with 43 processes).
+- How often the Mac's own speakers are taken for a request, now that the microphone hears them.
 - Finding which other process is using the mic (CoreAudio process objects). Built; try it with a real call.
 - AirPods connecting and leaving mid-session, and a recorded "yes" on built-in speakers, HDMI and AirPods.
 - How well Parakeet hears "Wrangle" at the start of a sentence; pick another phrase if it is poor.

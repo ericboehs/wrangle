@@ -582,7 +582,7 @@ middle of typing: the panel says “Stopped” once it really has;
 say **“stop listening”**, tap Control–Option–Space again, or say nothing for two minutes (while nothing runs) to end
 the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs,
 a question is up or a card is being read. If another app starts using a microphone (a call), the session pauses and says so until it
-lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only Control–Option–Space and Esc work.
+lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only the keys work: Control–Option–Space, Esc, and Control–Option–Y on a question.
 Background audio helpers that use no input device do not count as a call; if macOS cannot say whether one does, it
 counts as a call for about five seconds at most. When headphones come or go and stop the microphone, or no sound
 arrives for two seconds (four after a change), it is opened again, and a question that was up is a no.
@@ -592,13 +592,20 @@ your agent sessions all wait for a spoken **“yes”** (or “yes do it”): sh
 the question appeared, so nothing said before it (a sentence already under way, a late transcript, an earlier
 answer, the half second kept before speech) can approve it. A yes that came too soon, or as “yeah” or “yes please”,
 allows nothing but leaves the question up, and the panel asks for a plain “yes” again. “No”, anything else, Esc, or 30 s
-of quiet is no. The
-microphone uses macOS voice processing, which takes the Mac's own sound out of it, so a video or a reply read
-aloud cannot answer (other apps are ducked as little as macOS allows); if voice processing cannot be turned on, the
-panel says so and spoken yes is off: every question is then a no. With some USB devices macOS takes many seconds to
-set it up: after two, the session listens without it (spoken yes off, and the panel says so) and changes over once it
-is ready, between sentences and never while a question is up. “Listening…” shows only once sound arrives; until then
-the panel says “Opening microphone…”, and the shortcut cancels. Someone else in the room saying “yes” while a
+of quiet is no. **The Mac's
+own sound never says yes:** a spoken yes counts only if no app had its sound output on at any time from when the
+question appeared until the yes ended, and wrangle was reading nothing aloud. Otherwise, or if macOS does not say, the
+panel tells you which app it was and puts the question again: say yes once more when it is quiet. macOS does not tell
+silence from sound, so an app that keeps an output open (a virtual mixer, a paused player) blocks the spoken yes for
+as long as it does. **Control–Option–Y** then answers yes; it works for every question, from 1.2 s after it appeared,
+during a call too, and is taken only while a question is up (Control–Option–Command–Y if Control–Option–Y is your
+`--key`).
+
+Only the input device is opened, without macOS's voice processing, which tied it to the sound output and could take
+many seconds with USB devices. So the microphone does hear the Mac's speakers: speech from a video can be taken for a
+request, and only the risky ones ask first. Use headphones, or pause it. “Listening…” shows only once sound arrives;
+until then the panel says “Opening microphone…”, and the shortcut cancels. macOS asks for the microphone when the app
+starts, not at the first session. Someone else in the room saying “yes” while a
 question is up is not ruled out. Answers from your agent sessions are only shown, not read aloud, during a session.
 
 **Speech.** FluidAudio's voice detector finds where each sentence starts and ends; [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
@@ -652,7 +659,7 @@ that name exactly one live session go to it too, as “What's your status?”: �
 status”, “check on Builder”, “how's Wrangler going”, “go to Builder and ask it for a status update”; a leading
 “hey”, “ok”, “please” or “could you” before ask/tell is fine. A request that names no live agent (“check on
 Safari”, “what's the status of my build”) is handled as before. Before anything is sent the panel shows
-`Ask <full name>: “<exact words>”`; say “yes” to send it, or anything else (or Esc) for no. Listing needs no yes. While it waits you can keep using the app; the answer appears in the panel marked `›`,
+`Ask <full name>: “<exact words>”`; say “yes” (or press Control–Option–Y) to send it, or anything else (or Esc) for no. Listing needs no yes. While it waits you can keep using the app; the answer appears in the panel marked `›`,
 and its first sentence or two are read aloud (Esc stops the voice; `--no-speak` turns it off). Long answers are cut,
 and no answer in two minutes says so. Answers are only shown and spoken: control, bidi and zero-width characters
 are removed and nothing in them is run. The message goes as from `Wrangle Voice` and says you spoke it. The relay
@@ -660,7 +667,7 @@ is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the pane
 `wrangle agents list|parse|ask` is the same from a terminal.
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
-request. Read the transcript and the app it names, then say “yes” to approve; anything else, Esc or 30 s is no. What the agent answers shows only
+request. Read the transcript and the app it names, then say “yes” (or press Control–Option–Y) to approve; anything else, Esc or 30 s is no. What the agent answers shows only
 in the card below the panel, violet and titled “Agent says” (a named agent's with its name, “Builder says”), and its steps on the panel are marked `Agent ›`, so
 neither can pass for one of these questions; the card is gone while a question is up. `--dry-run` never starts pi.
 `--agent-direct` skips that offer: a sentence of two words or more that `wrangle do` cannot parse goes to pi at once,

@@ -16,11 +16,8 @@ final class Ear {
 
     /// The microphone in use changed or went silent: what was being said is lost, and another is being opened.
     var lost: () -> Void = {}
-    /// Sound arrives, from a microphone just taken into use. Whether through voice processing: without it a spoken
-    /// yes is never accepted. Called again when voice processing comes on late.
-    var opened: (_ processed: Bool) -> Void = { _ in }
-    /// No question is up, so the microphone in use may be changed for one with voice processing.
-    var settled: () -> Bool = { false }
+    /// Sound arrives, from a microphone just opened.
+    var opened: () -> Void = {}
 
     /// While another app has the microphone: sound is dropped before the voice detector, so nothing of a call is
     /// transcribed, shown or kept, and what was half heard goes too. Opening or closing the microphone leaves it
@@ -29,23 +26,19 @@ final class Ear {
         didSet { if muted, !oldValue { forget() } }
     }
 
-    private typealias Kind = Microphone.Opening.Kind
-
-    /// A microphone being opened, or open.
+    /// The microphone being opened, or open.
     private final class Slot {
         let mic: Mic
         var state = Microphone.Opening.State.opening(since: .now)
         var problem: Error?
         /// Something about it changed and it is being looked at; and changed once more since.
         var checking = false, again = false
-        var restarts = 0
         init(_ mic: Mic) { self.mic = mic }
     }
 
-    private var slots = [Kind: Slot]()
-    /// The one that is listened to.
-    private var using: Kind?
-    /// Its number: sound from any other is dropped. Zero is the test build's files.
+    private var slot: Slot?
+    /// The number of the microphone that is listened to: sound from any other is dropped. Zero is the test build's
+    /// files.
     private var current: Int?
     private var made = 0
     private var opening = Microphone.Opening()
@@ -76,112 +69,104 @@ final class Ear {
         if detector == nil { detector = Task { try await VadManager() } }
     }
 
-    /// Opens the microphone, off the main thread: `opened` says when it hears, `failed` that it cannot. With voice
-    /// processing, so the Mac's own sound is taken out of it; when that is slow, without it until it is there.
+    /// The microphone is allowed. Once known, a session starts without asking macOS again.
+    private static var allowed = false
+
+    /// At launch: asks for the microphone if macOS has not yet, and gets ready to open it. Opens nothing.
+    static func prepare() {
+        Task { allowed = await AVCaptureDevice.requestAccess(for: .audio) }
+        Mic.warm()
+    }
+
+    /// Opens the microphone, off the main thread: `opened` says when it hears, `failed` that it cannot.
     func microphone() {
         let source = begin()
+        guard !Self.allowed else { return watch(source) }
         asking = Task { [weak self] in
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
+            Self.allowed = allowed
             // Stopped, or started anew, while macOS asked.
             guard let self, !Task.isCancelled else { return }
             guard allowed else { return fail("Allow Microphone access for Wrangle Voice.") }
-            // The last session's trouble must not cost this one its voice processing.
-            health = Microphone.Health()
-            opening = Microphone.Opening()
-            sounded = false
-            watching = Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let self else { return }
-                    watch(source)
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
+            watch(source)
+        }
+    }
+
+    private func watch(_ source: AsyncStream<Mic.Chunk>.Continuation) {
+        health = Microphone.Health()
+        opening = Microphone.Opening()
+        sounded = false
+        look(source)
+        watching = Task { [weak self] in
+            while !Task.isCancelled {
+                // Often until it hears, so "Listening" shows at once.
+                try? await Task.sleep(for: .milliseconds(self?.current == nil ? 20 : 100))
+                guard let self, !Task.isCancelled else { return }
+                look(source)
             }
         }
     }
 
-    /// Ten times a second: whether the microphone in use still hears, and what to open, use or close next.
-    private func watch(_ source: AsyncStream<Mic.Chunk>.Continuation) {
-        if let using, let slot = slots[using], !slot.checking, health.silent(last: slot.mic.beat.last) { return renew() }
-        switch opening.step(processed: state(.processed), plain: state(.plain), using: using,
-                            settled: !speaking && waiting == 0 && settled()) {
+    /// Whether the microphone in use still hears, and whether to open or use one next.
+    private func look(_ source: AsyncStream<Mic.Chunk>.Continuation) {
+        if current != nil, let slot, !slot.checking, health.silent(last: slot.mic.beat.last) { return renew() }
+        switch opening.step(state, using: current != nil) {
         case nil: break
-        case let .open(kind): open(kind, source)
-        case let .use(kind): use(kind)
-        case let .close(kind): close(kind)
+        case .open: open(source)
+        case .use: use()
         case .again:
             // Never heard a thing, and macOS said why: trying again would only hide it.
-            if !sounded, let problem = slots[.plain]?.problem { return fail(problem.localizedDescription) }
+            if !sounded, let problem = slot?.problem { return fail(problem.localizedDescription) }
             renew()
         }
     }
 
-    private func state(_ kind: Kind) -> Microphone.Opening.State {
-        guard let slot = slots[kind] else { return .none }
+    private var state: Microphone.Opening.State {
+        guard let slot else { return .none }
         if case .silent = slot.state, !slot.checking, slot.mic.beat.steady() { return .sounding }
         return slot.state
     }
 
-    private func open(_ kind: Kind, _ source: AsyncStream<Mic.Chunk>.Continuation) {
+    private func open(_ source: AsyncStream<Mic.Chunk>.Continuation) {
         made += 1
-        let slot = Slot(Mic(id: made, voiceProcessing: kind == .processed, source: source, level: { [weak self] id, value in
+        let slot = Slot(Mic(id: made, source: source, level: { [weak self] id, value in
             guard let self, id == current else { return }
             level(value)
         }, changed: { [weak self] id in self?.changed(id) }))
-        slots[kind] = slot
-        settle(kind, slot) { try await slot.mic.open() }
-    }
-
-    /// Notes how opening it, or starting it again, went.
-    private func settle(_ kind: Kind, _ slot: Slot, _ start: @escaping @MainActor () async throws -> Void) {
-        slot.state = .opening(since: .now)
+        self.slot = slot
         Task { [weak self] in
             var problem: Error?
-            do { try await start() } catch { problem = error }
-            guard let self, slots[kind] === slot else { return }
+            do { try await slot.mic.open() } catch { problem = error }
+            guard let self, self.slot === slot else { return }
             slot.problem = problem
             slot.state = problem == nil ? .silent(since: .now) : .failed
         }
     }
 
-    private func use(_ kind: Kind) {
-        guard let slot = slots[kind] else { return }
+    private func use() {
+        guard let slot else { return }
         // Nothing half heard through one microphone is joined to what another hears.
         forget()
-        using = kind
         current = slot.mic.id
         sounded = true
         health.started()
-        opened(kind == .processed)
-    }
-
-    private func close(_ kind: Kind) {
-        slots.removeValue(forKey: kind)?.mic.close()
-        if using == kind { using = nil; current = nil }
-    }
-
-    /// The microphone in use is no longer listened to.
-    private func lose() {
-        guard using != nil else { return }
-        using = nil
-        current = nil
-        forget()
-        lost()
+        opened()
     }
 
     /// Closes what does not hear and opens what there is now, a few times if it is not ready yet.
     private func renew() {
-        // Voice processing still on its way is not begun all over because the microphone filling in for it stopped.
-        let keeps = using == .plain && slots[.processed].map { !Microphone.Opening.hopeless($0.state) } == true
-        lose()
-        close(.plain)
-        if !keeps { close(.processed) }
+        slot?.mic.close()
+        slot = nil
+        if current != nil {
+            current = nil
+            forget()
+            lost()
+        }
         guard health.reopen() else {
             return fail("The microphone stopped working. Check the input device, then start again.")
         }
-        guard !keeps else { return }
-        // Devices come and go in several steps. Voice processing that keeps stopping the engine is given up for this
-        // session, and spoken yes with it.
-        opening = Microphone.Opening(began: .now + .milliseconds(500), voiceProcessing: !health.struggling)
+        // Devices come and go in several steps.
+        opening = Microphone.Opening(began: .now + .milliseconds(500))
     }
 
     private func fail(_ message: String) {
@@ -189,38 +174,25 @@ final class Ear {
         failed(message)
     }
 
-    /// macOS changed something about an engine: headphones came or went, or voice processing has just set itself up.
-    /// Looked at once things have settled; one that still runs as it was made is kept, with what is being said.
+    /// macOS changed something about the input: headphones came or went, or another device was chosen. Looked at once
+    /// things have settled; one that still runs as it was opened is kept, with what is being said.
     private func changed(_ id: Int) {
-        guard let (kind, slot) = slots.first(where: { $0.value.mic.id == id }) else { return }
-        if kind == using { health.settling(last: slot.mic.beat.last) }
+        guard let slot, slot.mic.id == id else { return }
+        if current == id { health.settling(last: slot.mic.beat.last) }
         slot.again = true
         guard !slot.checking else { return }
         slot.checking = true
         Task { [weak self] in
-            var seen = (running: false, unchanged: false, sameDevices: false)
+            var good = false
             while slot.again {
                 slot.again = false
                 try? await Task.sleep(for: .milliseconds(300))
-                seen = await slot.mic.look()
+                good = await slot.mic.good()
             }
             slot.checking = false
-            guard let self, slots[kind] === slot else { return }
+            guard let self, self.slot === slot else { return }
             if case .failed = slot.state { return }
-            switch Microphone.afterChange(running: seen.running, unchanged: seen.unchanged,
-                                          sameDevices: seen.sameDevices, restarts: slot.restarts) {
-            case .keep: break
-            case .restart:
-                slot.restarts += 1
-                if kind == using {
-                    lose()
-                    opening.again()
-                }
-                settle(kind, slot) { try await slot.mic.restart() }
-            case .reopen:
-                // One that only waited to take over goes; the one in use stays.
-                if using != nil, using != kind { close(kind) } else { renew() }
-            }
+            if !good { renew() }
         }
     }
 
@@ -302,7 +274,8 @@ final class Ear {
         #endif
         source?.finish(); source = nil
         // Also one still opening: it is closed as soon as macOS lets go of it, and nothing it hears is kept.
-        close(.processed); close(.plain)
+        slot?.mic.close()
+        slot = nil
         current = nil
     }
 
@@ -413,7 +386,7 @@ final class Ear {
     }
 }
 
-/// Converts one buffer, on the audio thread, before AVAudioEngine reuses it.
+/// Converts one buffer, before its memory is used again.
 func convert(_ buffer: AVAudioPCMBuffer, _ converter: AVAudioConverter) -> AVAudioPCMBuffer? {
     let format = converter.outputFormat
     let frames = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate) + 16

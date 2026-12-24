@@ -159,6 +159,12 @@ public struct Plan: Equatable, Sendable {
         leaves = steps.contains { ["open", "click", "hide"].contains($0.action) || $0.returns }
     }
 }
+/// The shortcut that says yes, held only while a question is up: two modifiers and a letter, so no typing hits it,
+/// and nothing that apps and window managers commonly use. Never the session's own shortcut.
+public func yesChord(besides chord: String) -> String {
+    keys(chord).sorted() == keys("ctrl+option+y").sorted() ? "ctrl+option+cmd+y" : "ctrl+option+y"
+}
+
 /// Under the HUD in a session: how to go on.
 public enum Hint {
     /// Until sound arrives: nothing said now is heard.
@@ -169,12 +175,26 @@ public enum Hint {
     public static func working(_ chord: String) -> String {
         "Speak to correct it  ·  “stop” or esc to stop it  ·  \(keys(chord)) to end"
     }
-    public static func question(echoFree: Bool) -> String {
-        echoFree ? "Say “yes” to allow just this  ·  anything else, or esc, is no"
-            : "Spoken yes is off: voice processing is not on  ·  esc for no"
+    /// `spoken`: something listens. `yes`: the key for yes, if macOS let the app have it.
+    public static func question(spoken: Bool, yes: String?, sound: Sound = .quiet) -> String {
+        let key = yes.map(keys)
+        if spoken, case let .playing(app) = sound {
+            return "\(app) has sound on, so a spoken yes does not count  ·  " + byKey(key)
+        }
+        guard spoken else { return byKey(key) }
+        return "Say “yes”\(key.map { " or press \($0)" } ?? "") to allow just this  ·  anything else, or esc, is no"
     }
+    /// During a call, with a question up.
+    public static func pausedQuestion(yes: String?) -> String { "Not listening meanwhile  ·  " + byKey(yes.map(keys)) }
+    private static func byKey(_ key: String?) -> String { (key.map { "\($0) for yes  ·  " } ?? "") + "esc for no" }
+
     /// A yes that did not count: begun too soon, or not just "yes".
     public static let again = "Not counted yet: say just “yes” again  ·  “no” or esc for no"
+    /// A yes that did not count, as the Mac itself may have said it.
+    public static func refused(_ sound: Sound, yes: String?) -> String {
+        let why = if case let .playing(app) = sound { "\(app) had sound on" } else { "could not tell if the Mac was playing sound" }
+        return "Not counted: \(why)  ·  say “yes” again when it is quiet\(yes.map { ", or press \(keys($0))" } ?? "")  ·  esc for no"
+    }
     /// During a call nothing is heard, so only keys work.
     public static func paused(_ chord: String, esc: Bool) -> String {
         "Not listening meanwhile  ·  press \(esc ? "esc to stop it, " : "")\(keys(chord)) to stop"

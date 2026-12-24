@@ -73,6 +73,9 @@ public struct Session: Equatable, Sendable {
         case answer(Ask, yes: Bool)
         /// A yes that does not count, begun too soon or not just "yes": the question stays, say so.
         case sayAgain
+        /// A yes that does not count because the Mac was playing sound, or may have been: it could have come from
+        /// there. The question is put again from now on, say so.
+        case refused(Sound)
         /// A sentence that was waiting its turn will not run: say so.
         case skipped(String)
     }
@@ -94,8 +97,8 @@ public struct Session: Equatable, Sendable {
     public private(set) var micBusy = false
     /// Said while a local command ran: runs next.
     public private(set) var queued: String?
-    /// The microphone removes the Mac's own sound (voice processing), or the audio comes from files. Without
-    /// it a spoken yes is never accepted.
+    /// The audio comes from files (test build), which cannot hear the Mac. Otherwise a spoken yes counts only
+    /// while the Mac plays nothing.
     public var echoFree = false
     /// Sentences begun and not yet known.
     private var speaking = 0
@@ -159,8 +162,10 @@ public struct Session: Equatable, Sendable {
         return sync()
     }
 
-    /// A whole sentence. Returns what to do, in order.
-    public mutating func heard(_ sentence: Heard, now: ContinuousClock.Instant = .now) -> [Effect] {
+    /// A whole sentence. Returns what to do, in order. `sound`: what the Mac played from when the question that is
+    /// up appeared until the sentence ended.
+    public mutating func heard(_ sentence: Heard, sound: Sound = .unknown,
+                               now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
         speaking = max(0, speaking - 1)
         lastHeard = now
@@ -170,7 +175,7 @@ public struct Session: Equatable, Sendable {
         switch phase {
         case .idle: return []
         case let .question(ask, shown, until, work):
-            return answered(sentence, text: text, ask: ask, shown: shown, until: until, work: work)
+            return answered(sentence, text: text, ask: ask, shown: shown, until: until, work: work, sound: sound, now: now)
         case .working(.agent):
             if Session.stops(words) { return stop(.agent) }
             // A cough changes nothing the user did with the mouse or keyboard.
@@ -201,7 +206,8 @@ public struct Session: Equatable, Sendable {
     }
 
     private mutating func answered(_ sentence: Heard, text: String, ask: Ask, shown: ContinuousClock.Instant,
-                                   until: ContinuousClock.Instant, work: Work) -> [Effect] {
+                                   until: ContinuousClock.Instant, work: Work, sound: Sound,
+                                   now: ContinuousClock.Instant) -> [Effect] {
         let words = sentence.words
         if Session.stops(words) {
             queued = nil
@@ -213,9 +219,14 @@ public struct Session: Equatable, Sendable {
         // "Wait" is no answer: the question stays, and if it lapses the agent is still held.
         userPaused = Session.isWait(words)
         if userPaused { return [] }
-        if approves(sentence, shown: shown, until: until) { return resolve(ask, yes: true, work: work) }
+        if approves(sentence, shown: shown, until: until) {
+            if echoFree || sound == .quiet { return resolve(ask, yes: true, work: work) }
+            // As if it had only appeared now: the next yes needs the quiet, and the wait, from here on.
+            phase = .question(ask, shown: now, until: until, work: work)
+            return [.refused(sound)]
+        }
         // Too soon, or not just "yes": it allows nothing, but it is no "no" either.
-        if echoFree, Session.leansYes(words) { return [.sayAgain] }
+        if Session.leansYes(words) { return [.sayAgain] }
         // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
         guard sentence.speech >= shown else { return work == .local ? queue(text, words) : [] }
         let corrects = !Session.leansYes(words) && !["no", "nope", "no thanks"].contains(words)
@@ -235,10 +246,10 @@ public struct Session: Equatable, Sendable {
     }
 
     /// A yes: short, exactly "yes" or "yes do it", its speech begun at least `arming` after the question appeared,
-    /// with nothing captured before the question in it, before it lapsed, from a source that cannot hear the Mac
-    /// itself.
+    /// with nothing captured before the question in it, before it lapsed. Whether it may have come from the Mac
+    /// itself is looked at apart.
     public func approves(_ sentence: Heard, shown: ContinuousClock.Instant, until: ContinuousClock.Instant) -> Bool {
-        echoFree && Session.yeses.contains(sentence.words) && sentence.started >= shown
+        Session.yeses.contains(sentence.words) && sentence.started >= shown
             && sentence.speech - shown >= Session.arming && sentence.speech < until
             && sentence.ended - sentence.started <= Session.longestYes
     }
@@ -308,6 +319,15 @@ public struct Session: Equatable, Sendable {
         return true
     }
 
+    /// The key for yes, held only while a question is up. As for a spoken one, a press too soon after the question
+    /// appeared was meant for something else. During a call the agent stays held, with this step allowed.
+    public mutating func confirm(now: ContinuousClock.Instant = .now) -> [Effect] {
+        guard case let .question(ask, shown, until, work) = phase else { return [] }
+        guard now - shown >= Session.arming, now < until else { return [.sayAgain] }
+        userPaused = false
+        return resolve(ask, yes: true, work: work)
+    }
+
     /// Esc: no to a question, otherwise it stops what runs. Empty when Esc is not the session's.
     public mutating func escape() -> [Effect] {
         switch phase {
@@ -363,7 +383,6 @@ public struct Session: Equatable, Sendable {
     public mutating func soundLost() -> [Effect] {
         guard active else { return [] }
         speaking = 0
-        echoFree = false
         if case let .question(ask, _, _, work) = phase { return resolve(ask, yes: false, work: work) }
         return sync()
     }

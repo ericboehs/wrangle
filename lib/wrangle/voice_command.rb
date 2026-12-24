@@ -272,7 +272,7 @@ module Wrangle
       end
 
       app = options[:test] ? bundle(test: true) : bundle
-      prepare unless options[:file]
+      prepare unless options[:file] || options[:build]
       launch(app, options)
     end
 

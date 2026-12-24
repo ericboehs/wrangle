@@ -77,6 +77,16 @@ class VoiceCommandTest < Minitest::Test
     assert_output(nil, /invalid argument: --speech whisper/) { assert_equal 2, @command.run(%w[--speech whisper]) }
   end
 
+  def test_only_a_launch_starts_the_pointer_overlay
+    prepared = 0
+    @command.define_singleton_method(:prepare) { prepared += 1 }
+    capture_io { @command.run(["--build-only"]) }
+    @command.run(%w[--transcribe a.wav])
+    assert_equal 0, prepared
+    @command.run([])
+    assert_equal 1, prepared
+  end
+
   def test_build_only_help_and_unsupported_host
     assert_output("#{@command.bundle}\n") { assert_equal 0, @command.run(["--build-only"]) }
     @command.singleton_class.remove_method(:mac?)

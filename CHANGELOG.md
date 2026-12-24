@@ -2,12 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-- When the permission to control the Mac is missing, Wrangle Voice and `wrangle do` also give the name macOS 27.3 has
-  for it, System & App Protection Override: Privacy & Security has no Accessibility there.
-- Wrangle Voice writes why it did not start to stderr at once, not only after its message is closed.
-- `wrangle voice --build-only` no longer starts the pointer overlay.
-
 ## [0.11.1] - 2026-12-24
 
 ### Security
@@ -87,6 +81,10 @@
   never pressed, and the agent never answers permission or downloaded-app prompts.
 
 ### Fixed
+- When the permission to control the Mac is missing, Wrangle Voice and `wrangle do` also give the name macOS 27.3 has
+  for it, System & App Protection Override: Privacy & Security has no Accessibility there.
+- Wrangle Voice writes why it did not start to stderr at once, not only after its message is closed.
+- `wrangle voice --build-only` no longer starts the pointer overlay.
 - `wrangle do "open ADDRESS" --here` on Linux no longer reports a failure when the page opened but no window title
   changed, as when it was open already. It goes by how `xdg-open` ended and says that nothing changed; when `xdg-open`
   fails, that is reported at once with its exit code. On Omarchy, whose default browser is an entry that starts another

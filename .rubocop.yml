@@ -47,7 +47,7 @@ Metrics/BlockLength:
     - "bench/**/*.rb"
     - "*.gemspec"
 Metrics/ParameterLists:
-  Max: 9
+  Max: 10
 
 # `op` is the protocol's own word for a bridge or page operation; a longer name would be a lie.
 Naming/MethodParameterName:

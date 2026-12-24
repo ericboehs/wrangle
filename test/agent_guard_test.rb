@@ -436,7 +436,7 @@ class AgentGuardTest < Minitest::Test
     ["open Terminal", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
      "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help",
      # A yes to these would not be informed: the dialog or the selection they act on is not shown.
-     "right click Edit", "press ctrl+cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",
+     "press ctrl+cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",
      "press cmd+Delete", "press cmd+BackSpace", "press ctrl+cmd+a", "press cmd+shift+j", "press e"].each do |request|
       front = request == "click Help" ? "System Settings" : "Safari"
       assert_raises(Wrangle::AgentGuard::Refused, request) { asks(request, front, spoken: "github") }

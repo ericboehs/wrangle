@@ -1,0 +1,75 @@
+# frozen_string_literal: true
+
+require "digest"
+require "json"
+
+require_relative "errors"
+
+module Wrangle
+  # Everything Wrangle Voice starts has the app's permissions (Accessibility, Screen Recording), so the app runs only
+  # the files it was built for. It tells its own commands which those are in WRANGLE_SEAL (voice/.../Seal.swift), and
+  # they keep to them: no other Mac tool, nothing compiled on the way, and nothing once a file has changed. pi and the
+  # agents' relay, which are not Wrangle's, run without the permissions. From a terminal none of this applies: there
+  # everything runs with that terminal's own permissions.
+  module Sealed
+    CHANGED = "Wrangle has changed since Wrangle Voice was built. Quit it and run `wrangle voice` again."
+    DEEPEST = 40
+
+    module_function
+
+    def on? = !ENV["WRANGLE_SEAL"].to_s.empty?
+    def seal = JSON.parse(ENV.fetch("WRANGLE_SEAL"))
+
+    # The Mac tool of that name, checked just before it runs; nil outside the app.
+    def tool(name)
+      return unless on?
+
+      path = seal.dig("tools", name)
+      raise DriverError, CHANGED unless path && digest(path) == seal.dig("files", path)
+
+      path
+    end
+
+    # The first call remembers how the files are, every later one raises when any of them is no longer so.
+    def unchanged!
+      return unless on?
+
+      now = seal.fetch("files").keys.map { stamp(_1) }
+      raise DriverError, CHANGED unless (@stamps ||= now) == now
+    end
+
+    # Environment, command and options for a program that must not have the app's permissions: macOS asks and answers
+    # for it by itself (macos/outside.swift), and it gets the user's environment, not the app's own.
+    def outside(*command, env: {})
+      return [env, command, {}] unless on?
+      raise Errno::ENOENT, command.first unless File.executable?(command.first)
+
+      [JSON.parse(ENV.fetch("WRANGLE_OUTSIDE")).merge(env), [tool("outside"), *command], { unsetenv_others: true }]
+    end
+
+    # SHA-256 of a file; of a folder, that of its names and their digests. Seal.swift computes the same, and
+    # test/fixtures/sealed holds both to it. Links are followed; names with a dot in front are never loaded.
+    def digest(path, depth = 0)
+      kind = File.stat(path)
+      return Digest::SHA256.file(path).hexdigest if kind.file?
+      return "other" unless kind.directory? && depth < DEEPEST
+
+      Digest::SHA256.hexdigest(names(path).map { "#{_1}\0#{digest(File.join(path, _1), depth + 1)}\n" }.join)
+    rescue Errno::ENOENT
+      "absent"
+    end
+
+    # Cheap to compare. A file's change time cannot be set back, so any write shows.
+    def stamp(path, depth = 0)
+      info = File.stat(path)
+      own = [info.dev, info.ino, info.size, info.ctime.to_r]
+      return own unless info.directory? && depth < DEEPEST
+
+      own + names(path).map { [_1, stamp(File.join(path, _1), depth + 1)] }
+    rescue Errno::ENOENT
+      nil
+    end
+
+    def names(path) = Dir.children(path).reject { _1.start_with?(".") }.sort_by(&:b)
+  end
+end

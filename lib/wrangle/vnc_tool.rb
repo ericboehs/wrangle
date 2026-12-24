@@ -41,6 +41,9 @@ module Wrangle
     end
 
     def binary(package_path: ROOT, cache: cache_dir)
+      sealed = Sealed.tool("wrangle-vnc")
+      return sealed if sealed
+
       key = cache_key(package_path)
       binary = binary_path(key, cache: cache)
       return binary if File.executable?(binary)

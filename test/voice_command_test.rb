@@ -10,18 +10,19 @@ class VoiceCommandTest < Minitest::Test
     @command.define_singleton_method(:mac?) { true }
     @command.define_singleton_method(:linux?) { false }
     @command.define_singleton_method(:macos_version) { "26.0" }
-    @command.define_singleton_method(:bundle) { "/tmp/Wrangle Voice.app" }
+    @command.define_singleton_method(:bundle) { |test: false| "/tmp/Wrangle Voice#{" Test" if test}.app" }
     @command.define_singleton_method(:prepare) { nil }
     @command.define_singleton_method(:exec) { |*args| args }
-    @command.define_singleton_method(:relay) { "/fake/relay" }
   end
 
-  def test_launch_passes_the_interpreter_and_options_literally
+  # Never what to run: any program can start the app with arguments of its own.
+  def test_launch_passes_options_literally_and_no_program
     text = 'type "--dry-run; $foo"'
-    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--speech", "parakeet", *agents,
-                  "--ruby", RbConfig.ruby,
-                  "--wrangle", Wrangle::VoiceCommand::EXE, "--key", "ctrl+option+space", "--dry-run", "--heard", text],
+    assert_equal ["/usr/bin/open", "-n", @command.bundle, "--args", "--speech", "parakeet",
+                  "--key", "ctrl+option+space", "--dry-run", "--heard", text],
                  @command.run(["--heard", text, "--dry-run"])
+    assert_output(nil, /--heard needs/) { assert_equal 2, @command.run(["--heard", text]) }
+    assert_equal ["--heard", text], @command.run(["--heard", text, "--test-build"]).last(2)
     assert_equal ["--key", "cmd+k"], @command.run(%w[--key cmd+k]).last(2)
   end
 
@@ -43,20 +44,12 @@ class VoiceCommandTest < Minitest::Test
     assert_output(nil, /invalid argument/) { assert_equal 2, @command.run(["--audio", "a,b.wav"]) }
   end
 
-  # Stubbed: the test must not depend on whether this machine has the relay.
-  def agents = ["--agents", "/fake/relay", ENV.fetch("PATH", "")]
-
-  def test_agents_relay_and_quiet_answers_are_passed_ahead_of_the_interpreter
-    assert_equal [*agents, "--no-speak", "--ruby"], @command.run(%w[--no-speak])[6, 5]
+  def test_only_opted_in_live_runs_have_the_agent
+    assert_equal "--no-speak", @command.run(%w[--no-speak]).last
     refute_includes @command.run([]), "--no-speak"
-  end
-
-  def test_only_opted_in_live_runs_pass_pi_and_the_shell_path
-    assert_equal ["--agent", Wrangle::AgentCommand.binary, ENV.fetch("PATH"), "test/model"],
-                 @command.run(%w[--agent --agent-model test/model]).last(4)
-    refute_includes @command.run(%w[--dry-run --agent]), "--agent"
-    assert_equal ["--agent", Wrangle::AgentCommand.binary, ENV.fetch("PATH"), "", "--agent-direct"],
-                 @command.run(%w[--agent-direct]).last(5)
+    assert_equal %w[--agent test/model], @command.run(%w[--agent --agent-model test/model]).last(2)
+    refute_includes @command.run(%w[--dry-run --agent-direct]).join(" "), "--agent"
+    assert_equal ["--agent", "", "--agent-direct"], @command.run(%w[--agent-direct]).last(3)
     assert_output(nil, /usage/) { assert_equal 2, @command.run(%w[--agent-model test/model]) }
   end
 
@@ -69,7 +62,7 @@ class VoiceCommandTest < Minitest::Test
   end
 
   def test_speech_engine_and_kept_recordings
-    assert_equal ["--args", "--speech", "apple", "--keep", File.expand_path("~/voice-kept"), "--agents"],
+    assert_equal ["--args", "--speech", "apple", "--keep", File.expand_path("~/voice-kept"), "--key"],
                  @command.run(%w[--speech apple --keep ~/voice-kept])[3, 6]
     assert_output(nil, /invalid argument: --speech whisper/) { assert_equal 2, @command.run(%w[--speech whisper]) }
   end
@@ -90,11 +83,20 @@ class VoiceCommandTest < Minitest::Test
     assert_output(nil, /macOS 26/) { assert_equal 5, @command.run(["--build-only"]) }
   end
 
-  def test_unchanged_bundle_is_not_rebuilt_or_signed_again
+  # Builds in a temporary folder, with nothing compiled or sealed for real.
+  def builder(identity = "-")
+    command = Object.new.extend(Wrangle::VoiceCommand)
+    command.singleton_class.send(:public, :bundle)
+    command.define_singleton_method(:signing_identity) { identity }
+    command.define_singleton_method(:seal) { |path = nil| { ruby: "a&b", path: path || "/bin", files: @files || {} } }
+    command.define_singleton_method(:intact?) { |_| !@broken }
+    command
+  end
+
+  # A change of the gem or of Ruby builds it again, and so does an app that is no longer as it was signed.
+  def test_only_an_unchanged_whole_bundle_is_not_rebuilt_or_signed_again
     Dir.mktmpdir do |dir|
-      command = Object.new.extend(Wrangle::VoiceCommand)
-      command.singleton_class.send(:public, :bundle)
-      command.define_singleton_method(:signing_identity) { "-" }
+      command = builder
       calls = []
       command.define_singleton_method(:run!) do |*args|
         calls << args.first
@@ -105,17 +107,24 @@ class VoiceCommandTest < Minitest::Test
         FileUtils.touch(binary)
         File.chmod(0o755, binary)
       end
+      build = [Wrangle::SwiftTool::SWIFT, "/usr/bin/codesign"]
+      app = 2.times.map { command.bundle(dir) }.last
+      assert_equal build, calls
+      assert_includes File.read(File.join(app, "Contents/Info.plist")),
+                      '<key>WrangleSeal</key><string>{"ruby":"a&amp;b","path":"/bin","files":{}}</string>'
+      command.instance_variable_set(:@files, { "/gem/lib" => "other" })
       2.times { command.bundle(dir) }
-      assert_equal [Wrangle::SwiftTool::SWIFT, "/usr/bin/codesign"], calls
+      assert_equal build * 2, calls
+      command.instance_variable_set(:@broken, true)
+      command.bundle(dir)
+      assert_equal build * 3, calls
     end
   end
 
   # Neither build can end up as the other: apart in folder, cache, name and identifier, and checked once built.
   def test_a_test_build_is_kept_apart_from_the_app
     Dir.mktmpdir do |dir|
-      command = Object.new.extend(Wrangle::VoiceCommand)
-      command.singleton_class.send(:public, :bundle)
-      command.define_singleton_method(:signing_identity) { "-" }
+      command = builder
       builds = []
       stale = false
       command.define_singleton_method(:run!) do |*args|
@@ -132,8 +141,8 @@ class VoiceCommandTest < Minitest::Test
       assert_equal(["Wrangle Voice.app", "Wrangle Voice Test.app"], [app, test].map { File.basename(_1) })
       assert_equal([false, true], builds.map { _1.include?("-DWRANGLE_VOICE_TEST") })
       plists = [app, test].map { File.read(File.join(_1, "Contents/Info.plist")) }
-      assert_includes plists[0], "<string>com.ericboehs.wrangle.voice</string>"
-      assert_includes plists[1], "<string>com.ericboehs.wrangle.voice.test</string>"
+      assert_includes plists[0], "<string>com.ericboehs.wrangle.voice2</string>"
+      assert_includes plists[1], "<string>com.ericboehs.wrangle.voice2.test</string>"
       # Even in the same folder the one is never taken for the other, and a stale cache is caught before it replaces.
       command.bundle(File.join(dir, "a"), test: true)
       assert_equal 3, builds.size
@@ -161,9 +170,7 @@ class VoiceCommandTest < Minitest::Test
 
   def test_the_app_has_its_icon_and_a_refused_certificate_still_signs_it
     Dir.mktmpdir do |dir|
-      command = Object.new.extend(Wrangle::VoiceCommand)
-      command.singleton_class.send(:public, :bundle)
-      command.define_singleton_method(:signing_identity) { "Apple Development: A (1)" }
+      command = builder("Apple Development: A (1)")
       signed = []
       command.define_singleton_method(:run!) do |*args|
         if args.first == Wrangle::SwiftTool::SWIFT
@@ -171,14 +178,14 @@ class VoiceCommandTest < Minitest::Test
           FileUtils.mkdir_p(File.dirname(binary))
           FileUtils.touch(binary)
         else
-          signed << args[3]
-          raise Wrangle::DriverError, "no" unless args[3] == "-"
+          signed << args.values_at(3, 7)
+          raise Wrangle::DriverError, "no" unless args[7] == "-"
         end
       end
       app = nil
       assert_output(nil, /permissions again/) { app = command.bundle(dir) }
 
-      assert_equal ["Apple Development: A (1)", "-"], signed
+      assert_equal [["runtime", "Apple Development: A (1)"], %w[runtime -]], signed
       %w[AppIcon.icns MenuBarIcon.png HudBase.png HudHat.png].each do |picture|
         assert_path_exists File.join(app, "Contents/Resources", picture)
       end

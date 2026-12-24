@@ -23,6 +23,7 @@ module Wrangle
     HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}]/
     ESCAPES = %r{\e\[[0-?]*[ -/]*[@-~]|\e\][^\a\e]*(?:\a|\e\\)?|\e[@-_]}
 
+    # Not Wrangle's own, so from the voice app it runs without the app's permissions (Sealed.outside).
     # The relay itself: WRANGLE_AGENT_LINK, else pi-agent-link-relay on PATH, else the author's checkout.
     def self.locate(env: ENV, fallback: File.expand_path(FALLBACK))
       chosen = env["WRANGLE_AGENT_LINK"].to_s
@@ -117,7 +118,8 @@ module Wrangle
 
     # Its stdin stays open until it answers: the relay stops at once, without answering, when stdin closes.
     def spawn(verb, args, seconds)
-      Open3.popen3(@relay, verb) do |input, output, _errors, thread|
+      env, command, options = Sealed.outside(@relay, verb)
+      Open3.popen3(env, *command, **options) do |input, output, _errors, thread|
         input.write(JSON.generate(args))
         input.flush
         line = read_line(output, seconds)

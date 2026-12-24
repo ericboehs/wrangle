@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Security
+- Wrangle Voice no longer lends its Accessibility and Screen Recording permissions to any program that starts it. In
+  0.11.0 it ran the interpreter, script and pi its command line named. What it may run is now fixed in the app when
+  `wrangle voice` builds and signs it, with a digest of each file (Ruby and its library, the gem, the compiled tools);
+  it checks them, runs its commands with a short list of environment variables, and refuses with a message once
+  anything has changed. pi and the agents' relay run without the app's permissions. The app has the hardened runtime.
+  The README says what this does not stop, above all a program that can sign with your certificate.
+- **Do this once:** the app has a new bundle identifier, so that an old copy cannot use the permissions of the new one.
+  Allow Microphone, Accessibility and Screen & System Audio Recording for it, and take them from the old one with
+  `tccutil reset All com.ericboehs.wrangle.voice` (and `com.ericboehs.wrangle.voice.test`).
+- After an update of the gem or Ruby, or an edit in a checkout, quit the app and run `wrangle voice` again. Without a
+  signing certificate macOS then asks for the permissions again.
+- `wrangle voice --heard TEXT` needs `--dry-run` or `--test-build`.
+
 ### Changed
 - A plain “scroll down” or “scroll up” on the Mac goes two thirds of the window's height; it was three quarters.
 - `wrangle voice` opens only the input device and no longer uses macOS voice processing, which tied it to the sound

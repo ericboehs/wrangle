@@ -1,20 +1,16 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-// A stopped tool has this long to let go of what it holds before it is killed.
-const GRACE = 1500;
 // From `wrangle agent-tool`: a question is waiting in the run's folder, or the user is speaking.
 const ASK = 4;
 const PAUSED = 6;
 
 export default function (pi: ExtensionAPI) {
-  const ruby = process.env.WRANGLE_AGENT_RUBY!;
-  const script = process.env.WRANGLE_AGENT_SCRIPT!;
   const shot = process.env.WRANGLE_AGENT_SHOT!;
   const dir = process.env.WRANGLE_AGENT_DIR!;
   let actions = 0;
@@ -29,49 +25,17 @@ export default function (pi: ExtensionAPI) {
   const sleep = (ms: number, signal?: AbortSignal) =>
     new Promise((done) => { const timer = setTimeout(done, ms); signal?.addEventListener("abort", () => { clearTimeout(timer); done(undefined); }); });
 
-  // Runs the tool; a question or a pause comes back as its exit code, anything else that fails throws.
-  async function call(args: string[], signal?: AbortSignal) {
-    const { stdout, stderr, code } = await tool([script, "agent-tool", ...args], signal);
+  // `wrangle agent` runs the tool, so pi never needs the Mac's permissions: asked for as an input request, whose
+  // answer is what came of it (agent_broker.rb). A question or a pause comes back as its exit code, anything else
+  // that fails throws. On a stop `wrangle agent` ends the tool, and says "Stopped" only once it has gone.
+  async function call(args: string[], ctx: ExtensionContext, signal?: AbortSignal) {
+    const answer = await ctx.ui.input("wrangle-tool", JSON.stringify(args), { signal });
+    if (answer === undefined || signal?.aborted) throw new Error("Stopped");
+    const { stdout, stderr, code } = JSON.parse(answer) as { stdout: string; stderr: string; code: number | null };
     if (code === 0 || code === ASK || code === PAUSED) return { stdout, code };
     // Both: stdout says which step stopped and lists the places to choose from, stderr what else went wrong.
     const why = [stdout.replace(/^(shot|display) .*$/gm, ""), stderr].map((text) => text.trim()).filter(Boolean).join("\n");
     throw new Error(why || `Exit ${code}`);
-  }
-
-  // The tool leads a process group of its own, whose number it leaves in the run's folder for `wrangle agent`. A stop
-  // goes to the whole group, so it reaches the Mac tool, which lets go of any key or button; the call returns only
-  // once every process of the group is gone.
-  async function tool(args: string[], signal?: AbortSignal) {
-    if (signal?.aborted) throw new Error("Stopped");
-    const child = spawn(ruby, args, { detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    const group = (name: NodeJS.Signals | 0) => { try { return process.kill(-child.pid!, name); } catch { return false; } };
-    let deadline = 0;
-    let kill: NodeJS.Timeout | undefined;
-    const stop = () => {
-      deadline = Date.now() + GRACE;
-      group("SIGTERM");
-      kill = setTimeout(() => group("SIGKILL"), GRACE);
-    };
-    signal?.addEventListener("abort", stop, { once: true });
-    try {
-      const out = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve, reject) => {
-        let stdout = "", stderr = "";
-        child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });
-        child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
-        child.on("error", reject);
-        child.on("close", (code) => resolve({ stdout, stderr, code }));
-      });
-      if (!deadline) return out;
-      while (group(0)) {
-        if (Date.now() > deadline) group("SIGKILL");
-        await sleep(20);
-      }
-      throw new Error("Stopped");
-    } finally {
-      clearTimeout(kill);
-      signal?.removeEventListener("abort", stop);
-      await rm(join(dir, "tool"), { force: true });
-    }
   }
 
   async function result(text: string, signal?: AbortSignal) {
@@ -105,9 +69,9 @@ export default function (pi: ExtensionAPI) {
     name: "screen", label: "Look", executionMode: "sequential",
     description: "Look at the front app, any dialog on top of the screen and the menu bar without sending input.",
     parameters: Type.Object({}),
-    async execute(_, __, signal) {
+    async execute(_, __, signal, ___, ctx) {
       await rm(shot, { force: true });
-      return result((await call(["look"], signal)).stdout, signal);
+      return result((await call(["look"], ctx, signal)).stdout, signal);
     },
   });
   pi.registerTool({
@@ -123,7 +87,7 @@ export default function (pi: ExtensionAPI) {
       let output = "";
       let args = ["act", request];
       for (;;) {
-        const { stdout, code } = await call(args, signal);
+        const { stdout, code } = await call(args, ctx, signal);
         output += stdout;
         if (code !== ASK) return result(output, signal);
         // The words are the guard's, from the step it checked; `wrangle agent` reads them from the same file.
@@ -151,8 +115,8 @@ export default function (pi: ExtensionAPI) {
         label: Type.Optional(Type.String({ maxLength: 24, description: "A step number (1, 2, 3) or a few plain words" })),
       }), { minItems: 1, maxItems: 5 }),
     }),
-    async execute(_, { marks }, signal) {
-      const { stdout } = await call(["draw", JSON.stringify({ marks, image, display })], signal);
+    async execute(_, { marks }, signal, __, ctx) {
+      const { stdout } = await call(["draw", JSON.stringify({ marks, image, display })], ctx, signal);
       return { content: [{ type: "text" as const, text: stdout.trim() || "Nothing was drawn." }], details: {} };
     },
   });

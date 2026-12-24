@@ -25,22 +25,6 @@ import Testing
         }
     }
 
-    @Test func optionsComeOffTheFrontOfTheArguments() throws {
-        var options = Agents.Options()
-        let rest = try options.take(["--agents", "/bin/relay", "/usr/bin:/bin", "--no-speak", "--ruby", "r"])
-        #expect(rest == ["--ruby", "r"])
-        #expect(options.enabled && !options.speak)
-        #expect(options.environment(["PATH": "/x"]) == ["PATH": "/usr/bin:/bin", "WRANGLE_AGENT_LINK": "/bin/relay"])
-        var none = Agents.Options()
-        let left = try none.take(["--ruby", "r"])
-        #expect(left == ["--ruby", "r"])
-        #expect(!none.enabled && none.speak)
-        var empty = Agents.Options()
-        _ = try empty.take(["--agents", "", "/bin", "--ruby"])
-        #expect(empty.environment([:])["WRANGLE_AGENT_LINK"] == nil)
-        #expect(throws: AgentsProblem.self) { var bad = Agents.Options(); _ = try bad.take(["--agents", "x"]) }
-    }
-
     @Test func plansFromRuby() {
         let ask = #"{"kind":"ask","pid":42,"name":"Botsun Builder","words":"what broke the build","names":["Botsun Builder","Wrangler"]}"#
         let question = Agents.Question(pid: 42, name: "Botsun Builder", words: "what broke the build")

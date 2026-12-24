@@ -5,6 +5,7 @@ require "fileutils"
 require "open3"
 
 require_relative "errors"
+require_relative "sealed"
 
 module Wrangle
   # Runs one of Wrangle's small Swift programs. Each is compiled once and cached under the digest of
@@ -18,6 +19,9 @@ module Wrangle
 
     def command(source)
       name = File.basename(source, ".swift")
+      sealed = Sealed.tool(name)
+      return [sealed] if sealed
+
       binary = File.join(cache_dir, "#{name}-#{Digest::SHA256.file(source).hexdigest[0, 16]}")
       return [binary] if File.executable?(binary)
       raise Unsupported, "this needs Swift at #{SWIFT}, so it works on macOS only for now" unless available?

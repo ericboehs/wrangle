@@ -53,8 +53,7 @@ class AgentCommandTest < Minitest::Test
     fake(<<~'RUBY')
       pins = File.read(ENV['WRANGLE_AGENT_PINS'])
       prompt = JSON.parse($stdin.gets)
-      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV.values_at('WRANGLE_AGENT_SCRIPT','WRANGLE_AGENT_RUBY',
-                                                                       'WRANGLE_AGENT_REQUEST', 'WRANGLE_AGENT_ASKS'),
+      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV.values_at('WRANGLE_AGENT_REQUEST', 'WRANGLE_AGENT_ASKS'),
                                                     pins, prompt]))
       puts JSON.generate(type: 'tool_execution_start', toolName: 'screen')
       puts JSON.generate(type: 'tool_execution_start', toolName: 'act', args: {request: "type a\nb"})
@@ -66,7 +65,7 @@ class AgentCommandTest < Minitest::Test
       assert_equal "Looking…\nAct: type a b\nDone.\n", output
       args, env, pins, prompt = JSON.parse(File.read("#{@fake}.args"))
       # Not a terminal and not the voice app: nobody to ask, so risky steps stay refused.
-      assert_equal [Wrangle::AgentCommand::EXE, RbConfig.ruby, request, "0"], env
+      assert_equal [request, "0"], env
       assert_equal "Notes\tcom.apple.Notes\n", pins
       assert_equal({ "type" => "prompt", "message" => "Spoken request: #{request}" }, prompt)
       assert_equal ["--model", "test/model"], args.last(2)
@@ -136,6 +135,29 @@ class AgentCommandTest < Minitest::Test
     ["--app", "--app ''", "--model"].each do |bad|
       assert_includes Open3.capture2e(*@command, "test", *bad.split.map { _1.delete("'") }).first, "usage"
     end
+  end
+
+  # pi asks for its tool, `wrangle agent` runs it and answers with what came of it; anything else is not run.
+  def test_the_tool_is_run_for_pi
+    fake(<<~RUBY)
+      $stdin.gets
+      answers = [['agent-tool'], ['look', 1], 'look', ['draw', '{}'], ['act', 'nonsense']].map do |args|
+        puts JSON.generate(type: 'extension_ui_request', id: args.to_s, method: 'input', title: 'wrangle-tool',
+                           placeholder: JSON.generate(args))
+        JSON.parse($stdin.gets)
+      end
+      File.write(__FILE__ + '.answers', JSON.generate(answers))
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'ok'}]})
+    RUBY
+    output, status = Open3.capture2e(*@command, "test")
+    assert_predicate status, :success?, output
+    *refused, draw, act = JSON.parse(File.read("#{@fake}.answers"))
+    assert_equal([true] * 3, refused.map { _1["cancelled"] })
+    # Not for a drawing at a terminal, and the guard's own refusal.
+    assert_equal({ "stdout" => "", "stderr" => "", "code" => 2 }, JSON.parse(draw["value"]))
+    act = JSON.parse(act["value"])
+    assert_equal 2, act["code"]
+    assert_match(/Blocked/, act["stderr"])
   end
 
   # pi aborts a tool with TERM, which the Mac tool uses to let go of keys; KILL comes only after a grace.

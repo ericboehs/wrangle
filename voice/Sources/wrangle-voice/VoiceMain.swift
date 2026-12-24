@@ -1,5 +1,6 @@
 import AppKit
 import FluidAudio
+import VoiceCore
 
 @main
 struct VoiceMain {
@@ -21,7 +22,20 @@ struct VoiceMain {
                 dispatchMain()
             }
             _ = NSApplication.shared
-            try App(args).run()
+            #if WRANGLE_VOICE_TEST
+            let launch = try Launch(args, test: true)
+            #else
+            let launch = try Launch(args, test: false)
+            #endif
+            try App(launch, Runner(Seal.own())).run()
+        } catch let refusal as Refusal {
+            // `open` shows nobody what the app prints.
+            let alert = NSAlert()
+            alert.messageText = "Wrangle Voice did not start"
+            alert.informativeText = refusal.localizedDescription
+            NSApplication.shared.activate()
+            alert.runModal()
+            fail(refusal)
         } catch {
             fail(error)
         }

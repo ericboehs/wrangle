@@ -660,7 +660,8 @@ made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they c
 `--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
 compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
 `--keep DIR` saves each sentence as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
-`--heard TEXT` acts on TEXT as one sentence, once you press the shortcut, and ends the session.
+With `--dry-run`, `--heard TEXT` takes TEXT as one sentence once you press the shortcut, and ends the session; the
+test build acts on it. The real app refuses it otherwise: any program could give it words to act on.
 
 **Test build.** `wrangle voice --test-build` builds and starts a second app, “Wrangle Voice Test”, with its own folder,
 build cache and bundle identifier; it never replaces the real one. Only it takes `--audio`, because a “yes” in an audio
@@ -717,7 +718,7 @@ neither can pass for one of these questions; the card is gone while a question i
 with what was heard on the panel and Esc to stop it. So does a request whose first click finds its words nowhere on
 the screen, or in several places, before anything was sent; with `--agent` alone that still shows as not done. Risky steps are still asked about, but pi does get a picture of
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
-on your PATH or set `WRANGLE_PI` to its executable.
+on your PATH or set `WRANGLE_PI` to its executable, then run `wrangle voice` again: the app keeps to the one found then.
 
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the
@@ -856,6 +857,34 @@ requests, even with `--agent` enabled, and those open an app by a localized name
 Allow **Microphone** for speech, **Accessibility** for control, and **Screen & System Audio Recording** for clicks by name
 in System Settings → Privacy & Security. The app is signed with your Apple Development certificate when you have one (or `WRANGLE_SIGN_IDENTITY`), so macOS keeps these across rebuilds; without one, each rebuild asks again. See `wrangle voice --help`
 for a different shortcut or to transcribe an audio file without acting.
+
+**Who else can use those permissions.** Whatever the app starts has its permissions, and any program running as you can
+start the app. So the app takes no program, script or path from its command line or environment. `wrangle voice` writes
+what it may run into the app before signing it: this Ruby with its own library, this gem's `lib`, `exe` and `agent`, and
+three compiled tools, each with its SHA-256. The app checks its own signature and every one of those files when it
+starts, and again that none has changed each time it runs something. If anything differs it runs nothing and says to run
+`wrangle voice` again, which builds and signs it anew; so quit it and do that after you update the gem or Ruby, or edit
+a checkout. Its commands get a short list of environment variables (language and how the pointer is shown), no gems, and
+only macOS's own folders on PATH. pi and the agents' relay, whose code and settings Wrangle cannot vouch for, run
+**without** the app's permissions; pi asks `wrangle agent` for each look or step, and that applies the limits above. The
+app is signed with the hardened runtime, which keeps injected libraries out of it.
+
+This stops a program that uses the app as it is. It does **not** stop one that is ready to do more, as you:
+
+- **Build its own.** If `codesign` can use your certificate without asking, so can any program: it can change the gem and
+  run `wrangle voice`, or sign an app of its own as this one. To close that, open Keychain Access, find the
+  certificate's private key and set Access Control to confirm each use, with `codesign` off the list; every build then
+  asks. An ad-hoc signature cannot be copied like this, but it changes with every build, now also after a change of the
+  gem, Ruby, pi's path or the relay's, and macOS then asks for the permissions again.
+- **Win a race.** The files stay yours to write, so one swapped in the instant between the check and its use would run.
+- **Speak through the agent.** pi's own settings can be changed to send your requests, and the pictures that go with
+  them, elsewhere; and the folder of a running request, which holds what you said and allowed, can be written. Only
+  while you use the agent.
+- **Start the app with other options**, such as `--agent-direct` or `--keep DIR`, and wait for you to press the
+  shortcut. The test build starts sessions by itself: do not leave it with permissions.
+
+A terminal is no different: every program you run in one has that terminal's permissions, and a `wrangle attach --app`
+or `wrangle vnc` session started there takes commands from any program of yours through its socket until it ends.
 
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket

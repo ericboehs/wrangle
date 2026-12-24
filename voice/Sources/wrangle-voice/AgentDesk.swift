@@ -10,9 +10,9 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     /// The live session names, the recognizer's vocabulary listens for them.
     static private(set) var names = [String]()
 
-    private let ruby, wrangle, chord: String
-    private let dry: Bool
-    private let options: Agents.Options
+    private let runner: Runner
+    private let chord: String
+    private let dry, speak: Bool
     private var waiting = [Int: Task<Void, Never>]()
     /// Answers waiting for the app to be quiet: never shown or spoken over anything else, and never dropped.
     private var inbox = Agents.Inbox<Agents.Answer>()
@@ -32,15 +32,14 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
     var state: () -> (session: Session, running: Bool) = { (Session(), false) }
     var escapeKey: (Bool) -> Void = { _ in }
 
-    init(ruby: String, wrangle: String, chord: String, dry: Bool, options: Agents.Options) {
-        self.ruby = ruby; self.wrangle = wrangle; self.chord = chord; self.dry = dry; self.options = options
+    init(_ runner: Runner, chord: String, dry: Bool, speak: Bool) {
+        self.runner = runner; self.chord = chord; self.dry = dry; self.speak = speak
         super.init()
         voice.delegate = self
     }
 
     /// Learns the session names for the recognizer, quietly.
     func warm() {
-        guard options.enabled else { return }
         Task {
             if let (out, _) = try? await run(["agents", "parse", "which agents are running"]),
                let names = Agents.Plan.names(out) { Self.names = names }
@@ -52,7 +51,7 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
 
     /// Whether the request was for the agents. A question to send is returned for the session to ask by voice.
     func take(_ request: String) async throws -> Outcome {
-        guard options.enabled, Agents.might(request) else { return .notMine }
+        guard Agents.might(request) else { return .notMine }
         let (out, _) = try await run(["agents", "parse", request])
         try Task.checkCancellation()
         if let names = Agents.Plan.names(out) { Self.names = names }
@@ -168,7 +167,7 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
         show(answer.replied ? .agent : .failure, answer.heading, answer.detail, "esc to dismiss", for: seconds)
         answerUntil = .now + seconds
         // Never read aloud into an open microphone: the answer is untrusted and could be heard as a request.
-        if options.speak, !answer.spoken.isEmpty, !state().session.active {
+        if speak, !answer.spoken.isEmpty, !state().session.active {
             voice.stopSpeaking(at: .immediate)
             voice.speak(AVSpeechUtterance(string: answer.spoken))
         }
@@ -176,10 +175,8 @@ final class AgentDesk: NSObject, AVSpeechSynthesizerDelegate {
 
     /// `wrangle agents …`, never through a shell. Its output is read whole; stderr is kept apart.
     private func run(_ args: [String]) async throws -> (String, Int32) {
-        let child = Process(), pipe = Pipe()
-        child.executableURL = URL(fileURLWithPath: ruby)
-        child.arguments = [wrangle] + args
-        child.environment = options.environment(ProcessInfo.processInfo.environment)
+        let pipe = Pipe()
+        let child = try runner.command(args, ["WRANGLE_AGENT_LINK": runner.seal.relay])
         child.standardOutput = pipe
         child.standardError = FileHandle.nullDevice
         child.standardInput = FileHandle.nullDevice

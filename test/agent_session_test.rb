@@ -16,7 +16,7 @@ class AgentSessionTest < Minitest::Test
     @fake = File.join(@dir, "fake pi")
     # A stand-in for the Mac tool, which only names the app in front: nothing here touches the Mac.
     home = File.join(@dir, "home")
-    tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))
+    @tool = tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))
     FileUtils.mkdir_p(File.dirname(tool))
     File.write(tool, "#!/bin/sh\n[ \"$*\" = 'this-mac --front-name' ] || exit 9\nprintf 'Notes\ncom.apple.Notes\n'\n")
     File.chmod(0o700, tool)
@@ -135,29 +135,49 @@ class AgentSessionTest < Minitest::Test
   # A stop reaches the Mac tool even though it is not in pi's group, and is said only once that has exited. No
   # further step may start meanwhile, so the hold stays until then.
   def test_a_stop_ends_the_tool_before_it_is_said
-    released = File.join(@dir, "released")
-    script = "trap 'sleep 0.4; echo > \"#{released}\"; exit 143' TERM; while :; do sleep 0.02; done"
-    tool = Process.spawn("/bin/bash", "-c", script, pgroup: true)
-    Process.detach(tool)
-    File.write(@fake, File.read(@fake).sub("next if text.include?('wait')", <<~RUBY))
+    assert_stopped("sleep 0.4; echo > \"$RELEASED\"; exit 143") { assert_path_exists _1 }
+  end
+
+  def test_a_tool_that_ignores_the_stop_is_killed
+    assert_stopped("") { refute_path_exists _1 }
+  end
+
+  def slow_tool(on_term, released)
+    # The Mac tool, looking at the screen until it is told to stop, and slow to go.
+    File.write(@tool, <<~SH)
+      #!/bin/bash
+      case "$*" in *--front-name) printf 'Notes\ncom.apple.Notes\n'; exit;; esac
+      echo $$ > "#{released}.pid"
+      RELEASED="#{released}"
+      trap '#{on_term}' TERM
+      while :; do sleep 0.02; done
+    SH
+    ask = JSON.generate(type: "extension_ui_request", id: "t", method: "input", title: "wrangle-tool",
+                        placeholder: JSON.generate(["look"]))
+    asks = <<~RUBY
       File.delete(File.join(dir, 'hold'))
-      File.write(File.join(dir, 'tool'), '#{tool}')
+      puts #{ask.inspect} if text.include?('wait')
       next if text.include?('wait')
     RUBY
+    File.write(@fake, File.read(@fake).sub("next if text.include?('wait')") { asks })
     File.write(@fake, File.read(@fake).sub("when 'abort' then", <<~RUBY))
       when 'abort'
         File.write(__FILE__ + '.held', File.exist?(File.join(dir, 'hold')))
     RUBY
+  end
+
+  def assert_stopped(on_term)
+    released = File.join(@dir, "released")
+    slow_tool(on_term, released)
     Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, err, _|
       Timeout.timeout(20) do
         input.puts(JSON.generate(type: "request", id: 7, text: "wait", app: "Notes"))
-        sleep 0.05 until File.exist?("#{@fake}.seen")
-        sleep 0.2
+        sleep 0.05 until File.size?("#{released}.pid")
         input.puts(JSON.generate(type: "stop"))
         line = output.gets or flunk(err.read)
         assert_equal({ "type" => "failed", "request" => 7, "text" => "Stopped" }, JSON.parse(line))
-        assert_path_exists released
-        assert_raises(Errno::ESRCH, Errno::EPERM) { Process.kill(0, -tool) }
+        yield released
+        assert_raises(Errno::ESRCH, Errno::EPERM) { Process.kill(0, Integer(File.read("#{released}.pid"))) }
       end
     end
     assert_equal "true", File.read("#{@fake}.held")

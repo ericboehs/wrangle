@@ -46,35 +46,6 @@ public enum Agents {
         visible(text).split(separator: "\n", omittingEmptySubsequences: false).map { "› \($0)" }.joined(separator: "\n")
     }
 
-    /// Taken from the front of the app's arguments: `--agents RELAY PATH` and `--no-speak`.
-    public struct Options: Equatable, Sendable {
-        public var relay = "", path = ""
-        public var enabled = false, speak = true
-
-        public init() {}
-
-        public mutating func take(_ args: [String]) throws -> [String] {
-            var rest = args[...]
-            while let flag = rest.first, ["--agents", "--no-speak"].contains(flag) {
-                rest.removeFirst()
-                if flag == "--no-speak" { speak = false; continue }
-                guard rest.count >= 2 else { throw AgentsProblem("--agents needs a relay and a PATH") }
-                relay = rest.removeFirst()
-                path = rest.removeFirst()
-                enabled = true
-            }
-            return Array(rest)
-        }
-
-        /// What `wrangle agents` runs with: the relay found when `wrangle voice` started, and the shell's PATH.
-        public func environment(_ base: [String: String]) -> [String: String] {
-            var env = base
-            if !relay.isEmpty { env["WRANGLE_AGENT_LINK"] = relay }
-            if !path.isEmpty { env["PATH"] = path }
-            return env
-        }
-    }
-
     /// What `wrangle agents parse` made of a request.
     public enum Plan: Equatable, Sendable {
         case none
@@ -185,9 +156,4 @@ public enum Agents {
             return items.removeFirst()
         }
     }
-}
-
-public struct AgentsProblem: LocalizedError {
-    public let errorDescription: String?
-    public init(_ message: String) { errorDescription = message }
 }

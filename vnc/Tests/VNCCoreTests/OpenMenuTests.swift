@@ -27,8 +27,11 @@ final class OpenMenuTests: XCTestCase {
         XCTAssertEqual(asked(answer([item("Archive"), menu, item("Move To"), menu, app])),
                        "it picks \"Move To\" > \"Archive\" in a menu (#\(FocusGuard.tag(["Move To", "Archive"])))")
         // The menu bar's own title is no submenu.
-        XCTAssertTrue(asked(answer([item("Export…"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app]))
+        XCTAssertTrue(asked(answer([item("Export…"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app], after: true))
             .hasPrefix("it picks \"Export…\" in a menu (#"))
+        // Without a right click the menu bar's and a pop-up button's go by the other checks, as before.
+        XCTAssertEqual(answer([item("Bold"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app]), .none)
+        XCTAssertEqual(answer([item("Germany"), menu, Node("AXPopUpButton"), Node("AXWindow"), app]), .none)
         // Right after a right click too: the same words, so a yes or a waiver holds.
         XCTAssertEqual(answer([item("Rename"), menu, app]), answer([item("Rename"), menu, app], after: true, said: ["x"]))
     }
@@ -83,6 +86,8 @@ final class OpenMenuTests: XCTestCase {
         // A page's own menu without a right click before it, as today.
         XCTAssertEqual(answer([item("Close"), menu, page, app], window: false), .none)
         XCTAssertEqual(answer([Node("AXMenuBarItem"), Node("AXMenuBar"), app], window: false, after: true, said: ["File"]), .none)
+        XCTAssertTrue(asked(answer([Node("AXMenuBarItem"), Node("AXMenuBar"), page, app], window: false, after: true,
+                                   said: ["Delete all"])).hasPrefix("it picks \"Delete all\""))
     }
 
     func testAfterARightClickAPagesMenuIsNamedTheSameWay() {

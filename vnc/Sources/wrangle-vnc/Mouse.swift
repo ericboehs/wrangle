@@ -34,6 +34,11 @@ enum MacCursor {
 
     static var place: CGPoint? { CGEvent(source: nil)?.location }
 
+    /// Someone holds a button: a mouse put elsewhere now would drag.
+    static var pressed: Bool {
+        [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.combinedSessionState, button: $0) }
+    }
+
     static var displays: [CGRect] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 32)
         var count: UInt32 = 0
@@ -140,7 +145,8 @@ final class Mouse: Sendable {
         }
         state.withLockUnchecked { state in
             let used = state.home.last != nil
-            if let now = MacCursor.place, let home = state.home.back(from: now, displays: MacCursor.displays) {
+            if !MacCursor.pressed, let now = MacCursor.place,
+                let home = state.home.back(from: now, displays: MacCursor.displays) {
                 MacCursor.warp(to: home)
             }
             state.home = PointerHome()
@@ -189,7 +195,9 @@ enum PointerKeeper {
         // What was posted last may still be on its way.
         for _ in 0..<5 { turn(app, for: 0.01) }
         let used = home.last != nil
-        if let now = MacCursor.place, let back = home.back(from: now, displays: MacCursor.displays) { MacCursor.warp(to: back) }
+        if !MacCursor.pressed, let now = MacCursor.place, let back = home.back(from: now, displays: MacCursor.displays) {
+            MacCursor.warp(to: back)
+        }
         show()
         if used { pointer.rest() }
         return 0

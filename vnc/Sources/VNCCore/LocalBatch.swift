@@ -7,6 +7,7 @@ public enum LocalPart: Equatable, Sendable {
     case openURL(URL)
     case hideApp(String)
     case wheel(WheelMove, number: Int)
+    case select(TextSelection, number: Int)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -45,6 +46,14 @@ public enum LocalBatch {
                     throw VNCUsageError("step \(index + 1): wheel goes down, up, top or bottom")
                 }
                 parts.append(.wheel(to, number: index + 1))
+                continue
+            }
+            if item["action"] as? String == "select" {
+                try flush(before: index + 1)
+                guard let text = TextSelection(fields: item) else {
+                    throw VNCUsageError("step \(index + 1): select takes says (and to), or a unit with its number or words")
+                }
+                parts.append(.select(text, number: index + 1))
                 continue
             }
             if item["action"] as? String == "hide" {

@@ -159,8 +159,57 @@ class AgentGuardTest < Minitest::Test
     blocked('type "a"', "Notes", spoken: "type a")
     ['click "Paste"', 'click "Paste and Match Style"', 'click "AutoFill"', 'click "Autofill contact info"']
       .each { arguments(_1, "Safari", spoken: "paste it") }
-    ["paste", "press cmd+v", "press command+shift+v", "press cmd+alt+shift+v"].each do |request|
-      blocked(request, "Notes", spoken: "paste it")
+  end
+
+  # Only the user's own words unlock the clipboard, and the last word on it counts.
+  def test_copy_cut_and_paste_need_the_users_words
+    keys = { "copy" => ["copy", "press cmd+c"], "cut" => ["cut", "press cmd+x"],
+             "paste" => ["paste", "press cmd+v", "press command+shift+v", "press cmd+alt+shift+v"] }
+    keys.each do |verb, requests|
+      requests.each do |request|
+        arguments(request, "Notes", spoken: "please #{verb} it")
+        blocked(request, "Notes", spoken: "what does this page say")
+        blocked(request, "Notes", spoken: "#{verb} it\nno, don’t #{verb} it")
+        ["Terminal", "1Password"].each { blocked(request, _1, spoken: "#{verb} it") }
+      end
+    end
+    blocked("press ctrl+cmd+v", "Notes", spoken: "paste it")
+    both = "copy the address at the top and paste it into the notes field"
+    arguments('select "12 Main Street" then copy then click "Notes" then paste', "Safari", spoken: both)
+    arguments("paste", "Notes", spoken: "copy the address into the notes field")
+    blocked("cut", "Notes", spoken: both)
+    ["copy it to my clipboard", "move to the next tab", "don't copy and paste", "read it without pasting"].each do |said|
+      blocked("paste", "Notes", spoken: said)
+    end
+    # Return after a paste is asked about as after typing.
+    assert_match(/Return may send/, asks("paste then press Return", "Slack", spoken: "paste it").last.join)
+    assert_equal [[]], asks("paste", "Slack", spoken: "paste it")
+  end
+
+  def test_select_steps
+    arguments('select "the budget" then copy', "Notes", spoken: "copy the budget")
+    blocked('select "x"', "Terminal")
+    result = asks('select "budget" then type "cost"', "Notes", spoken: "replace budget with cost")
+    assert_match(/replaces the selected text/, result.last.join)
+    assert_equal [[], []], asks('select "budget" then paste', "Notes", spoken: "paste over budget")
+    assert_match(/select all/, asks("select all then paste", "Notes", spoken: "paste it").last.join)
+    # A select that may not have worked never makes a select all look harmless.
+    assert_match(/select all/, asks('select all then select "a" then cut', "Notes", spoken: "cut a").last.join)
+    words = ->(request) { Wrangle::AgentGuard.words(Wrangle::Instant.new(here: true).steps(request).first) }
+    assert_equal "Select “budget”", words.call("select the word budget")
+    assert_equal "Select paragraph 2", words.call("select the second paragraph")
+    assert_equal "Select from “a b” to “c”", words.call('select from "a b" to "c"')
+  end
+
+  def test_a_selection_is_remembered_across_calls
+    Dir.mktmpdir do |dir|
+      pins = File.join(dir, "pins")
+      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
+      arguments('select "a"', "Notes", pins:)
+      blocked("press backspace", "Notes", pins:)
+      arguments("paste", "Notes", pins:, spoken: "paste")
+      arguments("select all", "Notes", pins:)
+      blocked("paste", "Notes", pins:, spoken: "paste")
     end
   end
 
@@ -265,8 +314,8 @@ class AgentGuardTest < Minitest::Test
     assert_match(/select all/, asks("press cmd+a then press Delete").last.join)
     ["open Terminal", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
      "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help",
-     # A yes to these would not be informed: the clipboard, the dialog or the selection they act on is not shown.
-     "right click Edit", "press cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",
+     # A yes to these would not be informed: the dialog or the selection they act on is not shown.
+     "right click Edit", "press ctrl+cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",
      "press cmd+Delete", "press cmd+BackSpace", "press ctrl+cmd+a", "press cmd+shift+j", "press e"].each do |request|
       front = request == "click Help" ? "System Settings" : "Safari"
       assert_raises(Wrangle::AgentGuard::Refused, request) { asks(request, front, spoken: "github") }

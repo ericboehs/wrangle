@@ -46,8 +46,8 @@ public func answer(_ lines: [String]) -> String {
 public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String
-        let says, key, text, app, url, to, button: String?
-        let count: Int?
+        let says, key, text, app, url, to, button, unit: String?
+        let count, number: Int?
 
         // The step in words: what the panel shows before it happens.
         var words: String {
@@ -59,6 +59,11 @@ public struct Plan: Equatable, Sendable {
             case "hide": return "Hide \(app ?? "")"
             case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
             case "wheel": return to == "top" || to == "bottom" ? "Scroll to the \(to ?? "")" : "Scroll \(to ?? "")"
+            case "select":
+                if let unit, says == nil, let number, number != -1 { return "Select \(unit) \(number)" }
+                let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
+                if let to { return "Select \(which)from “\(says ?? "")” to “\(to)”" }
+                return "Select " + which + [unit, says.map { "“\($0)”" }].compactMap { $0 }.joined(separator: " ")
             case "open": return "Open \(app ?? url ?? "")"
             default: return action
             }

@@ -177,8 +177,18 @@ module Wrangle
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
       when "open" then "Open #{step["app"] || step["url"]}"
       when "wheel" then "Scroll #{step["to"]}"
+      when "select" then "Select #{selection(step)}"
       else step["action"].to_s
       end
+    end
+
+    def self.selection(step)
+      return "#{step["unit"]} #{step["number"]}" if step["unit"] && !step["says"] && step["number"] != -1
+
+      which = { nil => "", -1 => "last " }.fetch(step["number"]) { "##{step["number"]} " }
+      return "#{which}from “#{step["says"]}” to “#{step["to"]}”" if step["to"]
+
+      [which + step["unit"].to_s, ("“#{step["says"]}”" if step["says"])].reject { _1.to_s.empty? }.join(" ")
     end
 
     KEY_NAMES = { "super" => "Command", "ctrl" => "Control", "alt" => "Option", "shift" => "Shift", "space" => "Space",
@@ -243,26 +253,54 @@ module Wrangle
 
     def check_all(steps, selected)
       app = [@front, @bundle]
-      @selected = selected.nil? ? @pins && File.exist?(selection_file) : selected
+      @selected = selected.nil? ? kept_selection : selected
       steps.map do |step|
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         before = @selected
         @reasons = []
         check(step, *app)
         check_selection(step)
-        Checked.new(step:, asks: @reasons, app: app.first, selected: before ? true : false)
+        Checked.new(step:, asks: @reasons, app: app.first, selected: before || false)
       end
     end
 
     # Select all, then Delete or typed text, replaces a whole document, and Notes saves it at once. Across calls too.
+    # "text": only what a select step chose, which the user asked to cut or paste over when they asked for that.
     def check_selection(step)
       key = step["key"].to_s
       all = key.split("+").sort == %w[a super]
       if @selected && (step["action"] == "type" || key.match?(/(?:\A|\+)(?:Delete|BackSpace)\z/))
-        ask("Delete or typing after select all replaces everything")
+        ask(@selected == "text" ? "Delete or typing replaces the selected text" :
+              "Delete or typing after select all replaces everything")
+      elsif @selected && @selected != "text" && %i[cut paste].include?(clipboard_verb(key))
+        ask("cut or paste after select all replaces everything")
       end
       # This-mac may refuse a later key, so only a click or an open, never a key that may not have run, clears it.
-      @selected = all || (@selected && !%w[click open].include?(step["action"]))
+      @selected = "all" if all
+      @selected = false if %w[click open].include?(step["action"])
+      @selected ||= "text" if step["action"] == "select"
+    end
+
+    def clipboard_verb(combo)
+      *held, key = combo.split("+")
+      return unless held.include?("super") && !held.include?("ctrl")
+      return :paste if key == "v"
+
+      { "c" => :copy, "x" => :cut }[key] if held == ["super"]
+    end
+
+    # Only the user's own words unlock these; this-mac then checks the field and whether the clipboard is secret.
+    def check_clipboard(combo)
+      verb = clipboard_verb(combo) or return
+      return if ClipboardWords.asked?(verb, @spoken)
+
+      refuse("the user did not say to #{verb}; they can ask for it in their own words")
+    end
+
+    def kept_selection
+      return unless @pins && File.exist?(selection_file)
+
+      File.read(selection_file) == "text" ? "text" : "all"
     end
 
     def selection_file = "#{@pins}.selected"
@@ -270,7 +308,7 @@ module Wrangle
     def remember_selection
       return unless @pins
 
-      @selected ? File.write(selection_file, "", perm: 0o600) : FileUtils.rm_f(selection_file)
+      @selected ? File.write(selection_file, @selected.to_s, perm: 0o600) : FileUtils.rm_f(selection_file)
     end
 
     # The Mac tool also turns the two characters backslash-n into Return.
@@ -289,7 +327,7 @@ module Wrangle
         ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
         ask("you did not say this text") unless said?(step["text"])
       when "open" then check_open(step)
-      when "wheel" then nil
+      when "wheel", "select" then nil
       else refuse("unknown action")
       end
     end
@@ -299,6 +337,7 @@ module Wrangle
     def check_key(combo, app, bundle)
       *held, key = combo.split("+")
       refuse("unsafe shortcut: #{combo}") if never_key?(combo)
+      check_clipboard(combo)
       ask("#{combo} may quit or send") if unsafe_key?(combo)
       ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
       # What a letter does depends on the page, which the question cannot show: a yes would not be informed.
@@ -377,7 +416,7 @@ module Wrangle
 
     # Option-Space opens launchers such as Alfred and Raycast; Control-Fn reaches the menu bar and the Dock.
     # Never asked either, because the question cannot show what a yes would do: l and t (and n, a new window) put
-    # the keyboard in the address bar; v pastes a clipboard nobody can see; d is Don't Save in whatever dialog is up
+    # the keyboard in the address bar; d is Don't Save in whatever dialog is up
     # (or a bookmark, or a duplicate); Command-Delete deletes whatever is selected; in Mail Control-Command-A
     # archives and Command-Shift-J or Command-Option-J deal with junk, again on whatever is selected.
     def never_key?(combo)
@@ -385,7 +424,8 @@ module Wrangle
       (key == "space" && (held.include?("alt") || held.include?("super"))) ||
         (key.match?(/\AF\d+\z/) && held.include?("ctrl")) ||
         (key == "Escape" && held.include?("super") && held.include?("alt")) ||
-        (held.include?("super") && (%w[l t n v d Delete BackSpace].include?(key) ||
+        (held.include?("super") && (%w[l t n d Delete BackSpace].include?(key) ||
+                                    (key == "v" && held.include?("ctrl")) ||
                                     (key == "a" && held.include?("ctrl")) ||
                                     (key == "j" && held.intersect?(%w[shift alt]))))
     end

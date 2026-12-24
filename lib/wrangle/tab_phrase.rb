@@ -7,7 +7,7 @@ module Wrangle
     WORDS = [%w[one first 1st], %w[two second 2nd], %w[three third 3rd], %w[four fourth 4th], %w[five fifth 5th],
              %w[six sixth 6th], %w[seven seventh 7th], %w[eight eighth 8th]]
             .each.with_index(1).flat_map { |words, number| [*words, number.to_s].map { [_1, number] } }.to_h.freeze
-    GO = /(?:(?:go|switch|change|jump|move)\s+(?:back\s+|over\s+)?to|open)\s+/
+    GO = /(?:(?:go|switch|change|jump|move)\s+(?:back\s+|over\s+)?to|open|click(?:\s+on)?)\s+/
     WHICH = /(?:the\s+)?(?:(?<which>#{WORDS.keys.join("|")}|next|previous|prev|last)\s+tab|
                            tab\s+(?:number\s+)?(?<number>#{WORDS.keys.join("|")}))/x
     CLOSE = /(?<close>close)\s+(?:(?:the|this|that)\s+)?(?:current\s+)?tab/

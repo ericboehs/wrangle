@@ -228,7 +228,8 @@ class InstantTest < Minitest::Test
   def test_tabs_by_number
     here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
     ["go to the second tab", "Okay, go to the 2nd tab.", "switch to tab two", "tab 2", "second tab",
-     "Can you go to the second tab?", "go to tab number two", "open the second tab"].each do |request|
+     "Can you go to the second tab?", "go to tab number two", "open the second tab",
+     "Click the second tab.", "click on the 2nd tab"].each do |request|
       assert_equal [%w[key super+2]], here.call(request), request
     end
     assert_equal [%w[key super+1]], here.call("first tab")

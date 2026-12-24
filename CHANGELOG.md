@@ -21,8 +21,8 @@
   has: halves, quarters, thirds, fourths and sixths ("put this on the top half of my screen", "first two thirds"),
   maximize and almost maximize, center, bigger and smaller, "move the window left", next or previous display, full
   screen, minimize and restore. "Next space" switches spaces. The voice agent can do the same.
-- `wrangle do` and `wrangle voice` go to a browser tab by number: "go to the second tab", "tab two", "switch to the
-  last tab", and with an app, "go to the 2nd tab in Safari", which brings it forward first. "Next tab in Chrome" and
+- `wrangle do` and `wrangle voice` go to a browser tab by number: "go to the second tab", "click the 2nd tab", "tab two",
+  "switch to the last tab", and with an app, "go to the 2nd tab in Safari", which brings it forward first. "Next tab in Chrome" and
   "close this tab" work too. "Last tab" alone still means the previous one.
 - Scrolling by an amount, without a model: “scroll up just a little bit”, “slightly”, “a bit more”, “scroll way down”,
   “a lot”, “half a page”, “two pages”, and “scroll to the top”, in `wrangle voice` and `wrangle do` on the Mac and

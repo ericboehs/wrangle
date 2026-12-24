@@ -10,9 +10,9 @@ final class OpenMenuTests: XCTestCase {
     private let app = Node("AXApplication")
     private let page = Node("AXWebArea")
 
-    private func answer(_ chain: [Node]?, window: Bool = true, lines: [String] = [], after: Bool = false,
-                        said: [String] = [], finder: Bool = false) -> OpenMenu.Answer {
-        OpenMenu.answer(chain: chain, window: window, lines: lines, after: after, said: said, finder: finder)
+    private func answer(_ chain: [Node]?, window: Bool = true, number: Int = 7, lines: [String] = [],
+                        after: Bool = false, said: [String] = [], finder: Bool = false) -> OpenMenu.Answer {
+        OpenMenu.answer(chain: chain, window: window ? number : nil, lines: lines, after: after, said: said, finder: finder)
     }
     private func asked(_ answer: OpenMenu.Answer) -> String {
         if case .ask(let reason) = answer { return reason }
@@ -23,14 +23,21 @@ final class OpenMenuTests: XCTestCase {
     /// The form lib/wrangle/agent_menus.rb reads; its test has the same line.
     func testANativeItemIsNamedInAFixedForm() {
         XCTAssertEqual(asked(answer([item("Close Session"), menu, app], lines: ["Close Session ⌘W"])),
-                       "it picks \"Close Session\" in a menu (#\(FocusGuard.tag(["Close Session"])))")
+                       "it picks \"Close Session\" in a menu (#\(FocusGuard.tag(["Close Session", "window 7"])))")
         XCTAssertEqual(asked(answer([item("Archive"), menu, item("Move To"), menu, app])),
-                       "it picks \"Move To\" > \"Archive\" in a menu (#\(FocusGuard.tag(["Move To", "Archive"])))")
+                       "it picks \"Move To\" > \"Archive\" in a menu (#\(FocusGuard.tag(["Move To", "Archive", "window 7"])))")
         // The menu bar's own title is no submenu.
         XCTAssertTrue(asked(answer([item("Export…"), menu, Node("AXMenuBarItem"), Node("AXMenuBar"), app]))
             .hasPrefix("it picks \"Export…\" in a menu (#"))
         // Right after a right click too: the same words, so a yes or a waiver holds.
         XCTAssertEqual(answer([item("Rename"), menu, app]), answer([item("Rename"), menu, app], after: true, said: ["x"]))
+    }
+
+    /// The user may open the menu of another row while the question is up.
+    func testAYesIsForTheMenuThatWasOpen() {
+        let delete = [item("Delete Session"), menu, app]
+        XCTAssertEqual(answer(delete, number: 7), answer(delete, number: 7))
+        XCTAssertNotEqual(answer(delete, number: 7), answer(delete, number: 8))
     }
 
     func testANameCannotWriteTheFormNorHideItsEnd() {

@@ -108,6 +108,21 @@ class AgentMenusTest < Minitest::Test
     assert_equal 1, @calls.size
   end
 
+  # The Mac tool's tag tells one menu from another that has the same item: the user may open that of another row.
+  def test_a_yes_to_an_item_is_not_for_the_same_item_of_another_menu
+    here = pick("Delete Session")
+    there = here.sub("a1b2c3", "d4e5f6")
+    @answers = [asks(here)]
+    assert_equal 4, act('click "Delete Session"', ROSE)
+    asked = @run.pending
+    @run = Wrangle::AgentRun.new(pins: [%w[Botsun com.boehs.botsun]], pending: asked, approved: asked["digest"])
+    @calls.clear
+    @answers = [asks(there)]
+    assert_equal 4, act('click "Delete Session"', ROSE, 0)
+    assert_equal 1, @calls.size
+    assert_equal ["the label may send, delete or buy", there], @run.pending["reasons"]
+  end
+
   def test_nothing_is_picked_or_asked_while_the_user_speaks
     input, user = IO.pipe
     @run = Wrangle::AgentRun.new(pins: [%w[Botsun com.boehs.botsun]], input:)

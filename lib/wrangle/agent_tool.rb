@@ -77,7 +77,7 @@ module Wrangle
       clicked(checked.step, status.exitstatus)
       # Nothing was sent when it asks, and what the user is saying may change the request.
       return paused(index) if asked && @run.held?
-      return ask(guard, checked, index, (checked.asks + Array(approved) + asked).uniq) if asked
+      return ask(guard, checked, index, (checked.asks + still_open(approved, asked) + asked).uniq) if asked
       return 0 if status.success?
 
       not_done(checked.step, err, status.exitstatus)
@@ -95,6 +95,11 @@ module Wrangle
 
         waived += asked
       end
+    end
+
+    # The reasons already said yes to, for the next question. An item of a menu that has gone is not one any more.
+    def still_open(approved, asked)
+      asked.grep(AgentMenus::PICK).any? ? Array(approved).grep_v(AgentMenus::PICK) : Array(approved)
     end
 
     # After a right click the next click may pick in a menu that a page draws, which nothing but this tells the Mac

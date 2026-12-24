@@ -26,17 +26,17 @@ public enum OpenMenu {
         case refuse(String)
     }
 
-    /// `chain`: the element under the click and those around it, nil when nothing answers. `window`: a window of the
-    /// app in front is there on the menus' layer. `lines`: what the screen reads there. `after`: the agent's last
+    /// `chain`: the element under the click and those around it, nil when nothing answers. `window`: the number of
+    /// the window the app in front has there on the menus' layer, nil when none. `lines`: what the screen reads there. `after`: the agent's last
     /// click was a right click, so what is no native menu may be one the page draws. `said`: what the control there
     /// says of itself, for such a one.
-    public static func answer(chain: [Node]?, window: Bool, lines: [String], after: Bool, said: [String],
+    public static func answer(chain: [Node]?, window: Int?, lines: [String], after: Bool, said: [String],
                               finder: Bool) -> Answer {
         let menu = chain?.firstIndex { $0.role == "AXMenu" }
-        if window {
+        if let window {
             guard let chain else { return .refuse("that menu cannot be read") }
             // Lists that complete what is typed float as high as menus do.
-            if let menu { return native(chain, menu: menu, lines: lines, finder: finder) }
+            if let menu { return native(chain, menu: menu, window: window, lines: lines, finder: finder) }
         } else if menu != nil, chain?.contains(where: { $0.role == "AXWebArea" }) == false {
             return .refuse("accessibility tells of a menu that is not on the screen")
         }
@@ -44,7 +44,7 @@ public enum OpenMenu {
         return page(said: said, lines: lines)
     }
 
-    private static func native(_ chain: [Node], menu: Int, lines: [String], finder: Bool) -> Answer {
+    private static func native(_ chain: [Node], menu: Int, window: Int, lines: [String], finder: Bool) -> Answer {
         let unreadable = Answer.refuse("the name of that menu item cannot be read")
         guard let item = chain[..<menu].first(where: { $0.role == "AXMenuItem" }) else { return unreadable }
         let above = chain[menu...].filter { $0.role == "AXMenuItem" }.reversed()
@@ -58,7 +58,7 @@ public enum OpenMenu {
         guard !finder || !path.contains(where: opens) else {
             return .refuse("no Open in Finder: it opens the selected file")
         }
-        return .ask(reason(path))
+        return .ask(reason(path, window: window))
     }
 
     private static func page(said: [String], lines: [String]) -> Answer {
@@ -79,12 +79,13 @@ public enum OpenMenu {
     // MARK: The reason
 
     /// `it picks "Move To" > "Archive" in a menu (#tag)`: the guard reads this form (agent_menus.rb), so it changes
-    /// there too. A name too long to quote whole gets another form, which the guard always puts to the user.
-    public static func reason(_ path: [String]) -> String {
+    /// there too. A name too long to quote whole gets another form, which the guard always puts to the user. The tag
+    /// covers the menu's window as well: a yes is for the menu that was open, not for one alike of another row.
+    public static func reason(_ path: [String], window: Int? = nil) -> String {
         let path = path.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         let names = path.map { "\"\(FocusGuard.quote($0))\"" }.joined(separator: " > ")
         let long = path.contains { $0.unicodeScalars.count > FocusGuard.quoteLimit }
-        return "it picks \(long ? "what starts with " : "")\(names) in a menu (#\(FocusGuard.tag(path)))"
+        return "it picks \(long ? "what starts with " : "")\(names) in a menu (#\(FocusGuard.tag(path + (window.map { ["window \($0)"] } ?? []))))"
     }
 
     /// Whether a reason is one of these. A yes to one is for that menu and nothing under it.

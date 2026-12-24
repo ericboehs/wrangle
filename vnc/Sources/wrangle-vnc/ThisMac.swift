@@ -1092,20 +1092,20 @@ enum ThisMac {
     }
 
     /// The windows of the app in front that float where menus do.
-    private static func menuWindows() -> [CGRect] {
+    private static func menuWindows() -> [(number: Int, box: CGRect)] {
         windows().filter {
             $0[kCGWindowOwnerPID as String] as? pid_t == expected && $0[kCGWindowLayer as String] as? Int == OpenMenu.layer
-        }.map(bounds)
+        }.map { ($0[kCGWindowNumber as String] as? Int ?? 0, bounds(of: $0)) }
     }
 
     /// What a click of the agent's would pick, when it lands in an open menu: see OpenMenu.
     private static func pickReason(at point: CGPoint, target: VNCBatchPoint) throws -> String? {
         guard strict else { return nil }
         limitAccessibility()
-        let window = menuWindows().contains { $0.contains(point) }
+        let window = menuWindows().first { $0.box.contains(point) }?.number
         var hit = hitElement(at: point)
         // A menu that has just opened may not answer at once.
-        for _ in 0..<3 where hit == nil && window {
+        for _ in 0..<3 where hit == nil && window != nil {
             usleep(50_000)
             hit = hitElement(at: point)
         }
@@ -1131,7 +1131,7 @@ enum ThisMac {
     private static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
         var open = false
         limitAccessibility()
-        for box in menuWindows() {
+        for (_, box) in menuWindows() {
             var other = false
             for share in [0.5, 0.2, 0.8] {
                 var pid: pid_t = 0

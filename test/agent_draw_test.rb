@@ -47,7 +47,8 @@ class AgentDrawTest < Minitest::Test
   def test_text_is_located_in_the_pinned_app_and_said_back
     result, out, = draw({ marks: [{ shape: "circle", text: "Save", label: "here" }, { shape: "arrow", text: "Font" }] })
     assert_equal 0, result
-    assert_equal ["this-mac", "--app", "Notes", "--require-front", "--locate", '["Save","Font"]'], @calls.first
+    assert_equal ["this-mac", "--app", "Notes", "--require-front", *Wrangle::AgentDialogs.owners, "--locate",
+                  '["Save","Font"]'], @calls.first
     circle = { "shape" => "circle", "x" => -1300, "y" => 40, "w" => 30, "h" => 14, "label" => "here", "count" => 1 }
     arrow = { "shape" => "arrow", "x" => -1000, "y" => 100, "w" => 28, "h" => 14, "label" => "", "count" => 3 }
     assert_equal [circle, arrow], drawing

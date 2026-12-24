@@ -101,7 +101,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "screen", label: "Look", executionMode: "sequential",
-    description: "Look at the front app and menu bar without sending input.",
+    description: "Look at the front app, any dialog on top of the screen and the menu bar without sending input.",
     parameters: Type.Object({}),
     async execute(_, __, signal) {
       await rm(shot, { force: true });

@@ -7,6 +7,7 @@ require "json"
 require "digest"
 require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
+require_relative "agent_dialogs"
 require_relative "clipboard_words"
 
 module Wrangle
@@ -109,7 +110,7 @@ module Wrangle
       refuse("cannot identify the front app") if @front.empty?
       refuse("cannot photograph #{@front}") if store?(@front, @bundle)
       check_pinned
-      ["this-mac", "--app", @front, "--require-front"]
+      ["this-mac", "--app", @front, "--require-front", *AgentDialogs.owners]
     end
 
     STRICT = ["--refuse-text", "(?i)#{RISK}"].freeze

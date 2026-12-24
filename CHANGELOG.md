@@ -17,6 +17,11 @@
 - Control–Option–Y says yes to a question in `wrangle voice`, for when a spoken yes cannot count. It is taken only
   while a question is up, and counts from 1.2 s after it appeared.
 
+- A click by name also finds a dialog another process has on top of the screen, such as the App Store's “Close This
+  App to Update”, and the voice agent's pictures show it. In `wrangle voice` every button there but Cancel, Not Now,
+  Later and the like asks for your yes; `wrangle do` in a terminal stops instead. Password and Touch ID prompts are
+  never pressed, and the agent never answers permission or downloaded-app prompts.
+
 ### Fixed
 - Spoken commands that start politely or with a hesitation ("Alright, can you open Notes, please?", "click uh Send",
   "alright, stop listening") run directly instead of going to the agent.

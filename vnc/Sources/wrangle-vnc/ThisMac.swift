@@ -78,20 +78,21 @@ enum ThisMac {
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
-            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate"].contains(flag), !args.isEmpty else {
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
             let value = args.removeFirst()
             switch flag {
             case "--refuse-text": refused = try NSRegularExpression(pattern: value)
             case "--allow-ask": allowedAsks.append(value)
+            case "--owners": SystemDialogs.owners = try JSONDecoder().decode(SystemDialog.Owners.self, from: Data(value.utf8))
             case "--app": app = value
             case "--batch": batch = value
             case "--locate": locate = value
             default: shot = value
             }
         }
-        guard app == nil || !front, !pinned || app != nil, allowedAsks.isEmpty || refused != nil else {
+        guard app == nil || !front, !pinned || app != nil, allowedAsks.isEmpty || pinned else {
             throw VNCUsageError(usage)
         }
         if let locate {
@@ -153,6 +154,7 @@ enum ThisMac {
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
         for (index, part) in parts.enumerated() {
+            opening = index == 0
             if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
@@ -381,11 +383,15 @@ enum ThisMac {
             + (moved.covers ? "is in the way" : "came to the front instead of \(name(of: expected))"))
     }
 
+    /// Nothing of the run was sent yet: a yes carries it out again from its start.
+    private static var opening = true
+
     /// What to add to the line about the step just sent.
     private static var remark: String?
 
     private static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
+        if needsPictures { SystemDialogs.begin(steps, front: expected) }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
         var number = first - 1
         remark = nil
@@ -394,13 +400,15 @@ enum ThisMac {
                 steps: steps, baseline: before, state: nil, lastPointer: nil, firstNumber: first,
                 send: { step, targets in
                     number += 1
+                    if number > first { opening = false }
                     remark = nil
                     if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
+                    SystemDialogs.end()
                 },
                 refresh: { try await capture() },
                 pace: { step in try await pause(step.wait ?? 0.2) },
-                report: { print($0) },
+                report: { print(SystemDialogs.explain($0, front: expected)) },
                 recognize: { frame in
                     onScreen = try await read(frame)
                     return onScreen
@@ -686,14 +694,20 @@ enum ThisMac {
         var reasons: [String?] = []
         switch step.action {
         case .click:
-            guard let target, let refused else { break }
-            reasons += lineReasons(at: target)
+            guard let target else { break }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            reasons += try SystemDialogs.clickReasons(at: point, lines: linesAt(target), front: expected, agent: strict)
+            guard let refused else { break }
+            reasons += lineReasons(at: target)
             reasons += controlReasons(at: point, target: target, refused: refused)
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if strict, let clip = ClipboardKey(keysyms) { reasons += try clipboardReasons(clip) }
             if !strict, ClipboardKey(keysyms) == .paste { try checkPasteTarget() }
+            if FocusGuard.input(forKey: keysyms) != nil || keysyms.last == Keysyms.return {
+                reasons += try SystemDialogs.keyReasons(
+                    presses: [Keysyms.return, 0x20].contains(keysyms.last), front: expected, agent: strict)
+            }
             if let input = FocusGuard.input(forKey: keysyms) {
                 let activates = FocusGuard.activates(keysyms)
                 wantsPicture = false
@@ -716,6 +730,8 @@ enum ThisMac {
             }
             guard !characters.isEmpty else { break }
             try checkNoPassword()
+            reasons += try SystemDialogs.keyReasons(
+                presses: characters.contains("\n") || characters.contains(" "), front: expected, agent: strict)
             // A Return anywhere in the text presses the default button: asked now, not halfway through.
             reasons += try focusReasons(.type, enter: characters.contains("\n"), askable: true).reasons
         default: break
@@ -766,7 +782,10 @@ enum ThisMac {
     /// Asks once about every reason not already said yes to.
     private static func askAll(_ reasons: [String]) throws {
         let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
-        if !open.isEmpty { throw AskFirst(open) }
+        guard !open.isEmpty else { return }
+        // A yes to a plain request runs it again, so a step already sent would be sent twice.
+        guard opening else { throw VNCTransportError("\(open[0]), which needs your yes; ask for that step by itself") }
+        throw AskFirst(open)
     }
 
     /// What had the keyboard at the step's first check: a yes holds mid-type only while it still does.
@@ -1071,7 +1090,11 @@ enum ThisMac {
         try await pause(0.05)
         for number in 1...max(1, count) {
             try checkFront()
-            if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+            let other = try await owner(at: point)
+            let lines = linesAt(VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale)))
+            let inDialog = try SystemDialogs.takes(point, other: other, front: expected, lines: lines, agent: strict,
+                                                   allowed: allowedAsks)
+            if !inDialog, let other { throw Moved(to: other, covers: true) }
             if pinned { try checkFront() }
             try checkControl(at: point, askable: number == 1)
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
@@ -1328,18 +1351,19 @@ enum ThisMac {
 
     // MARK: Looking
 
-    /// The app in front and the menu bar, and nothing else: a click by text must not land in another app.
+    /// The app in front, a dialog on top of it and the menu bar, and nothing else: a click by text must not land in another app.
     private static func picture() async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let pid = expected == 0 ? frontmost() : expected
-        guard let app = content.applications.first(where: { $0.processID == pid }) else {
+        let held = SystemDialogs.content(front: pid, in: content)
+        guard !held.apps.isEmpty else {
             throw VNCTransportError("\(name(of: pid)) shows no window")
         }
-        let middle = frontWindow(of: pid).map { CGPoint(x: $0.midX, y: $0.midY) }
+        let middle = held.middle ?? frontWindow(of: pid).map { CGPoint(x: $0.midX, y: $0.midY) }
         guard let display = content.displays.first(where: { screen in middle.map(screen.frame.contains) ?? true })
             ?? content.displays.first
         else { throw VNCTransportError("there is no display") }
-        let filter = SCContentFilter(display: display, including: [app], exceptingWindows: [])
+        let filter = SCContentFilter(display: display, including: held.apps, exceptingWindows: held.without)
         if #available(macOS 14.2, *) { filter.includeMenuBar = true }
         let configuration = SCStreamConfiguration()
         scale = Double(filter.pointPixelScale)
@@ -1391,6 +1415,7 @@ enum ThisMac {
 
     private static func save(to path: String) async throws {
         if pinned { try checkFront() }
+        SystemDialogs.end()
         let image = try await picture()
         if pinned { try checkFront() }
         try WrangleVNC.writeImage(image: image, to: path)

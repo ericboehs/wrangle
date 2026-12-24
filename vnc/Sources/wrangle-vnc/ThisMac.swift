@@ -847,6 +847,9 @@ enum ThisMac {
         return (reasons, same)
     }
 
+    /// The user said yes to a button in a dialog, and this is the step it was for.
+    private static var answered: Bool { opening && allowedAsks.contains(where: SystemDialog.isAsk) }
+
     /// Every check that can be made before anything of the step is sent, all of them run: a never-allowed refusal
     /// throws, and every reason to ask is returned, so the user is asked once about all of them. Sends nothing.
     private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws -> [String] {
@@ -859,7 +862,7 @@ enum ThisMac {
             reasons += try namedReasons(at: point)
             reasons += try SystemDialogs.clickReasons(
                 at: point, lines: linesAt(target), front: expected, agent: strict,
-                answered: opening && allowedAsks.contains(where: SystemDialog.isAsk))
+                answered: answered)
             guard let refused else { break }
             reasons += lineReasons(at: target)
             reasons += controlReasons(at: point, target: target, refused: refused)
@@ -873,7 +876,8 @@ enum ThisMac {
             if !strict, ClipboardKey(keysyms) == .paste { try checkPasteTarget() }
             if FocusGuard.input(forKey: keysyms) != nil || keysyms.last == Keysyms.return {
                 reasons += try SystemDialogs.keyReasons(
-                    presses: [Keysyms.return, 0x20].contains(keysyms.last), front: expected, agent: strict)
+                    presses: [Keysyms.return, 0x20].contains(keysyms.last), front: expected, agent: strict,
+                    answered: answered)
             }
             if let input = FocusGuard.input(forKey: keysyms) {
                 let activates = FocusGuard.activates(keysyms)
@@ -898,7 +902,8 @@ enum ThisMac {
             guard !characters.isEmpty else { break }
             try checkNoPassword()
             reasons += try SystemDialogs.keyReasons(
-                presses: characters.contains("\n") || characters.contains(" "), front: expected, agent: strict)
+                presses: characters.contains("\n") || characters.contains(" "), front: expected, agent: strict,
+                    answered: answered)
             // A Return anywhere in the text presses the default button: asked now, not halfway through.
             reasons += try focusReasons(.type, enter: characters.contains("\n"), askable: true).reasons
         default: break
@@ -1155,6 +1160,7 @@ enum ThisMac {
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         guard pointer.ready else { return }
         limitAccessibility()
+        let under = hitElement(at: point)
         let before = place(at: point, target: target)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
@@ -1162,7 +1168,8 @@ enum ThisMac {
         try await pause(Double(pointer.milliseconds) / 1000)
         onScreen = try await read(try await capture())
         let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
-        guard shows == (origin, scale), place(at: point, target: target).same(as: before) else { throw changed }
+        let still = under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false
+        guard shows == (origin, scale), place(at: point, target: target).same(as: before, element: still) else { throw changed }
         try await recheck()
         guard SystemDialogs.target == dialog else { throw changed }
         try checkFront()
@@ -1172,23 +1179,25 @@ enum ThisMac {
     private static func place(at point: CGPoint, target: VNCBatchPoint) -> ClickPlace {
         let hit = hitElement(at: point)
         let said = controlTexts(at: point)
-        return ClickPlace(frame: hit.flatMap(frame(of:)), said: said, row: rowTexts(around: hit, said: said, target: target),
-                          lines: linesAt(target))
+        return ClickPlace(frame: hit.flatMap(frame(of:)), said: said, row: rowTexts(around: hit, said: said),
+                          beside: ClickPlace.beside(target, lines: onScreen), lines: linesAt(target))
     }
 
-    /// The text of the row a control is in: the nearest thing around it that says more than it does, else what the
-    /// screen says beside it.
-    private static func rowTexts(around hit: AXUIElement?, said: [String], target: VNCBatchPoint) -> [String] {
+    /// The text of the row a control is in: the nearest thing around it that says more than it does. The buttons
+    /// beside it do not count, as every row has the same ones.
+    private static func rowTexts(around hit: AXUIElement?, said: [String]) -> [String] {
         var node = hit
         for _ in 0..<6 {
             guard let parent = node.flatMap({ element(attribute($0, kAXParentAttribute)) }),
                 !ClickPlace.wide.contains(role(parent) ?? "")
             else { break }
-            let more = walk(parent, limit: 60).items.flatMap(\.texts).filter { !said.contains($0) }
+            let more = walk(parent, limit: 60).items
+                .filter { !$0.inControl && !FocusGuard.controlRoles.contains($0.role ?? "") }
+                .flatMap(\.texts).filter { !said.contains($0) }
             if !FocusGuard.nonBlank(more).isEmpty { return FocusGuard.nonBlank(more) }
             node = parent
         }
-        return ClickPlace.beside(target, lines: onScreen)
+        return []
     }
 
     /// Whether a caption may only count what is typed: a password field, one named like it, or no field that reads.

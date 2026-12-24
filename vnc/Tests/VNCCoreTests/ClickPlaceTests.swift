@@ -21,14 +21,34 @@ final class ClickPlaceTests: XCTestCase {
 
     func testWhatIsThereAfterTheGlideMustBeTheSame() {
         let before = place(["Invoice for May"])
-        XCTAssertTrue(place(["Invoice for May"], lines: ["Delete it"]).same(as: before))
-        XCTAssertFalse(place(["Invoice for June"]).same(as: before))
-        XCTAssertFalse(place(["Invoice for May"], said: ["Archive"]).same(as: before))
-        XCTAssertFalse(place(["Invoice for May"], frame: box.offsetBy(dx: 0, dy: 24)).same(as: before))
+        XCTAssertTrue(place(["Invoice for May"], lines: ["Delete it"]).same(as: before, element: false))
+        // A list may use one element again for another row.
+        XCTAssertFalse(place(["Invoice for June"]).same(as: before, element: true))
+        XCTAssertFalse(place(["Invoice for May"], said: ["Archive"]).same(as: before, element: true))
+        XCTAssertFalse(place(["Invoice for May"], frame: box.offsetBy(dx: 0, dy: 24)).same(as: before, element: true))
         // Nothing to go by from accessibility: the screen must say the same.
         let silent = ClickPlace(frame: box, said: [], row: [], lines: ["Delete"])
-        XCTAssertTrue(silent.same(as: silent))
-        XCTAssertFalse(ClickPlace(frame: box, said: [], row: [], lines: ["Pay"]).same(as: silent))
+        XCTAssertTrue(silent.same(as: silent, element: true))
+        XCTAssertFalse(ClickPlace(frame: box, said: [], row: [], lines: ["Pay"]).same(as: silent, element: true))
+    }
+
+    /// A player's time runs on while the pointer glides to its Pause button.
+    func testATimeThatRunsOnIsNoChange() {
+        func player(_ time: String) -> ClickPlace {
+            ClickPlace(frame: box, said: ["Pause"], row: [time], beside: [time], lines: [])
+        }
+        XCTAssertTrue(player("0:13 / 3:40").same(as: player("0:12 / 3:40"), element: false))
+        XCTAssertTrue(player("0:12").same(as: player(""), element: true))
+    }
+
+    /// With no row to read, the text level with it tells one row from the next.
+    func testTheTextBesideItTellsRowsApart() {
+        func row(_ beside: String) -> ClickPlace {
+            ClickPlace(frame: box, said: ["Delete"], row: [], beside: [beside], lines: ["Delete"])
+        }
+        XCTAssertNotEqual(row("May").reason(at: point), row("June").reason(at: point))
+        XCTAssertFalse(row("June").same(as: row("May"), element: false))
+        XCTAssertTrue(row("June").same(as: row("May"), element: true))
     }
 
     func testTheRowOnTheScreenIsWhatIsLevelWithThePoint() {

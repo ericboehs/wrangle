@@ -257,7 +257,7 @@ class InstantTest < Minitest::Test
 
   def test_tab_keys_only_where_there_are_tabs
     front = ->(app, request) { Wrangle::Instant.new(here: true, front: app).steps(request).map { short(_1) } }
-    ["Safari", "Google Chrome", "Chrome", nil].each do |app|
+    ["Safari", "Google Chrome", "Chrome", "Terminal", "Rex", nil].each do |app|
       assert_equal [%w[key super+2]], front.call(app, "go to the second tab")
     end
     ["go to the second tab", "click the 2nd tab", "go to the last tab"].each do |request|

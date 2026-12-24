@@ -73,6 +73,16 @@ final class SystemDialogTests: XCTestCase {
         XCTAssertEqual(found([overlay, browser], update), 9)
     }
 
+    /// Known wherever they are: covered, or in front with no dialog that can be read.
+    func testPromptsAreKnownByTheirProgram() {
+        XCTAssertTrue(SystemDialog.asksPassword(helper("SecurityAgent", bundle: "com.apple.SecurityAgent", layer: 0)))
+        XCTAssertFalse(SystemDialog.asksPassword(helper("SecurityAgent", bundle: "com.apple.SecurityAgent", width: 10, height: 10)))
+        XCTAssertFalse(SystemDialog.asksPassword(helper()))
+        XCTAssertTrue(SystemDialog.prompts(owner: "CoreServicesUIAgent", bundle: ""))
+        XCTAssertTrue(SystemDialog.prompts(owner: "", bundle: "com.apple.UserNotificationCenter"))
+        XCTAssertFalse(SystemDialog.prompts(owner: "Safari", bundle: "com.apple.Safari"))
+    }
+
     /// A yes to a dialog's button is told from any other, so that it is good for nothing else.
     func testAQuestionAboutADialogIsKnownAgain() {
         guard case .ask(let reason) = answer(helper(), update, "Continue") else { return XCTFail("asks") }

@@ -126,6 +126,7 @@ final class NamedElementTests: XCTestCase {
             XCTAssertEqual(tree.choose(name, strict: false), .found(1), name)
             XCTAssertEqual(tree.choose(name.lowercased(), strict: false), .found(1), name)
         }
+        XCTAssertNotNil(NamedTree.unsaid("log", in: ["Log-out"], strict: true))
         XCTAssertNil(NamedTree.unsaid("don't save", in: ["Don’t Save"], strict: false))
         XCTAssertNil(NamedTree.unsaid("inbox", in: ["Inbox, 3 unread"], strict: false))
     }

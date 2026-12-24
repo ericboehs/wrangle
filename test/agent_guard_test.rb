@@ -44,7 +44,7 @@ class AgentGuardTest < Minitest::Test
       end
     end
     blocked("open Notes then something unknown")
-    ["Clear History", "Archive message", "Quit", "Disable", "Log Out", "Sign Out", "Logout"].each do |label|
+    ["Clear History", "Archive message", "Quit", "Disable", "Log Out", "Sign Out", "Logout", "Sign-out"].each do |label|
       blocked(%(click "#{label}"))
       assert_match(/archive, clear, quit or sign out/, asks(%(click "#{label}")).join)
     end
@@ -359,7 +359,8 @@ class AgentGuardTest < Minitest::Test
 
   def test_spotlight_editors_and_the_text_under_a_click
     blocked("press cmd+space")
-    ["Code", "Cursor", "Zed", "Xcode", "Visual Studio Code", "Activity Monitor", "SecurityAgent"].each do |app|
+    ["Code", "Cursor", "Zed", "Xcode", "Visual Studio Code", "Activity Monitor", "SecurityAgent",
+     "CoreServicesUIAgent", "coreautha"].each do |app|
       blocked("type hello", app)
     end
     ["merge", "force quit", "publish", "uninstall"].each { blocked("click #{_1}") }

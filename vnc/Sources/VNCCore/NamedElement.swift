@@ -273,7 +273,7 @@ public struct NamedTree: Sendable {
         "delete", "remove", "erase", "empty", "trash", "discard", "reset", "clear", "archive", "don['’]t\\s+save", "send",
         "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order", "check\\s*out",
         "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "always", "trust", "authorize",
-        "shut\\s+down", "restart", "force\\s+quit", "quit", "sign\\s+out", "log\\s*out", "merge", "deploy", "approve", "accept", "run",
+        "shut\\s+down", "restart", "force\\s+quit", "quit", "sign[\\s-]*out", "log[\\s-]*out", "merge", "deploy", "approve", "accept", "run",
         "confirm", "connect", "enable", "disable", "cut", "paste", "retry", "regenerate",
     ]
     private static func pattern(_ words: [String]) -> NSRegularExpression {

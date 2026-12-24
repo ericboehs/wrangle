@@ -10,13 +10,16 @@ public struct ClickPlace: Equatable, Sendable {
     public var said: [String]
     /// What the row around it says.
     public var row: [String]
+    /// What the screen says level with it.
+    public var beside: [String]
     /// The screen's text at the very point.
     public var lines: [String]
 
-    public init(frame: CGRect?, said: [String], row: [String], lines: [String]) {
+    public init(frame: CGRect?, said: [String], row: [String], beside: [String] = [], lines: [String]) {
         self.frame = frame
         self.said = said
         self.row = row
+        self.beside = beside
         self.lines = lines
     }
 
@@ -32,10 +35,16 @@ public struct ClickPlace: Equatable, Sendable {
         }.sorted { $0.x < $1.x }.map(\.text)
     }
 
-    /// With nothing to go by from accessibility the screen's text must be the same.
-    public func same(as other: ClickPlace) -> Bool {
-        guard frame == other.frame, said == other.said, row == other.row else { return false }
-        return !(frame == nil || said.isEmpty) || lines == other.lines
+    /// `element`: accessibility gives the very same thing there. With nothing to go by from it the screen's text must
+    /// be the same. Only letters beside it count: a player's time runs on.
+    public func same(as other: ClickPlace, element: Bool) -> Bool {
+        guard frame == other.frame, said == other.said, Self.steady(row) == Self.steady(other.row) else { return false }
+        if frame == nil || said.isEmpty { return lines == other.lines && Self.steady(beside) == Self.steady(other.beside) }
+        return element || !Self.steady(row).isEmpty || Self.steady(beside) == Self.steady(other.beside)
+    }
+
+    private static func steady(_ texts: [String]) -> [String] {
+        FocusGuard.nonBlank(texts.map { $0.filter(\.isLetter) })
     }
 
     /// Asked with whatever else is asked about a click on one of several places alike. A yes holds for this very
@@ -43,8 +52,8 @@ public struct ClickPlace: Equatable, Sendable {
     public func reason(at point: CGPoint) -> String {
         let box = frame ?? CGRect(origin: point, size: .zero)
         let numbers = [box.minX, box.minY, box.width, box.height].map { String(Int($0.rounded())) }
-        let beside = row.first.map { ", beside \"\(FocusGuard.quote($0))\"" } ?? ""
+        let near = (row + beside).first.map { ", beside \"\(FocusGuard.quote($0))\"" } ?? ""
         return "several places say it; this is the one at \(Int(point.x.rounded())),\(Int(point.y.rounded())) on the screen"
-            + "\(beside) (#\(FocusGuard.tag(numbers + said + row)))"
+            + "\(near) (#\(FocusGuard.tag(numbers + said + row + beside)))"
     }
 }

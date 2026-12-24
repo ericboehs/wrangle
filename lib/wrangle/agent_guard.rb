@@ -31,7 +31,8 @@ module Wrangle
               "com.markmcguill.strongbox", "com.outercorner.secrets"].freeze
     # A terminal, an editor or a launcher runs whatever is typed; the rest can change the Mac or spend money.
     BLOCKED = (STORES + %w[terminal iterm iterm2 ghostty kitty alacritty wezterm warp rex automator shortcuts code
-                           cursor zed xcode securityagent usernotificationcenter hyper tabby windsurf nova bbedit
+                           cursor zed xcode securityagent usernotificationcenter
+                           coreservicesuiagent coreautha hyper tabby windsurf nova bbedit
                            raycast alfred launchbar intellij pycharm webstorm rubymine goland clion phpstorm rider
                            datagrip fleet emacs macvim neovide] +
                ["system settings", "system preferences", "script editor", "visual studio code", "activity monitor",
@@ -42,6 +43,7 @@ module Wrangle
                 "com.apple.automator", "com.apple.shortcuts", "com.apple.scripteditor2", "com.apple.dt.xcode",
                 "com.apple.systempreferences", "com.apple.activitymonitor", "com.apple.diskutility",
                 "com.apple.appstore", "com.apple.securityagent", "com.apple.usernotificationcenter",
+                "com.apple.coreservices.uiagent", "com.apple.localauthentication.uiagent",
                 "com.apple.console", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.panic.nova",
                 "com.barebones.bbedit", "com.raycast.macos", "com.runningwithcrayons.alfred",
                 "at.obdev.launchbar", "com.google.android.studio", "org.gnu.emacs", "org.vim.macvim",
@@ -72,7 +74,7 @@ module Wrangle
              'check\\s*out', "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "trust",
              "authorize", 'shut\\s+down', "restart", 'force\\s+quit', "merge", "deploy"].freeze
     # Asked about in the label the agent clicks, but not looked for in the text there, where they are everyday words.
-    LABELS = /\b(?:archive|clear|quit|disable|sign\s*out|log\s*out|logout)\b/i
+    LABELS = /\b(?:archive|clear|quit|disable|sign[\s-]*out|log[\s-]*out)\b/i
     # Also handed to the Mac tool, which checks the line of text a click really lands on.
     RISK = "\\b(?:#{WORDS.join("|")})\\b".freeze
 
@@ -133,7 +135,7 @@ module Wrangle
     # and whether Select All was in effect before it. Anything never allowed refuses the whole rest at once.
     def checked(request, from: 0, selected: nil)
       look
-      steps = Instant.new(here: true, front: @front).steps(request)
+      steps = Instant.new(here: true, front: from.zero? ? @front : nil).steps(request)
       refuse("no step #{from + 1}") unless from.between?(0, steps.size - 1)
       rest = steps.drop(from)
       result = check_all(rest, selected)

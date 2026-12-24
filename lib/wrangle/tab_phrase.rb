@@ -16,7 +16,7 @@ module Wrangle
     # Apps where Command and a digit is a tab. In others it is something else, such as a Finder view.
     TABBED = ["safari", "safari technology preview", "google chrome", "chromium", "firefox", "microsoft edge",
               "brave browser", "arc", "vivaldi", "opera", "orion", "zen", "dia", "ghostty", "iterm", "iterm2",
-              "warp", "wezterm"].freeze
+              "warp", "wezterm", "terminal", "rex"].freeze
     # What people say for apps whose names are longer.
     SHORT = { "chrome" => "Google Chrome", "edge" => "Microsoft Edge", "brave" => "Brave Browser" }.freeze
 

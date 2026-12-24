@@ -16,10 +16,13 @@ enum SystemDialogs {
 
     // MARK: Finding it
 
+    private static func windows() -> [ScreenWindow] {
+        (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []).compactMap(window)
+    }
+
     static func find(front: pid_t) -> ScreenWindow? {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]] ?? []
-        guard let found = SystemDialog.find(list.compactMap(window), front: front, facts: { facts($0) }),
+        guard let found = SystemDialog.find(windows(), front: front, facts: { facts($0) }),
             owners?.hides(found) != true
         else { return nil }
         return found
@@ -157,7 +160,11 @@ enum SystemDialogs {
     static func clickReasons(at point: CGPoint, lines: [String], front: pid_t, agent: Bool, answered: Bool) throws -> [String?] {
         target = nil
         guard let dialog = find(front: front) ?? shown, dialog.bounds.contains(point) else {
-            guard !answered else { throw VNCTransportError("the system dialog you said yes to is gone; nothing was clicked") }
+            guard !answered else { throw gone }
+            let app = NSRunningApplication(processIdentifier: front)
+            guard !SystemDialog.prompts(owner: app?.localizedName ?? "", bundle: app?.bundleIdentifier ?? "") else {
+                throw VNCTransportError("that's a system prompt that cannot be read; click it yourself")
+            }
             return []
         }
         // The name was read in the picture, so a dialog that came after it is not the one meant.
@@ -200,19 +207,28 @@ enum SystemDialogs {
         return true
     }
 
-    /// Return, Space and typed text when the dialog has the keyboard.
-    static func keyReasons(presses: Bool, front: pid_t, agent: Bool) throws -> [String?] {
-        guard let dialog = find(front: front) else { return [] }
+    private static let gone = VNCTransportError("the system dialog you said yes to is gone; nothing was sent")
+
+    /// Return, Space and typed text when the dialog has the keyboard, or may have it. `answered`: as for a click.
+    static func keyReasons(presses: Bool, front: pid_t, agent: Bool, answered: Bool) throws -> [String?] {
+        guard let dialog = find(front: front) else {
+            guard !answered else { throw gone }
+            return []
+        }
         var focused: CFTypeRef?
         var pid: pid_t = 0
         if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success,
             let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() { AXUIElementGetPid(focused as! AXUIElement, &pid) }
-        guard dialog.pid == front || dialog.pid == pid, presses || agent else { return [] }
+        guard dialog.pid == front || dialog.pid == pid || pid == 0, presses || agent else {
+            guard !answered else { throw gone }
+            return []
+        }
         return [try reason(dialog, label: ["Return or Space"], agent: agent)]
     }
 
     static func passwordPrompt(front: pid_t) -> Bool {
-        find(front: front).map { SystemDialog.kind($0, facts($0)) == .password } ?? false
+        windows().contains(where: SystemDialog.asksPassword)
+            || find(front: front).map { SystemDialog.kind($0, facts($0)) == .password } ?? false
     }
 
     /// A password prompt is often left out of pictures: a name not found says why.

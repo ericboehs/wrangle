@@ -95,6 +95,16 @@ public enum SystemDialog {
             || AgentPointer.isOverlay(owner: window.owner, layer: window.layer)
     }
 
+    /// A window of what asks for passwords, wherever it is: a dialog or not, covered or not.
+    public static func asksPassword(_ window: ScreenWindow) -> Bool {
+        named(window, in: passwordOwners) && window.alpha > 0.05 && window.bounds.width >= 150 && window.bounds.height >= 70
+    }
+
+    /// The program shows password, permission or security prompts, so nothing of it is ever clicked as a plain window.
+    public static func prompts(owner: String, bundle: String) -> Bool {
+        known(ScreenWindow(number: 0, pid: 0, owner: owner, bundle: bundle, bounds: .zero))
+    }
+
     static func known(_ window: ScreenWindow) -> Bool {
         named(window, in: passwordOwners) || named(window, in: permissionOwners)
     }

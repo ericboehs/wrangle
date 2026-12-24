@@ -5,6 +5,8 @@
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
 //   move X Y [MS]      the agent's own pointer glides there over MS (default 350); it fades out
 //                      after 5s without a move, and your real cursor never moves
+//   press X Y          a press by accessibility, with no mouse: the agent's pointer glides there in
+//                      150 ms, ripples on arrival and fades after 1s
 //   rest               the agent's pointer fades out now, or once its last ripple has gone
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
 //   scroll up|down     an animated mouse beside the pointer while the page scrolls
@@ -58,6 +60,7 @@ final class OverlayView: NSView {
     var agentDuration: TimeInterval = 0.35
     var agentLastMove: TimeInterval = -100
     static let agentIdleSeconds = 5.0
+    var agentIdle = OverlayView.agentIdleSeconds
     static let agentFadeSeconds = 0.4
 
     static let rippleSeconds = 0.6
@@ -102,13 +105,14 @@ final class OverlayView: NSView {
                    fraction: 1, respectFlipped: true, hints: nil)
     }
 
-    func moveAgent(to target: CGPoint, milliseconds: Double) {
+    func moveAgent(to target: CGPoint, milliseconds: Double, idle: TimeInterval = OverlayView.agentIdleSeconds) {
         let now = ProcessInfo.processInfo.systemUptime
         let visible = agentOpacity(now) > 0.01
         // A hidden pointer reappears a short way up and left of the target rather than flying in
         // from wherever it last vanished.
         agentFrom = visible ? agentPosition(now) : CGPoint(x: target.x - 40, y: target.y - 28)
         agentTo = target
+        agentIdle = idle
         agentStart = now
         agentDuration = min(max(milliseconds, 0), 2000) / 1000
         agentLastMove = now
@@ -119,7 +123,7 @@ final class OverlayView: NSView {
     func restAgent() {
         let now = ProcessInfo.processInfo.systemUptime
         let landed = max(now, (ripples.map(\.start).max() ?? -100) + Self.rippleSeconds)
-        agentLastMove = min(agentLastMove, landed - agentDuration - Self.agentIdleSeconds)
+        agentLastMove = min(agentLastMove, landed - agentDuration - agentIdle)
         animate()
     }
 
@@ -134,8 +138,8 @@ final class OverlayView: NSView {
     func agentOpacity(_ now: TimeInterval) -> CGFloat {
         guard agentTo != nil else { return 0 }
         let idle = now - (agentLastMove + agentDuration)
-        if idle < Self.agentIdleSeconds { return 1 }
-        return CGFloat(max(0, 1 - (idle - Self.agentIdleSeconds) / Self.agentFadeSeconds))
+        if idle < agentIdle { return 1 }
+        return CGFloat(max(0, 1 - (idle - agentIdle) / Self.agentFadeSeconds))
     }
 
     // The macOS arrow's proportions (tall, slim head, notched tail), tip at the point, filled system
@@ -358,6 +362,15 @@ final class OverlayView: NSView {
                 Self.focus = CGPoint(x: numbers[0], y: numbers[1])
                 moveAgent(to: local(CGPoint(x: numbers[0], y: numbers[1])), milliseconds: numbers.count > 2 ? numbers[2] : 350)
                 needsDisplay = true // the caption and panel may move to this screen
+            }
+        case "press":
+            let numbers = rest.split(separator: " ").compactMap { Double($0) }
+            if numbers.count >= 2 {
+                let point = CGPoint(x: numbers[0], y: numbers[1])
+                Self.focus = point
+                moveAgent(to: local(point), milliseconds: 150, idle: 1)
+                click(local(point))
+                needsDisplay = true
             }
         case "rest":
             restAgent()

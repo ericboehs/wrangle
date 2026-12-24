@@ -35,6 +35,13 @@ final class AgentPointerTests: XCTestCase {
         XCTAssertEqual(told(), "move 10 -21 350\nclick 10 21\nscroll down\nkeys a click 1 1\n")
     }
 
+    func testAPressWithoutTheMouseIsOneLineAndTurnedOffWithThePointer() {
+        pointer().press(at: CGPoint(x: 10.4, y: 20.6))
+        pointer(["WRANGLE_POINTER_WARP": "1"]).press(at: CGPoint(x: 1, y: 2))
+        pointer(["WRANGLE_SHOW_POINTER": "0"]).press(at: .zero)
+        XCTAssertEqual(told(), "press 10 21\nclick 1 2\n")
+    }
+
     func testTheMacCursorIsHiddenOnlyWhileABluePointerCanShow() {
         XCTAssertTrue(pointer().leads)
         XCTAssertEqual(pointer().shown, 5.35, accuracy: 0.001)

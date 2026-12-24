@@ -47,6 +47,10 @@ public struct AgentPointer: Sendable {
     public func rest() { if glides { send("rest") } }
 
     public func click(at point: CGPoint) { send("click \(Int(point.x.rounded())) \(Int(point.y.rounded()))") }
+    /// A press by accessibility: the pointer glides there, ripples and is gone after a second, and nobody waits for it.
+    public func press(at point: CGPoint) {
+        send("\(glides ? "press" : "click") \(Int(point.x.rounded())) \(Int(point.y.rounded()))")
+    }
     public func scroll(up: Bool) { send(up ? "scroll up" : "scroll down") }
     public func keys(_ caption: String) { send("keys " + caption) }
 

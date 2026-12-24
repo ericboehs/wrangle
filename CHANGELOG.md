@@ -119,13 +119,15 @@
   at that place in a second picture, with the pointer on or off, and right before the button goes down a small new
   picture level with it is compared, and what accessibility says is there. If that is another row, nothing is clicked. A
   row that shows its time or a card that lifts under the mouse does not stop the click.
-- Where several places say the words, everything level with this one counts: numbers, times and symbols too, such as
-  Invoice 101 and Invoice 102, 9:00 and 10:00, or C++ and C#. Where only one does, the text nearest to it must not have
-  become another's.
-- Still open: a list that moves in the last few hundredths of a second before the press; rows that differ only in a
-  picture, in a time that one of them lacks, or in text that is not level with the button, where accessibility does not
-  tell them apart either; and beside the only button of its kind, a change of numbers alone. A button that several rows
-  have is not clicked while a number or time level with it runs on, or when the mouse brings up more text than a time.
+- Where several places say the words, everything level with this one counts but common punctuation: numbers, times and
+  symbols too, such as Invoice 101 and Invoice 102, 9:00 and 10:00, or C++ and C#. Where only one does, it is not
+  clicked when the text nearest to it has clearly become another's.
+- Still open: a list that moves in the last few hundredths of a second before the press, or in up to about half a second
+  when something level with the button keeps moving, such as a progress bar; rows that differ only in a picture, in
+  punctuation such as the minus of -5 or a bullet, in a time that one of them lacks, or in text that is not level with
+  the button, where accessibility does not tell them apart either; and beside the only button of its kind, a change of
+  only numbers or symbols, or to text that holds the old one, as from Ann to Joanna. A button that several rows have is
+  not clicked while a number or time level with it runs on, or when the mouse brings up more text than a time.
 - Shortcuts on this Mac, such as a tab by number, were now and then lost while reported as done; the keys are sent with
   short pauses.
 

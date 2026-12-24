@@ -1646,10 +1646,12 @@ the caption is only a character count. The overlay is never in the pictures the 
 
 If what is under the pointer is seen to change during the glide, or the words are no longer where they were read, nothing
 is clicked, with the pointer off too. Where several places say the words, all text level with the button must stay the
-same, but for a time that the mouse shows or hides. The last look is right before the button goes down (the first press
-of a double click). It cannot see a list that moves in the few hundredths of a second after it. Nor can it tell apart
-rows that differ only in a picture, in a time that one of them lacks, or in text not level with the button, where
-accessibility does not either; beside the only button of its kind, a change of numbers alone counts as the same row.
+same, but for common punctuation and a time that the mouse shows or hides. The last look is right before the button goes
+down (the first press of a double click). It cannot see a list that moves in the few hundredths of a second after it, or
+in up to about half a second when something level with the button keeps moving, such as a progress bar. Nor can it tell
+apart rows that differ only in a picture, in punctuation such as the minus of -5 or a bullet, in a time that one of them
+lacks, or in text not level with the button, where accessibility does not either. Beside the only button of its kind, a
+change of only numbers or symbols, or to text that holds the old one (Ann to Joanna), counts as the same row.
 
 | Setting | What it shows |
 |---|---|

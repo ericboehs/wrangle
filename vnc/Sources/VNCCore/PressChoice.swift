@@ -11,7 +11,7 @@ public enum PressDecline: String, Error, Equatable, Sendable {
     case agent = "the agent's click"
     case answered = "a step with a yes"
     case kindOfClick = "not a plain click by name"
-    case laterWords = "a later step looks for words"
+    case laterWords = "a later step needs the picture before this one"
     case dialog = "a dialog or prompt is up"
     case menu = "a menu is open"
     case drawsPages = "the app draws web pages"
@@ -33,22 +33,39 @@ public enum PressDecline: String, Error, Equatable, Sendable {
     case noPicture = "no picture of the window"
     case changed = "it changed while it was read"
     case notTaken = "the app did not take it"
+
+    /// What may be over in a moment while the step before is still showing: a sheet slides in, a list fills. Nothing was
+    /// sent for any of them, so the same click may be tried again.
+    public var passes: Bool {
+        [.noName, .noPicture, .otherWindow, .behindSheet, .covered, .changed, .unreadable].contains(self)
+    }
 }
 
 public enum PressRules {
-    /// The way of the whole request's part that starts with this click. A later step that looks for words needs the
-    /// picture from before this one, to tell a menu that opened from the same words in the page behind it.
+    /// How long a click after another waits for what it names.
+    public static let patience = 1.0
+
+    private static func isPlain(_ step: VNCBatchStep) -> Bool {
+        if case .click(.says, VNCButton.left.mask, 1) = step.action { step.number == nil && step.expect == nil } else { false }
+    }
+
+    /// Whether this click may select a row: what is typed next goes to the list only after the mouse clicked there.
+    public static func maySelect(before rest: some Sequence<VNCBatchStep>, more: Bool) -> Bool {
+        !more && rest.allSatisfy(isPlain)
+    }
+
+    /// The way of the whole request's part that starts with this click. A plain click after it is looked at by itself when
+    /// it is its turn. A later step that waits for words needs the picture from before this one, and one by its number what
+    /// was new since.
     public static func declines(_ steps: [VNCBatchStep], on: Bool, agent: Bool, answered: Bool) -> PressDecline? {
         guard on else { return .off }
         guard !agent else { return .agent }
         guard !answered else { return .answered }
-        guard let step = steps.first, case .click(.says, VNCButton.left.mask, 1) = step.action, step.number == nil,
-            step.expect == nil
-        else { return .kindOfClick }
+        guard let step = steps.first, isPlain(step) else { return .kindOfClick }
         let looks = steps.dropFirst().contains { step in
             switch step.action {
             case .type, .key: step.expect != nil
-            default: true
+            default: !isPlain(step)
             }
         }
         return looks ? .laterWords : nil

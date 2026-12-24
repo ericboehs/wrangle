@@ -209,8 +209,9 @@ extension ThisMac {
     private static let tracing = ProcessInfo.processInfo.environment["WRANGLE_CLICK_TRACE"] == "1"
 
     /// The steps up to the next opening. A click by name that starts them may be a press by accessibility; else, and
-    /// for all else, the mouse way. `more`: other parts of the request follow.
-    static func carryOut(_ steps: [VNCBatchStep], first: Int, more: Bool) async throws -> Bool {
+    /// for all else, the mouse way. `more`: other parts of the request follow. `after`: a direct press came right before, so
+    /// what this one names may still be on its way.
+    static func carryOut(_ steps: [VNCBatchStep], first: Int, more: Bool, after: Bool = false) async throws -> Bool {
         guard let step = steps.first, case .click(.says(let query), _, _) = step.action else {
             return try await run(steps, first: first)
         }
@@ -223,8 +224,19 @@ extension ThisMac {
             limitAccessibility(to: 0.25)
             defer { limitAccessibility(to: nil) }
             do {
-                outcome = try await DirectPress.run(query, rows: steps.count == 1 && !more, in: FrontApp(expected),
-                                                    lap: { trace.add($0, $1) })
+                let rows = PressRules.maySelect(before: steps.dropFirst(), more: more)
+                let deadline = Date().addingTimeInterval(after ? PressRules.patience : 0)
+                while true {
+                    trace = PressTrace()
+                    outcome = try await DirectPress.run(query, rows: rows, in: FrontApp(expected), lap: { trace.add($0, $1) })
+                    let wait: Bool = switch outcome {
+                    case .mouse(let why): why.passes
+                    case .turnedOff: true
+                    case .pressed: false
+                    }
+                    guard wait, Date() < deadline else { break }
+                    try await pause(0.05)
+                }
             } catch let moved as Moved {
                 stopped(at: first, by: moved)
                 return false
@@ -254,9 +266,11 @@ extension ThisMac {
                 print("step \(first + 1) STOPPED: the click before it may not have worked")
                 return false
             }
-            guard !rest.isEmpty else { return true }
-            try await pause(step.wait ?? 0.2)
-            return try await run(rest, first: first + 1)
+            guard let next = rest.first else { return true }
+            // Its effect was waited for already; a key needs the app to have moved its focus too.
+            let clicks = if case .click = next.action { true } else { false }
+            try await pause(step.wait ?? (clicks ? 0.1 : 0.2))
+            return try await carryOut(rest, first: first + 1, more: more, after: true)
         }
     }
 }

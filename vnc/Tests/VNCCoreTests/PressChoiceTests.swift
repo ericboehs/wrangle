@@ -115,12 +115,31 @@ final class PressChoiceTests: XCTestCase {
         XCTAssertEqual(try why("[\(rose)]", on: false), .off)
         XCTAssertEqual(try why("[\(rose)]", agent: true), .agent)
         XCTAssertEqual(try why("[\(rose)]", answered: true), .answered)
-        XCTAssertEqual(try why("[\(rose),\(rose)]"), .laterWords)
+        XCTAssertNil(try why("[\(rose),\(rose),\(rose)]"))
+        XCTAssertEqual(try why(#"[\#(rose),{"action":"click","says":"Lily","number":2}]"#), .laterWords)
+        XCTAssertEqual(try why(#"[\#(rose),{"action":"click","says":"Lily","button":"right"}]"#), .laterWords)
         XCTAssertEqual(try why(#"[\#(rose),{"action":"key","key":"Return","expect":"Sent"}]"#), .laterWords)
         for extra in [#""button":"right""#, #""count":2"#, #""number":2"#, #""expect":"Hi""#] {
             XCTAssertEqual(try why(#"[{"action":"click","says":"Rose",\#(extra)}]"#), .kindOfClick, extra)
         }
         XCTAssertEqual(try why(#"[{"action":"key","key":"Return"},\#(rose)]"#), .kindOfClick)
+    }
+
+    func testARowIsSelectedOnlyWhenNothingIsTypedAfterIt() throws {
+        func may(_ json: String, more: Bool = false) throws -> Bool { PressRules.maySelect(before: try steps(json), more: more) }
+        let lily = #"{"action":"click","says":"Lily"}"#
+        XCTAssertTrue(PressRules.maySelect(before: [], more: false))
+        XCTAssertFalse(PressRules.maySelect(before: [], more: true))
+        XCTAssertTrue(try may("[\(lily),\(lily)]"))
+        XCTAssertFalse(try may(#"[\#(lily),{"action":"key","key":"Return"}]"#))
+        XCTAssertFalse(try may(#"[{"action":"type","text":"hi"}]"#))
+    }
+
+    func testOnlyWhatSentNothingIsTriedAgain() {
+        for why in [PressDecline.noName, .behindSheet, .changed] { XCTAssertTrue(why.passes, why.rawValue) }
+        for why in [PressDecline.notTaken, .several, .risky, .generic, .dialog, .menu, .agent, .answered, .web] {
+            XCTAssertFalse(why.passes, why.rawValue)
+        }
     }
 
     func testAppsThatDrawWebPagesAreKnown() {

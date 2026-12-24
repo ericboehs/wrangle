@@ -581,7 +581,8 @@ enum ThisMac {
                 remark: { remark },
                 named: { try await findNamed($0, places: $1) })
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
-            unfound = outcome.unresolved && outcome.completed == 0 && allowedAsks.isEmpty
+            // Nor after a direct press before it: whoever takes over would do that again.
+            unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty
                 && !SystemDialogs.passwordPrompt(front: expected)
             return outcome.stoppedAt == nil
         } catch let moved as Moved {

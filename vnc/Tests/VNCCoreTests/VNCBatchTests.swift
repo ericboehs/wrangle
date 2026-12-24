@@ -393,6 +393,41 @@ final class VNCBatchTests: XCTestCase {
         XCTAssertGreaterThan(clicked.looks, 3)
     }
 
+    /// The step before was done without these steps, by a press; its menu takes `opensAfter` looks to open.
+    private func clickSortAfterAPress(opensAfter: Int) async throws -> VNCBatchPoint? {
+        let steps = try VNCBatch.parse(try json([["action": "click", "says": "Sort"]]), asciiOnly: false)
+        var closed = screen()
+        drawText(&closed, x: 10, y: 70)
+        var opened = closed
+        drawText(&opened, x: 120, y: 30)
+        let menuPixel = opened.pixel(x: 120, y: 30)
+        let inDocument = OCRLine(text: "Sort", confidence: 1, x: 10, y: 70, w: 46, h: 12)
+        let inMenu = OCRLine(text: "Sort", confidence: 1, x: 120, y: 30, w: 46, h: 12)
+        var looks = 0
+        var last: VNCBatchPoint?
+        _ = try await VNCBatchRunner.run(
+            steps: steps, baseline: opensAfter == 0 ? opened : closed, previousStepFrame: closed, state: nil, lastPointer: nil,
+            send: { _, targets in last = targets.first },
+            refresh: {
+                looks += 1
+                return looks > opensAfter ? opened : closed
+            },
+            pace: { _ in }, report: { _ in },
+            recognize: { frame in
+                frame.pixel(x: 120, y: 30) == menuPixel ? [inDocument, inMenu] : [inDocument]
+            })
+        return last
+    }
+
+    func testTheFirstStepTellsNewFromOldByThePictureFromBeforeAPress() async throws {
+        for opensAfter in [0, 3] {
+            let clicked = try await clickSortAfterAPress(opensAfter: opensAfter)
+            XCTAssertEqual(clicked, VNCBatchPoint(x: 143, y: 36))
+        }
+        let old = try await clickSortAfterAPress(opensAfter: 1000)
+        XCTAssertEqual(old, VNCBatchPoint(x: 33, y: 76))
+    }
+
     /// Clicks "Sort", which the screen says in `places`, with `more` in the step.
     private func clickOneOf(_ places: [(Int, Int)], _ more: [String: Any] = [:]) async throws
         -> (at: [VNCBatchPoint], outcome: VNCBatchOutcome, reports: [String])

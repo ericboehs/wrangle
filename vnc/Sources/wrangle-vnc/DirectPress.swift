@@ -14,9 +14,32 @@ private struct Same: Equatable {
     }
 }
 
+/// Every picture is waited for: when a program ends while macOS takes one for it, macOS soon asks the user again whether
+/// it may record the screen.
+enum ScreenPicture {
+    private static let underWay = DispatchGroup()
+
+    static func take(_ filter: SCContentFilter, _ configuration: SCStreamConfiguration,
+                     isolation: isolated (any Actor)? = #isolation) async throws -> CGImage {
+        underWay.enter()
+        return try await withCheckedThrowingContinuation { continuation in
+            // Counted off here and not after the await, which would need the main actor that `finish` holds up.
+            SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
+                underWay.leave()
+                if let image {
+                    continuation.resume(returning: image)
+                } else {
+                    continuation.resume(throwing: error ?? VNCTransportError("cannot read the screen"))
+                }
+            }
+        }
+    }
+
+    /// For a program that is told to stop, once it holds nothing down. Not for long: it may be killed otherwise.
+    static func finish() { _ = underWay.wait(timeout: .now() + 0.3) }
+}
+
 /// Pictures of one window, for the proof that a press did something. One pixel a point is enough to see a change.
-/// Each is waited for: when a program ends while macOS takes a picture for it, macOS soon asks the user again whether it
-/// may record the screen.
 private actor WindowPictures {
     private let number: Int
     private var filter: SCContentFilter?
@@ -34,8 +57,7 @@ private actor WindowPictures {
         configuration.height = max(1, Int(filter.contentRect.height))
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-        else { return nil }
+        guard let image = try? await ScreenPicture.take(filter, configuration) else { return nil }
         return try? ThisMac.frame(of: image)
     }
 }
@@ -67,25 +89,39 @@ private final class FrontApp: PressWorld {
     private let display: CGRect
     private let pictures: WindowPictures?
     private var before: Framebuffer?
+    private let keeps: Bool
+    /// The whole screen before the press, for the mouse if it does the next step.
+    private(set) var screen: Framebuffer?
+    /// What `look` saw last.
+    private var last: (window: Same, box: CGRect, pictures: WindowPictures?, picture: Framebuffer?)?
 
-    init(_ pid: pid_t) {
+    /// `keeps`: steps follow, so `screen` is needed.
+    init(_ pid: pid_t, keeps: Bool) {
         self.pid = pid
+        self.keeps = keeps
         app = AXUIElementCreateApplication(pid)
         let window = ThisMac.element(ThisMac.attribute(app, kAXFocusedWindowAttribute))
         self.window = window
         let box = window.flatMap(ThisMac.frame(of:)) ?? .null
         self.box = box
         display = MacCursor.displays.reduce(CGRect.null) { $0.union($1) }
+        pictures = Self.pictures(of: pid, at: box)
+    }
+
+    private static func pictures(of pid: pid_t, at box: CGRect) -> WindowPictures? {
         let number = ThisMac.windows().first {
             $0[kCGWindowOwnerPID as String] as? pid_t == pid && WindowFrames.same(box, ThisMac.bounds(of: $0))
         }?[kCGWindowNumber as String] as? Int
-        pictures = number.map(WindowPictures.init)
+        return number.map(WindowPictures.init)
     }
 
     private func focusedWindow() -> AXUIElement? { ThisMac.element(ThisMac.attribute(app, kAXFocusedWindowAttribute)) }
 
     func scene() -> Scene {
-        let windows = ThisMac.windows().filter { !PressRules.passes(owner: $0[kCGWindowOwnerName as String] as? String ?? "") }
+        let windows = ThisMac.windows().filter {
+            !PressRules.passes(owner: $0[kCGWindowOwnerName as String] as? String ?? "",
+                               ofFrontApp: $0[kCGWindowOwnerPID as String] as? pid_t == pid)
+        }
         return Scene(windows: Set(windows.compactMap { $0[kCGWindowNumber as String] as? Int }), window: Same(element: focusedWindow()))
     }
 
@@ -167,7 +203,9 @@ private final class FrontApp: PressWorld {
 
     func pictured() async -> Bool {
         before = await pictures?.take()
-        return before != nil
+        guard before != nil, keeps else { return before != nil }
+        screen = try? await ThisMac.capture()
+        return screen != nil
     }
 
     func shows(_ shown: CGRect) -> Bool {
@@ -189,7 +227,7 @@ private final class FrontApp: PressWorld {
         let read = NamedElements.read(element, query: query)
         // A checkbox's value is a number. Never a field's: those are not pressed.
         let value = ThisMac.attribute(element, kAXValueAttribute).map { String(describing: $0) }
-        return State(scene: scene(), title: window.flatMap { ThisMac.attribute($0, kAXTitleAttribute) as? String },
+        return State(scene: scene(), title: title(),
                      focused: Same(element: ThisMac.element(ThisMac.attribute(app, kAXFocusedUIElementAttribute))),
                      there: read != nil, says: read.map { [$0.node] } ?? [], value: value,
                      selected: ThisMac.attribute(element, kAXSelectedAttribute) as? Bool)
@@ -198,6 +236,26 @@ private final class FrontApp: PressWorld {
     func pictureChanged(at point: CGPoint) async -> Bool {
         guard let before, let now = await pictures?.take() else { return false }
         return ClickEffect.changed(before: before, after: now, x: Int(point.x - box.minX), y: Int(point.y - box.minY))
+    }
+
+    func title() -> String? { window.flatMap { ThisMac.attribute($0, kAXTitleAttribute) as? String } }
+
+    func look(outside shown: CGRect) async -> (outside: Bool, still: Bool) {
+        let focused = focusedWindow()
+        let (front, place) = (Same(element: focused), focused.flatMap(ThisMac.frame(of:)) ?? .null)
+        let sameWindow = last?.window == front && last?.box == place
+        let source = sameWindow ? last?.pictures : front == Same(element: window) && place == box ? pictures
+            : Self.pictures(of: pid, at: place)
+        let now = await source?.take()
+        // What gives no picture may be changing.
+        var still = false
+        if sameWindow, let was = last?.picture, let now { still = ClickEffect.alike(was, now) }
+        last = (front, place, source, now)
+        var outside = false
+        if front == Same(element: window), let before, let now {
+            outside = ClickEffect.changed(before: before, after: now, outside: shown.offsetBy(dx: -box.minX, dy: -box.minY))
+        }
+        return (outside, still)
     }
 
     func pause(_ seconds: Double) async throws { try await ThisMac.pause(seconds) }
@@ -209,12 +267,14 @@ extension ThisMac {
     private static let tracing = ProcessInfo.processInfo.environment["WRANGLE_CLICK_TRACE"] == "1"
 
     /// The steps up to the next opening. A click by name that starts them may be a press by accessibility; else, and
-    /// for all else, the mouse way. `more`: other parts of the request follow. `after`: a direct press came right before, so
-    /// what this one names may still be on its way.
-    static func carryOut(_ steps: [VNCBatchStep], first: Int, more: Bool, after: Bool = false) async throws -> Bool {
+    /// for all else, the mouse way. `later`: the parts of the request after these. `previous`: the screen before the direct
+    /// press that came right before, if one did; what this step names may then still be on its way.
+    static func carryOut(_ steps: [VNCBatchStep], first: Int, later: [LocalPart], previous: Framebuffer? = nil) async throws -> Bool {
         guard let step = steps.first, case .click(.says(let query), _, _) = step.action else {
-            return try await run(steps, first: first)
+            return try await run(steps, first: first, previous: previous)
         }
+        let rest = Array(steps.dropFirst())
+        var screen: Framebuffer?
         var trace = PressTrace()
         var outcome = PressOutcome.mouse(.off)
         if let why = PressRules.declines(steps, on: pressing, agent: strict, answered: checkOnly || !allowedAsks.isEmpty) {
@@ -224,11 +284,17 @@ extension ThisMac {
             limitAccessibility(to: 0.25)
             defer { limitAccessibility(to: nil) }
             do {
-                let rows = PressRules.maySelect(before: steps.dropFirst(), more: more)
-                let deadline = Date().addingTimeInterval(after ? PressRules.patience : 0)
+                let next = PressRules.nextClick(in: rest + later.flatMap { part -> [VNCBatchStep] in
+                    if case .steps(let steps, _) = part { steps } else { [] }
+                })
+                let deadline = Date().addingTimeInterval(previous == nil ? 0 : PressRules.patience)
                 while true {
                     trace = PressTrace()
-                    outcome = try await DirectPress.run(query, rows: rows, in: FrontApp(expected), lap: { trace.add($0, $1) })
+                    let app = FrontApp(expected, keeps: !rest.isEmpty)
+                    // What is typed next goes to a list only after the mouse clicked there.
+                    outcome = try await DirectPress.run(query, rows: rest.isEmpty && later.isEmpty, next: next, in: app,
+                                                        lap: { trace.add($0, $1) })
+                    screen = app.screen
                     let wait: Bool = switch outcome {
                     case .mouse(let why): why.passes
                     case .turnedOff: true
@@ -252,7 +318,7 @@ extension ThisMac {
                 trace.add("mouse", Int(Date().timeIntervalSince(began) * 1000))
                 if tracing { print(trace.line(mouse: why)) }
             }
-            return try await run(steps, first: first)
+            return try await run(steps, first: first, previous: previous)
         case .turnedOff:
             print(line("STOPPED: what has that name is turned off"))
             return false
@@ -260,17 +326,16 @@ extension ThisMac {
             if tracing { print(trace.line(mouse: nil)) }
             print(line(nil) + (remark.map { ", \($0)" } ?? ""))
             opening = false
-            let rest = Array(steps.dropFirst())
-            guard more || !rest.isEmpty else { return true }
+            guard !rest.isEmpty || !later.isEmpty else { return true }
             guard remark == nil else {
                 print("step \(first + 1) STOPPED: the click before it may not have worked")
                 return false
             }
             guard let next = rest.first else { return true }
-            // Its effect was waited for already; a key needs the app to have moved its focus too.
+            // The press settled before a click; a key needs the app to have moved its focus.
             let clicks = if case .click = next.action { true } else { false }
-            try await pause(step.wait ?? (clicks ? 0.1 : 0.2))
-            return try await carryOut(rest, first: first + 1, more: more, after: true)
+            try await pause(step.wait ?? (clicks ? 0 : 0.2))
+            return try await carryOut(rest, first: first + 1, later: later, previous: screen)
         }
     }
 }

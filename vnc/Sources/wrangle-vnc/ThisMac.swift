@@ -502,7 +502,7 @@ enum ThisMac {
 
     private static func run(_ part: LocalPart, before rest: [LocalPart]) async throws -> Bool {
         switch part {
-        case .steps(let steps, let first): return try await carryOut(steps, first: first, more: !rest.isEmpty)
+        case .steps(let steps, let first): return try await carryOut(steps, first: first, later: rest)
         case .wheel(let to, let by, let number):
             do {
                 let moved = try await wheel(to, by: by)
@@ -545,7 +545,8 @@ enum ThisMac {
     /// controls too, with no check in the way: nothing was sent.
     private static var unfound = false
 
-    static func run(_ steps: [VNCBatchStep], first: Int) async throws -> Bool {
+    /// `previous`: the picture from before the direct press that came right before these steps.
+    static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
@@ -556,7 +557,7 @@ enum ThisMac {
         if answered, SystemDialogs.isGone(front: expected) { throw SystemDialogs.gone }
         do {
             let outcome = try await VNCBatchRunner.run(
-                steps: steps, baseline: before, state: nil, lastPointer: nil, firstNumber: first,
+                steps: steps, baseline: before, previousStepFrame: previous, state: nil, lastPointer: nil, firstNumber: first,
                 send: { step, targets in
                     number += 1
                     if number > first { opening = false }
@@ -1227,6 +1228,7 @@ enum ThisMac {
             usleep(30_000)
         }
         mouse.end()
+        ScreenPicture.finish()
         exit(128 + number)
     }
 
@@ -1920,10 +1922,10 @@ enum ThisMac {
         configuration.showsCursor = false
         // The menu bar is see-through: grey keeps its text readable whether the wallpaper makes it black or white.
         configuration.backgroundColor = grey
-        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        return try await ScreenPicture.take(filter, configuration)
     }
 
-    private static func capture() async throws -> Framebuffer { try frame(of: try await picture()) }
+    static func capture() async throws -> Framebuffer { try frame(of: try await picture()) }
 
     /// A part of what the last picture showed, as it is now.
     private static func capture(only area: Framebuffer.Rect) async throws -> Framebuffer {

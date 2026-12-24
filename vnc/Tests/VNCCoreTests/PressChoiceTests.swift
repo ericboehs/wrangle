@@ -35,7 +35,15 @@ private final class World: PressWorld {
     /// What happens while the first picture is awaited.
     var meanwhile: () -> Void = {}
     var pictureChanges = false
-    private(set) var pictures = 0, presses = 0, selections = 0, pointed: [CGPoint] = []
+    /// What the window shows outside the control that is pressed, and all it shows.
+    var elsewhere = 0, drawing = 0
+    /// What happens at a time, each once.
+    var later: [(at: Double, does: () -> Void)] = []
+    var heading = "Botsun"
+    /// How long the app takes to answer what is at a point.
+    var hitTakes = 0.0
+    private var before = 0, last: Int?
+    private(set) var pictures = 0, presses = 0, selections = 0, pointed: [CGPoint] = [], pressed: [Item] = []
     var clock = 0.0
 
     init(_ children: [Item], others: [Item] = []) {
@@ -52,6 +60,7 @@ private final class World: PressWorld {
     func read(again element: Item, _ query: String) -> (tree: NamedTree, elements: [Item]) { walk([element]) }
     func same(_ one: Item, _ other: Item) -> Bool { one === other }
     func hit(at point: CGPoint) -> [Item] {
+        clock += hitTakes
         if let cover { return coverAlone ? [cover] : [cover, windows[0]] }
         func find(_ item: Item) -> [Item]? {
             guard item.node.frame.contains(point) else { return nil }
@@ -61,15 +70,26 @@ private final class World: PressWorld {
     }
     func takesPress(_ element: Item) -> Bool { pressable }
     func selection(of table: Item) -> [Item]? { meanwhile(); return selected }
-    func pictured() async -> Bool { pictures += 1; meanwhile(); return picture }
+    func pictured() async -> Bool { pictures += 1; meanwhile(); before = elsewhere; last = nil; return picture }
     func shows(_ box: CGRect) -> Bool { drawn }
     func checkFront() throws { if !front { throw WentAway() } }
     func show(at point: CGPoint) { pointed.append(point) }
-    func press(_ element: Item) -> PressAnswer { presses += 1; works(); return answer }
+    func press(_ element: Item) -> PressAnswer { presses += 1; pressed.append(element); works(); return answer }
     func select(_ row: Item, in table: Item) -> PressAnswer { selections += 1; works(); return answer }
     func state(of element: Item, _ query: String) -> [NamedNode] { [element.node] + windows[0].children.map(\.node) }
     func pictureChanged(at point: CGPoint) async -> Bool { pictureChanges }
-    func pause(_ seconds: Double) async throws { clock += seconds }
+    func title() -> String? { heading }
+    func look(outside box: CGRect) async -> (outside: Bool, still: Bool) {
+        defer { last = drawing }
+        return (elsewhere != before, last == drawing)
+    }
+    func pause(_ seconds: Double) async throws {
+        clock += seconds
+        let due = later.filter { $0.at <= clock }
+        later.removeAll { $0.at <= clock }
+        due.forEach { $0.does() }
+    }
+    func draw() { elsewhere += 1; drawing += 1 }
 }
 
 @MainActor
@@ -125,14 +145,10 @@ final class PressChoiceTests: XCTestCase {
         XCTAssertEqual(try why(#"[{"action":"key","key":"Return"},\#(rose)]"#), .kindOfClick)
     }
 
-    func testARowIsSelectedOnlyWhenNothingIsTypedAfterIt() throws {
-        func may(_ json: String, more: Bool = false) throws -> Bool { PressRules.maySelect(before: try steps(json), more: more) }
+    func testTheNextClickByNameIsFoundBehindWhatIsTyped() throws {
         let lily = #"{"action":"click","says":"Lily"}"#
-        XCTAssertTrue(PressRules.maySelect(before: [], more: false))
-        XCTAssertFalse(PressRules.maySelect(before: [], more: true))
-        XCTAssertTrue(try may("[\(lily),\(lily)]"))
-        XCTAssertFalse(try may(#"[\#(lily),{"action":"key","key":"Return"}]"#))
-        XCTAssertFalse(try may(#"[{"action":"type","text":"hi"}]"#))
+        XCTAssertEqual(PressRules.nextClick(in: try steps(#"[{"action":"type","text":"hi"},\#(lily)]"#)), "Lily")
+        XCTAssertNil(PressRules.nextClick(in: try steps(#"[{"action":"key","key":"Return"}]"#)))
     }
 
     func testOnlyWhatSentNothingIsTriedAgain() {
@@ -248,24 +264,32 @@ final class PressChoiceTests: XCTestCase {
         unknown.cover = Item("AXGroup")
         unknown.coverAlone = true
         try await declines(.several, unknown)
+        // An app that answers slowly: a twin that was not looked at in time still counts.
+        let slow = behind(at(200, 150))
+        slow.hitTakes = 0.1
+        try await declines(.several, slow)
+        XCTAssertLessThan(slow.clock, DirectPress.coverBudget + 0.11)
     }
 
     func testNoPictureIsBegunForWhatIsNotPressed() async throws {
-        let off = World([Item("AXButton", ["Rose"], enabled: false)]), nothing = World([]), list = World([sidebar([row(20, ["Rose"])])])
-        list.works = { list.selected = [list.windows[0].children[0].children[0].children[0]] }
-        for world in [off, nothing, list] {
+        let off = World([Item("AXButton", ["Rose"], enabled: false)]), nothing = World([])
+        for world in [off, nothing] {
             _ = try await press(world)
             XCTAssertEqual(world.pictures, 0)
         }
-        XCTAssertEqual(list.selections, 1)
         let button = World([rose()])
         _ = try await press(button)
         XCTAssertEqual(button.pictures, 1)
     }
 
     func testOnlyWindowsThatTakeNoClickMayComeAndGo() {
-        for owner in ["Window Server", "Wrangle Voice", "wrangle-vnc"] { XCTAssertTrue(PressRules.passes(owner: owner), owner) }
-        for owner in ["", "UserNotificationCenter", "Finder", "SecurityAgent", "Window"] { XCTAssertFalse(PressRules.passes(owner: owner), owner) }
+        for owner in ["Window Server", "Wrangle Voice", "wrangle-vnc"] {
+            XCTAssertTrue(PressRules.passes(owner: owner, ofFrontApp: false), owner)
+            XCTAssertFalse(PressRules.passes(owner: owner, ofFrontApp: true), owner)
+        }
+        for owner in ["", "UserNotificationCenter", "Finder", "SecurityAgent", "Window"] {
+            XCTAssertFalse(PressRules.passes(owner: owner, ofFrontApp: false), owner)
+        }
     }
 
     func testATreeCutShortGoesToTheMouse() async throws {
@@ -286,6 +310,24 @@ final class PressChoiceTests: XCTestCase {
         far.pictureChanges = true
         let second = try await press(far)
         XCTAssertEqual(second, .pressed(remark: nil))
+    }
+
+    func testBehindADialogDrawnInTheWindowNothingIsPressedOrSelected() async throws {
+        for subrole in ["AXDialog", "AXSystemDialog"] {
+            let dialog = { (inside: [Item]) in Item("AXGroup", subrole: subrole, in: self.at(200, 100, 300, 200), holds: inside) }
+            try await declines(.behindSheet, World([rose(), dialog([])]))
+            try await declines(.behindSheet, World([sidebar([row(10, ["Rose"])]), dialog([])]))
+            let world = World([dialog([Item("AXButton", ["Rose"], in: at(210, 110))])])
+            world.pictureChanges = true
+            let outcome = try await press(world)
+            XCTAssertEqual(outcome, .pressed(remark: nil))
+            // The window itself may be one, and one that does not show covers nothing.
+            let gone = World([rose(), Item("AXGroup", subrole: subrole, in: at(2000, 100, 300, 200))])
+            gone.windows[0].node.subrole = subrole
+            gone.pictureChanges = true
+            let second = try await press(gone)
+            XCTAssertEqual(second, .pressed(remark: nil))
+        }
     }
 
     func testWebContentFieldsPopUpsAndGroupsWithControlsAreLeftToTheMouse() async throws {
@@ -436,6 +478,107 @@ final class PressChoiceTests: XCTestCase {
         let reused = row(10, ["Rose", "101"]), list = World([sidebar([reused])])
         list.meanwhile = { reused.children[0].children[1].node.names = ["102"] }
         try await declines(.changed, list)
+        // Under a cover without a name, or with no picture to tell.
+        let covered = World([sidebar([row(10, ["Rose"])])])
+        covered.drawn = false
+        try await declines(.covered, covered)
+        covered.picture = false
+        try await declines(.noPicture, covered)
+    }
+
+    // MARK: Several clicks
+
+    /// Presses each name in turn, as a request does.
+    private func chain(_ names: [String], in world: World) async throws -> [PressOutcome] {
+        var outcomes: [PressOutcome] = []
+        for (index, name) in names.enumerated() {
+            let next = index + 1 < names.count ? names[index + 1] : nil
+            outcomes.append(try await DirectPress.run(name, rows: false, next: next, in: world))
+        }
+        return outcomes
+    }
+
+    func testTheSaveBehindASlowSheetIsNotPressedTwice() async throws {
+        let toolbar = Item("AXButton", ["Save"]), world = World([toolbar])
+        world.pictureChanges = true
+        world.works = {
+            // The button's own highlight at once, and the sheet long after.
+            world.drawing += 1
+            world.later = [(0.8, {
+                world.windows[0].children.append(Item("AXSheet", in: self.at(200, 100, 300, 200),
+                                                      holds: [Item("AXButton", ["Save"], in: self.at(210, 110))]))
+                world.draw()
+            })]
+        }
+        let outcomes = try await chain(["Save", "save"], in: world)
+        // Two of them now: the mouse takes the new one, by the picture from before the press.
+        XCTAssertEqual(outcomes, [.pressed(remark: nil), .mouse(.several)])
+        XCTAssertEqual(world.presses, 1)
+        XCTAssertGreaterThanOrEqual(world.clock, VNCSays.staleSeconds)
+    }
+
+    func testAPaneThatLoadsInTwoPhasesIsWaitedFor() async throws {
+        let old = Item("AXButton", ["Close"], in: at(300, 100)), new = Item("AXButton", ["Close"], in: at(300, 100))
+        let rose = rose(), world = World([rose, old])
+        world.pictureChanges = true
+        world.works = {
+            guard world.presses == 1 else { return }
+            world.later = [(0.1, { world.draw() }), (0.3, { world.windows[0].children[1] = new; world.draw() })]
+        }
+        let outcomes = try await chain(["Rose", "Close"], in: world)
+        XCTAssertEqual(outcomes, [.pressed(remark: nil), .pressed(remark: nil)])
+        XCTAssertTrue(world.pressed[1] === new)
+        XCTAssertEqual(world.clock, 0.3 + PressSettling.quiet, accuracy: 0.11)
+    }
+
+    func testAChainWhoseEffectShowsAtOnceIsQuick() async throws {
+        let keys = ["5", "+", "3", "="], world = World(keys.enumerated().map { Item("AXButton", [$1], in: at(10, 10 + 50 * Double($0))) })
+        world.pictureChanges = true
+        world.works = { world.draw() }
+        let outcomes = try await chain(keys, in: world)
+        XCTAssertEqual(outcomes, Array(repeating: .pressed(remark: nil), count: 4))
+        XCTAssertEqual(world.pressed.map { $0.node.names[0] }, keys)
+        XCTAssertLessThan(world.clock, 3 * (PressSettling.quiet + 0.11))
+    }
+
+    func testTheSameNameTwiceWaitsTheWholeTime() async throws {
+        let world = World([Item("AXButton", ["Next"])])
+        world.pictureChanges = true
+        world.works = { world.draw() }
+        let outcomes = try await chain(["Next", "next…"], in: world)
+        XCTAssertEqual(outcomes, [.pressed(remark: nil), .pressed(remark: nil)])
+        XCTAssertEqual(world.presses, 2)
+        XCTAssertEqual(world.clock, VNCSays.staleSeconds, accuracy: 0.06)
+    }
+
+    func testOnlyAnEffectOutsideTheControlEndsTheWait() async throws {
+        func waits(_ works: @escaping (World) -> Void) async throws -> Double {
+            let world = World([rose()])
+            world.pictureChanges = true
+            world.works = { works(world) }
+            _ = try await DirectPress.run("Rose", rows: false, next: "Lily", in: world)
+            return world.clock
+        }
+        let whole = VNCSays.staleSeconds
+        for (works, longest) in [({ $0.drawing += 1 }, 1.06), ({ $0.draw() }, 0.36), ({ $0.number = 2 }, 0.36),
+                                 ({ $0.heading = "Lily" }, 0.36)] as [((World) -> Void, Double)] {
+            let time = try await waits(works)
+            XCTAssertLessThan(time, longest)
+            XCTAssertGreaterThanOrEqual(time, longest > whole ? whole : PressSettling.quiet)
+        }
+        // A film in the window never is still.
+        let film = try await waits { world in
+            world.draw()
+            world.later = (1...30).map { (Double($0) * 0.05, { world.draw() }) }
+        }
+        XCTAssertGreaterThanOrEqual(film, whole)
+    }
+
+    func testAPictureThatTookLongDoesNotCountAsQuiet() {
+        var settling = PressSettling(pressed: 0, sameName: false)
+        XCTAssertFalse(settling.isOver(effect: true, still: false, from: 0, to: 0.4))
+        XCTAssertFalse(settling.isOver(effect: true, still: true, from: 0.45, to: 0.9))
+        XCTAssertTrue(settling.isOver(effect: true, still: true, from: 0.7, to: 0.95))
     }
 
     // MARK: The trace

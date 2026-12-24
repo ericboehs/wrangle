@@ -43,6 +43,17 @@ final class ClickEffectTests: XCTestCase {
         XCTAssertTrue(ClickEffect.isBlank(.null, in: screen()))
     }
 
+    func testOnlyWhatChangesOutsideTheControlCounts() {
+        func outside(_ after: Framebuffer) -> Bool {
+            ClickEffect.changed(before: screen(), after: after, outside: CGRect(x: 80, y: 180, width: 60, height: 24))
+        }
+        XCTAssertFalse(outside(screen()))
+        XCTAssertFalse(outside(screen([.init(x: 74, y: 174, width: 72, height: 36)])))
+        XCTAssertFalse(outside(screen([.init(x: 300, y: 80, width: 2, height: 14)])))
+        XCTAssertTrue(outside(screen([.init(x: 80, y: 214, width: 30, height: 10)])))
+        XCTAssertTrue(outside(Framebuffer(width: 200, height: 300)))
+    }
+
     func testTheMenuBarCountsOnlyForAClickInIt() {
         let clock = screen([.init(x: 340, y: 6, width: 40, height: 10)])
         XCTAssertFalse(changed(clock))

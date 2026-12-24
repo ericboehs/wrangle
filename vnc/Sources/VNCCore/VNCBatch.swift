@@ -458,10 +458,12 @@ public struct VNCBatchOutcome: Sendable {
 /// Runs the validated steps in order: refreshes and compares before every later ref step, sends
 /// through the caller's closures, and stops before a step whose target changed. Pure apart from
 /// those closures, so ordering and stopping can be unit-tested with a replay transport.
+/// `previousStepFrame`: the picture from before a step that was done another way right before these.
 public enum VNCBatchRunner {
     public static func run(
         steps: [VNCBatchStep],
         baseline: Framebuffer,
+        previousStepFrame: Framebuffer? = nil,
         state: ObserveState?,
         lastPointer: VNCBatchPoint?,
         firstNumber: Int = 1,
@@ -477,7 +479,7 @@ public enum VNCBatchRunner {
     ) async throws -> VNCBatchOutcome {
         var completed = 0
         var pointer = lastPointer
-        var previousStepFrame: Framebuffer?
+        var previousStepFrame = previousStepFrame
         for (index, step) in steps.enumerated() {
             let query = saysQuery(in: step)
             let nextQuery = index + 1 < steps.count ? saysQuery(in: steps[index + 1]) : nil

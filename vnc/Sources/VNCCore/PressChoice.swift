@@ -49,9 +49,11 @@ public enum PressRules {
         if case .click(.says, VNCButton.left.mask, 1) = step.action { step.number == nil && step.expect == nil } else { false }
     }
 
-    /// Whether this click may select a row: what is typed next goes to the list only after the mouse clicked there.
-    public static func maySelect(before rest: some Sequence<VNCBatchStep>, more: Bool) -> Bool {
-        !more && rest.allSatisfy(isPlain)
+    /// What the next click by name after this step names, when one is still to come.
+    public static func nextClick(in later: [VNCBatchStep]) -> String? {
+        later.lazy.compactMap { step in
+            if case .click(.says(let query), _, _) = step.action { query } else { nil }
+        }.first
     }
 
     /// The way of the whole request's part that starts with this click. A plain click after it is looked at by itself when
@@ -72,8 +74,10 @@ public enum PressRules {
     }
 
     /// Windows that come and go by themselves and take no click: Wrangle's own panel, and what macOS itself draws in the
-    /// corner while the screen is read, which the first picture for a press brings up.
-    public static func passes(owner: String) -> Bool {
+    /// corner while the screen is read, which the first picture for a press brings up. Never one of the app in front,
+    /// whatever it is called.
+    public static func passes(owner: String, ofFrontApp: Bool) -> Bool {
+        guard !ofFrontApp else { return false }
         let owner = owner.lowercased()
         return owner.hasPrefix("wrangle") || owner == "window server"
     }
@@ -86,6 +90,32 @@ public enum PressRules {
                 ["electron", "chromium", "webengine", "cef"].contains { name.lowercased().contains($0) }
                     || name.hasSuffix(" Framework.framework")
             }
+    }
+}
+
+/// When the click after a press may look for what it names. Until the press has done its work, the only control of that
+/// name may be the one from before it. The control's own highlight proves nothing, so the effect has to show outside it.
+struct PressSettling {
+    /// How long the window has to stay the same after the effect.
+    static let quiet = 0.25
+    private let until: Double
+    private let sameName: Bool
+    private var showed = false
+    private var since = 0.0
+
+    /// `sameName`: the next click names the same as this one, so what is there now cannot be told from what is to come.
+    init(pressed: Double, sameName: Bool) {
+        until = pressed + VNCSays.staleSeconds
+        self.sameName = sameName
+    }
+
+    /// One look at the window, which took from `began` to `ended`. `still`: it is as it was at the look before.
+    mutating func isOver(effect: Bool, still: Bool, from began: Double, to ended: Double) -> Bool {
+        guard ended < until else { return true }
+        let first = effect && !showed
+        showed = showed || effect
+        if first || !still { since = ended }
+        return showed && !sameName && began - since >= Self.quiet
     }
 }
 
@@ -154,8 +184,10 @@ extension NamedTree {
         let around = ancestors(of: top)
         guard !([top] + around).contains(where: { nodes[$0].role == "AXWebArea" }) else { return .mouse(.web) }
         guard (around.last ?? top) == 0 else { return .mouse(.otherWindow) }
-        // A mouse click behind a sheet only beeps; a press there may work.
-        let sheets = nodes.indices.filter { nodes[$0].role == "AXSheet" && nodes[$0].shown != nil }
+        // A mouse click behind a sheet only beeps; a press there may work. An app may draw a dialog as a part of its window.
+        let sheets = nodes.indices.filter {
+            nodes[$0].shown != nil && (nodes[$0].role == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(nodes[$0].subrole))
+        }
         guard sheets.allSatisfy({ sheet in
             around.contains(sheet) || !([sheet] + ancestors(of: sheet)).contains(0)
         }) else { return .mouse(.behindSheet) }
@@ -268,8 +300,8 @@ public protocol PressWorld: AnyObject {
     func takesPress(_ element: Element) -> Bool
     /// The rows a table says are selected; nil when it does not say, or lets nobody change them.
     func selection(of table: Element) -> [Element]?
-    /// Takes the picture from before the press, and waits for it. False when there is none. Asked only when a control is
-    /// about to be pressed.
+    /// Takes the picture from before the press, and waits for it. False when there is none. Asked only when something is
+    /// about to be pressed or selected.
     func pictured() async -> Bool
     /// Whether that picture shows anything at all there.
     func shows(_ box: CGRect) -> Bool
@@ -280,6 +312,11 @@ public protocol PressWorld: AnyObject {
     func select(_ row: Element, in table: Element) -> PressAnswer
     func state(of element: Element, _ query: String) -> State
     func pictureChanged(at point: CGPoint) async -> Bool
+    /// The title of the window that was in front.
+    func title() -> String?
+    /// A new picture of the window in front. `outside`: it differs from the one before the press outside this box and
+    /// what a control draws around itself. `still`: it is the same window and picture as at the last look.
+    func look(outside box: CGRect) async -> (outside: Bool, still: Bool)
     func pause(_ seconds: Double) async throws
     /// Seconds from any start.
     var clock: Double { get }
@@ -298,14 +335,18 @@ public enum DirectPress {
     static let interval = 0.05
     /// How long a list may take to show the row as selected.
     static let settling = 0.5
+    /// How long looking for covered twins may take.
+    static let coverBudget = 0.2
     public static let notSelected = "but the list does not show it as selected"
 
     /// What another window of the app covers is no second thing of that name: nobody can see it, and a click there would
     /// not reach it. All four corners and the middle must be covered, and by a window that is known.
+    /// A twin that was not looked at in time stays one.
     @MainActor
     private static func hideCovered<World: PressWorld>(_ query: String, in tree: inout NamedTree, _ elements: [World.Element], _ world: World) {
+        guard tree.complete else { return }
+        let deadline = world.clock + coverBudget
         let twins = tree.behind(query)
-        guard twins.count <= 8 else { return }
         let windows = tree.nodes.indices.filter { tree.nodes[$0].parent == nil }
         for (index, window) in twins {
             guard let shown = tree.nodes[index].shown else { continue }
@@ -313,6 +354,7 @@ public enum DirectPress {
             let points = [CGPoint(x: box.midX, y: box.midY)]
                 + [box.minX, box.maxX].flatMap { x in [box.minY, box.maxY].map { CGPoint(x: x, y: $0) } }
             let covered = points.allSatisfy { point in
+                guard world.clock < deadline else { return false }
                 let hit = world.hit(at: point)
                 return !hit.contains { world.same($0, elements[window]) }
                     && hit.contains { found in windows.contains { $0 != window && world.same(found, elements[$0]) } }
@@ -321,9 +363,25 @@ public enum DirectPress {
         }
     }
 
+    /// Waits until the press has done its work, as far as anyone can see: see PressSettling.
+    @MainActor
+    private static func settle<World: PressWorld>(_ settling: PressSettling, outside box: CGRect, _ scene: World.Scene, _ title: String?,
+                                                  _ world: World) async throws {
+        var settling = settling
+        while true {
+            let began = world.clock
+            let look = await world.look(outside: box)
+            let effect = look.outside || world.scene() != scene || world.title() != title
+            if settling.isOver(effect: effect, still: look.still, from: began, to: world.clock) { return }
+            try await world.pause(interval)
+        }
+    }
+
+    /// `next`: what the next click by name names, if one is to come; then this returns only once it may be looked for.
     /// `lap` is told each stage and its milliseconds. Whatever `checkFront` throws goes through; nothing was sent then.
     @MainActor
-    public static func run<World: PressWorld>(_ query: String, rows: Bool, in world: World, lap: (String, Int) -> Void = { _, _ in })
+    public static func run<World: PressWorld>(_ query: String, rows: Bool, next: String? = nil, in world: World,
+                                              lap: (String, Int) -> Void = { _, _ in })
         async throws -> PressOutcome
     {
         var began = world.clock
@@ -369,13 +427,10 @@ public enum DirectPress {
                 guard !selected.contains(where: { world.same($0, element) }) else { throw PressDecline.selected }
             }
             guard isThere() else { throw PressDecline.covered }
-            if table == nil {
-                guard world.takesPress(element) else { throw PressDecline.noPress }
-                guard await world.pictured() else { throw PressDecline.noPicture }
-                guard world.shows(shown) else { throw PressDecline.covered }
-            } else {
-                try checkSelection()
-            }
+            guard table != nil || world.takesPress(element) else { throw PressDecline.noPress }
+            try checkSelection()
+            guard await world.pictured() else { throw PressDecline.noPicture }
+            guard world.shows(shown) else { throw PressDecline.covered }
             done("check")
 
             // All again, as the picture and the reading took a moment. Nothing waits from here to the press.
@@ -394,12 +449,14 @@ public enum DirectPress {
             guard isThere() else { throw PressDecline.covered }
             try checkSelection()
             let before = world.state(of: element, query)
+            let title = world.title()
             try world.checkFront()
             guard world.scene() == scene else { throw PressDecline.changed }
             done("check again")
 
             world.show(at: point)
             let answer = table.map { world.select(element, in: elements[$0]) } ?? world.press(element)
+            let pressed = world.clock
             done("press")
             guard answer != .notSent else { throw PressDecline.notTaken }
 
@@ -416,6 +473,10 @@ public enum DirectPress {
                 proof = await worked()
             }
             done("proof")
+            if proof, let next {
+                try await settle(PressSettling(pressed: pressed, sameName: NamedTree.isWhole(query, next)), outside: shown, scene, title, world)
+                done("settle")
+            }
             return .pressed(remark: proof ? nil : table == nil ? VNCBatchReport.nothingChanged : notSelected)
         } catch let why as PressDecline {
             return .mouse(why)

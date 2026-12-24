@@ -87,6 +87,30 @@ public enum ClickEffect {
         }
     }
 
+    /// Whether anything wider than a blinking cursor changed outside `box` and the ring or shadow a control draws around it.
+    public static func changed(before: Framebuffer, after: Framebuffer, outside box: CGRect, margin: CGFloat = 8) -> Bool {
+        guard before.width == after.width, before.height == after.height else { return true }
+        let own = box.insetBy(dx: -margin, dy: -margin)
+        var left = Int.max
+        var right = Int.min
+        return before.pixels.withUnsafeBufferPointer { old in
+            after.pixels.withUnsafeBufferPointer { new in
+                for row in 0..<before.height {
+                    let start = row * before.width
+                    for column in 0..<before.width
+                    where old[start + column] != new[start + column] && differs(old[start + column], new[start + column])
+                        && !own.contains(CGPoint(x: column, y: row))
+                    {
+                        left = min(left, column)
+                        right = max(right, column)
+                        if right - left > 4 { return true }
+                    }
+                }
+                return false
+            }
+        }
+    }
+
     /// Whether two pictures of the same place look the same.
     public static func alike(_ one: Framebuffer, _ other: Framebuffer) -> Bool {
         guard one.width == other.width, one.height == other.height else { return false }

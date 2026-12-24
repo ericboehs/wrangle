@@ -218,7 +218,9 @@ public enum SoundMatch {
 
     private static func mayBe(_ heard: String, _ name: String) -> Bool {
         let (one, other) = (words(heard).joined(), words(name).joined())
-        guard one == other || !(one.hasPrefix(other) || other.hasPrefix(one)) else { return false }
+        // Spelled longer and said the same, as “ad” and “Add”, is no other word.
+        let alikeSaid = readings(heard).contains { readings(name).contains($0) }
+        guard one == other || alikeSaid || !(one.hasPrefix(other) || other.hasPrefix(one)) else { return false }
         return readings(heard).contains { said in
             readings(name).contains { there in
                 let begins = said[0] == there[0] || (vowels.contains(said[0]) && vowels.contains(there[0]))

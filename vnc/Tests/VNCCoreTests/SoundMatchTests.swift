@@ -6,9 +6,10 @@ import Testing
     let screen = ["Rose", "Earl", "Botsun Builder", "Nadia", "Elsie", "Theo", "Settings", "Pull requests", "Save", "Cancel"]
 
     @Test(arguments: [("rows", "Rose"), ("URL", "Earl"), ("box and builder", "Botsun Builder"), ("Box and Builder", "Botsun Builder"),
-                      ("LC", "Elsie"), ("The O", "Theo"), ("the rows tab", "Rose"), ("Nadya", "Nadia"), ("pool requests", "Pull requests")])
+                      ("LC", "Elsie"), ("The O", "Theo"), ("the rows tab", "Rose"), ("Nadya", "Nadia"), ("pool requests", "Pull requests"),
+                      ("ad water", "Add Water")])
     func hearsTheName(_ heard: String, _ name: String) {
-        #expect(SoundMatch.choose(heard, among: screen) == .clear(name))
+        #expect(SoundMatch.choose(heard, among: screen + ["Add Water"]) == .clear(name))
     }
 
     @Test(arguments: ["photos", "account", "history", "bookmarks", "compose", "library", "close", "the picture", "it", "that",

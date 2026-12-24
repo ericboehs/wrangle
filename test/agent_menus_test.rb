@@ -45,7 +45,9 @@ class AgentMenusTest < Minitest::Test
     [["Close Session", ROSE], ["Close Session…", ROSE], ["Rename", "right click Rose then rename it to Lily"],
      ["Duplicate", "right click on Rose and duplicate it"], ["Close", "right click Rose and close it"],
      ["Pin", "right-click Rose, then choose pin"], [["Move To", "Work"], "right click it and move it to work"],
-     ["Open in New Tab", "right click the link and open it in a new tab"]].each do |item, spoken|
+     ["Open in New Tab", "right click the link and open it in a new tab"],
+     ["Duplicate", "right click Rose and pick duplicate"], ["Close Session", "#{ROSE} please"],
+     ["Rename", "#{ROSE}\nactually rename it"]].each do |item, spoken|
       assert named?(item, spoken), "#{item} by #{spoken}"
     end
   end
@@ -55,6 +57,9 @@ class AgentMenusTest < Minitest::Test
      ["Close All Sessions", ROSE],
      ["Archive Chat", ROSE], ["Rose", "right click on Rose"], ["Close Session", "right click on close session"],
      ["Close Session", "right click on Rose but don't close the session"],
+     ["Close Session", "#{ROSE}\nactually rename it"], ["Close Session", "rename it before I close the session"],
+     ["Close Session", "is there a close session option"],
+     ["Close Session", "right click it and rename it to close session"],
      ["Close Session", "what does close session do"], ["Close Session", ""], [["Work", "Close Session"], ROSE],
      ["Close \\\"Session\\\"", ROSE], ["", ROSE]].each do |item, spoken|
       refute named?(item, spoken), "#{item} by #{spoken}"
@@ -62,9 +67,11 @@ class AgentMenusTest < Minitest::Test
   end
 
   def test_risky_items_are_asked_about_also_when_named
-    ["Delete Session", "Move to Trash", "Send Again", "Share", "Services", "Eject", "Archive", "Quit", "Clear History"]
+    ["Delete Session", "Move to Trash", "Send Again", "Share", "Services", "Eject", "Archive", "Quit", "Clear History",
+     "Resend", "Mark as Spam", "Block Sender", "Log Off", "Run Script", "Drop Table"]
       .each { |item| refute named?(item, "right click on Rose and #{item.downcase}"), item }
     refute named?(%w[Share Mail], "right click it, share, mail")
+    refute named?(["Move to", "Bin"], "right click it and move it to the bin")
     finder = %w[Finder com.apple.finder]
     refute named?("Get Info", "right click it and get info", front: finder)
     assert named?("Rename", "right click it and rename it", front: finder)
@@ -143,6 +150,15 @@ class AgentMenusTest < Minitest::Test
     end
   ensure
     [input, user].each(&:close)
+  end
+
+  def test_escape_that_closed_the_menu_ends_the_state
+    @run.menu = true
+    act("press escape", "press escape")
+    assert @run.menu
+    @answers = [["step 1 key Escape ok; the menu is closed\n", "", Status.new(0)]]
+    act("press escape", "press escape")
+    refute @run.menu
   end
 
   # A page draws its own menu, which nothing but the click before tells the Mac tool.

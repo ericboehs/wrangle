@@ -7,6 +7,8 @@ public enum OpenMenu {
     /// macOS puts every native menu here: context menus, those of the menu bar and of pop-up buttons.
     public static let layer = 101
 
+    private static let owners: Set<String> = ["AXMenuBar", "AXMenuBarItem", "AXPopUpButton", "AXMenuButton", "AXComboBox"]
+
     /// One element under the pointer or around it, nearest first.
     public struct Node: Equatable, Sendable {
         public var role: String?
@@ -27,20 +29,25 @@ public enum OpenMenu {
     }
 
     /// `chain`: the element under the click and those around it, nil when nothing answers. `window`: the number of
-    /// the window the app in front has there on the menus' layer, nil when none. `lines`: what the screen reads there. `after`: the agent's last
-    /// click was a right click, so what is no native menu may be one the page draws. `said`: what the control there
-    /// says of itself, for such a one.
+    /// the window the app in front has there on the menus' layer, nil when none. `lines`: what the screen reads there.
+    /// `after`: the agent's last click was a right click, so what is no native menu may be one the page draws. `said`:
+    /// what the control there says of itself, for such a one.
     public static func answer(chain: [Node]?, window: Int?, lines: [String], after: Bool, said: [String],
                               finder: Bool) -> Answer {
         let menu = chain?.firstIndex { $0.role == "AXMenu" }
         if let window {
             guard let chain else { return .refuse("that menu cannot be read") }
             // Lists that complete what is typed float as high as menus do.
+            // One that a right click did not open and that says whose it is: the menu bar's, a pop-up button's. The
+            // agent's other checks judge those, as before.
+            if menu != nil, !after, chain.contains(where: { owners.contains($0.role ?? "") }) { return .none }
             if let menu { return native(chain, menu: menu, window: window, lines: lines, finder: finder) }
         } else if menu != nil, chain?.contains(where: { $0.role == "AXWebArea" }) == false {
             return .refuse("accessibility tells of a menu that is not on the screen")
         }
-        guard after, chain?.contains(where: { $0.role == "AXMenuBarItem" }) != true else { return .none }
+        // The menu bar at the top of the screen, not what a page calls one.
+        let bar = chain?.contains { $0.role == "AXMenuBarItem" } == true && chain?.contains { $0.role == "AXWebArea" } == false
+        guard after, !bar else { return .none }
         return page(said: said, lines: lines)
     }
 

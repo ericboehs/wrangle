@@ -33,6 +33,7 @@ import Testing
         ["--key", "ctrl+alt+k", "--dry-run"], ["--key", "ctrl+alt+k", "--ruby", "/tmp/x"], ["--agent", ""], [], ["--key"],
         ["--key", "ctrl+alt+k", "--agent-direct"], ["--speech", "/tmp/model", "--key", "ctrl+alt+k"],
         ["--key", "ctrl+alt+k", "--audio", "yes.wav"], ["--speech", "apple"], ["--key", "ctrl+alt+k", "--speech"],
+        ["--key", "--speech"], ["--speech", "--key"],
     ])
     func whatLaunchRefusesIsRefusedHereToo(_ stored: [String]) {
         #expect { try LastOptions.args(stored) } throws: {

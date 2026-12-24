@@ -31,7 +31,9 @@ public enum LastOptions {
         guard let stored else { return plain }
         do {
             guard let args = stored as? [String], toKeep(args) == args else { throw Refusal("They are not options it keeps.") }
-            if let at = args.firstIndex(of: "--speech"), !["parakeet", "apple"].contains(args[at + 1]) {
+            // The app reads these first, and Launch takes them nowhere else.
+            if args.first == "--speech" || args.first == "--no-vocabulary", let at = args.firstIndex(of: "--speech"),
+               !["parakeet", "apple"].contains(args.dropFirst(at + 1).first ?? "") {
                 throw Refusal("--speech is parakeet or apple.")
             }
             _ = try Launch(args.withoutHearing, test: false)

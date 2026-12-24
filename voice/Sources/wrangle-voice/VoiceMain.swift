@@ -66,7 +66,7 @@ struct VoiceMain {
             let older = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).contains { other in
                 guard other.processIdentifier != mine.processIdentifier, !other.isTerminated else { return false }
                 guard let theirs = other.launchDate, let own = mine.launchDate else { return true }
-                return theirs <= own
+                return theirs == own ? other.processIdentifier < mine.processIdentifier : theirs < own
             }
             if !older { return false }
             if Date() >= deadline { return true }

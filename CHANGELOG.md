@@ -115,12 +115,17 @@
 - `wrangle voice` opens microphones that hand over more than 4096 frames at a time.
 - `wrangle voice` builds its screen tool before the app starts, not during the first request after an update, which
   could sit for over twenty seconds.
-- A click by name on this Mac no longer lands on another row when the list moves while its picture is being read: the
-  words must still be at that place in a second picture, with the pointer on or off, and what is there is compared once
-  more right before the button goes down. It is recorded again once the mouse is there, so a row that shows its time or
-  a card that lifts under the mouse does not stop the click.
-- Nor does it press a button alike in another row that came there after that second picture, where accessibility gives
-  no row for it (as in Safari), or in a row that differs only in a number, such as Invoice 101 and Invoice 102.
+- A click by name on this Mac lands on another row far less often when the list moves meanwhile: the words must still be
+  at that place in a second picture, with the pointer on or off, and right before the button goes down a small new
+  picture level with it is compared, and what accessibility says is there. If that is another row, nothing is clicked. A
+  row that shows its time or a card that lifts under the mouse does not stop the click.
+- Where several places say the words, everything level with this one counts: numbers, times and symbols too, such as
+  Invoice 101 and Invoice 102, 9:00 and 10:00, or C++ and C#. Where only one does, the text nearest to it must not have
+  become another's.
+- Still open: a list that moves in the last few hundredths of a second before the press; rows that differ only in a
+  picture, in a time that one of them lacks, or in text that is not level with the button, where accessibility does not
+  tell them apart either; and beside the only button of its kind, a change of numbers alone. A button that several rows
+  have is not clicked while a number or time level with it runs on, or when the mouse brings up more text than a time.
 - Shortcuts on this Mac, such as a tab by number, were now and then lost while reported as done; the keys are sent with
   short pauses.
 

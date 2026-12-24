@@ -787,7 +787,8 @@ That can include private text, other windows of the same app and any apps the ag
 and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
 It clicks only by text, never at a point: among several places that read the same it gives a number (`click the second
 "Add to cart"`), and every check below is made on the line and control at that very place. A yes to such a click holds
-only while that very button stays where it was and its row says the same. A click whose words come up only in the name
+only while that very button stays where it was and its row says the same, as far as that can be read (see the pointer's
+section for what cannot). A click whose words come up only in the name
 of something with a risky word you did not say, alone or among several, is refused and not handed on.
 Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
 before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
@@ -1641,9 +1642,14 @@ observing again. Disabling the pointer keeps scrolling instant.
 
 Requests on this Mac show keys as a menu writes them (`⌘T`, `⏎ Return`) and typed text up to its first Tab or Return.
 Where the field with the keyboard is a password's, is named like one, or cannot be read (some web and Electron apps),
-the caption is only a character count. If what is under the pointer changes during the glide, or the words are no longer
-where they were read, nothing is clicked, with the pointer off too. The
-overlay is never in the pictures the agent or the text reader gets.
+the caption is only a character count. The overlay is never in the pictures the agent or the text reader gets.
+
+If what is under the pointer is seen to change during the glide, or the words are no longer where they were read, nothing
+is clicked, with the pointer off too. Where several places say the words, all text level with the button must stay the
+same, but for a time that the mouse shows or hides. The last look is right before the button goes down (the first press
+of a double click). It cannot see a list that moves in the few hundredths of a second after it. Nor can it tell apart
+rows that differ only in a picture, in a time that one of them lacks, or in text not level with the button, where
+accessibility does not either; beside the only button of its kind, a change of numbers alone counts as the same row.
 
 | Setting | What it shows |
 |---|---|

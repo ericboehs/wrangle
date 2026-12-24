@@ -14,8 +14,7 @@
   `select from "Dear" to "Yours"`, by accessibility in a text field, else with the mouse where the screen reads so. When
   several places read the same nothing is selected. "Copy", "cut" and "paste" alone now count as voice requests, and
   "copy that", "paste it here" and the like are understood.
-- The voice agent can select, copy, cut and paste when the user's own words ask for it; text on the screen or its own
-  idea never unlocks that. It pastes only into text fields, never a password or address field, and asks before pasting
+- The voice agent can select, copy, cut and paste when the user's own words plainly ask for it, and otherwise asks first. It pastes only into text fields, never a password or address field, and asks before pasting
   a clipboard marked secret. A plain spoken "paste" asks then too, and in a terminal.
 - While text it selected may still be selected, the voice agent asks before any key that could replace or delete it
   (Return, Tab, Space, Control–D…), not only Delete and typing. A selection on this Mac that cannot be checked stops

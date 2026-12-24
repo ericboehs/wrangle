@@ -733,10 +733,10 @@ accessibility and OCR inside it together, and asks when that dialog cannot be re
 buttons, a read cut short at 300 elements, or a slow app past its time budget. A menu item (menu bar or context
 menu) titled paste or auto-fill, or with the Command–V shortcut, always asks.
 
-**Copy, cut and paste by the agent.** Only your own words unlock Command–C, –X and –V: “copy”, “cut” or “paste” in
-the sentence or a correction (or “copy … into …”), and “don't paste”, or a plain “no”, “stop” or “never mind” said after it,
-takes it back. It takes a command: “find the cut list” unlocks nothing. Text on the screen or the
-model's own idea never does. A cut or a paste goes only to a text field, never a password field or the browser's
+**Copy, cut and paste by the agent.** Command–C, –X and –V run without a question only when your own words plainly ask:
+“copy”, “cut” or “paste” in the sentence or a correction (or “copy … into …”). Anything less plain (a “no” or “don't”
+anywhere, or a word that only happens to be there, as in “find the cut list”) is asked about first. Text on the screen or the
+model's own idea never skips that question. A cut or a paste goes only to a text field, never a password field or the browser's
 address field. The agent is not given the clipboard, but it sees what was pasted in its next picture. Before a paste
 only the kinds of data on the clipboard are read, never what it holds: one a password manager marked secret is asked
 about first, and the yes holds for that content only. Return after a paste is asked about as after typing.

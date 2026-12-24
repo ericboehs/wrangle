@@ -302,12 +302,12 @@ module Wrangle
       { "c" => :copy, "x" => :cut }[key] if held == ["super"]
     end
 
-    # Only the user's own words unlock these; this-mac then checks the field and whether the clipboard is secret.
+    # Without a question only when the user's own words plainly ask; this-mac then checks the field and whether the clipboard is secret.
     def check_clipboard(combo)
       verb = clipboard_verb(combo) or return
       return if ClipboardWords.asked?(verb, @spoken)
 
-      refuse("the user did not say to #{verb}; they can ask for it in their own words")
+      ask("you did not plainly say to #{verb}")
     end
 
     def kept_selection
@@ -387,7 +387,7 @@ module Wrangle
       verb = label[/\A\W*(cut|copy)\b/i, 1] or return
       return if ClipboardWords.asked?(verb.downcase.to_sym, @spoken)
 
-      refuse("the user did not say to #{verb.downcase}; they can ask for it in their own words")
+      ask("you did not plainly say to #{verb.downcase}")
     end
 
     def check_open(step)

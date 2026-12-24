@@ -30,6 +30,12 @@ import VoiceCore
     // Ordinary text is left alone.
     #expect(spoken("Type Dear Ann. I am well.") == "Type Dear Ann. I am well.")
     #expect(spoken("Type I stayed. And slept. Go home. Right now.") == "Type I stayed. And slept. Go home. Right now.")
+    // A quote in the text does not end it; a command after it does.
+    #expect(spoken("Type “Hello” he said. And left. Go home.") == "Type “Hello” he said. And left. Go home.")
+    #expect(spoken("Type “a” or “b” now. And go.") == "Type “a” or “b” now. And go.")
+    #expect(spoken("Type “a”, then click “b”. And go back.") == "Type “a”, then click “b”, And go back.")
+    #expect(spoken("Type “a”, then click Save. And go back.") == "Type “a”, then click Save, And go back.")
+    #expect(spoken("Click “type”. And go back.") == "Click “type”, And go back.")
     #expect(spoken("Type a dot com bubble") == "Type a dot com bubble")
     #expect(spoken("Type the shift-work rota") == "Type the shift-work rota")
 }

@@ -35,7 +35,7 @@ private final class World: PressWorld {
     /// What happens while the first picture is awaited.
     var meanwhile: () -> Void = {}
     var pictureChanges = false
-    private(set) var presses = 0, selections = 0, pointed: [CGPoint] = []
+    private(set) var pictures = 0, presses = 0, selections = 0, pointed: [CGPoint] = []
     var clock = 0.0
 
     init(_ children: [Item], others: [Item] = []) {
@@ -61,7 +61,7 @@ private final class World: PressWorld {
     }
     func takesPress(_ element: Item) -> Bool { pressable }
     func selection(of table: Item) -> [Item]? { meanwhile(); return selected }
-    func pictured() async -> Bool { meanwhile(); return picture }
+    func pictured() async -> Bool { pictures += 1; meanwhile(); return picture }
     func checkFront() throws { if !front { throw WentAway() } }
     func show(at point: CGPoint) { pointed.append(point) }
     func press(_ element: Item) -> PressAnswer { presses += 1; works(); return answer }
@@ -228,6 +228,19 @@ final class PressChoiceTests: XCTestCase {
         unknown.cover = Item("AXGroup")
         unknown.coverAlone = true
         try await declines(.several, unknown)
+    }
+
+    func testNoPictureIsBegunForWhatIsNotPressed() async throws {
+        let off = World([Item("AXButton", ["Rose"], enabled: false)]), nothing = World([]), list = World([sidebar([row(20, ["Rose"])])])
+        list.works = { list.selected = [list.windows[0].children[0].children[0].children[0]] }
+        for world in [off, nothing, list] {
+            _ = try await press(world)
+            XCTAssertEqual(world.pictures, 0)
+        }
+        XCTAssertEqual(list.selections, 1)
+        let button = World([rose()])
+        _ = try await press(button)
+        XCTAssertEqual(button.pictures, 1)
     }
 
     func testOnlyWindowsThatTakeNoClickMayComeAndGo() {

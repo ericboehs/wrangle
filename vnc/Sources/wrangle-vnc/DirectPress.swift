@@ -14,8 +14,9 @@ private struct Same: Equatable {
     }
 }
 
-/// Pictures of one window, for the proof that a press did something. Taken away from the main thread, so that the first
-/// one costs no time while the window is read. One pixel a point is enough to see a change.
+/// Pictures of one window, for the proof that a press did something. One pixel a point is enough to see a change.
+/// Each is waited for: when a program ends while macOS takes a picture for it, macOS soon asks the user again whether it
+/// may record the screen.
 private actor WindowPictures {
     private let number: Int
     private var filter: SCContentFilter?
@@ -65,7 +66,6 @@ private final class FrontApp: PressWorld {
     private let box: CGRect
     private let display: CGRect
     private let pictures: WindowPictures?
-    private let first: Task<Framebuffer?, Never>?
     private var before: Framebuffer?
 
     init(_ pid: pid_t) {
@@ -79,9 +79,7 @@ private final class FrontApp: PressWorld {
         let number = ThisMac.windows().first {
             $0[kCGWindowOwnerPID as String] as? pid_t == pid && WindowFrames.same(box, ThisMac.bounds(of: $0))
         }?[kCGWindowNumber as String] as? Int
-        let pictures = number.map(WindowPictures.init)
-        self.pictures = pictures
-        first = pictures.map { pictures in Task.detached { await pictures.take() } }
+        pictures = number.map(WindowPictures.init)
     }
 
     private func focusedWindow() -> AXUIElement? { ThisMac.element(ThisMac.attribute(app, kAXFocusedWindowAttribute)) }
@@ -168,7 +166,7 @@ private final class FrontApp: PressWorld {
     }
 
     func pictured() async -> Bool {
-        before = await first?.value
+        before = await pictures?.take()
         return before != nil
     }
 

@@ -251,7 +251,8 @@ public protocol PressWorld: AnyObject {
     func takesPress(_ element: Element) -> Bool
     /// The rows a table says are selected; nil when it does not say, or lets nobody change them.
     func selection(of table: Element) -> [Element]?
-    /// Waits for the picture taken meanwhile. False when there is none.
+    /// Takes the picture from before the press, and waits for it. False when there is none. Asked only when a control is
+    /// about to be pressed.
     func pictured() async -> Bool
     func checkFront() throws
     /// Shows the user where, and does not wait for it.

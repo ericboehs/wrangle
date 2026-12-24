@@ -43,6 +43,39 @@ public struct ClickPlace: Equatable, Sendable {
         return element || !Self.steady(row).isEmpty || Self.steady(beside) == Self.steady(other.beside)
     }
 
+    /// Whether this, read with the mouse over it, is still what was found before the mouse came. A hover may show or
+    /// hide a time, or lift a card by a few points, but only when accessibility gives the very same thing, it says the
+    /// same, and so do the letters of its row: anything else may be another row.
+    public func hovered(from first: ClickPlace, element: Bool) -> Bool {
+        if same(as: first, element: element) { return true }
+        guard element, said == first.said, Self.near(frame, first.frame), Self.kept(row, first.row) else { return false }
+        if frame == nil || said.isEmpty { return lines == first.lines && Self.kept(beside, first.beside) }
+        // With no row to tell it by, a list that moved may have put its next row there.
+        return frame == first.frame || !Self.split(row).rest.isEmpty || Self.kept(beside, first.beside)
+    }
+
+    /// How far a hover may move an edge: much less than any row is high.
+    static let lift: CGFloat = 4
+
+    private static func near(_ one: CGRect?, _ other: CGRect?) -> Bool {
+        guard let one, let other else { return one == nil && other == nil }
+        return [one.minX - other.minX, one.minY - other.minY, one.maxX - other.maxX, one.maxY - other.maxY]
+            .allSatisfy { abs($0) <= lift }
+    }
+
+    /// The same letters, but for a time that only one of them has. 9:00 AM is not 9:00 PM.
+    private static func kept(_ texts: [String], _ first: [String]) -> Bool {
+        let now = split(texts), was = split(first)
+        return now.rest == was.rest && (now.times == was.times || now.times.isEmpty || was.times.isEmpty)
+    }
+
+    /// The letters of texts without their times of day, and those of the times.
+    private static func split(_ texts: [String]) -> (rest: [String], times: [String]) {
+        let time = /(?i)\b\d{1,2}(?:(?::\d{2}){1,2}(?:\s*[ap]\.?m\b)?|\s*[ap]\.?m\b)/
+        return (steady(texts.map { $0.replacing(time, with: " ") }),
+                steady(texts.flatMap { text in text.matches(of: time).map { String($0.output).lowercased() } }))
+    }
+
     /// Whether a new picture still has the words at the point they were found at. The page may have moved while the
     /// first picture was read, before anything there could be compared. Where several places say them, the text
     /// level with this one must be the same too.
@@ -56,7 +89,7 @@ public struct ClickPlace: Equatable, Sendable {
         }
         guard let first = here(old), let second = here(new), second.exact || !first.exact else { return false }
         guard numbered || old.count > 1 || new.count > 1 else { return true }
-        return steady(beside(target, lines: was)) == steady(beside(target, lines: now))
+        return kept(beside(target, lines: now), beside(target, lines: was))
     }
 
     private static func steady(_ texts: [String]) -> [String] {

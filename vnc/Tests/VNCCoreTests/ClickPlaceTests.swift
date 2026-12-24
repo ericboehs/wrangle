@@ -32,6 +32,43 @@ final class ClickPlaceTests: XCTestCase {
         XCTAssertFalse(ClickPlace(frame: box, said: [], row: [], lines: ["Pay"]).same(as: silent, element: true))
     }
 
+    /// A row that shows its time under the mouse, and a card that lifts, are still what was found.
+    func testAHoverMayShowATimeOrLiftACard() {
+        let first = place(["Invoice for May"])
+        let lifted = box.offsetBy(dx: 0, dy: -2)
+        for row in [["Invoice for May"], ["Invoice for May", "2:31 PM"], ["Invoice for May 14:31"], ["Invoice for May 9am"]] {
+            XCTAssertTrue(place(row).hovered(from: first, element: true), "\(row)")
+            XCTAssertTrue(first.hovered(from: place(row), element: true), "\(row)")
+            XCTAssertTrue(place(row, frame: lifted).hovered(from: first, element: true), "\(row)")
+        }
+        XCTAssertTrue(place(["Invoice for May"], frame: box.insetBy(dx: -4, dy: -4)).hovered(from: first, element: true))
+    }
+
+    func testAHoverNeverMakesItAnotherRow() {
+        let first = place(["Invoice for May"])
+        let lifted = box.offsetBy(dx: 0, dy: -2)
+        XCTAssertFalse(place(["Invoice for June"]).hovered(from: first, element: true))
+        XCTAssertFalse(place(["Invoice for June", "2:31 PM"], frame: lifted).hovered(from: first, element: true))
+        XCTAssertFalse(place(["Invoice for May"], said: ["Archive"]).hovered(from: first, element: true))
+        // Another element, or one that moved further than a hover lifts it.
+        XCTAssertFalse(place(["Invoice for May"], frame: lifted).hovered(from: first, element: false))
+        XCTAssertFalse(place(["Invoice for May", "2:31 PM"]).hovered(from: first, element: false))
+        XCTAssertFalse(place(["Invoice for May"], frame: box.offsetBy(dx: 0, dy: 5)).hovered(from: first, element: true))
+        XCTAssertFalse(place(["Invoice for May"], frame: box.insetBy(dx: -5, dy: 0)).hovered(from: first, element: true))
+        XCTAssertFalse(place(["Standup 9:00 PM"]).hovered(from: place(["Standup 9:00 AM"]), element: true))
+        // No row to read: the text level with it must be the same once it moved.
+        func bare(_ beside: [String], _ frame: CGRect) -> ClickPlace {
+            ClickPlace(frame: frame, said: ["Delete"], row: [], beside: beside, lines: ["Delete"])
+        }
+        XCTAssertFalse(bare(["June"], lifted).hovered(from: bare(["May"], box), element: true))
+        XCTAssertTrue(bare(["May", "2:31 PM"], lifted).hovered(from: bare(["May"], box), element: true))
+        // Nothing from accessibility: the screen must say the same.
+        let silent = ClickPlace(frame: nil, said: [], row: [], beside: ["May"], lines: ["Open"])
+        XCTAssertTrue(silent.hovered(from: silent, element: false))
+        XCTAssertFalse(ClickPlace(frame: nil, said: [], row: [], beside: ["May"], lines: ["Pay"]).hovered(from: silent, element: true))
+        XCTAssertFalse(ClickPlace(frame: box, said: [], row: [], beside: ["May"], lines: ["Open"]).hovered(from: silent, element: true))
+    }
+
     /// A player's time runs on while the pointer glides to its Pause button.
     func testATimeThatRunsOnIsNoChange() {
         func player(_ time: String) -> ClickPlace {
@@ -82,6 +119,13 @@ final class ClickPlaceTests: XCTestCase {
         XCTAssertTrue(ClickPlace.stillSays("Pick", numbered: true, at: second, was: was, now: was))
         XCTAssertFalse(ClickPlace.stillSays("Pick", numbered: true, at: second, was: was, now: screen(["New", "Alpha", "Bravo"], button: "Pick")))
         XCTAssertFalse(ClickPlace.stillSays("Pick", numbered: false, at: second, was: was, now: screen(["New", "Alpha"], button: "Pick")))
+    }
+
+    func testATimeShownOnHoverBesideTheWordsIsNoChange() {
+        let was = screen(["Alpha", "Bravo"], button: "Pick")
+        func now(_ text: String) -> [OCRLine] { was + [OCRLine(text: text, confidence: 1, x: 600, y: 200, w: 90, h: 30)] }
+        XCTAssertTrue(ClickPlace.stillSays("Pick", numbered: true, at: second, was: was, now: now("2:31 PM")))
+        XCTAssertFalse(ClickPlace.stillSays("Pick", numbered: true, at: second, was: was, now: now("Charlie")))
     }
 
     func testARunningTimeBesideTheWordsIsNoChange() {

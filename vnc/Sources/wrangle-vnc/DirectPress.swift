@@ -170,6 +170,10 @@ private final class FrontApp: PressWorld {
         return before != nil
     }
 
+    func shows(_ shown: CGRect) -> Bool {
+        before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
+    }
+
     func checkFront() throws { try ThisMac.checkFront() }
     func show(at point: CGPoint) { ThisMac.pointer.press(at: point) }
 

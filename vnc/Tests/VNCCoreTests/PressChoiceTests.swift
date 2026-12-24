@@ -27,7 +27,7 @@ private final class World: PressWorld {
     var cover: Item?
     /// The cover says nothing of the window it is in.
     var coverAlone = false
-    var picture = true, front = true, pressable = true
+    var picture = true, drawn = true, front = true, pressable = true
     var selected: [Item]? = []
     var answer = PressAnswer.sent
     /// What a press does, if anything.
@@ -62,6 +62,7 @@ private final class World: PressWorld {
     func takesPress(_ element: Item) -> Bool { pressable }
     func selection(of table: Item) -> [Item]? { meanwhile(); return selected }
     func pictured() async -> Bool { pictures += 1; meanwhile(); return picture }
+    func shows(_ box: CGRect) -> Bool { drawn }
     func checkFront() throws { if !front { throw WentAway() } }
     func show(at point: CGPoint) { pointed.append(point) }
     func press(_ element: Item) -> PressAnswer { presses += 1; works(); return answer }
@@ -336,6 +337,10 @@ final class PressChoiceTests: XCTestCase {
         let blind = World([rose()])
         blind.picture = false
         try await declines(.noPicture, blind)
+        // Accessibility names nothing over it, and the picture shows nothing there.
+        let plain = World([rose()])
+        plain.drawn = false
+        try await declines(.covered, plain)
     }
 
     func testAnotherAppInFrontStopsTheRequest() async throws {

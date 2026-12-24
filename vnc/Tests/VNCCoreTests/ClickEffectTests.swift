@@ -32,6 +32,17 @@ final class ClickEffectTests: XCTestCase {
         XCTAssertTrue(changed(screen([.init(x: 300, y: 80, width: 40, height: 10)])))
     }
 
+    func testABoxWithNothingDrawnInItIsBlank() {
+        let box = CGRect(x: 80, y: 180, width: 60, height: 24)
+        XCTAssertTrue(ClickEffect.isBlank(box, in: screen()))
+        XCTAssertFalse(ClickEffect.isBlank(box, in: screen([.init(x: 100, y: 188, width: 1, height: 8)])))
+        XCTAssertFalse(ClickEffect.isBlank(box, in: screen([.init(x: 100, y: 188, width: 9, height: 9)], colour: 0xFFE8_E8E8)))
+        // A cover larger than the button, and its edges beside it.
+        XCTAssertTrue(ClickEffect.isBlank(box, in: screen([.init(x: 60, y: 170, width: 120, height: 50)], colour: 0xFF80_8080)))
+        XCTAssertTrue(ClickEffect.isBlank(CGRect(x: 900, y: 10, width: 60, height: 24), in: screen()))
+        XCTAssertTrue(ClickEffect.isBlank(.null, in: screen()))
+    }
+
     func testTheMenuBarCountsOnlyForAClickInIt() {
         let clock = screen([.init(x: 340, y: 6, width: 40, height: 10)])
         XCTAssertFalse(changed(clock))

@@ -40,6 +40,19 @@ public enum ClickEffect {
         return false
     }
 
+    /// One flat colour all over the box, or no box in the picture: whatever is meant to be there does not show. Accessibility
+    /// does not tell of a cover that has no element of its own.
+    public static func isBlank(_ box: CGRect, in frame: Framebuffer) -> Bool {
+        guard !box.isNull, let rect = Framebuffer.Rect(
+            x: Int(box.minX) + 2, y: Int(box.minY) + 2, width: Int(box.width) - 4, height: Int(box.height) - 4
+        ).clipped(width: frame.width, height: frame.height) else { return true }
+        let first = frame.pixels[rect.y * frame.width + rect.x]
+        return (rect.y..<(rect.y + rect.height)).allSatisfy { row in
+            let start = row * frame.width + rect.x
+            return !frame.pixels[start..<(start + rect.width)].contains { differs($0, first) }
+        }
+    }
+
     /// Near the click any change counts: a tick in a box, a cursor in a field. Further away something as
     /// narrow as a blinking cursor does not, nor does the menu bar with its clock, unless the click was there.
     public static func changed(

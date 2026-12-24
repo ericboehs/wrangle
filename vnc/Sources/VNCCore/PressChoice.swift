@@ -254,6 +254,8 @@ public protocol PressWorld: AnyObject {
     /// Takes the picture from before the press, and waits for it. False when there is none. Asked only when a control is
     /// about to be pressed.
     func pictured() async -> Bool
+    /// Whether that picture shows anything at all there.
+    func shows(_ box: CGRect) -> Bool
     func checkFront() throws
     /// Shows the user where, and does not wait for it.
     func show(at point: CGPoint)
@@ -353,6 +355,7 @@ public enum DirectPress {
             if table == nil {
                 guard world.takesPress(element) else { throw PressDecline.noPress }
                 guard await world.pictured() else { throw PressDecline.noPicture }
+                guard world.shows(shown) else { throw PressDecline.covered }
             } else {
                 try checkSelection()
             }

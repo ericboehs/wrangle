@@ -79,7 +79,7 @@ module Wrangle
     rescue OptionParser::ParseError, ArgumentError => e
       fail_with(USAGE, "#{e.message}; nothing was sent")
     rescue Hyprland::Moved, TextClick::NotThere => e
-      @out.puts("step #{number} STOPPED: #{e.message}")
+      @out.puts(number.to_i.zero? ? "STOPPED: #{e.message}; nothing was sent" : "step #{number} STOPPED: #{e.message}")
       STOPPED
     rescue Error => e
       fail_with(UNAVAILABLE, number.to_i.zero? ? "#{e.message}; nothing was sent" : "step #{number}: #{e.message}")
@@ -104,6 +104,7 @@ module Wrangle
         parser.on("--sideways") { options[:sideways] = true }
         parser.on("--app NAME") { |v| options[:app] = v }
         parser.on("--front") { options[:front] = true }
+        parser.on("--window ADDRESS", "with --front: only while this window is in front") { |v| options[:window] = v }
         parser.on("--here") { nil }
         parser.on("--shot PATH") { |v| options[:shot] = v }
         parser.on("-h", "--help") { options[:help] = true }
@@ -174,7 +175,7 @@ module Wrangle
 
     # Everything that can be wrong is found before anything is opened or sent.
     def prepare(steps, options)
-      raise ArgumentError, "give --app or --front, not both" if options[:app] && options[:front]
+      check_options(options)
 
       @reader.start! if steps.any? { _1["action"] == "click" }
 
@@ -186,7 +187,13 @@ module Wrangle
       steps = steps.map { |step| step["app"] ? step.merge("found" => app(step["app"])) : step }
       raise DriverUnavailable, "the screen is locked" if @desktop.locked?
 
+      @desktop.pin(options[:window]) if options[:window]
       steps
+    end
+
+    def check_options(options)
+      raise ArgumentError, "give --app or --front, not both" if options[:app] && options[:front]
+      raise ArgumentError, "--window goes with --front" if options[:window] && !options[:front]
     end
 
     # An app that is running, or one that can be started.
@@ -211,6 +218,7 @@ module Wrangle
       when "type" then @desktop.type(step["text"])
       when "wheel" then note = wheel(step["to"])
       when "click" then note = " at #{click_text(step["says"], step)}"
+      when "close" then note = ", but it is still open; it may be asking something" unless @desktop.close?
       end
       @out.puts("step #{number} #{describe(step)} ok#{note}") unless step["quiet"]
       @sleeper.call(step["wait"] || 0.2)
@@ -221,6 +229,7 @@ module Wrangle
       when "open" then "open #{step["app"] || step["url"]}"
       when "key" then "key #{step["key"].inspect}"
       when "type" then "type #{step["text"].length} characters"
+      when "close" then "close the window"
       when "click" then "#{"double " if step["count"] == 2}#{"right " if step["button"]}click #{step["says"].inspect}"
       else "scroll #{step["to"]}"
       end

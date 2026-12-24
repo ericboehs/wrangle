@@ -187,6 +187,9 @@ struct WrangleVNC {
         } catch let error as VNCUsageError {
             fail(error.message)
             code = 2
+        } catch let error as AskFirst {
+            fail(error.message)
+            code = 4
         } catch let error as VNCStateError {
             fail(error.description)
             code = 3

@@ -46,6 +46,7 @@ module Wrangle
       {
         "same_page" => before["fingerprint"] == after["fingerprint"],
         "url_changed" => before["url"] != after["url"],
+        "title_changed" => before["title"] != after["title"],
         "text_delta" => after["text"].length - before["text"].length,
         "scroll_delta" => after["scroll"]["y"] - before["scroll"]["y"],
         "appeared" => (new - old).uniq.first(20),

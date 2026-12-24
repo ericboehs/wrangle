@@ -8,7 +8,8 @@ class HereCommandTest < Minitest::Test
   class FakeDesktop
     attr_reader :sent, :layout
     attr_accessor :windows, :front, :locked, :pointer, :steal_after, :thief, :follow, :transform, :close_after,
-                  :back_to, :browser, :looks, :early_look, :details, :on_press, :layers
+                  :back_to, :browser, :looks, :early_look, :details, :on_press, :layers, :alone,
+                  :stays
 
     def initialize
       @sent = []
@@ -43,6 +44,9 @@ class HereCommandTest < Minitest::Test
     # A coarse look (the early one until the window's picture is taken), or its full pixels, to stdout or as the
     # window's picture.
     def grim(command)
+      # The window's own picture, without what lies over it.
+      return alone || ppm if command.include?("-T")
+
       if command.last == "-"
         return details&.shift || ppm if command.include?("-g") && !command.include?("-s")
 
@@ -97,6 +101,12 @@ class HereCommandTest < Minitest::Test
     end
 
     def dispatch(lua)
+      if lua.include?("window.close")
+        @sent << [lua]
+        @windows = @windows.reject { lua.include?(_1["address"]) } unless stays
+        return "ok"
+      end
+
       @front = lua[/address:(0x\w+)/, 1]
       "ok"
     end
@@ -219,6 +229,17 @@ class HereCommandTest < Minitest::Test
     assert_equal 1, ask("type #{"long text " * 5}then press enter", "--front")
     assert_equal 1, @fake.sent.length
     assert_match(/step 1 STOPPED: chromium is in front now/, @out.string)
+  end
+
+  # Wrangle Voice confirmed the request for one window; a run that starts with another one in front sends nothing.
+  def test_a_run_pinned_to_a_window_sends_nothing_when_another_is_in_front
+    assert_equal 1, ask("new tab", "--front", "--window", "0xa")
+    assert_empty @fake.sent
+    assert_equal "STOPPED: foot is in front now, not the window it was for; nothing was sent\n", @out.string
+
+    assert_equal 0, ask("new tab", "--front", "--window", "0xb")
+    assert_equal [["tap", ["ctrl"], 20]], @fake.sent
+    assert_equal 2, ask("new tab", "--window", "0xb")
   end
 
   def test_another_window_of_the_same_app_that_was_there_is_refused
@@ -525,6 +546,94 @@ class HereCommandTest < Minitest::Test
     @fake.layers["V-1"]["levels"]["3"] = [note]
     assert_equal 1, command.run(%w[click-text Save]), "an overlay one is not"
     assert_equal 1, presses.length
+  end
+
+  # Omarchy's dock and notification layers: far larger than what they show, and clicks go through the rest.
+  def omarchy(name, box, level: "2")
+    layer = %w[x y w h].zip(box).to_h.merge("namespace" => name)
+    @fake.layers = { "V-1" => { "levels" => { level => [layer] } } }
+  end
+
+  # The notification layer, all of it over foot.
+  TOASTS = [150, 60, 750, 640].freeze
+
+  def test_an_omarchy_layer_that_shows_nothing_near_the_name_is_no_obstacle
+    @reader.answers = [[["Save", 200, 100]]] * 4
+    omarchy("omarchy-dock", [0, 26, 1920, 1054])
+    assert_equal 0, command.run(%w[click-text Save])
+
+    omarchy("omarchy-notifications", TOASTS, level: "3")
+    @fake.alone = @fake.ppm(spot: [500, 100])
+    assert_equal 1, command.run(%w[click-text Save]), "chromium shows under the toasts too: their box is unknown"
+    @fake.windows[0]["workspace"] = { "id" => 2 }
+    assert_equal 0, command.run(%w[click-text Save]), "a toast more than 48 away"
+    @fake.alone = @fake.ppm.sub("\0".b, "\x08".b)
+    assert_equal 0, command.run(%w[click-text Save]), "a window drawn slightly see-through"
+    assert_equal 3, presses.length
+  end
+
+  def test_nothing_is_clicked_where_an_omarchy_layer_shows_something
+    @reader.answers = [[["Save", 200, 100]]] * 4
+    omarchy("omarchy-notifications", TOASTS, level: "3")
+    [[240, 110], [370, 110], [240, 30]].each do |spot|
+      @fake.alone = @fake.ppm(spot:)
+      assert_equal 1, command.run(%w[click-text Save]), "drawn at #{spot}: over the name, or so near it takes clicks"
+    end
+    assert_match(/omarchy-notifications lies over foot; nothing was clicked/, @err.string)
+    @fake.alone = "no such window"
+    assert_equal 5, command.run(%w[click-text Save]), "no picture proves nothing"
+    assert_empty presses
+  end
+
+  def test_a_grim_that_cannot_picture_one_window_proves_nothing
+    @reader.answers = [[["Save", 200, 100]]]
+    omarchy("omarchy-dock", [0, 26, 1920, 1054])
+    old = @fake.method(:grim)
+    @fake.define_singleton_method(:call) do |*command, input: ""|
+      command.include?("-T") ? ["unknown option -T", false] : super(*command, input:)
+    end
+
+    assert old
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_empty presses
+  end
+
+  def test_the_edge_that_brings_back_a_hidden_dock_is_never_clicked
+    @reader.answers = [[["Save", 200, 100]]] * 4
+    # The name is at 198,148 to 242,162 on the desktop, its margin included.
+    { [0, 0, 1920, 170] => 0, [0, 135, 1920, 207] => 1, [190, 26, 207, 1054] => 1, [0, 26, 207, 1054] => 0 }
+      .each { |box, code| omarchy("omarchy-dock", box) || assert_equal(code, command.run(%w[click-text Save]), box) }
+  end
+
+  def test_another_layer_beside_a_sparse_one_still_covers
+    @reader.answers = [[["Save", 200, 100]]]
+    omarchy("omarchy-dock", [0, 26, 1920, 1054])
+    menu = { "namespace" => "omarchy-menu", "x" => 0, "y" => 0, "w" => 1920, "h" => 1080 }
+    @fake.layers["V-1"]["levels"]["3"] = [menu]
+
+    assert_equal 1, command.run(%w[click-text Save])
+    assert_match(/omarchy-menu lies over foot/, @err.string)
+    refute(@fake.sent.any? { _1.first == "move" }, "the pointer does not even go there")
+  end
+
+  def test_close_the_window_closes_the_one_in_front_by_its_address
+    assert_equal 0, ask("Close the window.", "--front")
+    assert_equal [['hl.dsp.window.close({ window = "address:0xb" })']], @fake.sent
+    assert_equal "step 1 close the window ok\n", @out.string
+    assert_equal(["0xa"], @fake.windows.map { _1["address"] })
+  end
+
+  def test_a_window_that_asks_before_it_closes_is_reported
+    @fake.stays = true
+
+    assert_equal 0, ask("close window", "--front")
+    assert_equal "step 1 close the window ok, but it is still open; it may be asking something\n", @out.string
+  end
+
+  def test_nothing_goes_to_the_next_window_after_a_close
+    assert_equal 1, ask("close the window then type hi", "--front")
+    assert_match(/step 2 STOPPED: nothing is in front now/, @out.string)
+    assert_equal 1, @fake.sent.length
   end
 
   def test_nothing_is_pressed_when_another_window_is_in_front_under_the_pointer

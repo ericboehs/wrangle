@@ -1,10 +1,11 @@
 import Foundation
 
-/// What `wrangle do --here` runs on this Mac: the same steps as a VNC batch, plus opening an app or a
-/// web address, which a Mac can do itself without a launcher.
+/// What `wrangle do --here` runs on this Mac: the same steps as a VNC batch, plus hiding an app and opening
+/// an app or a web address, which a Mac can do itself without a launcher.
 public enum LocalPart: Equatable, Sendable {
     case openApp(String)
     case openURL(URL)
+    case hideApp(String)
     case wheel(WheelMove, number: Int)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
@@ -44,6 +45,14 @@ public enum LocalBatch {
                     throw VNCUsageError("step \(index + 1): wheel goes down, up, top or bottom")
                 }
                 parts.append(.wheel(to, number: index + 1))
+                continue
+            }
+            if item["action"] as? String == "hide" {
+                try flush(before: index + 1)
+                guard let app = item["app"] as? String, !app.isEmpty else {
+                    throw VNCUsageError("step \(index + 1): hide takes an app")
+                }
+                parts.append(.hideApp(app))
                 continue
             }
             guard item["action"] as? String == "open" else {

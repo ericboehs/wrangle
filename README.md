@@ -567,6 +567,115 @@ screen changed within a second, on a VM too; it says nothing when the screen was
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 
+**Push to talk (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
+Quit from the microphone menu, then start `wrangle voice` to act. Tap **Control–Option–Space**, speak, and
+tap it again to send (a recording left open is dropped after a minute); a small panel at the bottom of the screen shows what happens. Try “new tab”, “hide Slack” or “open Calculator, then type 12 plus 7”.
+
+**Speech.** While you speak, the panel shows Apple's live transcript; when you send, [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
+(through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes the whole
+recording and its words are used. **The first start downloads the model, about 630 MB, once** (to
+`~/Library/Application Support/FluidAudio/Models`), and the first build fetches FluidAudio from GitHub. Until the
+model is ready, or if it fails to load, Apple's installed US English model is used and the panel says so.
+Parakeet listens a little harder for the names of your installed and running apps and for the command words; names
+made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they can't replace what you said.
+`--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
+compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
+`--keep DIR` saves each recording as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
+
+Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
+The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
+front. Clicks like Send, Delete, Archive or Log Out and Command–Q, Command–Delete or Command–Backspace need a short
+tap within eight seconds; the question names the app. Holding the key instead drops the question and starts a new
+recording, so retrying never approves. Esc cancels listening or confirmation. Everything else runs at once, typing
+and pressing Return included, so mind what is in front. Tap the talk key or use **Stop** in the menu to interrupt
+a request; it can't undo steps already sent. Stopping lets go of any key or button the request was holding.
+
+**Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
+request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
+Esc to cancel; holding the key drops it. What the agent says shows marked `Agent ›`, so it cannot pass for one of
+these questions. `--dry-run` never starts pi. Use `--agent-model M` to override pi's model. Install and configure pi
+on your PATH or set `WRANGLE_PI` to its executable.
+
+While the agent works:
+
+- **Correct it.** Tap the talk key, speak, tap again to send. While you speak no further step runs; your words reach
+  the agent before its next move and count as said (it may type them and open sites they name). A correction of
+  just "stop" or "cancel" stops it. Esc while speaking drops only the correction; Esc otherwise stops the agent, and
+  so does **Stop** in the menu.
+- **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the
+  whole text it will type or the whole address it will open. A tap allows **exactly that one step, once**; Esc is no
+  and the agent carries on (told not to do the same thing another way); holding the key says no and lets you speak a
+  correction. A tap that begins within 1.2 s of the question appearing is ignored, in case you were reaching to talk,
+  and an unanswered question is a no after 30 s. Time spent on questions and corrections does not count against the
+  agent's five minutes.
+
+From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immediately, without confirmation, in the
+app in front (which must be NAME, if given). At a terminal it asks the same questions as `Allow? [y/N]`; when its
+input is not a terminal it refuses those steps instead. `--protocol` is the voice app's line-JSON interface: out
+`step`, `ask {id, question, detail}`, `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
+`resume` and `stop`. The model's words travel only in `step` and `done` texts; a question's words are composed by
+Wrangle from the checked step.
+
+**The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
+That can include private text, other windows of the same app and any apps the agent opens. The agent can look
+and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
+Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
+before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
+words (Send, Delete, OK, Continue, Archive and more) in click labels, and again reads the line of text a click lands
+on and the control under the pointer just before the button goes down.
+
+**Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
+the pointer or with the keyboard, Return where a dialog's default button is risky, Return or a newline outside
+TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
+Command–Return, and Delete or typing right after Select All. The question quotes only the risky word it found (at
+most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.
+A question too long to show in full (the panel shows about eight lines) is refused instead. An approved step keeps
+every screen check: `this-mac --allow-ask REASON` lets only a question with exactly that reason through, so a new or
+different reason (another control under the pointer, a dialog that appeared) is asked again, and nothing in the
+never list can be approved. The approval is bound to a digest of the step, its place in the action, the app in
+front, its window title, what has the keyboard, the reasons asked about and a one-time nonce, written by
+`wrangle agent` itself; nothing the model sends can make or reuse one.
+
+**Never, with no question:** password stores and password fields, terminals, editors, launchers, System Settings
+and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
+Command–Space, Control–F-keys, Force Quit, a right click, single letter, digit or sign keys, Command–L, –T, –N,
+–V (paste), –D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:
+the question cannot show the clipboard, the dialog or the selection they act on), a locked screen, the browser's address field, keys whose target can't be
+read, and another app coming to the front. In Finder no double click, Command–O, Command–Down or Open (they open
+the selected file). In more detail:
+
+- It stays in the app that was in front when you confirmed, plus the apps and pages it opens itself. Any other app
+  in front stops it.
+- Return and typed newlines go without a question only in TextEdit and Notes. Pages are reached with
+  `open ADDRESS`, never by typing into the address bar.
+- It opens only `http(s)` addresses. Without a question, only for the site you said: the name with its ending
+  ("example.org", "example dot org"), or one of a few names alone ("github" for github.com, also GitLab, Google,
+  YouTube, Wikipedia, Apple, Amazon, Reddit, BBC); no subdomain other than `www.`, and no path, unless you said it.
+- Typing into a browser's address field is refused (Safari, and Chromium and Firefox by its label).
+- Without a question it types only whole words you said (case and spaces aside), never a single character, so text
+  can't be spelled out a letter at a time.
+- Before every key without Command or Control it reads what has the keyboard, and a highlighted menu item, and asks
+  about a risky one; Return also reads the window's default button. Delete, Backspace and typed text go only to a
+  text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their accessibility
+  tree first.
+- Select All stays marked until a click or an open, even across a key this-mac refused.
+- Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
+- It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
+  Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs, Docker,
+  or the Claude and ChatGPT apps, matched by name and by bundle identifier, and takes no picture of a password store.
+
+What it does **not** do: **this is not a sandbox.** A button may be only an icon, an app may report no label for what
+has the keyboard, text on a page can steer the model, and a site you named can still receive what is typed into
+it, including text you said yourself. No check knows what every click or shortcut will do: Command or Control
+shortcuts other than those listed pass, a native pop-up menu's highlighted item is not read, the address field of a
+browser not listed may not be recognised, the blocklist is not an allowlist, and Select All is tracked only through
+the agent's own steps. Watch it work. These extra checks do not apply to ordinary voice commands or `wrangle do`
+requests, even with `--agent` enabled, and those open an app by a localized name or an alias as before.
+
+Allow **Microphone** for speech, **Accessibility** for control, and **Screen & System Audio Recording** for clicks by name
+in System Settings → Privacy & Security. The app is signed with your Apple Development certificate when you have one (or `WRANGLE_SIGN_IDENTITY`), so macOS keeps these across rebuilds; without one, each rebuild asks again. See `wrangle voice --help`
+for a different shortcut or to transcribe an audio file without acting.
+
 `wrangle vnc session start|stop|status` keeps one RFB connection open in a detached daemon
 (log at `$WRANGLE_HOME/vnc/session-<id>.log`), listening on a mode-600 Unix socket
 `$WRANGLE_HOME/vnc/session-<id>.sock` under the mode-700 `vnc` directory (`id` is a short hash of
@@ -748,8 +857,66 @@ the picture and the click, or when the pixels around the name still differ a mom
 waited out once). Without a reader that starts, a request that clicks by name is refused before anything is sent.
 Places are given as pixels of `wrangle here screenshot`, as `wrangle here click X Y` takes them. The pointer stays
 where it clicked, so a dialog the click opened keeps the keys.
-On Omarchy the layer that draws notifications covers the whole screen, so while one is up every click by name is
-refused, wherever the notification is.
+A full stop that ends the request is not part of the name (`Click Save.`); put a name in quotes to keep one.
+Omarchy's notifications and its dock are drawn on layers far larger than what they show, which let clicks through
+elsewhere. For those two, wrangle compares the window's own picture with the screen once the pointer is there, and
+refuses when anything is drawn within 48 (layout) pixels of the name, or when the name is along the screen edge that
+brings back an auto-hidden dock. The notification layer also takes clicks in the empty part beside a narrow toast,
+so a name is refused anywhere in the box around all toasts; when that layer reaches over other windows too, or over
+the bare desktop, where the box cannot be worked out, a name under it is refused as long as anything shows there (or
+could, over the bare desktop). Any other layer over the name (a launcher, a menu, a dialog, another notification
+daemon) refuses the click wherever it draws. The comparison needs `grim` 1.5; without it these two refuse as well.
+`wrangle here click X Y` checks none of this.
+
+"Close the window" closes the window in front, as Super–W does on Omarchy. `wrangle do` does not ask first, and
+neither may the app: a terminal can close with a program still running in it. Wrangle Voice asks when the window is a
+terminal or the request has more steps (below). The rest of the request does not go on to the window behind it.
+
+### Voice on Linux (Hyprland)
+
+`wrangle voice` on Omarchy is the Mac's push-to-talk for plain requests: tap a key, speak, tap it again to send (a
+recording left open is dropped after a minute), and Esc cancels. It understands what `wrangle do` does here, clicking
+by name included, and runs it in the window that was in front when you sent it, only if that window is still in front
+(another one that comes up while your words are transcribed stops it). A click on Send, Delete, Archive, Log Out and
+the like, Ctrl–Q, Alt–F4, Delete (which moves files to the trash in a file manager) and any Super chord (the desktop
+takes those: a terminal, another workspace) ask first. So does "close the window" when that window is a terminal (or
+does not say what app it is), which may close without asking whatever runs in it, and when the request has any other
+step; on its own, in any other app, it runs at once. The panel names the app, a tap within eight seconds is yes (one
+in the first half second is ignored, as meant for what came before), Esc or waiting is no. Everything else runs at
+once. A request it does not understand is not sent anywhere: the agent fallback is macOS only for now, and the panel
+says so.
+
+Speech is [voxtype](https://voxtype.io) 1.3 with Parakeet Ultra (Q8_0 GGUF), on this machine. Install voxtype
+(on your `PATH`, under `~/.local/opt/voxtype-*/bin`, or named by `WRANGLE_VOXTYPE`) and fetch the model with
+`voxtype setup model`; `wrangle doctor` says what is missing. A release download
+comes as two files, voxtype and the same name with `.gguf-worker`: keep them side by side. Wrangle runs a voxtype daemon of its own, with its
+own config and runtime directory in `$XDG_RUNTIME_DIR/wrangle-voice`: no hotkey, tray, notifications, on-screen
+display or history, and the words go to a file only it reads, deleted once read. It needs `XDG_RUNTIME_DIR`
+(never a shared `/tmp`), and only one runs at a time. Your voxtype and its config
+are never touched, and both can run at once.
+
+```sh
+wrangle voice --bind        # start in the background; binds Ctrl+Alt+Space until it quits or Hyprland restarts
+wrangle voice quit          # stop it (also: wrangle voice status)
+wrangle voice --dry-run     # show the steps, send nothing
+```
+
+Without `--bind` it binds nothing, and prints the line that keeps the key, for `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("CTRL + ALT + SPACE", "Wrangle Voice", "/usr/bin/ruby /path/to/exe/wrangle voice toggle")
+```
+
+(`bind = CTRL ALT, SPACE, exec, …` in an older `hyprland.conf`; `--key CHORD` picks another key.) Ctrl+Alt+Space is
+free in Omarchy's bindings. The key starts Wrangle Voice if it is not running. Wrangle never edits your Hyprland
+config: Esc is bound only while it listens or asks, so it reaches your apps the rest of the time, and a key it
+bound is unbound when it quits; one left bound by a Wrangle Voice that was killed is let go of at the next start.
+A key someone else bound, or one Hyprland cannot say, is left alone.
+
+The panel is a layer-shell surface of its own at the top of the screen (GTK 4 and `gtk4-layer-shell` through
+Python, which Omarchy ships), in the colours of the current Omarchy theme, with a level meter while it listens. It
+is never a notification, never takes the keyboard and lets clicks through, and it is off the screen while a request
+reads it (clicks by name and scrolls). Its log is `~/.local/state/wrangle/voice.log`.
 
 Not there yet: `wrangle vnc`, page screenshots and the agent pointer. They need Swift and Apple's frameworks, and
 say so.

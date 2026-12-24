@@ -2,7 +2,45 @@
 
 ## [Unreleased]
 
+### Changed
+- `wrangle do` on Linux checks a voice preview against the run, as on the Mac: a request whose steps changed
+  between the two sends nothing.
+
 ### Added
+- `wrangle voice` on Linux (Hyprland, tried on Omarchy): tap a key to talk, tap again to send, Esc cancels, for the
+  plain requests `wrangle do` understands there, clicking by name included. Speech is a voxtype daemon of wrangle's
+  own (Parakeet Ultra Q8_0; its own config and runtime directory, nothing of the user's voxtype or Omarchy's
+  touched). The panel is wrangle's own layer-shell surface (GTK 4, gtk4-layer-shell), in the Omarchy theme's
+  colours, never a notification, never with the keyboard, and off the screen while a request reads it. Risky clicks
+  and keys ask first, as on the Mac, plus Ctrl–Q, Alt–F4, Delete and any Super chord; requests it does not understand say the agent
+  is not on Linux yet. `--bind` binds the key until it quits; otherwise it prints the line for `bindings.lua`.
+  `wrangle doctor` says whether voxtype, the model and the panel are there. One runs at a time; the run is pinned
+  to the confirmed window (`wrangle do --front --window ADDRESS`); a stop is never lost, and a cancelled
+  transcription never becomes the next request's words.
+- `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with
+  on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
+- `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`
+  runs it directly on macOS. It is opt-in and guarded: it stays in the apps confirmed or opened, types only whole
+  words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
+  and password stores. The README says what the guard does not cover.
+- The voice agent asks instead of refusing, and takes corrections. Before a risky step (a Send or Delete label,
+  Return in a chat, text or a site you did not say, Command–Q or –Return) the panel shows the app and exactly
+  what will happen; a tap allows that one step once, Esc says no, holding speaks a correction instead. A tap begun
+  within 1.2 s of the question never approves, and no answer in 30 s is a no. Tap the talk key while it works to
+  speak a correction, which it follows before its next step; saying "stop" stops it. Password stores and fields,
+  terminals, editors, launchers, settings, other apps and non-`http(s)` addresses are still never touched.
+  `wrangle agent` asks at a terminal (y/N), runs pi in RPC mode, and with `--protocol` talks line-JSON to the app.
+  The agent now has five minutes, not counting time waiting for you (a correction pauses it for two minutes at
+  most). An approved step still gets every screen check and waives only the exact question asked
+  (`this-mac --allow-ask`); questions quote only the risky word and show hidden characters as codes.
+- `this-mac --front|--app NAME --shot OUT.jpg` only looks.
+- `wrangle voice` acts on what Parakeet Ultra (FluidAudio 0.18.8) hears in the whole recording, with Apple's live
+  transcript in the panel while you speak. The first start downloads the model (~630 MB, once); until then, or if it
+  fails, Apple's words are used and the panel says so. It listens harder for installed app names that are not
+  ordinary words. `--speech parakeet|apple` chooses, `--no-vocabulary` drops the names, `--transcribe FILE` uses the
+  chosen one, and `--keep DIR` saves each recording and what both heard. Parakeet's punctuation ("Command-Shift-T.",
+  "Double-click", "github dot com", two sentences) is rewritten so `wrangle do` reads it.
+- `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 - Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
   and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
   reader set up as `wrangle doctor` says (`WRANGLE_OCR`, a path or a name on `PATH`, or `~/.wrangle/ocr/venv`). A
@@ -32,6 +70,22 @@
 - A macOS snapshot stops reading after 15 s, and one read may take 3 s. What was not read by then, or did not answer
   (a timeout, a control that went away), makes the view incomplete, and actions are refused. An app that twice
   answers a plain failure for a detail such as a description or an action list is taken to have none.
+- Clicking by name on Omarchy works in the bottom third of the screen, where its hidden dock's layer lies, and while
+  a notification shows elsewhere. For those two layers wrangle now checks what is really drawn around the name (the
+  window's own picture against the screen, with `grim` 1.5) and still refuses under or near a toast or the dock, and
+  along the edge of an auto-hidden dock. Beside a toast too, within the box around all of them, which takes clicks.
+  A picture `grim` cut short proves nothing. Any other layer refuses the click as before.
+- "Click Save." with the full stop speech ends a sentence with clicks Save. A name in quotes is kept as said.
+- "Close the window", "close this window" and "close window" are understood: Command–W on the Mac, and on Hyprland the
+  front window is closed by its address. Voice asks first when that is a terminal (or a window with no class), or when the
+  request has any other step; on its own, in any other app, it runs at once.
+- Voice on Linux runs a request only in the window that was in front at the tap that sent it. One that came to the
+  front while the words were transcribed used to get it.
+- `wrangle doctor` no longer says speech is ready when voxtype's `voxtype-gguf-worker` is missing, and
+  `wrangle voice` finds the worker of a release download, which keeps a longer name. A system package's worker is
+  taken before one on `PATH`.
+- `wrangle act` says when only the page's title changed, instead of "changed nothing".
+- `wrangle atspi observe` lists a GTK 4 menu button once.
 - On Hyprland, a dialog that opens a moment after a key or click no longer stops the rest of a request.
 
 ## [0.10.0] - 2026-12-22

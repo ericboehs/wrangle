@@ -114,6 +114,10 @@ module Wrangle
                                           is not understood; other options go to vnc steps
         wrangle do "REQUEST" --app NAME   the same on this computer, in that app; --front is the app in front,
                                           and --here is enough when the request opens an app itself
+        wrangle agent "REQUEST" [--app NAME] [--model M]
+                                          ask pi to look and act on this Mac, pinned to the app in front
+        wrangle voice [--dry-run] [--agent [--agent-model M]]
+                                          hold ctrl+option+space to speak; optionally confirm a pi fallback
         wrangle here ARGS...              on a Linux desktop: its windows, a screenshot, keys, text, clicks
                                           and scrolling; see wrangle here --help
         wrangle atspi ARGS...             read and act on one app of a Linux desktop, here or over ssh (apps,
@@ -131,6 +135,9 @@ module Wrangle
     def run(argv)
       command = argv.shift
       return vnc(argv) if command == "vnc"
+      return VoiceCommand.run(argv) if command == "voice"
+      return AgentCommand.new.run(argv) if command == "agent"
+      return AgentCommand.tool(argv) if command == "agent-tool"
       return AtspiCommand.run(argv) if command == "atspi"
       return here_command(argv) if command == "here"
       return instant(argv) if command == "do"
@@ -201,11 +208,18 @@ module Wrangle
       steps = rules.steps(request)
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
+      return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
       return Wrangle::HereCommand.new.steps(steps, argv) if linux
 
       exec(Wrangle::VncTool.binary, *(here ? ["this-mac"] : ["steps", "--watch-clicks"]), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE
+    end
+
+    # Binds voice approval to the exact preview, even if the parser changed between the two runs.
+    def previewed?(batch)
+      expected = ENV.delete("WRANGLE_VOICE_EXPECTED_BATCH")
+      !expected || expected.b == batch.b
     end
 
     def parse(argv)
@@ -1369,11 +1383,12 @@ module Wrangle
     def changes(changed)
       return unless changed
 
-      if changed["same_page"]
+      if changed["same_page"] && !changed["title_changed"]
         puts "changed nothing — the page is byte-identical. Try a different action."
       else
         parts = []
         parts << "url changed" if changed["url_changed"]
+        parts << "title" if changed["title_changed"]
         parts << format("text %+d", changed["text_delta"]) unless changed["text_delta"].zero?
         parts << format("scroll %+d", changed["scroll_delta"]) unless changed["scroll_delta"].zero?
         puts "changed #{parts.join(", ")}" unless parts.empty?

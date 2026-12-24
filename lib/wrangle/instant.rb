@@ -14,6 +14,7 @@ module Wrangle
     KEYS = {
       "next tab" => %w[ctrl+Tab ctrl+Tab], "previous tab" => %w[ctrl+shift+Tab ctrl+shift+Tab],
       "new tab" => %w[ctrl+t super+t], "close tab" => %w[ctrl+w super+w],
+      "close window" => %w[super+w super+w],
       "reopen tab" => %w[ctrl+shift+t super+shift+t],
       "reload" => %w[ctrl+r super+r], "back" => %w[alt+Left super+bracketleft],
       "forward" => %w[alt+Right super+bracketright],
@@ -28,7 +29,8 @@ module Wrangle
     ALSO = {
       "prev tab" => "previous tab", "last tab" => "previous tab", "refresh" => "reload",
       "page down" => "scroll down", "page up" => "scroll up", "reset zoom" => "actual size",
-      "scroll to end" => "scroll to bottom"
+      "scroll to end" => "scroll to bottom",
+      "close the window" => "close window", "close this window" => "close window"
     }.freeze
     # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
     # keyboard, which a browser that has just opened often has not given it.
@@ -48,15 +50,19 @@ module Wrangle
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     SPLIT = /\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\band then\b|\bthen\b|\band\b)\s*/i
-    HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})(?::\d+)?(?:/\S*)?\z}i
+    HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})
+              (?::\d+)?(?:[/?#]\S*)?\z}ix
     LOCAL = /\A(?:localhost|\d)/i
     APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
+    HIDE_FRONT = /\Ahide(?:\s+(?:it|this|(?:this|the) (?:app|window)))?\.?\z/i
+    HIDE_APP = /\Ahide\s+(?!(?:the|this|that|my|all|others?)\b)(.+?)\.?\z/i
     MAX_STEPS = 16
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
     def initialize(mac: false, launcher: nil, here: false, linux: false)
       @here = here
       @mac = (mac || here) && !linux
+      @linux = linux
       @launcher = launcher || ("super+space" if mac)
     end
 
@@ -86,14 +92,17 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || opened(part.delete_suffix(".")) ||
-        raise(NotUnderstood, "#{part.inspect} is not something wrangle does without a model")
+      named_key(phrase) || pressed(phrase) || typed(part) || clicked(part) || hidden(part) ||
+        opened(part.delete_suffix(".")) || raise(NotUnderstood,
+                                                 "#{part.inspect} is not something wrangle does without a model")
     end
 
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
         words = ALSO.fetch(words, words)
         return [{ "action" => "wheel", "to" => WHEEL[words] }] if @here && WHEEL.key?(words)
+        # By its address, so no desktop shortcut that may be bound to something else.
+        return [{ "action" => "close", "wait" => 0.3 }] if @here && @linux && words == "close window"
 
         keys = KEYS[words]
         return [{ "action" => "key", "key" => keys[@mac ? 1 : 0], "wait" => 0.3 }] if keys
@@ -126,8 +135,20 @@ module Wrangle
       verb, target = part.match(/\A((?:double |right )?click)\s+(?:on\s+)?(.+)\z/i)&.captures
       return unless verb
 
-      label = unquote(target)
+      # Speech ends a sentence with a full stop; one inside quotes, or an ellipsis, belongs to the name.
+      label = unquote(target.sub(/(?<!\.)\.\z/, ""))
+      return if label.empty?
+
       [{ "action" => "click", "says" => label, **CLICKS.fetch(verb.downcase), "wait" => 0.2 }]
+    end
+
+    # Only on this Mac, which can hide an app by name without opening it; "hide" alone is Command-H.
+    def hidden(part)
+      return unless @here && @mac
+      return [{ "action" => "key", "key" => "super+h", "wait" => 0.3 }] if part.match?(HIDE_FRONT)
+
+      target = unquote(part[HIDE_APP, 1] || return)
+      [{ "action" => "hide", "app" => target }] if target.match?(APP)
     end
 
     def opened(part)

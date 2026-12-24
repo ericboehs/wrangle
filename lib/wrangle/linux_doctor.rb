@@ -5,16 +5,20 @@ require "json"
 module Wrangle
   # `wrangle doctor` on a Linux desktop: what can be driven from here, and what to do about the rest.
   class LinuxDoctor
-    def initialize(cdp: nil, atspi: Atspi.new, ocr: ScreenText.new)
+    def initialize(cdp: nil, atspi: Atspi.new, ocr: ScreenText.new, speech: -> { Voxtype.check },
+                   panel: -> { VoiceHud.check })
       @cdp = cdp
       @atspi = atspi
       @ocr = ocr
+      @speech = speech
+      @panel = panel
     end
 
     # Ready when anything at all can be driven: apps and Chromium do not need each other.
     def report
       checks = [apps, chromium, vnc, text]
-      { "platform" => "linux", "ready" => checks.any? { _1["state"] == "ok" }, "checks" => checks }
+      { "platform" => "linux", "ready" => checks.any? { _1["state"] == "ok" },
+        "checks" => checks + [voice("voice speech", @speech), voice("voice panel", @panel)] }
     end
 
     private
@@ -43,6 +47,9 @@ module Wrangle
 
     # Optional: only `wrangle here click-text` and "click NAME" in `wrangle do` need it.
     def text = check("click by name", *@ocr.check)
+
+    # Optional: only `wrangle voice` needs them.
+    def voice(name, probe) = check(name, *probe.call)
 
     def vnc = check("vnc, do", "no", "need Swift, so macOS only for now")
   end

@@ -2,6 +2,8 @@
 
 Parts of the VNC client were written with the help of these projects. No file of theirs is included.
 
+The voice app (`wrangle voice`) builds with FluidAudio and downloads the Parakeet Ultra model; see the end.
+
 ## zDesk
 
 <https://github.com/andrewtheguy/zdesk>: the byte formats of Apple's Screen Sharing clipboard messages, in
@@ -89,3 +91,20 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## FluidAudio
+
+<https://github.com/FluidInference/FluidAudio>, version 0.18.8 (pinned in `voice/Package.resolved`), by the
+FluidInference team, under the Apache License 2.0 (<https://www.apache.org/licenses/LICENSE-2.0>). Swift Package
+Manager fetches it when the voice app is built and links it into the app; no file of it is in this gem. It is built
+without its optional traits, so its NeMo text-processing engine, text-to-speech and diarization are not linked. Its
+own third-party notices (including fastcluster, BSD) are in its `ThirdPartyLicenses` folder.
+
+## Parakeet Ultra
+
+The speech model the voice app downloads on first start, from
+<https://huggingface.co/FluidInference/parakeet-ultra-coreml>: a Core ML build by FluidInference of
+[moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra), Moondream's post-training of NVIDIA's
+[parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3). Licensed under Creative Commons
+Attribution 4.0 (<https://creativecommons.org/licenses/by/4.0/>). The model is not part of this gem and is used
+unmodified.

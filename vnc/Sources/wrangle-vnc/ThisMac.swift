@@ -3,11 +3,36 @@ import Carbon.HIToolbox
 import ScreenCaptureKit
 import VNCCore
 
+/// A risky label the agent's run met before sending anything of the step: `wrangle agent` may put it to the user.
+/// Exits with 4, which nothing else uses.
+struct AskFirst: Error {
+    let message: String
+    /// Every reason found before anything of the step was sent, on one line, so a yes covers them all at once.
+    init(_ reasons: [String]) { message = FocusGuard.askLine(reasons) }
+    init(_ reason: String) { self.init([reason]) }
+}
+
+/// `--check-only`: what the step's checks found. Thrown in place of sending the step, so nothing ever follows it.
+private struct CheckedOnly: Error {
+    let reasons: [String]
+}
+
 /// `wrangle do --here`: plain requests carried out on this Mac instead of over VNC. Keys go to the app in
 /// front, so it stops as soon as that is not the app it was working in.
 @MainActor
 enum ThisMac {
-    static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg]"
+    static let usage = "usage: this-mac --batch JSON [--app NAME | --front] [--shot OUT.png|jpg] or this-mac (--app NAME | --front) --shot OUT.png|jpg"
+    private static var pinned = false
+    /// The agent's runs: only they pass --refuse-text. Plain voice and `wrangle do` requests stay as they were.
+    private static var strict: Bool { refused != nil }
+    /// With --refuse-text: no click lands on a line of the screen that matches.
+    private static var refused: NSRegularExpression?
+    /// With --allow-ask: the reasons the user said yes to for this one step. Only an AskFirst whose reason is
+    /// exactly one of them goes on; the never-allowed refusals cannot be waived.
+    private static var allowedAsks: [String] = []
+    /// With --check-only: the one step's checks run and report every reason to ask, and no input is ever sent.
+    private static var checkOnly = false
+    private static var onScreen: [OCRLine] = []
     private static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
@@ -16,6 +41,29 @@ enum ThisMac {
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
+        // For the agent's guard: the name of the app in front, as every check here spells it. Needs no permission.
+        if arguments == ["--front-name"] {
+            let pid = frontmost()
+            guard pid != 0 else { throw VNCTransportError("no front app") }
+            let app = AXUIElementCreateApplication(pid)
+            let window = element(attribute(app, kAXFocusedWindowAttribute))
+            let focused = element(attribute(app, kAXFocusedUIElementAttribute))
+            print(frontDescription(
+                name: name(of: pid), bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+                window: window.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "",
+                role: focused.flatMap(role) ?? "",
+                identifier: focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String } ?? ""))
+            return 0
+        }
+        // For the agent's pin: the app an opened address lands in.
+        if arguments == ["--browser-name"] {
+            guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.invalid")!)
+            else { throw VNCTransportError("cannot identify the default browser") }
+            print(frontDescription(name: url.deletingPathExtension().lastPathComponent,
+                                   bundle: Bundle(url: url)?.bundleIdentifier))
+            return 0
+        }
+        letGoOnTerm()
         var args = arguments
         var app: String?
         var batch: String?
@@ -26,16 +74,46 @@ enum ThisMac {
             let (flag, inline) = WrangleVNC.splitOption(first)
             if let inline { args.insert(inline, at: 0) }
             if flag == "--front" { front = true; continue }
-            guard ["--app", "--batch", "--shot"].contains(flag), !args.isEmpty else { throw VNCUsageError(usage) }
+            if flag == "--require-front" { pinned = true; continue }
+            if flag == "--check-only" { checkOnly = true; continue }
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask"].contains(flag), !args.isEmpty else {
+                throw VNCUsageError(usage)
+            }
             let value = args.removeFirst()
             switch flag {
+            case "--refuse-text": refused = try NSRegularExpression(pattern: value)
+            case "--allow-ask": allowedAsks.append(value)
             case "--app": app = value
             case "--batch": batch = value
             default: shot = value
             }
         }
-        guard let batch, app == nil || !front else { throw VNCUsageError(usage) }
+        guard app == nil || !front, !pinned || app != nil, allowedAsks.isEmpty || refused != nil else {
+            throw VNCUsageError(usage)
+        }
+        guard let batch else {
+            guard let shot, app != nil || front else { throw VNCUsageError(usage) }
+            try checkAllowed(looks: true)
+            // Looking must never launch or activate an app.
+            expected = frontmost()
+            if let app, name(of: expected).caseInsensitiveCompare(app) != .orderedSame {
+                guard !pinned, let running = NSWorkspace.shared.runningApplications.first(where: {
+                    $0.localizedName?.caseInsensitiveCompare(app) == .orderedSame
+                }) else { throw VNCTransportError("\(app) is not in front") }
+                expected = running.processIdentifier
+            }
+            guard expected != 0 else { throw VNCTransportError("no front app") }
+            try await save(to: shot)
+            return 0
+        }
         var parts = try LocalBatch.parse(batch)
+        if checkOnly {
+            // Only an agent run's one step, in the app already in front: nothing to open, hide, scroll or save.
+            let steps: Int? = parts.count == 1 ? { if case .steps(let steps, _) = parts[0] { steps.count } else { nil } }() : nil
+            guard FocusGuard.checkOnlyUsable(strict: strict, pinned: pinned, app: app != nil, waivers: allowedAsks.count,
+                                             shot: shot != nil, steps: steps)
+            else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
+        }
         switch parts[0] {
         case .steps, .wheel:
             guard app != nil || front else {
@@ -44,18 +122,31 @@ enum ThisMac {
         default: break
         }
         // Everything that can be wrong is found before anything is opened or sent.
-        for case .openApp(let name) in parts { _ = try path(of: name) }
-        if let app { _ = try path(of: app) }
+        for case .openApp(let name) in parts {
+            let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
+            if aliasRefused(asked: name, fileName: bundle.deletingPathExtension().lastPathComponent, strict: strict) {
+                throw VNCUsageError("use the app's full name, not an alias")
+            }
+        }
+        if let app, !pinned { _ = try path(of: app) }
+        for case .hideApp(let name) in parts { _ = try running(named: name) }
         for case .steps(let steps, _) in parts {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
-        if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
+        if let app, pinned {
+            expected = frontmost()
+            guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
+                throw VNCTransportError("\(app) is no longer in front")
+            }
+        } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
         for part in parts {
+            if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url): try await open(url: url)
+            case .hideApp(let name): try await hide(app: name)
             case .wheel, .steps:
                 if expected == 0 { expected = frontmost() }
                 if try await run(part) == false {
@@ -118,18 +209,57 @@ enum ThisMac {
     }
 
     private static func open(app: String, announced: Bool) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let bundle = URL(fileURLWithPath: try path(of: app)).resolvingSymlinksInPath()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
+        if strict, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
+            throw VNCTransportError("opened app does not match \(app)")
+        }
         try await settle(on: running.processIdentifier, named: app)
         if announced { print("open \"\(app)\" ok") }
     }
 
+    private static func running(named name: String) throws -> NSRunningApplication {
+        CFRunLoopRunInMode(.defaultMode, 0.005, false)
+        guard let found = NSWorkspace.shared.runningApplications.first(where: {
+            $0.activationPolicy == .regular && $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame
+        }) else { throw VNCUsageError("\(name) is not running") }
+        return found
+    }
+
+    /// Like the front app, this is only up to date once the run loop has turned.
+    private static func isHidden(_ app: NSRunningApplication) -> Bool {
+        CFRunLoopRunInMode(.defaultMode, 0.005, false)
+        return app.isHidden
+    }
+
+    /// Hiding never opens the app. A pinned run does not follow to whatever comes forward instead.
+    private static func hide(app name: String) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        let target = try running(named: name)
+        // hide() answers false from a command line tool even when it works, so the app is asked instead.
+        _ = target.hide()
+        try await pause(0.4)
+        guard isHidden(target) else { throw VNCTransportError("could not hide \(name)") }
+        if !pinned, expected == target.processIdentifier { expected = frontmost() }
+        print("hide \"\(name)\" ok")
+    }
+
     private static func open(url: URL) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        let running = try await NSWorkspace.shared.open(url, configuration: configuration)
+        let running: NSRunningApplication
+        if pinned {
+            // The guard assumes an HTTP(S) open targets the browser, not an app claiming a universal link.
+            guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.invalid")!)
+            else { throw VNCTransportError("cannot identify the default browser") }
+            running = try await NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: configuration)
+        } else {
+            running = try await NSWorkspace.shared.open(url, configuration: configuration)
+        }
         try await settle(on: running.processIdentifier, named: running.localizedName ?? "the browser")
         print("open \(url.absoluteString) ok")
     }
@@ -210,18 +340,238 @@ enum ThisMac {
                 send: { step, targets in
                     number += 1
                     remark = nil
+                    if checkOnly { throw CheckedOnly(reasons: try preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
                 },
                 refresh: { try await capture() },
                 pace: { step in try await pause(step.wait ?? 0.2) },
                 report: { print($0) },
-                recognize: { frame in try await read(frame) },
+                recognize: { frame in
+                    onScreen = try await read(frame)
+                    return onScreen
+                },
                 remark: { remark })
             return outcome.stoppedAt == nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)
             return false
+        } catch let checked as CheckedOnly {
+            guard checked.reasons.isEmpty else { throw AskFirst(checked.reasons) }
+            print("step \(number) nothing to ask; not sent")
+            return true
         }
+    }
+
+    /// What the model calls a button says nothing of what it does: the whole line under the click is read.
+    private static func lineReasons(at target: VNCBatchPoint) -> [String] {
+        guard let refused else { return [] }
+        var found: [String] = []
+        for line in onScreen
+        where (line.x - 4...line.x + line.w + 4).contains(target.x) && (line.y - 4...line.y + line.h + 4).contains(target.y)
+        {
+            // OCR reads a line a little differently from one picture to the next; what the control says of
+            // itself does not, so the tag that binds a yes is made from that when there is any.
+            let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            let said = controlTexts(at: point)
+            if let reason = FocusGuard.reason("the text there reads", texts: [line.text], refused: refused,
+                                              tagged: said.isEmpty ? nil : said) {
+                found.append(reason)
+            }
+        }
+        return found
+    }
+
+    // MARK: Guarding the keyboard
+
+    private static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value
+    }
+
+    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private static func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+
+    private static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
+
+    /// What an element says of itself. A text field's value is the user's own text, not a command.
+    private static func texts(of element: AXUIElement) -> [String] {
+        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
+        if !FocusGuard.textRoles.contains(role(element) ?? "") { names.append(kAXValueAttribute) }
+        return names.compactMap { attribute(element, $0) as? String }
+    }
+
+    /// The item highlighted in an open menu of the app's menu bar, submenus included.
+    private static func highlightedMenuItem(in app: AXUIElement) -> AXUIElement? {
+        let selected = { (item: AXUIElement) in attribute(item, kAXSelectedAttribute) as? Bool == true }
+        guard let bar = element(attribute(app, kAXMenuBarAttribute)) else { return nil }
+        var open = children(bar).first(where: selected)
+        var found: AXUIElement?
+        for _ in 0..<8 {
+            guard let title = open, let menu = children(title).first,
+                let item = children(menu).first(where: selected)
+            else { break }
+            found = item
+            open = item
+        }
+        return found
+    }
+
+    private static var woken: Set<pid_t> = []
+
+    /// Chromium and Electron build their accessibility tree only when asked.
+    private static func wake(_ app: AXUIElement) {
+        guard !woken.contains(expected) else { return }
+        woken.insert(expected)
+        AccessibilityWake.wake { name in
+            AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanTrue) == .success
+        }
+    }
+
+    /// The default buttons of the focused window and its sheets, each as what it says of itself.
+    private static func defaultButtons(in app: AXUIElement) -> [[String]] {
+        guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return [] }
+        let sheets = children(window).filter { role($0) == "AXSheet" }
+        return ([window] + sheets).compactMap { element(attribute($0, kAXDefaultButtonAttribute)) }.map(texts)
+    }
+
+    /// With --refuse-text, before every key without Command or Control and every typed character. `enter`: the
+    /// key is Return, which also presses the dialog's default button.
+    /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
+    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, askable: Bool = true) throws {
+        let (reasons, same) = try focusReasons(input, enter: enter, askable: askable)
+        switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+    }
+
+    /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
+    /// still the element checked first.
+    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, askable: Bool) throws
+        -> (reasons: [String?], same: Bool)
+    {
+        guard let refused else { return ([], true) }
+        let app = AXUIElementCreateApplication(expected)
+        wake(app)
+        let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
+        let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
+        if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map(texts) ?? [],
+                                           refused: refused, identifier: identifier, risky: false) {
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+        // Both are read: a yes to the focused field's word never skips the dialog's default button.
+        let reasons = [
+            FocusGuard.reason("what has the keyboard reads", texts: focused.map(texts) ?? [], refused: refused),
+            enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil,
+        ]
+        if askable { checkedFocus = focused }
+        let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
+        return (reasons, same)
+    }
+
+    /// Every check that can be made before anything of the step is sent, all of them run: a never-allowed refusal
+    /// throws, and every reason to ask is returned, so the user is asked once about all of them. Sends nothing.
+    private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) throws -> [String] {
+        try checkFront()
+        var reasons: [String?] = []
+        switch step.action {
+        case .click:
+            guard let target, let refused else { break }
+            reasons += lineReasons(at: target)
+            let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            reasons.append(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused))
+        case .key(_, let keysyms):
+            if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
+            if let input = FocusGuard.input(forKey: keysyms) {
+                reasons += try focusReasons(input, enter: keysyms.last == Keysyms.return, askable: true).reasons
+            }
+        case .type(_, let runs):
+            let characters = runs.flatMap { run -> [String] in
+                switch run {
+                case .keys(let keysyms): return keysyms.map(text(of:))
+                case .paste(let text): return text.map(String.init)
+                }
+            }
+            guard !characters.isEmpty else { break }
+            try checkNoPassword()
+            // A Return anywhere in the text presses the default button: asked now, not halfway through.
+            reasons += try focusReasons(.type, enter: characters.contains("\n"), askable: true).reasons
+        default: break
+        }
+        return FocusGuard.unwaived(reasons, allowed: [])
+    }
+
+    /// Asks once about every reason not already said yes to.
+    private static func askAll(_ reasons: [String]) throws {
+        let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
+        if !open.isEmpty { throw AskFirst(open) }
+    }
+
+    /// What had the keyboard at the step's first check: a yes holds mid-type only while it still does.
+    private static var checkedFocus: AXUIElement?
+
+    /// What the element under a point says of itself, and its control's when it sits inside one.
+    private static func controlTexts(at point: CGPoint) -> [String] {
+        var hit: AXUIElement?
+        AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
+        guard let hit else { return [] }
+        var said = texts(of: hit)
+        let controls: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
+                                     "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
+        if let parent = element(attribute(hit, kAXParentAttribute)), controls.contains(role(parent) ?? "") {
+            said += texts(of: parent)
+        }
+        return said
+    }
+
+    /// Right before the button goes down: the page may have put another control under the pointer.
+    /// `askable`: no click of this step was sent yet. A risk found on a later click of a double click blocks:
+    /// a yes would rerun the step and click again.
+    private static func checkControl(at point: CGPoint, askable: Bool) throws {
+        guard let refused else { return }
+        try askFirst(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused),
+                     askable: askable)
+    }
+
+    /// Put to the user unless they already said yes to exactly this reason for this step.
+    private static func askFirst(_ reason: String?, askable: Bool = true) throws {
+        switch FocusGuard.verdict([reason], allowed: allowedAsks, askable: askable) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+    }
+
+    private static var held = HeldInput()
+    private static var termination: DispatchSourceSignal?
+
+    /// pi stops a tool with TERM, which may come between a key's down and up: let go of everything, then leave.
+    private static func letGoOnTerm() {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                for code in held.releases { post(code, down: false, flags: []) }
+                if let button = held.button, let point = CGEvent(source: nil)?.location {
+                    CGEvent(mouseEventSource: nil, mouseType: button == 1 ? .rightMouseUp : .leftMouseUp,
+                            mouseCursorPosition: point, mouseButton: button == 1 ? .right : .left)?
+                        .post(tap: .cghidEventTap)
+                }
+                exit(143)
+            }
+        }
+        source.resume()
+        termination = source
     }
 
     private static func checkFront() throws {
@@ -238,23 +588,27 @@ enum ThisMac {
     }
 
     /// These are meant to leave the app. After anything else, a new app in front is one that barged in.
-    private static let leaving: Set<UInt32> = [Keysyms.tab, 0x71, 0x68]
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        try askAll(try preInput(step, to: target))
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
+            if let input = FocusGuard.input(forKey: keysyms) {
+                try checkFocus(input, enter: keysyms.last == Keysyms.return)
+            }
             try press(keysyms, combo: combo)
-            if keysyms.contains(Keysyms.meta), let last = keysyms.last, leaving.contains(last) {
+            if FocusGuard.rereadsFront(strict: strict, keysyms: keysyms) {
                 try await pause(0.4)
                 expected = frontmost()
             }
         case .type(_, let runs):
-            for run in runs {
+            for (number, run) in runs.enumerated() {
                 switch run {
-                case .keys(let keysyms): try await type(keysyms.map(text(of:)))
-                case .paste(let text): try await type(text.map(String.init))
+                case .keys(let keysyms): try await type(keysyms.map(text(of:)), first: number == 0)
+                case .paste(let text): try await type(text.map(String.init), first: number == 0)
                 }
             }
         case .click(_, let button, let count):
@@ -342,6 +696,7 @@ enum ThisMac {
     }
 
     private static func press(_ keysyms: [UInt32], combo: String) throws {
+        precondition(!checkOnly, "--check-only never sends")
         let (code, held) = try key(for: keysyms, combo: combo)
         // Modifiers are pressed and let go as keys of their own. Setting only the flags on the key, up and
         // down, leaves macOS believing Command is still held, for the user's own typing too.
@@ -365,11 +720,13 @@ enum ThisMac {
     ]
 
     private static func post(_ code: Int, down: Bool, flags: CGEventFlags) {
+        precondition(!checkOnly, "--check-only never sends")
         let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
         // Arrows and page keys carry marks of their own, which stay.
         let own = event?.flags.intersection([.maskSecondaryFn, .maskNumericPad]) ?? []
         event?.flags = flags.union(own)
         event?.post(tap: .cghidEventTap)
+        held.key(code, down: down)
     }
 
     private static func text(of keysym: UInt32) -> String {
@@ -380,11 +737,13 @@ enum ThisMac {
         }
     }
 
-    private static func type(_ characters: [String]) async throws {
-        for character in characters {
+    private static func type(_ characters: [String], first: Bool) async throws {
+        precondition(!checkOnly, "--check-only never sends")
+        for (index, character) in characters.enumerated() {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
+            try checkFocus(.type, enter: character == "\n", askable: first && index == 0)
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {
@@ -401,21 +760,26 @@ enum ThisMac {
     }
 
     private static func move(to point: CGPoint) {
+        precondition(!checkOnly, "--check-only never sends")
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
             .post(tap: .cghidEventTap)
     }
 
     private static func click(at point: CGPoint, right: Bool, count: Int) async throws {
+        precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left
         move(to: point)
         try await pause(0.05)
         for number in 1...max(1, count) {
             try checkFront()
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+            if pinned { try checkFront() }
+            try checkControl(at: point, askable: number == 1)
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))
                 event?.post(tap: .cghidEventTap)
+                held.mouse(right ? 1 : 0, down: type == .rightMouseDown || type == .leftMouseDown)
                 try await pause(0.02)
             }
         }
@@ -424,6 +788,7 @@ enum ThisMac {
     /// Turns the wheel over the middle of the front window. False if the window looks the same afterwards, nil if
     /// this terminal may not look.
     private static func wheel(_ to: WheelMove) async throws -> Bool? {
+        precondition(!checkOnly, "--check-only never sends")
         try checkFront()
         guard let window = frontWindow(of: expected) else {
             throw VNCTransportError("\(name(of: expected)) shows no window to scroll")
@@ -564,7 +929,9 @@ enum ThisMac {
     }
 
     private static func save(to path: String) async throws {
+        if pinned { try checkFront() }
         let image = try await picture()
+        if pinned { try checkFront() }
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
     }

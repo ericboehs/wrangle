@@ -9,4 +9,5 @@ bench/results/transcripts/
 bench/results/videos/
 
 vnc/.build/
+voice/.build/
 __pycache__/

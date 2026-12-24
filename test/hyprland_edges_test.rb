@@ -130,6 +130,11 @@ class HyprlandEdgesTest < Minitest::Test
 
   def test_grim_without_a_ppm_is_refused
     assert_raises(Wrangle::DriverUnavailable) { Wrangle::Hyprland.ppm("PNG") }
+    assert_equal [2, 1, "abcdef"], Wrangle::Hyprland.ppm("P6\n2 1\n255\nabcdef")
+    ["", "abcde", "abcdefg"].each do |bytes|
+      error = assert_raises(Wrangle::DriverUnavailable) { Wrangle::Hyprland.ppm("P6\n2 1\n255\n#{bytes}") }
+      assert_match(/incomplete picture/, error.message)
+    end
   end
 
   def test_no_default_browser_when_xdg_settings_is_missing

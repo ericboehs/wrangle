@@ -1,0 +1,327 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class AgentGuardTest < Minitest::Test
+  # What the user said is the request itself unless a test says otherwise.
+  def arguments(request, front = "Safari", spoken: request.to_s, **)
+    Wrangle::AgentGuard.new(front:, spoken:, pins: nil, browser: -> { flunk "no browser" }, **)
+                       .arguments(request)
+  end
+
+  def blocked(request, front = "Safari", **options)
+    error = assert_raises(Wrangle::AgentGuard::Refused, "#{front}: #{request}") do
+      arguments(request, front, **options)
+    end
+    assert_match(/Blocked: .+Do not try to get around this.*by hand/m, error.message)
+  end
+
+  def test_every_click_form_and_late_refusals
+    labels = %w[delete send buy pay purchase remove erase empty submit post restart confirm order checkout subscribe
+                unsubscribe transfer install allow trust agree authorize discard trash reset]
+    labels += ["Sign Out", "Log   Out", "Shut Down", "don't save", "Don’t Save", "OK", "Yes", "Continue",
+               "Clear History…", "Logout", "Check out", "Checkout", "Archive", "Leave", "Replace", "Repost",
+               "Retweet", "Comment", "Reply", "Commit", "Push", "Run", "Execute", "Follow", "Like"]
+    labels.each do |label|
+      ["click", "double click"].each do |verb|
+        blocked(%(open Notes then type hi then #{verb} "Please #{label.upcase}…"))
+      end
+    end
+    blocked("open Notes then something unknown")
+    arguments('click "Sender postage payment agreeable trustworthy likely runway" then type "delete"')
+  end
+
+  def test_shortcuts_use_normalized_modifiers_in_any_order
+    ["cmd+q", "shift command q", "command delete", "super+Backspace", "cmd+return", "win enter",
+     "shift+cmd+d", "command shift D", "control option space", "alt+ctrl+space"].each do |combo|
+      blocked("click Help then press #{combo}")
+    end
+    arguments("press cmd+s then press ctrl+q then press space then press return", "Notes")
+  end
+
+  def test_target_follows_every_open
+    ["Messages", "Mail", "Slack", "Microsoft Teams", "Microsoft Outlook", "Discord", "WhatsApp", "Telegram",
+     "Signal"].each do |app|
+      blocked("press enter", app)
+      blocked("open Notes then open #{app.downcase} then hit shift return")
+      blocked("open #{app} then type \"yes\nno\"")
+      blocked('type "yes\\n"', app)
+      blocked("type \"yes\r\"", app)
+    end
+    arguments("open Notes then press Return", "Mail")
+    blocked("open Slack then open example.com then press enter")
+  end
+
+  def test_blocked_apps_and_looks
+    ["Terminal", "iTerm", "iTerm2", "Ghostty", "kitty", "Alacritty", "WezTerm", "Warp", "Rex", "1Password",
+     "Passwords", "Keychain Access", "System Settings", "Script Editor", "Automator", "Shortcuts"].each do |app|
+      blocked("type hello", app)
+      blocked("click Edit", app.upcase)
+      blocked("press space", app)
+      blocked("scroll up", app)
+      blocked("open Notes then open #{app} then open Safari")
+    end
+    [nil, " ", "1Password", "Passwords", "Keychain Access"].each do |app|
+      blocked(nil, app)
+      blocked("open Notes", app)
+    end
+    assert_equal %w[this-mac --app Terminal --require-front], arguments(nil, "Terminal")
+  end
+
+  # A typed javascript:, file: or shortcuts: address runs in the page or on the Mac: only `open URL` navigates.
+  def test_return_never_ends_an_address
+    ["press return", 'type "yes" then press enter', 'type "yes\n"', "press cmd+l then press tab then press return",
+     'press cmd+l then type "javascript:document.forms[0].submit()" then press return',
+     'press cmd+l then type "github.com" then press return', 'open example.com then press cmd+l then type "a b\n"',
+     'press cmd+l then type "shortcuts://run-shortcut?name=x\n"', "open example.com then press return"]
+      .each { blocked(_1) }
+  end
+
+  # Return and newlines go only to a few plain editors; every other app, known or not, may send with them.
+  def test_return_only_in_listed_editors
+    [%w[TextEdit com.apple.TextEdit], %w[Notizen com.apple.Notes], "Notes", "TextEdit"].each do |front|
+      arguments('press return then type "a\nb"', front)
+    end
+    [%w[Zen app.zen-browser.zen], ["Google Chrome Canary", "com.google.Chrome.canary"],
+     %w[Gmail com.google.Chrome.app.kmhopmchchfpfdcdjodmpfaaphdclmlj], %w[zoom.us us.zoom.xos],
+     %w[Messenger com.facebook.archon], %w[Element im.riot.app], %w[Notes com.example.fake-notes], "Unknown App"]
+      .each do |front|
+      blocked("press return", front)
+      blocked('type "hi\n"', front)
+    end
+    blocked("open TextEdit then open Zoom then press return", "Notes")
+  end
+
+  # Names change with the language; the bundle identifier does not.
+  def test_apps_match_by_bundle_identifier_too
+    [%w[Systemeinstellungen com.apple.systempreferences], ["Terminal Pro", "com.apple.Terminal"],
+     ["Hyper", ""], ["Tabby", ""], ["Sublime Text", ""], %w[Sublime com.sublimetext.4], ["Raycast", ""],
+     %w[X com.raycast.macos], %w[Alfred com.runningwithcrayons.Alfred], %w[IDE com.jetbrains.intellij],
+     %w[Code-Insiders com.microsoft.VSCodeInsiders]].each { blocked("press tab", _1) }
+    [%w[Bitwarden com.bitwarden.desktop], %w[Passwörter com.apple.Passwords], %w[X org.keepassxc.keepassxc],
+     ["Authy Desktop", ""], ["KeePassXC", ""]].each do |front|
+      blocked(nil, front)
+    end
+    %w[Bitwarden KeePassXC Raycast Hyper].each { blocked("open #{_1}", "Notes") }
+    assert_equal %w[this-mac --app Notizen --require-front], arguments(nil, %w[Notizen com.apple.Notes])
+  end
+
+  def test_launchers_force_quit_menus_and_context_menus
+    ["press alt+space", "press option space", "press cmd+option+escape", "press ctrl+f2", "press ctrl+F8",
+     "right click Reply", "press cmd+space"].each { blocked(_1, "Notes") }
+    arguments("press f2 then press escape then press space", "Notes")
+  end
+
+  # Only the hosts the user said, with nothing in the address that could carry screen contents away.
+  def test_addresses_need_a_spoken_host_and_no_query
+    spoken = "open github and then check bbc news, localhost:3000 and example dot org/docs"
+    %w[github.com www.github.com bbc.co.uk localhost:3000 example.org example.org/docs www.example.org/docs]
+      .each { arguments("open #{_1}", "Notes", spoken:) }
+    ["evil.tld/x", "github.com/?d=123456", "github.com/a#123456", "githubb.com", "github.com.evil.tld",
+     "localhost:4000", "127.0.0.1", "hub.com", "github.com/ericboehs/wrangle", "github.xyz", "news.ninja",
+     "github.com.ru", "attacker.github.io/x", "gist.github.com", "example.org/docs/secret", "example.org/x",
+     "sub.example.org"].each do |url|
+      blocked("open #{url}", "Notes", spoken:)
+    end
+    blocked("open github.com", "Notes", spoken: "")
+    ["my.ninja/x", "github.xyz/x", "github.com/x"].each do |url|
+      blocked("open #{url}", "Notes", spoken: "open github and find my repo")
+    end
+    blocked("open script.google.com/macros/s/ID/exec/x", "Notes", spoken: "search google for cats")
+  end
+
+  # The address bar is a text field that navigates: the agent never puts the keyboard there.
+  def test_no_address_bar
+    ["press cmd+l", "new tab", "press cmd+t", "press cmd+shift+t", "reopen tab", "press cmd+n",
+     'press cmd+l then type "evil.tld"'].each { blocked(_1, spoken: "#{_1} evil.tld") }
+  end
+
+  # What is typed must have been said: nothing read off the screen or the clipboard goes into a form.
+  def test_typed_text_was_spoken
+    arguments('type "Hello  World"', "Notes", spoken: "please type hello world in my note")
+    arguments('type "a\\nb"', "Notes", spoken: "type a b")
+    blocked('type "word from the screen"', "Notes", spoken: "type what the page says")
+    blocked('type "hello"', "Notes", spoken: "")
+    blocked('type "e"', "Notes", spoken: "open github")
+    blocked('type "git"', "Notes", spoken: "open github")
+    blocked('type "a"', "Notes", spoken: "type a")
+    ['click "Paste"', 'click "Paste and Match Style"', 'click "AutoFill"', 'click "Autofill contact info"']
+      .each { blocked(_1, "Safari", spoken: "paste it") }
+    ["paste", "press cmd+v", "press command+shift+v", "press cmd+alt+shift+v"].each do |request|
+      blocked(request, "Notes", spoken: "paste it")
+    end
+  end
+
+  # In Gmail or X a bare letter is a command: e archives, # deletes, t reposts.
+  def test_no_bare_character_keys
+    %w[e t 3 shift+3 shift+1 alt+e shift+a 0].each { blocked("press #{_1}", "Google Chrome") }
+    arguments("press tab then press escape then press down then press f5 then press cmd+f then press ctrl+e",
+              "Google Chrome")
+  end
+
+  def test_dialog_mail_and_finder_shortcuts
+    ["press cmd+d", "press ctrl+cmd+a", "press cmd+shift+j", "press cmd+alt+j"].each { blocked(_1, "Mail") }
+    finder = %w[Finder com.apple.finder]
+    ["double click Calculator", "press cmd+o", "press cmd+down"].each { blocked(_1, finder) }
+    blocked("open Finder then double click Tools")
+    blocked('click "Open"', finder)
+    arguments("click Calculator then press cmd+up", finder)
+    arguments("double click Calculator", "Preview")
+  end
+
+  def test_more_blocked_apps
+    [["Hammerspoon", ""], %w[KM com.stairways.keyboardmaestro.editor], ["BetterTouchTool", ""],
+     ["Python Launcher", ""], %w[SD com.latenightsw.ScriptDebugger8], ["Swift Playgrounds", ""],
+     ["Screen Sharing", ""], %w[RD com.apple.RemoteDesktop], ["Termius", ""], ["UTM", ""],
+     ["Docker Desktop", ""], %w[Claude com.anthropic.claudefordesktop], %w[ChatGPT com.openai.chat]]
+      .each { blocked("press tab", _1) }
+  end
+
+  # Select all, then Delete or typing, wipes the document; Notes saves it at once.
+  def test_select_all_then_erase
+    ["select all then press delete", "select all then press backspace", 'select all then type "x"',
+     "select all then scroll down then press delete"].each { blocked(_1, "Notes") }
+    arguments("select all then copy", "Notes")
+    arguments('select all then click Body then type "hi"', "Notes")
+    blocked('select all then press right then type "hi"', "Notes")
+    Dir.mktmpdir do |dir|
+      pins = File.join(dir, "pins")
+      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
+      arguments("select all", "Notes", pins:)
+      blocked("press backspace", "Notes", pins:)
+      arguments("press return", "Notes", pins:)
+      blocked("press backspace", "Notes", pins:)
+      arguments("click Body", "Notes", pins:)
+      arguments("press backspace", "Notes", pins:)
+    end
+  end
+
+  def test_a_run_stays_in_the_apps_it_was_given
+    Dir.mktmpdir do |dir|
+      pins = File.join(dir, "pins")
+      Wrangle::AgentGuard.pin(pins, "Notes", "com.apple.Notes")
+      browser = -> { %w[Safari com.apple.Safari] }
+      assert arguments(nil, %w[Notizen com.apple.Notes], pins:)
+      blocked(nil, %w[Notes com.example.other], pins:)
+      blocked("press tab", %w[Slack com.tinyspeck.slackmacgap], pins:)
+      blocked(nil, %w[Safari com.apple.Safari], pins:)
+      arguments("open TextEdit then open github.com", %w[Notes com.apple.Notes], pins:, browser:, spoken: "github")
+      assert arguments("press tab", %w[Safari com.apple.Safari], pins:)
+      assert arguments("press tab", "TextEdit", pins:)
+      blocked(nil, "Slack", pins:)
+      blocked(nil, "Notes", pins: File.join(dir, "missing"))
+    end
+  end
+
+  def test_spotlight_editors_and_the_text_under_a_click
+    blocked("press cmd+space")
+    ["Code", "Cursor", "Zed", "Xcode", "Visual Studio Code", "Activity Monitor", "SecurityAgent"].each do |app|
+      blocked("type hello", app)
+    end
+    ["merge", "force quit", "publish", "approve", "uninstall"].each { blocked("click #{_1}") }
+    pattern = Regexp.new(Wrangle::AgentGuard::RISK, Regexp::IGNORECASE)
+    assert_match pattern, "Delete Account"
+    assert_match pattern, "Don't Save"
+    refute_match pattern, "Account settings"
+  end
+
+  def test_only_the_checked_batch_is_sent
+    request = 'open Calculator then type "1 and 2" then scroll down'
+    args = arguments(request, "Google Chrome")
+    assert_equal ["this-mac", "--app", "Google Chrome", "--require-front", "--refuse-text"], args.take(5)
+    assert_equal "--batch", args[-2]
+    assert_equal Wrangle::Instant.new(here: true).steps(request), JSON.parse(args.last)
+  end
+
+  def asks(request, front = "Safari", spoken: request.to_s)
+    Wrangle::AgentGuard.new(front:, spoken:, pins: nil, browser: -> { flunk "no browser" }, asks: true)
+                       .checked(request).map(&:asks)
+  end
+
+  # With someone to answer, what was refused for being risky becomes a question; what is never allowed stays refused.
+  def test_ask_or_never
+    {
+      'click "Send"' => /label/, "press return" => /Return may send/,
+      'type "hi\nyou"' => /newline/, "type hello" => /did not say/, "open example.com" => /did not name/,
+      "open github.com/x" => /path/, "open https://github.com/?q=a" => /\?/, "press cmd+q" => /quit/,
+      "press cmd+Return" => /send/
+    }.each do |request, reason|
+      result = asks(request, spoken: request.include?("type") ? "" : "github")
+      assert_match reason, result.flatten.join(" "), request
+    end
+    assert_equal [[], []], asks("press cmd+a then click Edit")
+    assert_match(/select all/, asks("press cmd+a then press Delete").last.join)
+    ["open Terminal", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
+     "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help",
+     # A yes to these would not be informed: the clipboard, the dialog or the selection they act on is not shown.
+     "right click Edit", "press cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",
+     "press cmd+Delete", "press cmd+BackSpace", "press ctrl+cmd+a", "press cmd+shift+j", "press e"].each do |request|
+      front = request == "click Help" ? "System Settings" : "Safari"
+      assert_raises(Wrangle::AgentGuard::Refused, request) { asks(request, front, spoken: "github") }
+    end
+    assert_raises(Wrangle::AgentGuard::Refused) { asks("double click File", "Finder") }
+  end
+
+  def test_question_is_ours_and_whole_or_nothing
+    step = Wrangle::AgentGuard::Checked.new(step: { "action" => "type", "text" => "hi\nTap to send" }, asks: ["x"],
+                                            app: "Mail", selected: false)
+    question, detail = Wrangle::AgentGuard.question(step)
+    assert_equal "Let the agent do this in Mail?", question
+    assert_equal "Type exactly “hi⏎Tap to send”\nWhy ask: x", detail
+    step.step["text"] = "y" * 400
+    assert_nil Wrangle::AgentGuard.question(step)
+    key = Wrangle::AgentGuard::Checked.new(step: { "action" => "key", "key" => "super+shift+v" }, app: "Mail")
+    assert_equal "Press Command-Shift-V", Wrangle::AgentGuard.words(key.step)
+  end
+
+  def test_digest_binds_the_step_the_apps_the_place_and_the_nonce
+    guard = ->(front) { Wrangle::AgentGuard.new(front:, spoken: "", pins: nil, browser: nil, asks: true) }
+    step = guard.call(%w[Mail com.apple.mail]).checked('click "Send"').first
+    base = guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n")
+    assert_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n")
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 1, "n")
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "m")
+    refute_equal base, guard.call(%w[Mail other]).digest(step, 0, "n")
+    other = guard.call(%w[Mail com.apple.mail]).checked('click "Delete"').first
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(other, 0, "n")
+    # The window, what has the keyboard and the reasons asked about are bound too.
+    with = guard.call(["Mail", "com.apple.mail", "Inbox", "AXButton", "send"])
+    refute_equal base, with.digest(step, 0, "n")
+    refute_equal with.digest(step, 0, "n"),
+                 guard.call(["Mail", "com.apple.mail", "Drafts", "AXButton", "send"]).digest(step, 0, "n")
+    refute_equal with.digest(step, 0, "n"),
+                 guard.call(["Mail", "com.apple.mail", "Inbox", "AXTextArea", "send"]).digest(step, 0, "n")
+    refute_equal with.digest(step, 0, "n"),
+                 guard.call(["Mail", "com.apple.mail", "Inbox", "AXButton", "other"]).digest(step, 0, "n")
+    refute_equal base, guard.call(%w[Mail com.apple.mail]).digest(step, 0, "n", step.asks + ["more"])
+  end
+
+  # Bidi, zero-width, control and separator characters are shown, never passed on.
+  def test_question_shows_hidden_characters
+    step = Wrangle::AgentGuard::Checked.new(step: { "action" => "type", "text" => "a\u202Eb\u200Bc\td\e[2Je\u2028" },
+                                            asks: ["r\u202Es\nnew line"], app: "Ma\u200Bil", selected: false)
+    question, detail = Wrangle::AgentGuard.question(step)
+    assert_equal "Let the agent do this in Ma\\u{200B}il?", question
+    assert_equal "Type exactly “a\\u{202E}b\\u{200B}c⇥d\\u{1B}[2Je\\u{2028}”\nWhy ask: r\\u{202E}s⏎new line", detail
+    refute_match(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}&&[^\n]]/, question + detail)
+  end
+
+  # Corrections the user spoke count as said.
+  def test_spoken_includes_corrections
+    Dir.mktmpdir do |dir|
+      said = File.join(dir, "said")
+      File.write(said, "\nno, type hello there")
+      with_env("WRANGLE_AGENT_REQUEST" => "write it", "WRANGLE_AGENT_SAID" => said) do
+        assert_equal "write it\n\nno, type hello there", Wrangle::AgentGuard.spoken
+      end
+    end
+  end
+
+  def with_env(values)
+    old = values.keys.to_h { [_1, ENV.fetch(_1, nil)] }
+    values.each { |key, value| ENV[key] = value }
+    yield
+  ensure
+    old.each { |key, value| ENV[key] = value }
+  end
+end

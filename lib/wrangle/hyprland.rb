@@ -3,11 +3,16 @@
 require "json"
 require "open3"
 require_relative "errors"
+require_relative "hypr_layers"
+require_relative "hypr_pictures"
+require_relative "hypr_toasts"
 
 module Wrangle
   # This Linux desktop, when it is Hyprland: its windows from hyprctl, pictures from grim, text
   # from wtype, keys and clicks from our own Wayland keyboard and pointer. Omarchy ships the tools.
   class Hyprland
+    extend HyprPictures
+
     # A typed text goes out in pieces, so it stops soon after another window takes the keyboard.
     PIECE = 16
 
@@ -61,6 +66,15 @@ module Wrangle
       now = front
       expect(now) unless @expected
       raise Moved, "#{now ? now["class"] : "nothing"} is in front now" unless now && allowed?(now)
+
+      expect(now)
+    end
+
+    # Keys go to this window, which must be the one in front now: the one a caller confirmed.
+    def pin(address)
+      now = front
+      raise Moved, "#{now ? now["class"] : "nothing"} is in front now, not the window it was for" unless
+        now && now["address"] == address
 
       expect(now)
     end
@@ -140,10 +154,23 @@ module Wrangle
       over = covering(window, area)
       raise Moved, "#{over["class"]} lies over #{window["class"]}; nothing was clicked" if over
 
-      layer = overlay(window, area)
-      raise Moved, "#{layer["namespace"]} lies over #{window["class"]}; nothing was clicked" if layer
+      uncovered!(window, area)
+      # Once more with the pointer there: a toast may have come, or a dock slid out.
+      press_at(*spot, button:, count:, window:) { uncovered!(window, area, drawn: true) }
+    end
 
-      press_at(*spot, button:, count:, window:)
+    # Closes the window keys go to, as Omarchy's Super+W does, but by its address, so never another one. Whether
+    # it is gone: an app may ask about unsaved work first.
+    def close?
+      check!
+      address = @expected
+      dispatch("hl.dsp.window.close({ window = \"address:#{address}\" })", "closewindow", "address:#{address}")
+      20.times do
+        return true if windows.none? { _1["address"] == address }
+
+        @sleeper.call(0.05)
+      end
+      false
     end
 
     # x and y of the desktop as pixels of the focused monitor's picture, as `click` takes them.
@@ -184,35 +211,6 @@ module Wrangle
       width, height = window["size"]
       picture = tool("grim", "-t", "ppm", "-s", "0.5", "-g", "#{x},#{y} #{width}x#{height}", "-")
       picture.b.bytes.each_slice(31).map(&:first)
-    end
-
-    # A PPM from grim: [width, height, bytes].
-    def self.ppm(data)
-      data = data.b
-      head = data.match(/\AP6\s+(\d+)\s+(\d+)\s+\d+\s/n) or raise DriverUnavailable, "grim gave no PPM picture"
-      [Integer(head[1]), Integer(head[2]), data.byteslice(head.end(0)..)]
-    end
-
-    # The very same bytes in box [x, y, w, h] of two details of the same size.
-    def self.same_within?(before, after, box)
-      return false unless before && after && before[0, 2] == after[0, 2]
-
-      width, height = before
-      left = box[0].clamp(0, width)
-      top = box[1].clamp(0, height)
-      right = (box[0] + box[2]).clamp(left, width)
-      bottom = (box[1] + box[3]).clamp(top, height)
-      (top...bottom).all? do |row|
-        at = ((row * width) + left) * 3
-        before[2].byteslice(at, (right - left) * 3) == after[2].byteslice(at, (right - left) * 3)
-      end
-    end
-
-    # More than a blinking cursor.
-    def self.same?(before, after)
-      return false unless before && after && before.length == after.length
-
-      before.zip(after).count { |a, b| (a - b).abs > 8 } * 200 <= before.length
     end
 
     def wait_until(problem, seconds: 8)
@@ -304,12 +302,56 @@ module Wrangle
       end
     end
 
-    # A notification, launcher or on-screen display over area: a layer on top, or an overlay one over a
-    # fullscreen window.
-    def overlay(window, area)
+    # Raises when a notification, launcher or on-screen display lies over area. With drawn: also when one that is
+    # larger than what it shows (HyprLayers) draws something there.
+    def uncovered!(window, area, drawn: false)
+      layers = overlays(window, area)
+      return if layers.empty?
+
+      layer = HyprLayers.solid(layers, area, monitors.to_h do |screen|
+        [screen["name"], [screen.values_at("x", "y"), layout_size(screen)]]
+      end)
+      layer ||= layers.first if drawn && !bare?(window, area, layers)
+      raise Moved, "#{layer["namespace"]} lies over #{window["class"]}; nothing was clicked" if layer
+    end
+
+    def on_levels(screen, levels) = screen["levels"].values_at(*levels).compact.flatten
+
+    # The layers on top at area, each with its monitor's name, or only the overlay ones over a fullscreen window.
+    def overlays(window, area)
       levels = fullscreen?(window) ? %w[3] : %w[2 3]
-      ask("layers").values.flat_map { |screen| screen["levels"].values_at(*levels).compact.flatten }
-                   .find { |layer| overlap?(area, layer.values_at("x", "y", "w", "h")) }
+      ask("layers").flat_map { |name, screen| on_levels(screen, levels).map { _1.merge("monitor" => name) } }
+                   .select { |layer| overlap?(area, layer.values_at("x", "y", "w", "h")) }
+    end
+
+    # Whether the screen shows only the window around area, now or in a moment: the page may move between the two
+    # pictures. A grim that cannot take the window's own picture (before 1.5) proves nothing, so the answer is no.
+    def bare?(window, area, layers)
+      toasts = layers.select { _1["namespace"] == HyprToasts::LAYER }.map { HyprToasts.new(_1, window, beside(window)) }
+      3.times do |turn|
+        @sleeper.call(0.2) if turn.positive?
+        seen = Hash.new { |all, one| all[one] = both_pictures(one) }
+        return false unless seen[window]
+        return true if HyprLayers.bare?(window, area, *seen[window]) && toasts.all? { _1.clear?(area, seen) }
+      end
+      false
+    end
+
+    # A window's own picture and the screen where it is, or nil.
+    def both_pictures(window)
+      alone, ok = @run.call("grim", "-t", "ppm", "-T", window["stableId"].to_s, "-")
+      [Hyprland.ppm(alone), detail(window)] if ok
+    end
+
+    # The other windows that show; a fullscreen or maximised one hides them.
+    def beside(window)
+      return [] unless [0, false, nil].include?(window["fullscreen"])
+
+      shown = monitors.flat_map { [_1.dig("activeWorkspace", "id"), _1.dig("specialWorkspace", "id")] } - [0, nil]
+      windows.select do |other|
+        other["address"] != window["address"] && !other["hidden"] &&
+          (other["pinned"] || shown.include?(other.dig("workspace", "id")))
+      end
     end
 
     # Two [x, y, w, h].
@@ -321,9 +363,10 @@ module Wrangle
       spot.zip(window["at"], window["size"]).all? { |at, start, size| at.between?(start, start + size - 1) }
     end
 
-    # With window: nothing is pressed unless it is in front once the pointer is there.
+    # With window: nothing is pressed unless it is in front once the pointer is there. The block may refuse then too.
     def press_at(*spot, button:, count:, window: nil)
       with_pointer(*spot) do |pointer|
+        yield if block_given?
         if window && front&.fetch("address") != window["address"]
           raise Moved, "#{front&.fetch("class") || "nothing"} came in front under the pointer; nothing was clicked"
         end
@@ -347,6 +390,8 @@ module Wrangle
     # A monitor turned a quarter shows its width as height, as its screenshot does.
     def span(screen) = screen.values_at("width", "height").then { screen["transform"].to_i.odd? ? _1.reverse : _1 }
 
+    def layout_size(screen) = span(screen).map { _1 / screen["scale"] }
+
     def on_desktop(x, y)
       screen = monitor
       width, height = span(screen)
@@ -357,7 +402,7 @@ module Wrangle
     end
 
     def extent
-      monitors.map { |m| span(m).then { |w, h| [m["x"] + (w / m["scale"]), m["y"] + (h / m["scale"])] } }
+      monitors.map { |m| layout_size(m).then { |w, h| [m["x"] + w, m["y"] + h] } }
               .transpose.map { |ends| ends.max.round }
     end
 

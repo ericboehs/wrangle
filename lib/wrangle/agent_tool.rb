@@ -1,0 +1,158 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "json"
+require "open3"
+require "securerandom"
+
+module Wrangle
+  # `wrangle agent-tool act REQUEST [--from N]`, which the agent's extension runs: the batch is checked whole, then
+  # carried out one checked step at a time. A risky step stops the call before it runs, with a question written to
+  # the run's folder; after a yes the extension calls again from that step, so a step already done never runs twice.
+  # Only `wrangle agent` writes the yes, bound to the digest of that one step; the model only ever sets REQUEST.
+  class AgentTool
+    ASK = 4
+    CHECKABLE = %w[click key type].freeze
+    # Not a failure: the user is speaking. Told apart from 0 so no later step runs.
+    PAUSED = 6
+
+    def initialize(dir: ENV.fetch("WRANGLE_AGENT_DIR"), shot: ENV.fetch("WRANGLE_AGENT_SHOT"),
+                   guard: -> { AgentGuard.new }, mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
+      @dir = dir
+      @shot = shot
+      @guard = guard
+      @mac = mac
+    end
+
+    def run(request, from = nil)
+      @request = request
+      pending = take_pending(from)
+      index = from || 0
+      guard = @guard.call
+      plan = guard.checked(request, from: index, selected: pending&.fetch("selected", nil))
+      approved = pending && approved?(guard, plan.first, index, pending) ? pending["reasons"] : nil
+      refuse("the screen changed since you asked; nothing was done") if pending && !approved
+      last = index + plan.size
+      loop do
+        status = step(guard, plan.first, index, approved)
+        return status unless status.zero?
+
+        index += 1
+        return 0 if index == last
+
+        approved = nil
+        selected = plan[1].selected
+        guard = @guard.call
+        plan = guard.checked(request, from: index, selected:)
+      end
+    rescue AgentGuard::Refused => e
+      warn e.message
+      2
+    end
+
+    # The reasons on the Mac tool's last question line, or nil. Only the last counts: a page cannot add one.
+    def self.asked(err)
+      line = err.to_s.lines.grep(/\AAsks?: /).last&.chomp
+      return unless line
+      return [line.delete_prefix("Ask: ").strip] if line.start_with?("Ask: ")
+
+      reasons = JSON.parse(line.delete_prefix("Asks: "))
+      reasons if reasons.is_a?(Array) && reasons.any? && reasons.all?(String)
+    rescue JSON::ParserError
+      nil
+    end
+
+    private
+
+    # Nonzero stops the call: a question, a pause or a failure. Zero carries on with the next step. `approved`: the
+    # reasons the user said yes to for this step, or nil. The Mac tool's checks run all the same: a yes waives only
+    # a question it asks with exactly one of those reasons, never what it always refuses.
+    def step(guard, checked, index, approved)
+      return paused(index) if File.exist?(path("hold"))
+      return before_asking(guard, checked, index) if checked.asks.any? && !approved
+
+      err, status = mac(guard, checked, approved)
+      asked = status.exitstatus == ASK && self.class.asked(err)
+      return ask(guard, checked, index, (checked.asks + Array(approved) + asked).uniq) if asked
+      return 0 if status.success?
+
+      warn(err)
+      # 4 means a question is waiting; with no Ask line there is none, so it is a plain failure.
+      status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
+    end
+
+    # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
+    # first with --check-only, which sends nothing, so the user is asked once about all of them.
+    def before_asking(guard, checked, index)
+      # Only a click, a key or typing has checks of the Mac tool's own; an address has the guard's reasons alone.
+      return ask(guard, checked, index, checked.asks) unless CHECKABLE.include?(checked.step["action"])
+
+      out, err, status = @mac.call(guard.look + AgentGuard::STRICT +
+                                   ["--check-only", "--batch", JSON.generate([checked.step])])
+      found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))
+      return ask(guard, checked, index, (checked.asks + found).uniq) if found
+
+      $stdout.print(out)
+      warn(err)
+      status.exitstatus.nil? || status.exitstatus == ASK ? 1 : status.exitstatus
+    end
+
+    def mac(guard, checked, approved)
+      waive = Array(approved).flat_map { ["--allow-ask", _1] }
+      batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
+      out, err, status = @mac.call(guard.look + AgentGuard::STRICT + waive + batch)
+      $stdout.print(out)
+      [err, status]
+    end
+
+    def path(name) = File.join(@dir, name)
+
+    # A question and its yes last for one call only: whatever happens, both are gone afterwards.
+    def take_pending(from)
+      pending = JSON.parse(File.read(path("pending.json"))) if File.exist?(path("pending.json"))
+      pending&.store("yes", File.read(path("approved")).strip) if File.exist?(path("approved"))
+      FileUtils.rm_f([path("pending.json"), path("approved")])
+      return unless from
+      return pending if pending && pending["from"] == from
+
+      refuse("nothing was asked about step #{from + 1}")
+    end
+
+    # The yes must be for this digest, and must cover every reason the guard now has about the step.
+    def approved?(guard, step, index, pending)
+      reasons = pending["reasons"]
+      return false unless reasons.is_a?(Array) && (step.asks - reasons).empty?
+
+      digest = guard.digest(step, index, pending["nonce"], reasons)
+      pending["digest"] == digest && pending["yes"] == digest
+    end
+
+    def ask(guard, step, index, reasons)
+      question, detail = AgentGuard.question(step, reasons)
+      refuse("too long to show the user in full; tell them to do it by hand") unless question
+      nonce = SecureRandom.hex(16)
+      File.write(path("pending.json"),
+                 JSON.generate(from: index, nonce:, digest: guard.digest(step, index, nonce, reasons), reasons:,
+                               selected: step.selected, question:, detail:, done: done(index)), perm: 0o600)
+      ASK
+    end
+
+    def paused(index)
+      puts "Paused before step #{index + 1}: the user is speaking. That step and the rest were not done; " \
+           "follow what they say next. #{done(index)}".strip
+      PAUSED
+    end
+
+    # The steps of this request that already ran, so the model does not run them again.
+    def done(index)
+      return "" if index.zero?
+
+      steps = Instant.new(here: true).steps(@request).first(index).map { AgentGuard.visible(AgentGuard.words(_1)) }
+      "Already done, do not do again: #{steps.join("; ")}."
+    end
+
+    def refuse(reason)
+      raise AgentGuard::Refused, "Blocked: #{reason}. Do not try to get around this. Tell the user what to do by hand."
+    end
+  end
+end

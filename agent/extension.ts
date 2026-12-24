@@ -1,0 +1,89 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { execFile } from "node:child_process";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+
+// Keep subprocesses in pi's process group so Stop reaches the Mac helper too.
+const run = promisify(execFile);
+// From `wrangle agent-tool`: a question is waiting in the run's folder, or the user is speaking.
+const ASK = 4;
+const PAUSED = 6;
+
+export default function (pi: ExtensionAPI) {
+  const ruby = process.env.WRANGLE_AGENT_RUBY!;
+  const script = process.env.WRANGLE_AGENT_SCRIPT!;
+  const shot = process.env.WRANGLE_AGENT_SHOT!;
+  const dir = process.env.WRANGLE_AGENT_DIR!;
+  let actions = 0;
+
+  const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "");
+  const sleep = (ms: number, signal?: AbortSignal) =>
+    new Promise((done) => { const timer = setTimeout(done, ms); signal?.addEventListener("abort", () => { clearTimeout(timer); done(undefined); }); });
+
+  // Runs the tool; a question or a pause comes back as its exit code, anything else that fails throws.
+  async function call(args: string[], signal?: AbortSignal) {
+    try {
+      const { stdout } = await run(ruby, [script, "agent-tool", ...args], { signal });
+      return { stdout, code: 0 };
+    } catch (error: any) {
+      if (error.code === ASK || error.code === PAUSED) return { stdout: error.stdout ?? "", code: error.code };
+      throw new Error(error.stderr?.trim() || error.stdout?.trim() || error.message);
+    }
+  }
+
+  async function result(text: string, signal?: AbortSignal) {
+    const content: any[] = [{ type: "text" as const, text: text.replace(/^shot .*$/gm, "").trim() || "Front app" }];
+    try {
+      await run("/usr/bin/sips", ["--resampleWidth", "1400", shot], { signal });
+      content.push({ type: "image" as const, data: (await readFile(shot)).toString("base64"), mimeType: "image/jpeg" });
+    } catch {
+      // No step ran, so there is no new picture.
+    }
+    return { content, details: {} };
+  }
+
+  const exists = (name: string) => readFile(join(dir, name)).then(() => true, () => false);
+
+  // While the user speaks a correction nothing runs. If they said one meanwhile, this step is dropped for it.
+  async function corrected(signal?: AbortSignal) {
+    const before = await read("corrections");
+    while (!signal?.aborted && (await exists("hold"))) await sleep(100, signal);
+    return (await read("corrections")) !== before;
+  }
+
+  pi.registerTool({
+    name: "screen", label: "Look", executionMode: "sequential",
+    description: "Look at the front app and menu bar without sending input.",
+    parameters: Type.Object({}),
+    async execute(_, __, signal) {
+      await rm(shot, { force: true });
+      return result((await call(["look"], signal)).stdout, signal);
+    },
+  });
+  pi.registerTool({
+    name: "act", label: "Act", executionMode: "sequential",
+    description: 'Act and see the result. Use click "label", double click, type "text", press cmd+f, scroll down/up, open APP or URL (with a path or query, in full: https://site.com/path?q=1). Join with then.',
+    parameters: Type.Object({ request: Type.String({ minLength: 1 }) }),
+    async execute(_, { request }, signal, __, ctx) {
+      if (++actions > 20) throw new Error("20 actions reached. Stop and tell the user what remains to do by hand.");
+      if (await corrected(signal)) return result("Not done: the user gave a correction. Follow it instead.", signal);
+      await rm(shot, { force: true });
+      let output = "";
+      let args = ["act", request];
+      for (;;) {
+        const { stdout, code } = await call(args, signal);
+        output += stdout;
+        if (code !== ASK) return result(output, signal);
+        // The words are the guard's, from the step it checked; `wrangle agent` reads them from the same file.
+        const pending = JSON.parse(await read("pending.json"));
+        if (!(await ctx.ui.confirm(pending.question, pending.detail, { signal }))) {
+          return result(`${output}\nThe user said no to: ${pending.detail.split("\n")[0]}. That step and the rest were not done. ${pending.done ? `${pending.done} ` : ""}` +
+            "Do not try another way to do the same thing; ask in your answer if it is still needed.", signal);
+        }
+        args = ["act", request, "--from", String(pending.from)];
+      }
+    },
+  });
+}

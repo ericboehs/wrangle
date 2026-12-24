@@ -39,6 +39,29 @@ class InstantTest < Minitest::Test
                  linux("click File then click Save As, type report and press enter")
   end
 
+  def test_a_full_stop_that_ends_the_sentence_is_not_part_of_a_name
+    assert_equal [%w[click Save]], linux("Click Save.")
+    assert_equal [["click", "Open Settings", 2]], linux("Double click Open Settings.")
+    assert_equal [%w[click Save], %w[type hi.]], linux("Click Save. Then type hi.")
+    assert_equal [%w[click Save]], linux('click "Save".')
+    assert_equal [%w[click Save.]], linux('click "Save."'), "a quoted name is kept as said"
+    assert_equal [["click", "Save As..."]], linux("click Save As...")
+    refused("click .")
+  end
+
+  def test_close_the_window
+    requests = ["close window", "Close the window.", "close this window", "please close the window"]
+    here = ->(options, request) { Wrangle::Instant.new(here: true, **options).steps(request).map { short(_1) } }
+    requests.each do |request|
+      assert_equal [%w[key super+w]], here.call({}, request), request
+      assert_equal [%w[key super+w]], mac(request), request
+      assert_equal [%w[key super+w]], linux(request), request
+      assert_equal [%w[close]], here.call({ linux: true }, request), request
+    end
+    assert_equal [["click", "close window"]], linux("click close window")
+    refused("close all windows")
+  end
+
   def test_quoted_text_is_kept_whole
     assert_equal [["type", "Salt and pepper, then Tea"]], linux('type "Salt and pepper, then Tea"')
     assert_equal [["click", "Find and Replace"]], linux('click "Find and Replace"')
@@ -84,11 +107,35 @@ class InstantTest < Minitest::Test
     end
   end
 
+  def test_hiding_an_app_by_name_is_only_for_this_mac
+    mac = Wrangle::Instant.new(here: true)
+    assert_equal [{ "action" => "hide", "app" => "Slack" }], mac.steps("Hide Slack.")
+    ["hide", "hide this app", "hide the window"].each { assert_equal "super+h", mac.steps(_1).first["key"] }
+    ["hide the sidebar", "hide all", "hide others"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood) { mac.steps(request) }
+    end
+    [Wrangle::Instant.new(here: true, linux: true), Wrangle::Instant.new(mac: true)].each do |other|
+      assert_raises(Wrangle::Instant::NotUnderstood) { other.steps("hide Slack") }
+    end
+  end
+
   def test_clicks_and_apps
     assert_equal [["click", "Photo", 2]], linux("double click Photo")
     assert_equal [%w[click Photo right]], linux("right click on Photo")
     assert_equal [%w[key super+space], %w[type calculator], %w[key Return]], linux("open calculator")
     assert_match(/WRANGLE_VNC_LAUNCHER/, refused("open calculator"))
     assert_equal [%w[key ctrl+l], ["type", "127.0.0.1:8123\n"]], linux("open 127.0.0.1:8123")
+  end
+
+  # What the voice app sends after its cleanup of Parakeet's sentences (voice/Sources/VoiceCore/Spoken.swift).
+  def test_the_voice_apps_cleaned_transcripts
+    here = ->(request) { Wrangle::Instant.new(here: true).steps(request).map { short(_1) } }
+    assert_equal [%w[hide slack]], here.call("Hide slack")
+    assert_equal [%w[open https://github.com]], here.call("Open github.com")
+    assert_equal [%w[key super+shift+t]], here.call("Press Command Shift T")
+    assert_equal [%w[click Submit]], here.call("Click Submit")
+    assert_equal [["click", "save", 2]], here.call("Double click save")
+    assert_equal [%w[open Safari], ["type", "hello world"]], here.call("Open Safari, then type hello world")
+    assert_equal [%w[open Safari], %w[key Return]], here.call("Open Safari, Then press Enter")
   end
 end

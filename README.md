@@ -848,7 +848,7 @@ the selected file). In more detail:
   Info in Finder. Open in Finder, an item that is turned off, and one that cannot be read or that the screen and
   accessibility name differently are refused. Your yes is for the menu that was open then: in another one, also one with
   the same item, it asks again. In a menu a page draws itself, the first click after the right click follows the same
-  rule, but its menus cannot be told apart.
+  rule, but its menus cannot be told apart. An item with a submenu needs no click: macOS opens it for the mouse.
 - Return and typed newlines go without a question only in TextEdit and Notes. Pages are reached with
   `open ADDRESS`, never by typing into the address bar.
 - It opens only `http(s)` addresses. Without a question, only for the site you said: the name with its ending

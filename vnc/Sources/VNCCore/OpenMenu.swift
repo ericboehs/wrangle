@@ -76,6 +76,11 @@ public enum OpenMenu {
         name.range(of: #"\bopen\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Whether a submenu with this frame is on the screen: a closed one still tells of a frame, but has no window.
+    public static func shows(_ submenu: CGRect, beside menu: Int, windows: [(number: Int, box: CGRect)]) -> Bool {
+        !submenu.isEmpty && windows.contains { $0.number != menu && $0.box.contains(CGPoint(x: submenu.midX, y: submenu.midY)) }
+    }
+
     // MARK: The reason
 
     /// `it picks "Move To" > "Archive" in a menu (#tag)`: the guard reads this form (agent_menus.rb), so it changes

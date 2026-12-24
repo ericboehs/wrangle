@@ -105,6 +105,18 @@ final class OpenMenuTests: XCTestCase {
         XCTAssertTrue(two.hasPrefix("it picks something in a menu that reads \"Remove all\""), two)
     }
 
+    /// macOS opens a submenu for the mouse alone; the click that would follow finds other text beside the item.
+    func testASubmenuIsOpenOnceAWindowOfItsOwnShowsIt() {
+        let menu = (number: 7, box: CGRect(x: 307, y: 194, width: 303, height: 291))
+        let other = (number: 8, box: CGRect(x: 455, y: 242, width: 218, height: 208))
+        let submenu = CGRect(x: 493, y: 282, width: 142, height: 60)
+        XCTAssertTrue(OpenMenu.shows(submenu, beside: 7, windows: [other, menu]))
+        XCTAssertFalse(OpenMenu.shows(submenu, beside: 7, windows: [menu]))
+        XCTAssertFalse(OpenMenu.shows(.zero, beside: 7, windows: [other, menu]))
+        // The submenu of another item is still up.
+        XCTAssertFalse(OpenMenu.shows(submenu.offsetBy(dx: 0, dy: 300), beside: 7, windows: [other, menu]))
+    }
+
     func testOnlyEscapeAloneClosesAMenu() {
         XCTAssertTrue(OpenMenu.closes([Keysyms.escape]))
         for keys in [[Keysyms.return], [Keysyms.down], [0x20], [Keysyms.meta, Keysyms.escape], [Keysyms.meta, 0x63]] {

@@ -567,53 +567,134 @@ screen changed within a second, on a VM too; it says nothing when the screen was
 installing or updating wrangle can take up to a minute, while macOS prepares its text reader; after that a look
 takes about 0.1 s.
 
-**Push to talk (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
-Quit from the microphone menu, then start `wrangle voice` to act. Tap **Control–Option–Space**, speak, and
-tap it again to send (a recording left open is dropped after a minute); a small panel at the bottom of the screen shows what happens. Try “new tab”, “hide Slack” or “open Calculator, then type 12 plus 7”.
+**Voice sessions (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
+Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–Option–Space** once: a session
+starts, the microphone stays open and a “Listening” panel stays up at the top of the screen. Each sentence is acted on
+when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), with nothing to send; what happened
+shows under the panel. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
+are dropped, unless the agent just asked you something. A sentence said while a local command still runs waits and
+runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
+now”, “I said stop”, “stop typing”: any short sentence with “stop” in it, but not “stop the music”, “the video”,
+“the timer” or “recording”), or press Esc, to stop only what is running, even in the
+middle of typing: the panel says “Stopped” once it really has;
+say **“stop listening”**, tap Control–Option–Space again, or say nothing for two minutes (while nothing runs) to end
+the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs
+or a question is up. If another app starts using a microphone (a call), the session pauses and says so until it
+lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only Control–Option–Space and Esc work.
+Background audio helpers that use no input device do not count as a call; if macOS cannot say whether one does, it
+counts as a call for about five seconds at most. When headphones come or go and stop the microphone, or no sound
+arrives for two seconds (four after a change), it is opened again, and a question that was up is a no.
 
-**Speech.** While you speak, the panel shows Apple's live transcript; when you send, [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
-(through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes the whole
-recording and its words are used. **The first start downloads the model, about 630 MB, once** (to
+**Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
+your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and spoken at least 1.2 s after
+the question appeared, so nothing said before it (a sentence already under way, a late transcript, an earlier
+answer, the half second kept before speech) can approve it. A yes that came too soon, or as “yeah” or “yes please”,
+allows nothing but leaves the question up, and the panel asks for a plain “yes” again. “No”, anything else, Esc, or 30 s
+of quiet is no. The
+microphone uses macOS voice processing, which takes the Mac's own sound out of it, so a video or a reply read
+aloud cannot answer (other apps are ducked as little as macOS allows); if voice processing cannot be turned on, the
+panel says so and spoken yes is off: every question is then a no. Someone else in the room saying “yes” while a
+question is up is not ruled out. Answers from your agent sessions are only shown, not read aloud, during a session.
+
+**Speech.** FluidAudio's voice detector finds where each sentence starts and ends; [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
+(through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes it, with
+a live guess on the panel while you speak. **The first start downloads the model, about 630 MB, once** (to
 `~/Library/Application Support/FluidAudio/Models`), and the first build fetches FluidAudio from GitHub. Until the
 model is ready, or if it fails to load, Apple's installed US English model is used and the panel says so.
 Parakeet listens a little harder for the names of your installed and running apps and for the command words; names
 made of ordinary words (Notes, Slack, Visual Studio Code) are left out so they can't replace what you said.
 `--speech apple` uses Apple's recognizer only and loads nothing; `--no-vocabulary` turns the app names off. To
 compare, `wrangle voice --speech parakeet|apple --transcribe FILE` prints what either one hears in a file, and
-`--keep DIR` saves each recording as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
+`--keep DIR` saves each sentence as a WAV next to a JSON of what Apple and Parakeet heard (readable only by you).
+`--heard TEXT` acts on TEXT as one sentence, once you press the shortcut, and ends the session.
+
+**Test build.** `wrangle voice --test-build` builds and starts a second app, “Wrangle Voice Test”, with its own folder,
+build cache and bundle identifier; it never replaces the real one. Only it takes `--audio`, because a “yes” in an audio
+file counts there: the real app has no such code and refuses the flag. `--audio FILE` (repeatable) feeds audio files in
+place of the microphone and starts a session by itself (as does `--heard` in this build);
+between files `--audio question`, `idle` or `working` waits (in silence) until a question is up (then 2 s more),
+nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. Only your own files that no one
+else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
+counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included).
 
 Recognition happens on this Mac. It understands the same requests as `wrangle do`, in the front app unless you open one.
 The app in front is settled while the panel shows the steps, and the request runs only if that app is still in
-front. Clicks like Send, Delete, Archive or Log Out and Command–Q, Command–Delete or Command–Backspace need a short
-tap within eight seconds; the question names the app. Holding the key instead drops the question and starts a new
-recording, so retrying never approves. Esc cancels listening or confirmation. Everything else runs at once, typing
-and pressing Return included, so mind what is in front. Tap the talk key or use **Stop** in the menu to interrupt
-a request; it can't undo steps already sent. Stopping lets go of any key or button the request was holding.
+front; it is settled again for every sentence. A spoken yes is needed, and the question names the app, for clicks on the
+words the agent asks about (Send, Delete, Reply, Publish, Place order…, listed below) and Sign Out or Log Out; for
+Command–Delete and Command–Backspace; for Shift–Command–D in Mail, which sends; for Return, or a typed newline, in Messages, Slack, Teams, Mail, Outlook,
+Discord, WhatsApp, Signal and Telegram; and for Command–Return anywhere but TextEdit and Notes. Everything else runs at
+once, so mind what is in front: Return in a chat on a web page is not recognised. Say “stop”, press Esc, or end the session to interrupt a request; it
+can't undo steps already sent. Stopping lets go of any key or button the request was holding.
+
+**Ask your agents.** If you run named [pi](https://github.com/earendil-works/pi) sessions with pi-agent-link,
+say “ask Builder what broke the build”, “tell Wrangler to run the tests”, or “ask my agents who is busy” /
+“which agents are running”. The spoken name is matched against the live sessions (any case, part of the name, one
+letter wrong); when none or several match, the panel says so and names them instead of guessing. Status questions
+that name exactly one live session go to it too, as “What's your status?”: “what's Builder doing”, “Wrangler
+status”, “check on Builder”, “how's Wrangler going”, “go to Builder and ask it for a status update”; a leading
+“hey”, “ok”, “please” or “could you” before ask/tell is fine. A request that names no live agent (“check on
+Safari”, “what's the status of my build”) is handled as before. Before anything is sent the panel shows
+`Ask <full name>: “<exact words>”`; say “yes” to send it, or anything else (or Esc) for no. Listing needs no yes. While it waits you can keep using the app; the answer appears in the panel marked `›`,
+and its first sentence or two are read aloud (Esc stops the voice; `--no-speak` turns it off). Long answers are cut,
+and no answer in two minutes says so. Answers are only shown and spoken: control, bidi and zero-width characters
+are removed and nothing in them is run. The message goes as from `Wrangle Voice` and says you spoke it. The relay
+is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the panel says agents are not set up.
+`wrangle agents list|parse|ask` is the same from a terminal.
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
-request. Read the transcript and the app it names, then tap the talk key within eight seconds to approve, or press
-Esc to cancel; holding the key drops it. What the agent says shows marked `Agent ›`, so it cannot pass for one of
-these questions. `--dry-run` never starts pi. Use `--agent-model M` to override pi's model. Install and configure pi
+request. Read the transcript and the app it names, then say “yes” to approve; anything else, Esc or 30 s is no. What the agent says shows marked `Agent ›`, so it cannot pass for one of
+these questions. `--dry-run` never starts pi.
+`--agent-direct` skips that offer: a sentence of two words or more that `wrangle do` cannot parse goes to pi at once,
+with what was heard on the panel and Esc to stop it. Risky steps are still asked about, but pi does get a picture of
+the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
 on your PATH or set `WRANGLE_PI` to its executable.
+
+**A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
+other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the
+answer. It is told to answer nothing when a sentence was clearly not meant for it. Each sentence is still a request
+of its own, as strict as before: the app in front is pinned again, only the words of that sentence and its
+corrections may be typed (not the whole conversation), its risky steps are asked about, and it has its own five
+minutes and 20 actions. An agent that crashed or ran out of time is started again on the next sentence.
 
 While the agent works:
 
-- **Correct it.** Tap the talk key, speak, tap again to send. While you speak no further step runs; your words reach
-  the agent before its next move and count as said (it may type them and open sites they name). A correction of
-  just "stop" or "cancel" stops it. Esc while speaking drops only the correction; Esc otherwise stops the agent, and
-  so does **Stop** in the menu.
+- **Correct it by talking.** As soon as you start speaking it holds at its next step; what you said reaches it before
+  its next move and counts as said (it may type it and open sites it names). If nothing was heard after all, it goes
+  on. “Wait” or “hold on” keeps it held until your next sentence. “Stop” stops it; the session stays.
+- **Using the mouse or keyboard pauses it** until you say something (a cough does not count; input this app's own tools send does not count;
+  only that you used them is noticed, never what you typed, and nothing is kept).
 - **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the
-  whole text it will type or the whole address it will open. A tap allows **exactly that one step, once**; Esc is no
-  and the agent carries on (told not to do the same thing another way); holding the key says no and lets you speak a
-  correction. A tap that begins within 1.2 s of the question appearing is ignored, in case you were reaching to talk,
-  and an unanswered question is a no after 30 s. Time spent on questions and corrections does not count against the
-  agent's five minutes.
+  whole text it will type or the whole address it will open. A spoken yes allows **exactly that one step, once**;
+  “no”, Esc or 30 s is no and the agent carries on (told not to do the same thing another way); anything else is a
+  no and a correction. Time spent on questions and corrections does not count against the agent's five minutes,
+  holding only up to two minutes.
+
+**Show me, not do it.** Ask where something is or how to do something ("where is the search bar?", "circle the
+Save button", "show me how to change the font") and the agent draws on the screen instead of clicking: a
+hand-drawn circle, box, arrow or short label, a few numbered for steps, on text it reads on the screen or on a
+point of the picture it saw (mapped to screen points, Retina included). Drawing sends no input, so it is never
+asked about. The drawing is click-through, never takes the keyboard, shows on every space, and goes on your
+next request, before each step the agent acts in, whenever a question is up, and 15 s after the last mark (Esc
+stays yours once the agent is done). It never appears in the agent's own
+pictures, which hold only the app in front and the menu bar. Because the agent reads pages that may be hostile, a
+drawing cannot pass for the panel: it is always below the panel's window level and kept out of its area (labels
+60 points away, so no words sit beside it; a mark the panel grows over goes at once), outlines only with no filled
+areas, at most five marks, no outline bigger than 480×320 points, labels only a step number or at most 24 letters,
+digits and plain punctuation with no risky word (send, delete, OK…) and no control or bidi characters, placed beside
+their target and never over other text on the screen. A point of the picture is the centre of its mark, and is
+refused once the app has moved to another display. Only the voice app draws: the
+`draw` tool and its words are offered with `--protocol` alone.
 
 From a terminal, `wrangle agent "REQUEST" [--app NAME] [--model M]` starts immediately, without confirmation, in the
 app in front (which must be NAME, if given). At a terminal it asks the same questions as `Allow? [y/N]`; when its
 input is not a terminal it refuses those steps instead. `--protocol` is the voice app's line-JSON interface: out
-`step`, `ask {id, question, detail}`, `done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
-`resume` and `stop`. The model's words travel only in `step` and `done` texts; a question's words are composed by
+`step`, `ask {id, question, detail}`, `draw {marks: [{shape, x, y, w, h, label}]}` (top-left screen points),
+`done {text}` and `failed {text}`; in `answer {id, yes}`, `say {text}`, `hold`,
+`resume` and `stop`. `wrangle agent --session [--model M]` is the same for a whole voice session: in, also
+`request {id, text, app}` for each sentence (`stop` ends only the current one; end of input ends the session); out,
+one `done` (with `silent: true` and no text when the sentence was not for the agent) or `failed` per request, once
+everything it ran has exited. Every line about a request carries its id as `request`.
+The model's words travel only in `step` and `done` texts; a question's words are composed by
 Wrangle from the checked step.
 
 **The request and pictures of the front app and menu bar go to the model provider pi is configured to use.**
@@ -621,11 +702,21 @@ That can include private text, other windows of the same app and any apps the ag
 and make up to 20 action requests in five minutes of its own time. Each action uses the `wrangle do` grammar.
 Wrangle checks the whole action before running any of it, then runs it one step at a time, so a question comes
 before a step and never in the middle of one, and steps already done never run again after it. It checks for risky
-words (Send, Delete, OK, Continue, Archive and more) in click labels, and again reads the line of text a click lands
-on and the control under the pointer just before the button goes down.
+words in click labels, and again reads the line of text a click lands on and the control under the pointer just
+before the button goes down. The words: delete, remove, erase, empty, trash, discard, reset, don't save, send,
+submit, post, reply, publish, repost, retweet, buy, pay, purchase, order, check out, subscribe, unsubscribe,
+transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge and deploy. A generic
+button (OK, Yes, Continue, Confirm, Accept, Agree, Approve, Proceed, Sure, I understand, Got it), by its label or
+the OCR line where it is, is judged by its dialog: clicking it, pressing it with Space or Return, or Return when it
+is the default button asks only when the nearest sheet or dialog around it (on a web page, the nearest group with a
+message of its own outside its buttons and links, not the whole page) says one of those words, read by
+accessibility and OCR inside it together, and asks when that dialog cannot be read: nothing but its title and
+buttons, a read cut short at 300 elements, or a slow app past its time budget. A menu item (menu bar or context
+menu) titled paste or auto-fill, or with the Command–V shortcut, always asks: Command–V itself is never allowed.
 
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
-the pointer or with the keyboard, Return where a dialog's default button is risky, Return or a newline outside
+the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's
+default button is risky, Return or a newline outside
 TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
 Command–Return, and Delete or typing right after Select All. The question quotes only the risky word it found (at
 most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.

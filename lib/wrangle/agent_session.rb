@@ -1,0 +1,247 @@
+# frozen_string_literal: true
+
+require "json"
+require "tmpdir"
+require "fileutils"
+
+module Wrangle
+  # `wrangle agent --session`: one pi for a whole voice session, so a later sentence can refer to an earlier one
+  # ("no, the other one"). Each sentence is a request of its own, as strict as a `wrangle agent` run: the app in
+  # front is pinned again, only its words (and its corrections) may be typed, its risky steps are asked about,
+  # and it has its own time and hold limits. A request that times out ends the session's pi; the app starts a new
+  # one for the next sentence.
+  #
+  # In (one JSON object a line): `request {id, text, app}`, and as for --protocol `answer`, `say`, `hold`, `resume`,
+  # `stop` (only the current request). End of input ends the session. Out: as for --protocol, and `done` or
+  # `failed` once per request, after everything it ran has exited; every line about a request carries its id as
+  # `request`. A `done` with `silent: true` and no text means the sentence was not for the agent.
+  class AgentSession < AgentCommand
+    SILENT = "(silent)"
+    PROMPT = <<~TEXT
+      This is a spoken conversation: each user message is one sentence the user said, while looking at their Mac.
+      A sentence may follow up on or correct an earlier one ("no, the other one"); act on the latest. If you need
+      to know something, ask one short question in your answer and stop; their next sentence answers it. Never
+      ask for permission for a step: Wrangle asks the user itself before a risky step runs. Some sentences are not
+      meant for you (talk to someone else, a TV, thinking aloud): when a sentence is clearly not for you, do
+      nothing and answer exactly #{SILENT}.
+    TEXT
+    # Per request: what the run's folder holds about it, gone before the next one starts.
+    LEFT_OVER = %w[pins.selected hold approved pending.json corrections drawing.json screen.jpg].freeze
+    # After a stop, pi has this long to settle before it is ended.
+    SETTLE = 5
+
+    def initialize(settle: SETTLE, **)
+      super(**)
+      @settle = settle
+    end
+
+    def run(argv)
+      @protocol = true
+      @asks = true
+      model = session_model(argv) or return warn(USAGE) || 2
+      return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
+
+      Dir.mktmpdir("wrangle-agent") do |dir|
+        @dir = dir
+        [path("pins"), path("said")].each { File.write(_1, "", perm: 0o600) }
+        env = { "WRANGLE_AGENT_RUBY" => RbConfig.ruby, "WRANGLE_AGENT_SCRIPT" => EXE,
+                "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_PINS" => path("pins"),
+                "WRANGLE_AGENT_REQUEST" => "", "WRANGLE_AGENT_DIR" => dir, "WRANGLE_AGENT_SAID" => path("said"),
+                "WRANGLE_AGENT_ASKS" => "1", "WRANGLE_AGENT_DRAWS" => "1" }
+        session(env, command(model == true ? nil : model))
+      end
+    rescue Errno::ENOENT, Errno::EACCES
+      failed("Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI.") || 5
+    end
+
+    private
+
+    # true without a model, the model with --model M, nil for anything else.
+    def session_model(argv)
+      rest = argv - ["--session"]
+      return true if rest.empty?
+
+      rest[1] if rest.size == 2 && rest[0] == "--model" && !rest[1].to_s.empty?
+    end
+
+    def command(model)
+      args = super
+      prompt = args.index("--system-prompt") + 1
+      args[prompt] = args[prompt].sub(/Never ask for permission\s+yourself.*?what\s+they\s+asked\.\s*/m, "") + PROMPT
+      args
+    end
+
+    def session(env, args)
+      input, @to_pi = IO.pipe
+      reader, writer = IO.pipe(Encoding::UTF_8)
+      traps = %w[TERM INT].to_h { |sig| [sig, Signal.trap(sig) { @queue << [:quit] }] }
+      @pid = Process.spawn(env, @pi, *args, in: input, out: writer, pgroup: true)
+      [input, writer].each(&:close)
+      threads = [Thread.new { watch_requests }, Thread.new { relay(reader, :pi) },
+                 Thread.new { relay(@input, :app) and @queue << [:quit] }]
+      status = serve
+      # Said only now: until pi and its tools have gone, something may still be typing.
+      clean_up(threads, traps, [reader, writer, @to_pi])
+      @request ? failed(@failure || "The agent stopped") : status
+    ensure
+      clean_up(threads, traps, [reader, writer, @to_pi])
+    end
+
+    # Until the app goes, pi ends, or a request has to be ended by ending pi. 0 when the app ended the session.
+    def serve
+      loop do
+        kind, value = @queue.pop
+        case kind
+        when :end then return 1
+        when :quit then return 0
+        when :pi then pi_event(JSON.parse(value))
+        when :app then session_event(parse_line(value))
+        when :timeout then answered(value, false)
+        when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
+        when :wedged then return give_up("The agent did not stop") if @request.equal?(value)
+        end
+      end
+    rescue JSON::ParserError
+      give_up("Invalid JSON from pi")
+    end
+
+    def give_up(reason)
+      @failure = reason
+      1
+    end
+
+    def session_event(data)
+      return app_event(data) unless data["type"] == "request"
+
+      start(data["id"], data["text"].to_s.strip, data["app"].to_s)
+    end
+
+    # Whatever is said about a request names it, so the app never takes an old one's end for the new one's.
+    def emit(type, **fields) = super(type, **{ request: @request&.dig(:id) }.compact, **fields)
+
+    # Answers, holds and corrections belong to the request at work; a stop ends only it, and nothing after it counts.
+    def app_event(data)
+      return if !@request || @request[:halted]
+      return super unless data["type"] == "stop"
+
+      halt("Stopped")
+    end
+
+    def halt(reason)
+      @failure ||= reason
+      @request[:halted] = true
+      # Held until the request is over, so that no further step starts while pi takes in the abort.
+      hold(true)
+      abort_pi
+      group("TERM", tool_group)
+      answered(@asked[:id], false) if @asked
+      Thread.new(@request) do |request|
+        sleep @settle
+        @queue << [:wedged, request]
+      end
+    end
+
+    # What the user said to steer the stopped request must not reach the next one.
+    def abort_pi
+      to_pi(type: "clear_queue")
+      to_pi(type: "abort")
+    end
+
+    def start(id, text, app)
+      refused = ->(reason) { emit("failed", **{ request: id }.compact, text: reason) }
+      return refused.call("The agent is still at work") if @request
+      return refused.call("Nothing was said") if text.empty? || app.empty?
+
+      front = pinned_front(app)
+      return refused.call("#{app} is no longer in front; nothing was sent") unless front
+
+      fresh(front, text)
+      @request = { id:, used: 0.0, held: 0.0 }
+      # A correction that arrived just as pi finished would otherwise be read after this request.
+      to_pi(type: "clear_queue")
+      to_pi(type: "prompt", message: "Spoken request: #{text}")
+    end
+
+    # Nothing of the last request carries over: its apps, its words, its answers, its counts.
+    def fresh(front, text)
+      FileUtils.rm_f(LEFT_OVER.map { path(_1) })
+      File.write(path("pins"), "", perm: 0o600)
+      AgentGuard.pin(path("pins"), *front)
+      File.write(path("said"), text, perm: 0o600)
+      @turn = @turn.to_i + 1
+      File.write(path("turn"), @turn.to_s, perm: 0o600)
+      @corrections = 0
+      @held = false
+      @asked = nil
+      @message = nil
+      @failure = nil
+    end
+
+    # Each request has its own time; waiting for the user does not count, a hold only up to the hold limit.
+    def watch_requests
+      last = clock
+      loop do
+        sleep 0.05
+        passed = clock - last
+        last = clock
+        request = @request
+        next unless request
+
+        request[:held] += passed if @held
+        request[:used] += passed unless @asked || (@held && request[:held] <= @hold_limit)
+        @queue << [:limit, request] if request[:used] > @limit && !request[:over] && (request[:over] = true)
+      end
+    end
+
+    # The request is over: pi has nothing more to do for it.
+    def settle(data)
+      @failure ||= "Stopped" if data["aborted"]
+      finish
+    end
+
+    def finish
+      return unless @request
+
+      end_tool if @request[:halted]
+      hold(false)
+      @failure ? failed(@failure) : reply
+      @request = nil
+    end
+
+    def reply
+      message = @message || {}
+      text = Array(message["content"]).filter_map { |part| part["text"] if part["type"] == "text" }.join("\n").strip
+      return failed(message["errorMessage"] || "pi did not finish with an answer") if
+        %w[error aborted length toolUse].include?(message["stopReason"])
+      return emit("done", text: "", silent: true) if text.empty? || text == SILENT
+
+      emit("done", text:)
+    end
+
+    # TERM to the whole group, so the Mac tool lets go of any key or button; KILL whatever is left after GRACE.
+    def clean_up(threads, traps, pipes)
+      if @pid
+        signal("TERM")
+        deadline = clock + GRACE + 1
+        reaped = nil
+        sleep 0.05 until (reaped = Process.wait(@pid, Process::WNOHANG)) || clock > deadline
+        unless reaped
+          signal("KILL")
+          Process.wait(@pid)
+        end
+        @pid = nil
+      end
+      super
+    end
+
+    # A prompt pi refused ends that request only. One stopped before pi began it is stopped again when it begins.
+    def pi_event(data)
+      abort_pi if @request&.dig(:halted) && %w[agent_start tool_execution_start].include?(data["type"])
+      if data["type"] == "response" && data["command"] == "prompt" && !data["success"]
+        @failure ||= data["error"] || "pi refused the request"
+        return finish
+      end
+      super
+    end
+  end
+end

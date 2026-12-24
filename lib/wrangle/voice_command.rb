@@ -31,6 +31,80 @@ module Wrangle
     end
   end
 
+  # Builds the app once per version of its sources.
+  module VoiceBuilding
+    ROOT = File.expand_path("../../voice", __dir__)
+    BINARY = "Contents/MacOS/wrangle-voice"
+    # Only a test build has these words in it, hears audio files, and starts a session by itself (App.swift).
+    TEST_MARK = "WRANGLE VOICE TEST BUILD"
+    TEST_FLAG = %w[-Xswiftc -DWRANGLE_VOICE_TEST].freeze
+
+    # The test build has a folder, a build cache, a name and a bundle identifier of its own: it never replaces the app
+    # people use, and nothing compiled for one is linked into the other.
+    def bundle(dir = nil, test: false)
+      dir ||= File.expand_path(test ? "../voice-test" : "../voice", SwiftTool.cache_dir)
+      app = File.join(dir, test ? "Wrangle Voice Test.app" : "Wrangle Voice.app")
+      stamp = File.join(dir, "digest")
+      FileUtils.mkdir_p(dir)
+      File.open(File.join(dir, "build.lock"), "w") do |lock|
+        lock.flock(File::LOCK_EX)
+        key = "#{"test " if test}#{source_key}"
+        return app if File.executable?(File.join(app, BINARY)) && File.file?(stamp) && File.read(stamp) == key
+
+        build(dir, app, test:)
+        File.write(stamp, key)
+      end
+      app
+    end
+
+    def source_key
+      digest = Digest::SHA256.new
+      sources = "{*.icns,*.png,Info.plist,Package.swift,Package.resolved,Sources/**/*.swift}"
+      Dir.glob(sources, base: ROOT).sort.each do |file|
+        digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
+      end
+      digest.hexdigest
+    end
+
+    def build(dir, app, test: false)
+      scratch = File.join(dir, ".build")
+      run!(SwiftTool::SWIFT, "build", "-c", "release", *(TEST_FLAG if test), "--package-path", ROOT,
+           "--scratch-path", scratch)
+      Dir.mktmpdir("stage", dir) do |stage|
+        staged = File.join(stage, File.basename(app))
+        FileUtils.mkdir_p(File.dirname(File.join(staged, BINARY)))
+        FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
+        check_flavour(File.join(staged, BINARY), test)
+        File.write(File.join(staged, "Contents/Info.plist"), info(test))
+        resources = FileUtils.mkdir_p(File.join(staged, "Contents/Resources")).first
+        FileUtils.cp(Dir.glob(File.join(ROOT, "*.{icns,png}")), resources)
+        sign(staged)
+        FileUtils.rm_rf(app)
+        File.rename(staged, app)
+      end
+    end
+
+    # Whatever the build cache did: an app that hears audio files is never put in the place of the real one.
+    def check_flavour(binary, test)
+      return if File.binread(binary).include?(TEST_MARK) == test
+
+      raise DriverError, "the build is #{"not " if test}a test build; delete its .build folder and try again"
+    end
+
+    def info(test)
+      plist = File.read(File.join(ROOT, "Info.plist"))
+      return plist unless test
+
+      plist.sub("com.ericboehs.wrangle.voice", "com.ericboehs.wrangle.voice.test")
+           .sub("Wrangle Voice", "Wrangle Voice Test")
+    end
+
+    def run!(*command)
+      output, status = Open3.capture2e(*command)
+      raise DriverError, "#{command.first} failed: #{output.lines.last(10).join}" unless status.success?
+    end
+  end
+
   # Which recognizer the app uses: Parakeet Ultra (downloaded once) or Apple's.
   module VoiceSpeech
     SPEECH = %w[parakeet apple].freeze
@@ -42,7 +116,16 @@ module Wrangle
       parser.on("--no-vocabulary", "Do not bias Parakeet towards app names and command words") do
         options[:plain] = true
       end
+      parser.on("--no-speak", "Show agents' answers without reading them aloud") { options[:quiet] = true }
       parser.on("--keep DIR", "Save each recording (WAV) and what each recognizer heard") { |v| options[:keep] = v }
+    end
+
+    def agent_options(parser, options)
+      parser.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
+      parser.on("--agent-direct", "Like --agent, but without asking first") do
+        options[:agent] = options[:direct] = true
+      end
+      parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
     end
 
     # Ahead of the app's own arguments.
@@ -60,10 +143,10 @@ module Wrangle
     extend VoiceSigning # for VoiceCommand.run, which module_function does not give included methods
     include VoiceSpeech
     extend VoiceSpeech
+    include VoiceBuilding
+    extend VoiceBuilding
 
-    ROOT = File.expand_path("../../voice", __dir__)
     EXE = File.expand_path("../../exe/wrangle", __dir__)
-    BINARY = "Contents/MacOS/wrangle-voice"
 
     module_function
 
@@ -73,10 +156,9 @@ module Wrangle
       options = {}
       parser = OptionParser.new do |p|
         p.banner = "usage: wrangle voice [options] (macOS 26 or later)"
-        p.on("--key CHORD", "Tap to talk, tap again to send (default ctrl+option+space)") { |v| options[:key] = v }
-        p.on("--heard TEXT", "Use TEXT instead of the microphone") { |v| options[:heard] = v }
-        p.on("--agent", "Offer to ask pi when a request isn't understood") { options[:agent] = true }
-        p.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
+        p.on("--key CHORD", "Start or end a voice session (default ctrl+option+space)") { |v| options[:key] = v }
+        input_options(p, options)
+        agent_options(p, options)
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }
@@ -90,8 +172,38 @@ module Wrangle
       2
     end
 
+    def input_options(parser, options)
+      parser.on("--heard TEXT", "Act on TEXT as one sentence instead of the microphone, once you press the " \
+                                "shortcut") { |v| options[:heard] = v }
+      parser.on("--test-build", "Build and start a separate app for tests, which takes --audio") do
+        options[:test] = true
+      end
+      parser.on("--audio ITEM", "With --test-build: feed audio files instead of the microphone (repeat; also " \
+                                "question, idle, working, pause:SECONDS to wait between them)") do |v|
+        (options[:audio] ||= []) << audio_item(v)
+      end
+    end
+
+    AUDIO_WAITS = /\A(question|idle|working|pause:\d+(\.\d+)?)\z/
+
+    # A wait as it is, a file as its full path. Commas separate the items for the app.
+    def audio_item(item)
+      return item if item.match?(AUDIO_WAITS)
+      raise OptionParser::InvalidArgument, "--audio #{item}" if item.include?(",")
+
+      File.expand_path(item)
+    end
+
+    def problem(argv, options, parser)
+      return parser unless argv.empty? && (!options[:model] || options[:agent])
+      return "use --heard or --audio, not both" if options[:heard] && options[:audio]
+
+      "--audio needs --test-build: its files can say yes" if options[:audio] && !options[:test]
+    end
+
     def start(argv, options, parser)
-      return warn(parser) || 2 unless argv.empty? && (!options[:model] || options[:agent])
+      problem = problem(argv, options, parser)
+      return warn(problem) || 2 if problem
       return warn("wrangle voice requires macOS 26 or later") || 5 unless mac?
 
       version = macos_version
@@ -99,9 +211,10 @@ module Wrangle
         return warn("wrangle voice requires macOS 26 or later; this Mac runs #{version}") || 5
       end
 
-      launch(bundle, options)
+      launch(options[:test] ? bundle(test: true) : bundle, options)
     end
 
+    def relay = AgentLink.locate.to_s
     def mac? = RbConfig::CONFIG["host_os"].include?("darwin")
     def linux? = Platform.linux?
 
@@ -117,59 +230,21 @@ module Wrangle
       return puts(app) || 0 if options[:build]
       return exec(File.join(app, BINARY), *hearing(options), "--transcribe", options[:file]) if options[:file]
 
-      args = [*hearing(options, keep: true), "--ruby", RbConfig.ruby, "--wrangle", EXE,
+      args = [*hearing(options, keep: true), *agents(options), "--ruby", RbConfig.ruby, "--wrangle", EXE,
               "--key", options.fetch(:key, "ctrl+option+space")]
       args << "--dry-run" if options[:dry]
       if options[:agent] && !options[:dry]
         args.push("--agent", AgentCommand.binary, ENV.fetch("PATH"), options[:model].to_s)
+        args << "--agent-direct" if options[:direct]
       end
       args.push("--heard", options[:heard]) if options[:heard]
+      args.push("--audio", options[:audio].join(",")) if options[:audio]
       exec("/usr/bin/open", "-n", app, "--args", *args)
     end
 
-    def bundle(dir = File.expand_path("../voice", SwiftTool.cache_dir))
-      app = File.join(dir, "Wrangle Voice.app")
-      stamp = File.join(dir, "digest")
-      FileUtils.mkdir_p(dir)
-      File.open(File.join(dir, "build.lock"), "w") do |lock|
-        lock.flock(File::LOCK_EX)
-        key = source_key
-        return app if File.executable?(File.join(app, BINARY)) && File.file?(stamp) && File.read(stamp) == key
-
-        build(dir, app)
-        File.write(stamp, key)
-      end
-      app
-    end
-
-    def source_key
-      digest = Digest::SHA256.new
-      sources = "{*.icns,*.png,Info.plist,Package.swift,Package.resolved,Sources/**/*.swift}"
-      Dir.glob(sources, base: ROOT).sort.each do |file|
-        digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
-      end
-      digest.hexdigest
-    end
-
-    def build(dir, app)
-      scratch = File.join(dir, ".build")
-      run!(SwiftTool::SWIFT, "build", "-c", "release", "--package-path", ROOT, "--scratch-path", scratch)
-      Dir.mktmpdir("stage", dir) do |stage|
-        staged = File.join(stage, File.basename(app))
-        FileUtils.mkdir_p(File.dirname(File.join(staged, BINARY)))
-        FileUtils.cp(File.join(scratch, "release/wrangle-voice"), File.join(staged, BINARY))
-        FileUtils.cp(File.join(ROOT, "Info.plist"), File.join(staged, "Contents"))
-        resources = FileUtils.mkdir_p(File.join(staged, "Contents/Resources")).first
-        FileUtils.cp(Dir.glob(File.join(ROOT, "*.{icns,png}")), resources)
-        sign(staged)
-        FileUtils.rm_rf(app)
-        File.rename(staged, app)
-      end
-    end
-
-    def run!(*command)
-      output, status = Open3.capture2e(*command)
-      raise DriverError, "#{command.first} failed: #{output.lines.last(10).join}" unless status.success?
+    # The relay to the user's agent sessions (found now, with the shell's PATH) and that PATH, for node.
+    def agents(options)
+      ["--agents", relay, ENV.fetch("PATH", ""), *("--no-speak" if options[:quiet])]
     end
   end
 end

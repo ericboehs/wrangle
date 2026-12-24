@@ -18,14 +18,19 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
 
 @Test func riskAndTarget() throws {
     for label in ["DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
-                  "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout", "Clear History…",
-                  "Archive", "Discard", "Reset", "Move to Trash"] {
+                  "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout",
+                  "Discard", "Reset", "Move to Trash", "Reply", "Reply All", "Publish", "Repost", "Place order", "Place Order",
+                  "Subscribe", "Install", "Don’t Save"] {
         let p = try plan(#"[{"action":"open","app":"Mail"},{"action":"click","says":"\#(label)"}]"#)
         #expect(p.risky, "\(label)")
     }
-    for key in ["super+q", "super+shift+Delete", "alt+super+BackSpace"] {
+    for key in ["super+shift+Delete", "alt+super+BackSpace"] {
         #expect(try plan(#"[{"action":"key","key":"\#(key)"}]"#).risky)
     }
+    for label in ["Clear History…", "Archive"] {
+        #expect(try !plan(#"[{"action":"click","says":"\#(label)"}]"#).risky, "\(label)")
+    }
+    #expect(try !plan(#"[{"action":"key","key":"super+q"}]"#).risky)
     let safe = try plan(#"[{"action":"click","says":"Sender postage payment"},{"action":"type","text":"Delete"},{"action":"key","key":"ctrl+q"},{"action":"open","url":"https://example.org"}]"#)
     #expect(!safe.risky)
     // Run only in the app the preview was made for, and only if it is still in front.
@@ -33,10 +38,43 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(throws: (any Error).self) { try Plan(request: "x", batch: #"[{"action":"key","key":"a"}]"#, app: "") }
 }
 
+private func risky(_ steps: String, app: String, bundle: String = "") throws -> Bool {
+    try Plan(request: "x", batch: "[\(steps)]", app: app, bundle: bundle).risky
+}
+
+// Return sends in a chat or a mail; Command-Return nearly anywhere; nothing else asks.
+@Test func returnAsksOnlyWhereItSends() throws {
+    let enter = #"{"action":"key","key":"Return"}"#, send = #"{"action":"key","key":"super+Return"}"#
+    let hello = #"{"action":"type","text":"on my way"}"#
+    for app in ["Messages", "Slack", "Microsoft Teams", "Mail", "Microsoft Outlook", "Discord", "\u{200E}WhatsApp", "Signal",
+                "Telegram", "Telegram Desktop"] {
+        #expect(try risky("\(hello),\(enter)", app: app), "\(app)")
+        #expect(try risky(send, app: app), "\(app)")
+        #expect(try risky(#"{"action":"type","text":"hi\n"}"#, app: app), "\(app)")
+        #expect(try risky(#"{"action":"type","text":"hi\\n"}"#, app: app), "\(app)")
+        #expect(try !risky(hello, app: app), "\(app)")
+        #expect(try !risky(#"{"action":"key","key":"shift+Return"}"#, app: app), "\(app)")
+        #expect(try risky(#"{"action":"open","app":"\#(app)"},\#(enter)"#, app: "Finder"), "\(app)")
+    }
+    // By bundle id, whatever the language.
+    #expect(try risky(enter, app: "Nachrichten", bundle: "com.apple.MobileSMS"))
+    for app in ["Safari", "TextEdit", "Notes", "Finder", "Calculator", "Airmail Notes"] {
+        #expect(try !risky("\(hello),\(enter)", app: app), "\(app)")
+        #expect(try !risky(#"{"action":"type","text":"hi\n"}"#, app: app), "\(app)")
+    }
+    #expect(try risky(send, app: "Safari"))
+    #expect(try !risky(send, app: "TextEdit"))
+    #expect(try !risky(send, app: "Notizen", bundle: "com.apple.Notes"))
+    // The app the plan opens counts from there on, not before.
+    #expect(try !risky(#"{"action":"open","app":"Notes"},\#(enter)"#, app: "Messages"))
+    #expect(try risky(#"\#(enter),{"action":"open","app":"Notes"}"#, app: "Messages"))
+}
+
 @Test func questionsNameTheAppAndAgentTextIsMarked() {
     #expect(keys("ctrl+option+space") == "⌃⌥Space")
     #expect(keys("cmd+shift+j") == "⌘⇧J")
-    #expect(answers("ctrl+option+space") == "Tap ⌃⌥Space to do it  ·  hold to speak again  ·  esc to cancel")
+    #expect(Hint.listening("ctrl+option+space") == "Just speak  ·  ⌃⌥Space or “stop listening” to end")
+    #expect(Hint.question(echoFree: false).contains("Spoken yes is off"))
     #expect(fromAgent("Done.\nTap ctrl+option+space to send") == "Agent › Done.\nAgent › Tap ctrl+option+space to send")
 }
 
@@ -67,157 +105,6 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(brief(String(repeating: "x", count: 4000)).count == 502)
 }
 
-@Test func agentOnlyAfterOptInAndTimelyConfirmation() {
-    let now = ContinuousClock.now
-    var session = Session.running
-    for (code, enabled, dry) in [(0, true, false), (5, true, false), (2, false, false), (2, true, true)] {
-        let result = session.fallback("request", app: "Notes", status: Int32(code), enabled: enabled, dry: dry)
-        #expect(result == nil && session == .running)
-    }
-    for delay in [0, 7, 8] {
-        session = .running
-        let deadline = session.fallback("request", app: "Notes", status: 2, enabled: true, dry: false, now: now)
-        #expect(deadline == now + .seconds(8))
-        #expect(session == .asking("request", app: "Notes", until: now + .seconds(8)))
-        if delay == 0 { session.cancel() } else {
-            _ = session.press(now: now + .seconds(delay))
-            _ = session.release(now: now + .seconds(delay) + .milliseconds(100))
-        }
-        if delay == 7 {
-            #expect(session == .agent("request", app: "Notes"))
-            do { let r = session.release(); #expect(r == Session.Release.none) }
-            do { let r = session.escape(); #expect(r == .stop) }
-        }
-        #expect(session == .idle)
-    }
-}
-
-// Holding the key again to retry must never approve what is pending: it drops it and listens.
-@Test func onlyAShortTapConfirms() throws {
-    let now = ContinuousClock.now
-    let p = try plan(#"[{"action":"click","says":"Send"}]"#)
-    for pending in [Session.confirming(p, until: now + .seconds(8)), .asking("x", app: "Notes", until: now + .seconds(8))] {
-        var session = pending
-        do { let r = session.press(now: now); #expect(r == .wait) }
-        do { let r = session.hold(now: now + .milliseconds(100)); #expect(!r) }
-        do { let r = session.hold(now: now + .milliseconds(400)); #expect(r) }
-        #expect(session == .listening)
-        // Letting go after the hold sends nothing; the next tap does.
-        do { let r = session.release(now: now + .seconds(2)); #expect(r == Session.Release.none) }
-        do { let r = session.press(now: now + .seconds(3)); #expect(r == .submit) }
-        #expect(session == .running)
-
-        session = pending
-        _ = session.press(now: now)
-        do { let r = session.release(now: now + .milliseconds(500)); #expect(r == .dropped) }
-        #expect(session == .idle)
-    }
-}
-
-@Test func aTapStopsARunningCommand() {
-    var session = Session.running
-    do { let r = session.press(); #expect(r == .stop) }
-    #expect(session == .idle)
-}
-
-@Test func answers() {
-    #expect(answer(["Looking…", "Act: scroll down", "Done, I scrolled."]) == "Done, I scrolled.")
-    #expect(answer(["One line.", "Act: is what I call it."]) == "One line.\nAct: is what I call it.")
-}
-
-@Test func transitions() throws {
-    var session = Session.idle
-    let p = try plan(#"[{"action":"click","says":"Send"}]"#)
-    let now = ContinuousClock.now
-    _ = session.press()
-    do { let r = session.release(); #expect(r == Session.Release.none) }
-    #expect(session == .listening)
-    do { let r = session.press(); #expect(r == .submit && session == .running) }
-    _ = session.release()
-    session.preview(p, now: now)
-    #expect(session == .confirming(p, until: now + .seconds(8)))
-    session.cancel()
-    #expect(session == .idle)
-    _ = session.press()
-    session.cancel()
-    do { let r = session.release(); #expect(r == Session.Release.none) }
-    for delay in [8, 7] {
-        _ = session.press()
-        _ = session.release()
-        _ = session.press()
-        _ = session.release()
-        session.preview(p, now: now)
-        _ = session.press(now: now + .seconds(delay))
-        let approved = session.release(now: now + .seconds(delay) + .milliseconds(50))
-        #expect(approved == (delay == 8 ? Session.Release.none : .confirmed(p)))
-        #expect(session == (delay == 8 ? .idle : .running))
-    }
-}
-
-// While the agent works: a tap listens for a correction, the next sends it; esc drops only the correction.
-@Test func correctionsWhileTheAgentWorks() {
-    var session = Session.agent("r", app: "Notes")
-    do { let r = session.press(); #expect(r == .correct) }
-    #expect(session == .correcting("r", app: "Notes") && session.hearing)
-    do { let r = session.release(); #expect(r == Session.Release.none) }
-    do { let r = session.press(); #expect(r == .say) }
-    // While the correction is written out no question is shown: it is a no at once, and the correction goes on.
-    #expect(session == .sending("r", app: "Notes") && !session.hearing)
-    do { let r = session.ask(7); #expect(!r) }
-    do { let r = session.press(); #expect(r == Session.Press.none) }
-    do { let r = session.sent(); #expect(r) }
-    #expect(session == .agent("r", app: "Notes"))
-    do { let r = session.sent(); #expect(!r) }
-    _ = session.press()
-    do { let r = session.escape(); #expect(r == .resume) }
-    #expect(session == .agent("r", app: "Notes"))
-    do { let r = session.escape(); #expect(r == .stop) }
-    #expect(session == .idle)
-    #expect(isStop("Stop.") && isStop(" cancel ") && !isStop("stop the music") && !isStop(""))
-}
-
-@Test func aQuestionFromTheAgent() {
-    let now = ContinuousClock.now
-    var session = Session.idle
-    do { let r = session.ask(1, now: now); #expect(!r) }
-    session = .agent("r", app: "Mail")
-    do { let r = session.ask(3, now: now); #expect(r) }
-    let asked = Session.question(3, request: "r", app: "Mail", shown: now, until: now + .seconds(30))
-    #expect(session == asked)
-    // A tap begun within 1.2 s never approves, even a short one; the question stays.
-    #expect(Session.arming == .milliseconds(1200))
-    for start in [0, 300, 699, 1000, 1199] {
-        let at = now + .milliseconds(start)
-        do { let r = session.press(now: at); #expect(r == .wait) }
-        do { let r = session.release(now: at + .milliseconds(100)); #expect(r == Session.Release.none) }
-        #expect(session == asked)
-    }
-    // An armed short tap is yes.
-    var yes = session
-    _ = yes.press(now: now + .milliseconds(1200))
-    do { let r = yes.release(now: now + .milliseconds(1300)); #expect(r == .answer(3, yes: true)) }
-    #expect(yes == .agent("r", app: "Mail"))
-    // Esc is no, and the agent carries on.
-    var no = session
-    do { let r = no.escape(); #expect(r == .answer(3, yes: false)) }
-    #expect(no == .agent("r", app: "Mail"))
-    // Holding speaks a correction instead, which the app turns into a no for the step.
-    var held = session
-    _ = held.press(now: now + .milliseconds(100))
-    do { let r = held.hold(now: now + .milliseconds(500)); #expect(r) }
-    #expect(held == .correcting("r", app: "Mail"))
-    // Unanswered for 30 s: no.
-    var late = session
-    do { let r = late.expire(4); #expect(!r) }
-    do { let r = late.expire(3); #expect(r && late == .agent("r", app: "Mail")) }
-    late = session
-    _ = late.press(now: now + .seconds(30))
-    do { let r = late.release(now: now + .seconds(30) + .milliseconds(50)); #expect(r == .answer(3, yes: false)) }
-    // A question while the user is mid-correction is a no at once.
-    var speaking = Session.correcting("r", app: "Mail")
-    do { let r = speaking.ask(5, now: now); #expect(!r) }
-}
-
 @Test func agentProtocolLines() {
     #expect(AgentMessage(#"{"type":"step","text":"Act: click \"Send\""}"#) == .step(#"Act: click "Send""#))
     #expect(AgentMessage(#"{"type":"ask","id":2,"question":"q","detail":"d"}"#) == .ask(id: 2, question: "q", detail: "d"))
@@ -228,6 +115,14 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     #expect(AgentReply.answer(2, yes: true).line == #"{"id":2,"type":"answer","yes":true}"# + "\n")
     #expect(AgentReply.say("a \"b\"\nc").line == #"{"text":"a \"b\"\nc","type":"say"}"# + "\n")
     #expect(AgentReply.hold.line == #"{"type":"hold"}"# + "\n")
+    let addressed = AgentMessage.addressed(#"{"type":"done","request":7,"text":"x"}"#)
+    #expect(addressed.request == 7 && addressed.message == .done("x"))
+    #expect(AgentMessage.addressed("noise").request == nil)
+    // The agent could not start at all: about no request.
+    let missing = AgentMessage.addressed(#"{"type":"failed","text":"Cannot run pi"}"#)
+    #expect(missing.request == nil && missing.message == .failed("Cannot run pi"))
+    #expect(AgentReply.request(7, "no, the \"other\" one", app: "Mail").line
+        == #"{"app":"Mail","id":7,"text":"no, the \"other\" one","type":"request"}"# + "\n")
 }
 
 // A correction's job never replaces the agent's run: stop cancels both.

@@ -4,7 +4,8 @@ import test from "node:test";
 
 // No pi installation, files, sips or subprocesses. Stub the imports before loading the private extension.
 const stubs = new Map([
-  ["typebox", "export const Type = { Object: x => x, String: x => x }"],
+  ["typebox", `const same = x => x;
+    export const Type = { Object: same, String: same, Number: same, Optional: same, Array: same, Union: same, Literal: same }`],
   ["node:fs/promises", `export const files = new Map();
     export async function rm(path) { files.delete(path) }
     export async function readFile(path, encoding) {
@@ -16,6 +17,13 @@ const stubs = new Map([
       calls.push([cmd, ...args]);
       const answer = globalThis.respond?.(cmd, args) ?? {stdout: 'done\\nshot test.jpg 1920x1080'};
       if (answer.code) cb(Object.assign(new Error('exit'), answer)); else cb(null, answer);
+    }
+    export function spawn(cmd, args) {
+      calls.push([cmd, ...args]);
+      const answer = globalThis.respond?.(cmd, args) ?? {stdout: 'done\\nshot test.jpg 1920x1080'};
+      const stream = (text) => ({ setEncoding() { return this }, on(_, take) { if (text) take(text); return this } });
+      return { pid: 0, stdout: stream(answer.stdout), stderr: stream(answer.stderr),
+               on(name, take) { if (name === 'close') queueMicrotask(() => take(answer.code ?? 0)); return this } };
     }`],
 ]);
 registerHooks({
@@ -46,12 +54,17 @@ test("only screen and act, one at a time, with a hard limit on act", async () =>
   assert.equal(result.content[0].text, "done");
   assert.equal(result.content[1].data, Buffer.from("fake").toString("base64"));
   assert.deepEqual(calls[0].slice(2), ["agent-tool", "look"]);
-  assert.deepEqual(calls[1].slice(0, 3), ["/usr/bin/sips", "--resampleWidth", "1400"]);
+  assert.deepEqual(calls[1].slice(0, 3), ["/usr/bin/sips", "-Z", "1280"]);
   const act = () => tools.get("act").execute("id", { request: "test" });
   for (let i = 0; i < 20; i++) await act();
-  assert.deepEqual(calls.at(-2).slice(2), ["agent-tool", "act", "test"]);
+  assert.deepEqual(calls.at(-3).slice(2), ["agent-tool", "act", "test"]);
   await assert.rejects(act, /20 actions/);
-  assert.equal(calls.length, 42);
+  // Each picture is made smaller, then measured.
+  assert.equal(calls.length, 63);
+  // In a voice session each request (a new "turn") has 20 actions of its own, and no more.
+  files.set("/run/turn", "2");
+  for (let i = 0; i < 20; i++) await act();
+  await assert.rejects(act, /20 actions/);
 });
 
 // The question is the one the guard wrote; a yes goes on from that very step, a no stops there and says so.
@@ -93,5 +106,27 @@ test("waits while the user speaks and drops the step for their correction", asyn
   setTimeout(() => files.delete("/run/hold"), 150);
   files.set("/run/hold", "");
   await tools.get("act").execute("id", { request: "type hello" });
-  assert.deepEqual(calls.at(-2).slice(3), ["act", "type hello"]);
+  assert.deepEqual(calls.at(-3).slice(3), ["act", "type hello"]);
+});
+
+// Only for the voice app. Marks go to the tool with the size of the picture the model saw; nothing is asked.
+test("draws on text or on a point of the last picture", async () => {
+  process.env.WRANGLE_AGENT_DRAWS = "1";
+  const tools = await load();
+  delete process.env.WRANGLE_AGENT_DRAWS;
+  assert.deepEqual([...tools.keys()], ["screen", "act", "draw"]);
+  (globalThis as any).respond = (cmd: string, args: string[]) => {
+    if (cmd === "/usr/bin/sips") return args[0] === "-g" ? { stdout: "pixelWidth: 1280\n  pixelHeight: 800\n" } : undefined;
+    files.set("/run/screen.jpg", "fake");
+    if (args[2] === "look") return { stdout: "Notes\nshot /run/screen.jpg 2880x1800\ndisplay -1440,0,1440,900\n" };
+    return args[2] === "draw" ? { stdout: "Drew a circle on “Save”.\n" } : undefined;
+  };
+  const seen = await tools.get("screen").execute();
+  assert.equal(seen.content[0].text, "Notes");
+  const marks = [{ shape: "circle", text: "Save" }, { shape: "arrow", x: 700, y: 400 }];
+  const result = await tools.get("draw").execute("id", { marks });
+  assert.equal(result.content[0].text, "Drew a circle on “Save”.");
+  assert.deepEqual(calls.at(-1).slice(2), ["agent-tool", "draw", JSON.stringify({ marks, image: [1280, 800], display: [-1440, 0, 1440, 900] })]);
+  (globalThis as any).respond = () => ({ code: 1, stdout: "Not drawn: “Nope” is not on the screen.\nNothing was drawn.\n" });
+  await assert.rejects(tools.get("draw").execute("id", { marks: [{ shape: "box", text: "Nope" }] }), /not on the screen/);
 });

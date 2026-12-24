@@ -17,12 +17,37 @@
   `wrangle doctor` says whether voxtype, the model and the panel are there. One runs at a time; the run is pinned
   to the confirmed window (`wrangle do --front --window ADDRESS`); a stop is never lost, and a cancelled
   transcription never becomes the next request's words.
+- `wrangle voice` works in sessions: Control–Option–Space starts one and ends it, the microphone stays open, and
+  each sentence is acted on when you stop talking (FluidAudio's voice detector, ~0.8 s of quiet), with replies
+  under a Listening panel. Nothing needs sending any more. Say "stop" (or Esc) to stop only the current action,
+  "stop listening" to end; two quiet minutes end it too, and another app using the microphone pauses it. Every
+  question (risky steps, "Ask the agent?", questions to your agent sessions) is answered by a short spoken "yes"
+  begun at least 1.2 s after it appeared, with voice processing taking the Mac's own sound out of the microphone;
+  without voice processing spoken yes is off. One pi runs for the whole session (`wrangle agent --session`), so
+  follow-ups like "no, the other one" work and the agent can ask; each sentence keeps its own guard, pinned app,
+  typed-words limit and time limits. Speaking while the agent acts holds it and corrects it; your own mouse or
+  keyboard pauses it until you say something. A sentence said during a local command runs next. "Stop", "stop now",
+  "no, stop" and the like, or Esc, end the step in progress, typing included, and "Stopped" shows once it has exited.
+  A yes that comes too soon leaves the question up. During a call nothing is transcribed or kept. The microphone is
+  opened again when headphones come or go or its sound stops, but a slow one that still runs is kept. While something
+  runs, any short sentence with "stop" in it stops it ("stop typing", "I said stop"), except about media ("stop the
+  music"); "wait" and "hold on" keep the agent held until the next sentence. If pi is missing, the panel says so.
+- Plain voice commands also ask about Reply, Publish, Order and the agent's other risky labels, about Return in chat
+  and mail apps, about Shift–Command–D in Mail, and about Command–Return outside TextEdit and Notes.
+- `wrangle voice --test-build` builds a separate app that takes audio files (`--audio`) in place of the microphone; the
+  real app refuses them.
 - `wrangle voice` (macOS 26+) adds a menu-bar shortcut (tap to talk, tap to send) to speak `wrangle do` requests on this Mac, with
   on-device recognition, a dry run and a short tap to confirm risky clicks and shortcuts.
 - `wrangle voice --agent` offers a confirmed pi fallback for requests it does not understand, and `wrangle agent`
   runs it directly on macOS. It is opt-in and guarded: it stays in the apps confirmed or opened, types only whole
   words that were said, opens only sites that were named, and refuses sending, buying, deleting, pasting, terminals
   and password stores. The README says what the guard does not cover.
+- Voice and the agent ask less often. Plain voice commands no longer ask about Clear, Archive or Command–Q. The
+  agent no longer asks about clear, replace, archive, comment, share, follow, like, leave, run, execute, commit,
+  push, log out, sign out, paste or auto-fill labels. OK, Yes, Continue, Confirm, Accept, Agree and Approve ask only
+  when the dialog around the button says a risky word, or cannot be read (as are Proceed, Sure, I understand and
+  Got it). A paste or auto-fill menu item still asks.
+- `wrangle voice --agent-direct` sends a request it does not understand straight to the agent, without the offer.
 - The voice agent asks instead of refusing, and takes corrections. Before a risky step (a Send or Delete label,
   Return in a chat, text or a site you did not say, Command–Q or –Return) the panel shows the app and exactly
   what will happen; a tap allows that one step once, Esc says no, holding speaks a correction instead. A tap begun
@@ -33,6 +58,15 @@
   The agent now has five minutes, not counting time waiting for you (a correction pauses it for two minutes at
   most). An approved step still gets every screen check and waives only the exact question asked
   (`this-mac --allow-ask`); questions quote only the risky word and show hidden characters as codes.
+- The voice agent shows instead of doing when asked where something is or how to do something: a `draw` tool
+  puts a hand-drawn circle, box, arrow or short label (a few numbered for steps) on text it finds on the screen or
+  on a point of its last picture, Retina mapped. The app draws them in a click-through overlay below its panel,
+  never in the panel's area or the agent's pictures, gone on the next request, before each act step, on any question and after 15 s
+  (Esc is not taken once the agent is done); at most five outlines, no fills, labels only a step number or 24
+  plain characters with no risky word, beside their target and never over other text on the screen. A point is
+  the centre of its mark, in a picture of at most 1280 pixels, and refused once the app is on another display. No input is
+  sent, so nothing is asked. `wrangle agent --protocol` sends them as `draw` lines; `this-mac --locate JSON` finds
+  text in screen points.
 - `this-mac --front|--app NAME --shot OUT.jpg` only looks.
 - `wrangle voice` acts on what Parakeet Ultra (FluidAudio 0.18.8) hears in the whole recording, with Apple's live
   transcript in the panel while you speak. The first start downloads the model (~630 MB, once); until then, or if it
@@ -40,6 +74,14 @@
   ordinary words. `--speech parakeet|apple` chooses, `--no-vocabulary` drops the names, `--transcribe FILE` uses the
   chosen one, and `--keep DIR` saves each recording and what both heard. Parakeet's punctuation ("Command-Shift-T.",
   "Double-click", "github dot com", two sentences) is rewritten so `wrangle do` reads it.
+- Ask your named pi sessions by voice through pi-agent-link's relay: “ask Builder what broke the build”, “tell
+  Wrangler to run the tests”, “ask my agents who is busy”. Names are matched forgivingly but never guessed; a tap
+  confirms the exact words and the full session name; the answer shows in the panel and its first sentences are
+  spoken (`--no-speak`), cleaned of control, bidi and zero-width characters and never acted on. `wrangle agents
+  list|parse|ask` does the same from a terminal; without the relay, agents are simply not set up.
+- Natural status questions that name one live session (“what's Builder doing”, “Wrangler status”, “check on
+  Builder”, “go to Builder and ask it for a status update”) and fillers before ask/tell (“hey, ask …”) reach that
+  agent as “What's your status?”, with the usual confirmation; anything naming no live session routes as before.
 - `wrangle do "hide Slack" --here` hides a running app without opening it; `hide` alone is Command–H.
 - Clicking by name on a Hyprland desktop: `wrangle here click-text NAME` and `wrangle do "click NAME"` (also double
   and right click) with `--front` or `--app`. The text of the front window is read with RapidOCR, an optional python
@@ -53,6 +95,9 @@
   the screenshot, and the pointer stays where it clicked so a dialog the click opened keeps the keys.
 
 ### Fixed
+- On this Mac, “open text edit” opens TextEdit: an app's name matches when it differs only in spaces, hyphens or letter
+  case, for open, switch to and hide. The exact name wins, and a name that fits two apps is refused. The agent must
+  still use the app's own name, and its blocked apps are blocked however they are spaced.
 - macOS apps: a list of more than 40 rows, such as Mail's messages, is listed by the rows on screen (sender, date,
   subject), and those can be selected; before, reading rows that were scrolled away used up the time. The other
   controls of the window work too. "Look closer" on the list reads further, but in Mail it can run out of time, and

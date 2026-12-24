@@ -1,0 +1,235 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "open3"
+require "timeout"
+
+class AgentSessionTest < Minitest::Test
+  def setup
+    super
+    skip "macOS only" unless Wrangle::VoiceCommand.mac?
+    @dir = Dir.mktmpdir
+    @fake = File.join(@dir, "fake pi")
+    # A stand-in for the Mac tool, which only names the app in front: nothing here touches the Mac.
+    home = File.join(@dir, "home")
+    tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))
+    FileUtils.mkdir_p(File.dirname(tool))
+    File.write(tool, "#!/bin/sh\n[ \"$*\" = 'this-mac --front-name' ] || exit 9\nprintf 'Notes\ncom.apple.Notes\n'\n")
+    File.chmod(0o700, tool)
+    @env = { "WRANGLE_PI" => @fake, "WRANGLE_HOME" => home }
+    fake
+  end
+
+  def teardown
+    FileUtils.remove_entry(@dir) if @dir
+    super
+  end
+
+  # Answers each prompt with what it saw of the request's folder; "wait" waits for an abort, "crash" exits.
+  def fake
+    File.write(@fake, <<~RUBY)
+      #!#{RbConfig.ruby}
+      require 'json'
+      $stdout.sync = true
+      dir = ENV.fetch('WRANGLE_AGENT_DIR')
+      File.write(__FILE__ + '.args', JSON.generate(ARGV))
+      while (line = $stdin.gets)
+        message = JSON.parse(line)
+        File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
+        case message['type']
+        when 'prompt'
+          text = message['message']
+          seen = [text, File.read(ENV['WRANGLE_AGENT_SAID']), File.read(ENV['WRANGLE_AGENT_PINS']),
+                  File.read(File.join(dir, 'turn')), ENV['WRANGLE_AGENT_REQUEST'], File.exist?(File.join(dir, 'hold'))]
+          File.open(__FILE__ + '.seen', 'a') { _1.puts(JSON.generate(seen)) }
+          File.write(File.join(dir, 'hold'), '')
+          exit 3 if text.include?('crash')
+          next if text.include?('wait')
+          reply = text.include?('mumble') ? '(silent)' : "Did \#{text}?"
+          puts JSON.generate(type: 'message_end', message: { role: 'assistant', stopReason: 'stop',
+                                                             content: [{ type: 'text', text: reply }] })
+          puts JSON.generate(type: 'agent_settled', aborted: false)
+        when 'steer' then File.open(__FILE__ + '.seen', 'a') { _1.puts(JSON.generate(['steer', message['message']])) }
+        when 'abort' then puts JSON.generate(type: 'agent_settled', aborted: true)
+        end
+      end
+    RUBY
+    File.chmod(0o700, @fake)
+  end
+
+  # The app shows the reason of a failure about no request once the agent has exited.
+  def test_a_missing_pi_is_said_without_a_request
+    env = @env.merge("WRANGLE_PI" => File.join(@dir, "gone"))
+    output, = Open3.capture2(env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", stdin_data: "")
+    failure = JSON.parse(output.lines.last)
+    assert_equal "failed", failure["type"]
+    refute failure.key?("request")
+    assert_match(/install pi/, failure["text"])
+  end
+
+  # Sends the lines in turn, after each one that ends a request reading its reply, then ends the session.
+  def session(*lines, args: [])
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", *args) do |input, output, _, child|
+      Timeout.timeout(20) do
+        read = lines.filter_map do |line|
+          input.puts(JSON.generate(line))
+          input.flush
+          ends = line[:type] == "stop" || (line[:type] == "request" && !line[:text].include?("wait"))
+          JSON.parse(output.gets) if ends
+        end
+        input.close
+        [read + output.readlines.map { JSON.parse(_1) }, child.value]
+      end
+    end
+  end
+
+  def types = File.readlines("#{@fake}.types", chomp: true)
+  def seen = File.readlines("#{@fake}.seen").map { JSON.parse(_1) }
+
+  # One pi for every sentence; each request starts clean: pinned anew, only its own words, its own count.
+  def test_one_pi_and_each_request_starts_clean
+    replies, status = session({ type: "request", text: "open the report", app: "Notes" },
+                              { type: "request", text: "no, the other one", app: "notes" },
+                              args: %w[--model test/model])
+    assert_predicate status, :success?
+    assert_equal [{ "type" => "done", "text" => "Did Spoken request: open the report?" },
+                  { "type" => "done", "text" => "Did Spoken request: no, the other one?" }], replies
+    first, second = seen
+    assert_equal ["Spoken request: open the report", "open the report", "Notes\tcom.apple.Notes\n", "1", "", false],
+                 first
+    assert_equal ["no, the other one", "Notes\tcom.apple.Notes\n", "2", false], second[1..3] + [second[5]]
+    args = JSON.parse(File.read("#{@fake}.args"))
+    prompt = args[args.index("--system-prompt") + 1]
+    assert_includes prompt, "spoken conversation"
+    assert_includes prompt, Wrangle::AgentSession::SILENT
+    refute_includes prompt, "nothing you answer can be replied to"
+    assert_includes prompt, "type only words the user said"
+    assert_equal "screen,act,draw", args[args.index("--tools") + 1]
+    assert_equal ["--model", "test/model"], args.last(2)
+  end
+
+  # Corrections count as said for the request they correct, and no longer.
+  def test_corrections_belong_to_their_request
+    replies, = session({ type: "request", text: "wait for it", app: "Notes" }, { type: "hold" },
+                       { type: "say", text: "the blue one" }, { type: "stop" },
+                       { type: "request", text: "type hello", app: "Notes" })
+    assert_equal [{ "type" => "failed", "text" => "Stopped" },
+                  { "type" => "done", "text" => "Did Spoken request: type hello?" }], replies
+    assert_equal ["steer", "The user corrects you (spoken, may be misheard): the blue one"], seen[1]
+    assert_equal "type hello", seen[2][1]
+  end
+
+  # pi keeps queued corrections after an abort: they are dropped on a stop and before each request.
+  def test_corrections_never_reach_the_next_request
+    session({ type: "request", text: "wait for it", app: "Notes" }, { type: "say", text: "delete the old one" },
+            { type: "stop" }, { type: "say", text: "too late" }, { type: "request", text: "hello", app: "Notes" })
+    assert_equal %w[clear_queue prompt steer clear_queue abort clear_queue prompt], types
+  end
+
+  # A stop reaches the Mac tool even though it is not in pi's group, and is said only once that has exited. No
+  # further step may start meanwhile, so the hold stays until then.
+  def test_a_stop_ends_the_tool_before_it_is_said
+    released = File.join(@dir, "released")
+    script = "trap 'sleep 0.4; echo > \"#{released}\"; exit 143' TERM; while :; do sleep 0.02; done"
+    tool = Process.spawn("/bin/bash", "-c", script, pgroup: true)
+    Process.detach(tool)
+    File.write(@fake, File.read(@fake).sub("next if text.include?('wait')", <<~RUBY))
+      File.delete(File.join(dir, 'hold'))
+      File.write(File.join(dir, 'tool'), '#{tool}')
+      next if text.include?('wait')
+    RUBY
+    File.write(@fake, File.read(@fake).sub("when 'abort' then", <<~RUBY))
+      when 'abort'
+        File.write(__FILE__ + '.held', File.exist?(File.join(dir, 'hold')))
+    RUBY
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, err, _|
+      Timeout.timeout(20) do
+        input.puts(JSON.generate(type: "request", id: 7, text: "wait", app: "Notes"))
+        sleep 0.05 until File.exist?("#{@fake}.seen")
+        sleep 0.2
+        input.puts(JSON.generate(type: "stop"))
+        line = output.gets or flunk(err.read)
+        assert_equal({ "type" => "failed", "request" => 7, "text" => "Stopped" }, JSON.parse(line))
+        assert_path_exists released
+        assert_raises(Errno::ESRCH, Errno::EPERM) { Process.kill(0, -tool) }
+      end
+    end
+    assert_equal "true", File.read("#{@fake}.held")
+  end
+
+  def test_every_line_names_its_request
+    replies, = session({ type: "request", id: 3, text: "hello", app: "Notes" },
+                       { type: "request", id: 4, text: "hi there", app: "Safari" })
+    assert_equal [["done", 3], ["failed", 4]], replies.map { |reply| reply.values_at("type", "request") }
+    # One that arrives while another is at work fails under its own name.
+    replies, = session({ type: "request", id: 5, text: "wait", app: "Notes" },
+                       { type: "request", id: 6, text: "hello", app: "Notes" }, { type: "stop" })
+    assert_equal [["failed", 6], ["failed", 5]], replies.map { |reply| reply.values_at("type", "request") }
+  end
+
+  # A stopped request is over once pi settles: the session's pi lives on for the next sentences.
+  def test_a_stop_leaves_the_agent_running
+    input, app = IO.pipe
+    session = Wrangle::AgentSession.new(binary: @fake, settle: 0.2, front: -> { %w[Notes com.apple.Notes] }, input:)
+    out, = capture_io do
+      with_env(@env) do
+        runner = Thread.new { session.run(["--session"]) }
+        app.puts(%({"type":"request","text":"wait","app":"Notes"}))
+        sleep 0.5
+        app.puts(%({"type":"stop"}))
+        sleep 0.6
+        app.puts(%({"type":"request","text":"hello","app":"Notes"}))
+        sleep 0.5
+        app.close
+        assert_equal 0, runner.value
+      end
+    end
+    assert_equal [{ "type" => "failed", "text" => "Stopped" }, { "type" => "done", "text" => "Did Spoken request: hello?" }],
+                 out.lines.map { JSON.parse(_1) }
+    assert_equal 1, File.readlines("#{@fake}.args").size
+  end
+
+  def test_a_sentence_not_for_the_agent_is_silent
+    replies, = session({ type: "request", text: "mumble", app: "Notes" })
+    assert_equal [{ "type" => "done", "text" => "", "silent" => true }], replies
+  end
+
+  def test_the_front_app_is_pinned_for_every_request
+    replies, = session({ type: "request", text: "click it", app: "Safari" },
+                       { type: "request", text: "", app: "Notes" })
+    assert_equal ["Safari is no longer in front; nothing was sent", "Nothing was said"], replies.map { _1["text"] }
+    refute_path_exists "#{@fake}.seen"
+  end
+
+  def test_a_crashed_agent_fails_its_request_and_ends
+    replies, status = session({ type: "request", text: "crash now", app: "Notes" })
+    assert_equal [{ "type" => "failed", "text" => "The agent stopped" }], replies
+    refute_predicate status, :success?
+  end
+
+  # Each request has its own time limit; a request over it ends the session's pi.
+  def test_a_request_that_runs_too_long_ends_the_agent
+    input, app = IO.pipe
+    app.puts(%({"type":"request","text":"wait","app":"Notes"}))
+    session = Wrangle::AgentSession.new(binary: @fake, limit: 0.3, front: -> { %w[Notes com.apple.Notes] }, input:)
+    out, = capture_io do
+      with_env(@env) { assert_equal 1, session.run(["--session"]) }
+    end
+    assert_equal [{ "type" => "failed", "text" => "Agent timed out after 0.3 seconds" }],
+                 out.lines.map { JSON.parse(_1) }
+  end
+
+  def test_usage
+    _, err, status = Open3.capture3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", "x")
+    assert_equal 2, status.exitstatus
+    assert_includes err, "usage"
+  end
+
+  def with_env(env)
+    saved = env.keys.to_h { [_1, ENV.fetch(_1, nil)] }
+    env.each { ENV[_1] = _2 }
+    yield
+  ensure
+    saved.each { ENV[_1] = _2 }
+  end
+end

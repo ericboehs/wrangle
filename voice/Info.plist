@@ -9,7 +9,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Listen while you hold the talk shortcut.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Listen while a voice session is on.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken Wrangle requests on this Mac.</string>
 </dict>
 </plist>

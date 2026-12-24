@@ -1,0 +1,121 @@
+import Foundation
+
+/// Cuts a stream of 16 kHz mono audio into sentences, from a voice detector's speech probability per chunk.
+/// A sentence starts on the first loud chunk (with the half second before it), ends after ~0.8 s of quiet, and
+/// is cut at 60 s.
+public struct Sentences: Sendable {
+    public static let rate = 16_000
+    public static let chunk = 4096
+    public static let threshold: Float = 0.5
+    /// Below this, a chunk counts as quiet (hysteresis).
+    public static let quietBelow: Float = 0.35
+    /// 3 chunks ≈ 0.77 s.
+    public static let quietChunks = 3
+    /// 2 chunks ≈ 0.5 s before the speech.
+    public static let prerollChunks = 2
+    public static let longest = 60 * rate
+
+    public enum Event: Equatable, Sendable {
+        case started
+        /// `started`: the first sample, pre-roll included. `speech`: the first loud chunk.
+        case ended(samples: [Float], started: ContinuousClock.Instant, speech: ContinuousClock.Instant,
+                   ended: ContinuousClock.Instant)
+    }
+
+    private var preroll = [(samples: [Float], at: ContinuousClock.Instant)]()
+    private var current: [Float]?
+    private var started = ContinuousClock.now
+    private var speech = ContinuousClock.now
+    private var quiet = 0
+
+    public init() {}
+
+    public var speaking: Bool { current != nil }
+    /// What has been said so far in this sentence.
+    public var sofar: [Float] { current ?? [] }
+
+    /// One chunk, `at` the instant of its first sample.
+    public mutating func feed(_ samples: [Float], probability: Float, at: ContinuousClock.Instant) -> [Event] {
+        let length = Duration.seconds(Double(samples.count) / Double(Sentences.rate))
+        guard var sentence = current else {
+            guard probability >= Sentences.threshold else {
+                preroll.append((samples, at))
+                if preroll.count > Sentences.prerollChunks { preroll.removeFirst() }
+                return []
+            }
+            started = preroll.first?.at ?? at
+            speech = at
+            current = preroll.flatMap(\.samples) + samples
+            preroll = []
+            quiet = 0
+            return [.started]
+        }
+        sentence += samples
+        quiet = probability < Sentences.quietBelow ? quiet + 1 : probability >= Sentences.threshold ? 0 : quiet
+        guard quiet >= Sentences.quietChunks || sentence.count >= Sentences.longest else {
+            current = sentence
+            return []
+        }
+        current = nil
+        quiet = 0
+        return [.ended(samples: Array(sentence.prefix(Sentences.longest)), started: started, speech: speech,
+                       ended: at + length)]
+    }
+
+    /// The source ended or the session stopped: what was being said is dropped, never acted on half heard.
+    public mutating func reset() {
+        current = nil
+        preroll = []
+        quiet = 0
+    }
+}
+
+/// Audio files fed to a test build in place of the microphone, with steps that wait for the session.
+public enum Feed: Equatable, Sendable {
+    case file(String)
+    /// Silence until a question is up, then this long more.
+    case question
+    /// Silence until nothing runs and no question is up.
+    case idle
+    /// Silence until something runs.
+    case working
+    case pause(Double)
+
+    public var isFile: Bool { if case .file = self { true } else { false } }
+
+    /// `--audio` takes a comma-separated list: files, `question`, `idle`, `working`, `pause:SECONDS`.
+    public static func parse(_ list: String) throws -> [Feed] {
+        try list.split(separator: ",").map { item in
+            let item = String(item)
+            switch item {
+            case "question": return .question
+            case "idle": return .idle
+            case "working": return .working
+            default:
+                if item.hasPrefix("pause:") {
+                    guard let seconds = Double(item.dropFirst(6)), seconds >= 0, seconds <= 600 else {
+                        throw CocoaError(.formatting)
+                    }
+                    return .pause(seconds)
+                }
+                guard item.hasPrefix("/") else { throw CocoaError(.fileReadInvalidFileName) }
+                return .file(item)
+            }
+        }
+    }
+
+    /// Only the person who launched the app may feed it audio: a regular file of theirs, not a link, that no one
+    /// else can write, in a folder no one else can write. Read once, at launch.
+    public static func trusted(_ path: String, uid: uid_t = getuid()) -> Bool {
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == uid,
+              info.st_mode & (S_IWGRP | S_IWOTH) == 0 else { return false }
+        var folder = stat()
+        let parent = (path as NSString).deletingLastPathComponent
+        guard stat(parent, &folder) == 0 else { return false }
+        // A sticky folder (like /tmp) is fine only for files the user owns, which was checked above.
+        let sticky = folder.st_mode & S_ISVTX != 0
+        return folder.st_uid == uid || folder.st_uid == 0 && sticky
+            ? (folder.st_mode & (S_IWGRP | S_IWOTH) == 0 || sticky) : false
+    }
+}

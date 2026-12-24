@@ -47,7 +47,7 @@ actor Parakeet {
             ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }
                 .map { String($0.dropLast(4)) }.sorted()
         }
-        return running + installed
+        return AgentDesk.names + running + installed
     }
 }
 
@@ -68,7 +68,6 @@ final class Hearing {
     private var state = State.off
     private var note: String?
 
-    var wantsAudio: Bool { engine == .parakeet || keep != nil }
 
     /// Takes the leading `--speech ENGINE`, `--keep DIR` and `--no-vocabulary` and returns the rest.
     func configure(_ args: [String]) throws -> [String] {
@@ -86,7 +85,7 @@ final class Hearing {
 
     /// Loads Parakeet in the background, downloading it the first time.
     func warm() {
-        guard wantsAudio, case .off = state else { return }
+        guard engine == .parakeet, case .off = state else { return }
         state = .loading("loading")
         let fresh = !AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .ultra), version: .ultra)
         if fresh { announce?("Downloading the speech model\nParakeet Ultra, about 630 MB, once. Apple's speech is used until it is ready.", .working) }
@@ -116,33 +115,48 @@ final class Hearing {
         announce?("Downloading the speech model \(percent)%\nApple's speech is used until it is ready.", .working)
     }
 
-    /// The words to act on: Parakeet's when it heard the recording, else Apple's, with a note saying so.
-    func choose(apple: String, samples: [Float]) async -> String {
-        guard wantsAudio else { return apple }
+    /// One sentence's words: Parakeet's when it is ready, else Apple's, with a note saying so. Empty when
+    /// neither heard anything.
+    func transcribe(_ samples: [Float]) async -> String {
         var heard: String?
         var problem: String?
-        switch state {
-        case .ready(let parakeet):
-            let names = vocabulary ? Parakeet.appNames() : nil
-            do { heard = try await parakeet.transcribe(samples, names: names) } catch {
-                problem = "Parakeet failed: \(error.localizedDescription)"
+        if engine == .parakeet {
+            switch state {
+            case .ready(let parakeet):
+                let names = vocabulary ? Parakeet.appNames() : nil
+                do { heard = try await parakeet.transcribe(samples, names: names) } catch {
+                    problem = "Parakeet failed: \(error.localizedDescription)"
+                }
+            case .loading(let step): problem = "The speech model is still \(step)."
+            case .failed(let reason): problem = "Parakeet could not load: \(reason)"
+            case .off: problem = "Parakeet is off."
             }
-        case .loading(let step): problem = "The speech model is still \(step)."
-        case .failed(let reason): problem = "Parakeet could not load: \(reason)"
-        case .off: problem = "Parakeet is off."
         }
-        if let keep {
+        // Dropped meanwhile (a call began, the session ended): nothing of it is kept.
+        guard !Task.isCancelled else { return "" }
+        var apple = ""
+        if heard == nil || keep != nil {
+            do { apple = try await Recognition().samples(samples) } catch {
+                problem = [problem, error.localizedDescription].compactMap { $0 }.joined(separator: " ")
+            }
+        }
+        if let keep, !Task.isCancelled {
             let name = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             do {
                 try VoiceCore.keep(samples, heard: ["apple": apple, "parakeet": heard ?? problem ?? ""],
                                    in: keep, name: name)
             } catch { note = "Could not keep the recording: \(error.localizedDescription)" }
         }
-        guard engine == .parakeet else { return apple }
-        if let heard, !heard.isEmpty || apple.isEmpty { return heard }
-        note = [note, "Used Apple's speech. " + (problem ?? "Parakeet heard nothing.")].compactMap { $0 }
-            .joined(separator: "\n")
+        if let heard { return heard }
+        if engine == .parakeet, let problem { note = "Used Apple's speech. " + problem }
         return apple
+    }
+
+    /// What was said so far, for the live text: Parakeet only, never Apple, and nothing when it is busy.
+    func guess(_ samples: [Float]) async -> String? {
+        guard engine == .parakeet, case .ready(let parakeet) = state else { return nil }
+        let names = vocabulary ? Parakeet.appNames() : nil
+        return try? await parakeet.transcribe(samples, names: names)
     }
 
     /// What the last recording's panel should add, once.

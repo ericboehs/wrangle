@@ -1,29 +1,69 @@
 import AppKit
 import ApplicationServices
+import FluidAudio
 import VoiceCore
 
 @MainActor
 final class App: NSObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let panel = Panel()
+    /// The agent's drawing, gone on the next request, when the agent acts and whenever a question is up.
+    private let overlay = Overlay()
     private let hotKeys = HotKeys()
-    private var session = Session.idle
-    private var mic: Microphone?
-    private var recording: Task<String, Error>?
-    private var timer, holding: Task<Void, Never>?
-    /// The agent's run and any other job, apart: a correction never replaces the run, so stop reaches both.
+    private let ear = Ear()
+    private let micWatch = MicWatch()
+    private let inputWatch = InputWatch()
+    /// Which other process has the microphone.
+    private var otherMic: String?
+    private var session = Session()
+    private var ticker, timer: Task<Void, Never>?
+    /// The agent's run and any other job, apart, so a stop reaches both.
     private let jobs = Jobs()
-    private var process: Process?
-    /// What the app tells a running `wrangle agent --protocol`.
+    /// A running `wrangle do`, and the agent.
+    private var local, agentProcess: Process?
+    /// What the app tells the agent: `wrangle agent --session`, one for the whole session.
     private var agentInput: FileHandle?
-    private var question: Task<Void, Never>?
+    /// The request the agent works on, until it says that one is over.
+    private var agentRequest: Request?
+    /// Why the agent itself could not run (pi is missing), told about no request.
+    private var agentProblem: String?
+    /// What a stopped agent had said by then, if it had already finished.
+    private var finishedAnyway: String?
+    /// What ran when the last session ended: nothing new starts before it has exited.
+    private var leaving: Task<Void, Never>?
+    /// The request now being worked on. Whatever reports for an older one is ignored.
+    private var current = 0
     private var steps = [String]()
+    /// The question on the panel, to show it again.
+    private var questionShown = (heading: "", detail: "")
+    /// The last thing done or said, shown under "Listening".
+    private var lastResult = ""
+    private var lastStyle = Panel.Style.listening
+    private var deskQuestions = [Int: Agents.Question]()
+    private var deskAsked = 0
     private let ruby, wrangle, chord: String
     private let heard: String?
+    #if WRANGLE_VOICE_TEST
+    private let feed: [Feed]?
+    private var audio = [String: [Float]]()
+    #endif
     private let dry: Bool
+    private let direct: Bool
     private let agent: (pi: String, path: String, model: String)?
+    /// Questions to the user's named agent sessions (AgentDesk.swift).
+    private let desk: AgentDesk
+
+    private struct Request {
+        let number: Int
+        let text, app: String
+        /// The agent has said something about it, so it was read.
+        var known = false
+        var again = false
+    }
 
     init(_ args: [String]) throws {
+        var options = Agents.Options()
+        let args = try options.take(args)
         guard args.count >= 6, args[0] == "--ruby", args[2] == "--wrangle", args[4] == "--key" else {
             throw Problem("Start with wrangle voice")
         }
@@ -35,9 +75,34 @@ final class App: NSObject {
             rest.removeFirst()
             agent = (rest.removeFirst(), rest.removeFirst(), rest.removeFirst())
         } else { agent = nil }
-        guard rest.isEmpty || (rest.count == 2 && rest.first == "--heard") else { throw Problem("Invalid voice arguments") }
-        heard = rest.last
+        direct = agent != nil && rest.first == "--agent-direct"
+        if direct { rest.removeFirst() }
+        var heard: String?
+        if rest.count >= 2, rest.first == "--heard" {
+            rest.removeFirst()
+            heard = rest.removeFirst()
+        }
+        self.heard = heard
+        #if WRANGLE_VOICE_TEST
+        var feed: [Feed]?
+        if heard == nil, rest.count >= 2, rest.first == "--audio" {
+            rest.removeFirst()
+            feed = try Feed.parse(rest.removeFirst())
+        }
+        self.feed = feed
+        #else
+        if rest.first == "--audio" { throw Problem("--audio needs a test build: wrangle voice --test-build") }
+        #endif
+        guard rest.isEmpty else { throw Problem("Invalid voice arguments") }
+        desk = AgentDesk(ruby: ruby, wrangle: wrangle, chord: chord, dry: dry, options: options)
         super.init()
+        #if WRANGLE_VOICE_TEST
+        // Read once, now: a file changed or swapped later is never heard.
+        for case let .file(path) in feed ?? [] where audio[path] == nil {
+            guard Feed.trusted(path) else { throw Problem("--audio \(path): only your own files, that no one else can change") }
+            audio[path] = try AudioConverter().resampleAudioFile(path: path)
+        }
+        #endif
     }
 
     func run() {
@@ -45,18 +110,41 @@ final class App: NSObject {
         signal(SIGPIPE, SIG_IGN)
         status.button?.image = menuBarIcon()
         let menu = NSMenu()
-        menu.addItem(withTitle: "Tap \(chord) to talk" + (dry ? " (dry run)" : ""), action: nil, keyEquivalent: "")
-        menu.addItem(withTitle: "Stop", action: #selector(stop), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "\(keys(chord)) starts or ends a session" + (dry ? " (dry run)" : ""), action: nil,
+                     keyEquivalent: "")
+        #if WRANGLE_VOICE_TEST
+        // `wrangle voice` looks for these words in what it built: never in the app people use.
+        menu.addItem(withTitle: "WRANGLE VOICE TEST BUILD: audio files can say yes", action: nil, keyEquivalent: "")
+        #endif
+        menu.addItem(withTitle: "Say “stop” to stop an action, “stop listening” to end", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "End session", action: #selector(endSession), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q").target = self
         status.menu = menu
-        hotKeys.change = { [weak self] down in self?.key(down) }
+        hotKeys.change = { [weak self] down in if down { self?.toggle() } }
         hotKeys.cancel = { [weak self] in self?.escape() }
+        panel.placed = { [weak self] frame in self?.overlay.avoid(panel: frame) }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         Hearing.shared.announce = { [weak self] message, style in
-            if self?.session == .idle { self?.finish(message, as: style) }
+            guard let self, Agents.mayAnnounce(session, asking: !deskQuestions.isEmpty) else { return }
+            note(message, as: style)
         }
-        if heard == nil { Hearing.shared.warm() }
+        connectEar()
+        connectWatchers()
+        if heard == nil {
+            Hearing.shared.warm()
+            Ear.warm()
+        }
+        connectDesk()
         if !dry { askToControl() }
+        #if WRANGLE_VOICE_TEST
+        // Fed words or audio: the session starts by itself, in a test build only. Otherwise it takes the shortcut.
+        if heard != nil || feed != nil {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                if !session.active { toggle() }
+            }
+        }
+        #endif
         NSApp.run()
     }
 
@@ -78,268 +166,574 @@ final class App: NSObject {
         let sees = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
         let missing = [trusted ? nil : "Accessibility", sees ? nil : "Screen & System Audio Recording"].compactMap { $0 }
         guard !missing.isEmpty else { return }
-        finish("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
+        note("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
     }
 
-    @objc private func quit() { stop(); NSApp.terminate(nil) }
+    @objc private func quit() { desk.stop(); endSession(); NSApp.terminate(nil) }
 
-    @objc private func stop() {
-        tell(.stop)
-        agentInput = nil
-        question?.cancel()
-        jobs.cancel()
-        recording?.cancel()
-        mic?.finish()
-        // TERM first: the Mac tool lets go of any key or button it holds. Whatever is left is killed.
-        if let process, process.isRunning {
-            process.terminate()
-            let pid = process.processIdentifier
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                if process.isRunning { kill(pid, SIGKILL) }
+    private func connectDesk() {
+        desk.present = { [weak self] style, heading, detail, hint, seconds in
+            guard let self else { return }
+            timer?.cancel()
+            // Still there once "Listening" takes the panel back.
+            if session.active { lastResult = heading + "\n" + detail; lastStyle = style }
+            panel.show(style, heading, detail: detail, hint: hint)
+            guard let seconds else { return }
+            timer = Task { [weak self] in
+                try? await Task.sleep(for: seconds)
+                guard let self, !Task.isCancelled else { return }
+                if session.active { showListening() } else { panel.hide() }
             }
         }
-        finish("")
+        desk.dismiss = { [weak self] in
+            guard let self else { return }
+            if session.active { showListening() } else { panel.hide() }
+        }
+        desk.state = { [weak self] in (self?.session ?? Session(), self?.local != nil || self?.agentProcess != nil) }
+        desk.escapeKey = { [weak self] _ in self?.refreshEscape() }
+        desk.warm()
     }
 
-    // The first line is the heading, anything after it the detail.
-    private func finish(_ message: String, as style: Panel.Style = .done) {
+    private func connectWatchers() {
+        micWatch.changed = { [weak self] other in
+            guard let self, session.active else { return }
+            trace("other microphone user: \(other ?? "none")")
+            otherMic = other
+            ear.muted = other != nil
+            apply(session.microphone(busy: other != nil))
+            refreshPanel()
+        }
+        inputWatch.used = { [weak self] in
+            guard let self else { return }
+            let effects = session.userInput()
+            guard !effects.isEmpty else { return }
+            trace("the user used the mouse or keyboard")
+            apply(effects)
+        }
+    }
+
+    private func connectEar() {
+        ear.started = { [weak self] in
+            guard let self else { return }
+            trace("speech starts")
+            desk.hush()
+            apply(session.speechStarted())
+        }
+        ear.partial = { [weak self] text in
+            guard let self, session.phase == .listening, !session.micBusy else { return }
+            panel.show(.listening, text, hint: Hint.listening(chord))
+        }
+        ear.level = { [weak self] value in
+            guard let self, session.active, session.phase == .listening else { return }
+            panel.level(value)
+        }
+        ear.sentence = { [weak self] heard in self?.hear(heard) }
+        ear.lost = { [weak self] in
+            guard let self, session.active else { return }
+            trace("the microphone changed")
+            apply(session.soundLost())
+        }
+        ear.reopened = { [weak self] processed in
+            guard let self, session.active else { return }
+            trace("microphone open again, voice processing \(processed)")
+            opened(processed)
+            refreshPanel()
+        }
+        ear.failed = { [weak self] message in
+            guard let self, session.active else { return }
+            endSession()
+            note(message, as: .failure)
+        }
+    }
+
+    // MARK: The session
+
+    private func toggle() {
+        switch session.toggle() {
+        case .start: startSession()
+        default: endSession()
+        }
+    }
+
+    private func startSession() {
+        trace("session starts")
+        // Whatever still reports for the last session is about none of this one's requests.
+        current += 1
+        overlay.clear()
+        desk.hush()
         timer?.cancel()
-        question?.cancel()
-        try? hotKeys.enableEscape(false)
-        if case .correcting = session { recording?.cancel(); mic?.finish() }
-        let seconds: Int
-        if case .agent = session { seconds = 8 } else { seconds = style == .done ? 4 : 7 }
-        session.cancel()
-        mic = nil; recording = nil
-        // Which recognizer was used, when it was not the one asked for.
-        let note = Hearing.shared.take()
-        guard !message.isEmpty || note != nil else { panel.hide(); return }
-        let style = message.isEmpty ? .failure : style
-        let parts = (message.isEmpty ? note ?? "" : [message, note].compactMap { $0 }.joined(separator: "\n"))
-            .split(separator: "\n", maxSplits: 1).map(String.init)
+        lastResult = ""
+        otherMic = nil
+        ear.muted = false
+        panel.show(.listening, "Listening…", hint: Hint.listening(chord))
+        micWatch.start()
+        inputWatch.start()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                apply(session.tick())
+            }
+        }
+        if let heard {
+            session.echoFree = false
+            hear(Heard(heard, started: .now, ended: .now))
+            return
+        }
+        #if WRANGLE_VOICE_TEST
+        if let feed {
+            // Files have no speaker to echo the Mac.
+            session.echoFree = true
+            ear.files(feed, audio: audio) { [weak self] in self?.session ?? Session() }
+            return
+        }
+        #endif
+        Task {
+            do {
+                let processed = try await ear.microphone()
+                guard session.active else { ear.stop(); return }
+                trace("microphone open, voice processing \(processed)")
+                opened(processed)
+                if !processed { refreshPanel() }
+            } catch {
+                guard session.active else { return }
+                endSession()
+                note(error.localizedDescription, as: .failure)
+            }
+        }
+    }
+
+    private static let noYes = "Voice processing is unavailable, so a spoken yes is off: questions can only be no."
+
+    /// The microphone is open. Only what takes the Mac's own sound out of it may say yes.
+    private func opened(_ processed: Bool) {
+        session.echoFree = processed
+        if !processed {
+            lastResult = Self.noYes
+            lastStyle = .failure
+        } else if lastResult == Self.noYes { lastResult = "" }
+    }
+
+    /// Ends the session and stops everything: actions, the agent, the microphone.
+    @objc private func endSession() {
+        // The session may already have ended itself ("stop listening", two quiet minutes): the rest still runs.
+        let was = ticker != nil
+        trace("session ends")
+        session.end()
+        ticker?.cancel(); ticker = nil
+        ear.stop()
+        ear.muted = false
+        micWatch.stop()
+        inputWatch.stop()
+        let work = stopWork()
+        endAgent()
+        leaving = Task { await work?.value }
+        deskQuestions = [:]
+        overlay.clear()
+        refreshEscape()
+        // Fed words: what came of them stays in view.
+        if was { heard != nil && !lastResult.isEmpty ? note(lastResult, as: lastStyle) : note("Session ended", as: .done) }
+    }
+
+    /// WRANGLE_VOICE_TRACE=1: what the session heard and did, on stderr, for tests with --audio.
+    private let tracing = ProcessInfo.processInfo.environment["WRANGLE_VOICE_TRACE"] == "1"
+    private func trace(_ line: @autoclosure () -> String) {
+        guard tracing else { return }
+        FileHandle.standardError.write(Data("[\(Date().formatted(.iso8601))] \(line())\n".utf8))
+    }
+
+    private func hear(_ heard: Heard) {
+        let before = session.phase
+        let effects = session.heard(heard)
+        var timing = ""
+        if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question)" }
+        trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
+        // Nothing made of it because the speech model is not ready, or failed: said, not swallowed.
+        if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
+            lastResult = note
+            lastStyle = .failure
+        }
+        apply(effects)
+        if effects.isEmpty { refreshPanel() }
+    }
+
+    private func apply(_ effects: [Session.Effect]) {
+        for effect in effects {
+            trace("do \(effect)")
+            switch effect {
+            case .start: startSession()
+            case .end: endSession(); return
+            case let .act(text, answering):
+                current += 1
+                let number = current
+                jobs.start { [weak self] in await self?.act(text, answering: answering, number: number) }
+            case .stopAction: stopAction()
+            case .hold: tell(.hold); showAgent()
+            case .resume: tell(.resume); showAgent()
+            case let .say(text): tell(.say(text)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
+            case .sayAgain: showQuestion(hint: Hint.again)
+            case let .skipped(text):
+                lastResult = "Skipped: “\(brief(text, lines: 2, characters: 200))”"
+                lastStyle = .failure
+            case let .answer(ask, yes): resolve(ask, yes: yes)
+            }
+        }
+        refreshEscape()
+    }
+
+    /// Esc is taken only while something runs or a question is up, or the desk needs it.
+    private func refreshEscape() {
+        try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session))
+    }
+
+    private func escape() {
+        let effects = session.escape()
+        guard effects.isEmpty else { apply(effects); return }
+        _ = desk.escape()
+        refreshEscape()
+    }
+
+    /// Tells the local command and the agent to stop, whatever the app believes is running. Returns the local job,
+    /// which ends once its tools have exited.
+    private func stopWork() -> Task<Void, Never>? {
+        overlay.clear()
+        let work = jobs.work
+        jobs.cancel()
+        tell(.stop)
+        if let local { Self.end(local) }
+        return work
+    }
+
+    /// Stops only what runs now, and says so once it has really exited: until then keys may still go out.
+    private func stopAction() {
+        let work = stopWork()
+        guard case .stopping = session.phase else { return refreshPanel() }
+        panel.show(.working, "Stopping…", hint: Hint.working(chord))
+        let number = current
+        finishedAnyway = nil
+        Task {
+            await work?.value
+            // The agent answers for its own tools: "Stopped" comes after they have exited.
+            let until = ContinuousClock.now + .seconds(10)
+            while agentRequest?.number == number, .now < until { try? await Task.sleep(for: .milliseconds(30)) }
+            guard number == current else { return }
+            if agentRequest?.number == number { endAgent() }
+            done(finishedAnyway.map { "Already finished\n" + fromAgent($0) } ?? "Stopped", as: .done, number: number)
+        }
+    }
+
+    /// TERM to the tool, and to its process group when it leads one, so the Mac tool lets go of any key or button
+    /// it holds; KILL if it is still there after two seconds.
+    private static func end(_ child: Process) {
+        let pid = child.processIdentifier
+        guard child.isRunning, pid > 0 else { return }
+        let target = getpgid(pid) == pid ? -pid : pid
+        kill(target, SIGTERM)
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if child.isRunning { kill(target, SIGKILL) }
+        }
+    }
+
+    /// The agent goes with the session: told to stop, its input closed, ended if it lingers.
+    private func endAgent() {
+        tell(.stop)
+        try? agentInput?.close()
+        agentInput = nil
+        agentRequest = nil
+        guard let child = agentProcess else { return }
+        agentProcess = nil
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if child.isRunning { child.terminate() }
+            try? await Task.sleep(for: .seconds(2))
+            if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        }
+    }
+
+    // MARK: The panel
+
+    /// The panel for what is going on now.
+    private func refreshPanel() {
+        switch session.phase {
+        case .listening: showListening()
+        case .question: showQuestion()
+        case .working(.agent): showAgent()
+        case .idle, .working, .stopping: break
+        }
+    }
+
+    private var callHeading: String { "Paused: \(otherMic ?? "another app") is using the microphone" }
+
+    private func showListening() {
+        guard session.active else { return }
+        panel.show(session.micBusy ? .failure : .listening, session.micBusy ? callHeading : "Listening…",
+                   detail: lastResult, hint: session.micBusy ? Hint.paused(chord, esc: false) : Hint.listening(chord))
+    }
+
+    /// Something to say outside a session.
+    private func note(_ message: String, as style: Panel.Style) {
+        timer?.cancel()
+        let parts = message.split(separator: "\n", maxSplits: 1).map(String.init)
         var heading = parts.first ?? message
-        // The check mark is already the badge.
         if style == .done, heading.hasPrefix("✓ ") { heading.removeFirst(2) }
+        if session.active {
+            lastResult = message
+            lastStyle = style
+            showListening()
+            return
+        }
         panel.show(style, heading, detail: parts.count > 1 ? parts[1] : "")
-        timer = Task {
-            try? await Task.sleep(for: .seconds(seconds))
+        timer = Task { [panel] in
+            try? await Task.sleep(for: .seconds(style == .done ? 4 : 7))
             if !Task.isCancelled { panel.hide() }
         }
+    }
+
+    /// A request has ended: what came of it shows under "Listening".
+    private func done(_ message: String, as style: Panel.Style, number: Int, reply: String? = nil) {
+        guard number == current, session.active else { return }
+        trace("done \(style): \(message)")
+        session.finished(reply: reply)
+        let note = Hearing.shared.take()
+        lastResult = [message, note].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        lastStyle = style
+        if session.question == nil { showListening() }
+        refreshEscape()
+        if let next = session.next() { apply([next]); return }
+        // Fed words: one request, then the session ends.
+        if heard != nil {
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                if session.phase == .listening { endSession() }
+            }
+        }
+    }
+
+    private func putQuestion(_ question: String, detail: String) {
+        trace("ask \(question) / \(detail)")
+        overlay.clear()
+        questionShown = (question, detail)
+        showQuestion()
+        refreshEscape()
+    }
+
+    private func showQuestion(hint: String? = nil) {
+        let usual = session.micBusy ? Hint.paused(chord, esc: true) : Hint.question(echoFree: session.echoFree)
+        panel.show(.ask, questionShown.heading, detail: questionShown.detail, hint: hint ?? usual)
+    }
+
+    /// The agent at work, or why it waits.
+    private func showAgent(_ heading: String = "Agent at work") {
+        guard session.phase == .working(.agent) else { return }
+        let why: String? = switch session.holding {
+        case .call: callHeading
+        case .user: "Paused: say something to go on"
+        case .speech: "Holding while you speak…"
+        case nil: nil
+        }
+        panel.show(.agent, why ?? heading, detail: fromAgent(steps.joined(separator: "\n")),
+                   hint: session.micBusy ? Hint.paused(chord, esc: true) : Hint.working(chord))
+    }
+
+    // MARK: Requests
+
+    private func act(_ request: String, answering: Bool, number: Int) async {
+        overlay.clear()
+        panel.show(.working, request, hint: Hint.working(chord))
+        // What the last session was doing has to be gone before anything new is sent.
+        await leaving?.value
+        do {
+            try Task.checkCancellation()
+            switch try await desk.take(request) {
+            case .notMine: break
+            case let .shown(style, text): done(text, as: style, number: number); return
+            case let .ask(question, heading, detail):
+                deskAsked += 1
+                deskQuestions[deskAsked] = question
+                guard session.ask(.desk(deskAsked)) else { return }
+                putQuestion(heading, detail: detail)
+                return
+            }
+            try Task.checkCancellation()
+            // Settled now, for every sentence, and named in any question: the run happens there, or not at all.
+            let front = NSWorkspace.shared.frontmostApplication
+            guard let app = front?.localizedName, !app.isEmpty else {
+                throw Problem("Cannot tell which app is in front.")
+            }
+            if answering, agent != nil, session.delegate() {
+                startAgent(request, app: app, number: number)
+                return
+            }
+            let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
+            try Task.checkCancellation()
+            if status == 2, agent != nil, !dry {
+                if direct, session.delegate() {
+                    startAgent(request, app: app, number: number)
+                    return
+                }
+                guard request == brief(request, lines: 3, characters: 300) else {
+                    throw Problem("Too long to confirm. Try a shorter request.")
+                }
+                guard session.ask(.offer(request, app: app)) else { return }
+                putQuestion("Ask the agent?", detail: "“\(request)”\nIt looks at \(app) and acts there.")
+                return
+            }
+            guard status == 0 else { throw Problem(batch) }
+            let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
+            if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
+            if plan.risky {
+                guard session.ask(.plan(plan)) else { return }
+                putQuestion(plan.summary, detail: "In \(app)")
+                return
+            }
+            await run(plan, number: number)
+        } catch {
+            if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
+        }
+    }
+
+    private func run(_ plan: Plan, number: Int) async {
+        panel.show(.working, plan.request, detail: "Running…", hint: Hint.working(chord))
+        do {
+            let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
+            guard status == 0 else { throw Problem(output) }
+            done(plan.report(output), as: .done, number: number)
+        } catch {
+            if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
+        }
+    }
+
+    private func resolve(_ ask: Ask, yes: Bool) {
+        let number = current
+        switch ask {
+        case let .agent(id):
+            tell(.answer(id, yes: yes))
+            showAgent(yes ? "Allowed: that one step" : "Not allowed")
+        case let .plan(plan):
+            if yes { jobs.start { [weak self] in await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
+        case let .offer(request, app):
+            if yes { startAgent(request, app: app, number: number) } else { done("Not sent to the agent.", as: .done, number: number) }
+        case let .desk(id):
+            let question = deskQuestions.removeValue(forKey: id)
+            let waiting = yes ? question.map(desk.send) : nil
+            if session.phase == .listening { done(waiting ?? "Nothing was sent.", as: .done, number: number) }
+        }
+    }
+
+    // MARK: The agent
+
+    private func startAgent(_ request: String, app: String, number: Int) {
+        guard let agent, !dry else { return }
+        steps = []
+        // What was heard stays in view: with --agent-direct this is the first sight of it.
+        panel.show(.agent, "Asking the agent…", detail: "“\(brief(request, lines: 3, characters: 300))”",
+                   hint: Hint.working(chord))
+        do {
+            try send(Request(number: number, text: request, app: app), to: agent)
+            apply(session.agentStarted())
+        } catch {
+            done(error.localizedDescription, as: .failure, number: number)
+        }
+    }
+
+    /// A crashed or timed-out agent is started again for the next sentence.
+    private func send(_ request: Request, to agent: (pi: String, path: String, model: String)) throws {
+        if agentProcess?.isRunning != true { try launchAgent(agent) }
+        agentRequest = request
+        tell(.request(request.number, request.text, app: request.app))
     }
 
     private func tell(_ reply: AgentReply) {
         try? agentInput?.write(contentsOf: Data(reply.line.utf8))
     }
 
-    private func escape() {
-        switch session.escape() {
-        case .stop: stop()
-        case .resume:
-            dropMicrophone()
-            tell(.resume)
-            showAgent()
-        case let .answer(id, yes):
-            question?.cancel()
-            tell(.answer(id, yes: yes))
-            showAgent()
+    private func launchAgent(_ agent: (pi: String, path: String, model: String)) throws {
+        let child = Process(), output = Pipe(), input = Pipe()
+        child.executableURL = URL(fileURLWithPath: ruby)
+        child.arguments = [wrangle, "agent", "--session"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
+        var env = ProcessInfo.processInfo.environment
+        env["WRANGLE_PI"] = agent.pi
+        env["PATH"] = agent.path
+        child.environment = env
+        child.standardInput = input
+        // The protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
+        child.standardOutput = output
+        child.standardError = FileHandle.nullDevice
+        try child.run()
+        agentProcess = child
+        agentProblem = nil
+        agentInput = input.fileHandleForWriting
+        Task { [weak self] in
+            do {
+                for try await line in output.fileHandleForReading.bytes.lines {
+                    guard let self, self.agentProcess === child else { return }
+                    self.heard(AgentMessage.addressed(line))
+                }
+            } catch {}
+            await Task.detached { child.waitUntilExit() }.value
+            guard let self, self.agentProcess === child else { return }
+            self.agentProcess = nil
+            self.agentInput = nil
+            guard var request = self.agentRequest else { return }
+            // It was already on its way out (out of time, or pi crashed) and never read this sentence: a new one does.
+            if self.agentProblem == nil, !request.known, !request.again, self.session.phase == .working(.agent) {
+                request.again = true
+                self.trace("the agent was gone; starting another")
+                if (try? self.send(request, to: agent)) != nil {
+                    self.apply(self.session.agentStarted())
+                    return
+                }
+            }
+            self.agentFinished(self.agentProblem ?? "The agent stopped", status: 1)
         }
     }
 
-    private func dropMicrophone() {
-        timer?.cancel()
-        recording?.cancel()
-        mic?.finish()
-        mic = nil; recording = nil
-    }
-
-    private func showAgent() {
-        guard case .agent = session else { return }
-        panel.show(.agent, "Agent at work", detail: fromAgent(steps.joined(separator: "\n")), hint: agentHint(chord))
-    }
-
-    private func key(_ down: Bool) {
-        let now = ContinuousClock.now
-        if down {
-            let before = session
-            switch session.press(now: now) {
-            case .listen: timer?.cancel(); listen()
-            case .correct:
-                // Nothing more runs while the user speaks.
-                tell(.hold)
-                listen()
-            case .say:
-                timer?.cancel()
-                mic?.finish()
-                jobs.work = Task { await correct() }
-            case .submit:
-                timer?.cancel()
-                try? hotKeys.enableEscape(false)
-                mic?.finish()
-                jobs.work = Task { await submit(nil) }
-            case .stop: stop()
-            case .none: break
-            case .wait:
-                // A tap answers; holding on means the user is speaking again.
-                holding = Task {
-                    try? await Task.sleep(for: Session.tap)
-                    guard !Task.isCancelled, session.hold() else { return }
-                    timer?.cancel()
-                    // Speaking over the agent's question says no to that step.
-                    if case let .question(id, _, _, _, _) = before {
-                        question?.cancel()
-                        tell(.answer(id, yes: false))
-                        tell(.hold)
-                    }
-                    listen()
-                }
-            }
+    /// Only what is about the request at work counts; a question for an older one is a no.
+    private func heard(_ line: (request: Int?, message: AgentMessage)) {
+        guard let request = line.request, request == agentRequest?.number else {
+            // About no request at all: the agent could not start, and ends now. Shown once it has.
+            if line.request == nil, case let .failed(text) = line.message, !text.isEmpty { agentProblem = text }
+            trace("ignored, not about this request: \(line)")
+            if case let .ask(id, _, _) = line.message { tell(.answer(id, yes: false)) }
             return
         }
-        holding?.cancel()
-        switch session.release(now: now) {
-        case .confirmed(let plan):
-            timer?.cancel()
-            try? hotKeys.enableEscape(false)
-            jobs.work = Task { await submit(plan) }
-        case let .ask(request, app):
-            timer?.cancel()
-            try? hotKeys.enableEscape(false)
-            jobs.agent = Task { await ask(request, app: app) }
-        case let .answer(id, yes):
-            question?.cancel()
-            tell(.answer(id, yes: yes))
-            showAgent()
-        case .dropped: stop()
-        case .none: break
-        }
+        agentRequest?.known = true
+        if let (text, status) = hear(line.message) { agentFinished(text, status: status) }
     }
 
-     private func listen() {
-        do { try hotKeys.enableEscape(true) } catch { finish(error.localizedDescription, as: .failure); return }
-        let correcting = session != .listening
-        let hint = correcting ? correctionHint(chord) : "Tap \(keys(chord)) to send  ·  esc to cancel"
-        let title = correcting ? "Your correction…" : "Listening…"
-        panel.show(.listening, title, hint: hint)
-        timer = Task {
-            try? await Task.sleep(for: Session.longest)
-            guard !Task.isCancelled, session.hearing else { return }
-            if correcting { escape() } else { stop() }
+    /// The agent's request has ended. An empty answer: the sentence was not for it, and nothing is shown.
+    private func agentFinished(_ text: String, status: Int32) {
+        guard let number = agentRequest?.number else { return }
+        agentRequest = nil
+        overlay.clear()
+        if case .stopping = session.phase {
+            if status == 0, !text.isEmpty { finishedAnyway = text }
+            return
         }
-        guard heard == nil else { return }
-        let microphone = Microphone()
-        mic = microphone
-        recording = Task { [self] in
-            do {
-                return try await microphone.listen { [weak self] text in
-                    guard let self, self.mic === microphone, self.session.hearing else { return }
-                    self.panel.show(.listening, text.isEmpty ? title : text, hint: hint)
-                } level: { [weak self] value in
-                    guard let self, self.mic === microphone, self.session.hearing else { return }
-                    self.panel.level(value)
-                }
-            } catch {
-                if mic === microphone, session == .listening { finish(error.localizedDescription, as: .failure) }
-                if mic === microphone, case .correcting = session { escape() }
-                throw error
-            }
-        }
-    }
-
-    private func submit(_ confirmed: Plan?) async {
-        do {
-            try Task.checkCancellation()
-            let plan: Plan
-            if let confirmed { plan = confirmed } else {
-                let text: String
-                if let heard { text = heard } else { text = try await recording?.value ?? "" }
-                try Task.checkCancellation()
-                let request = clean(text)
-                guard !request.isEmpty else { finish(""); return }
-                // Settled now and named in any question: the run happens there, or not at all.
-                guard let app = NSWorkspace.shared.frontmostApplication?.localizedName, !app.isEmpty else {
-                    throw Problem("Cannot tell which app is in front.")
-                }
-                panel.show(.working, request)
-                let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
-                if let deadline = session.fallback(request, app: app, status: status, enabled: agent != nil, dry: dry) {
-                    guard request == brief(request, lines: 3, characters: 300) else {
-                        throw Problem("Too long to confirm. Try a shorter request.")
-                    }
-                    try confirm("Ask the agent?", detail: "“\(request)”\nIt looks at \(app) and acts there.",
-                                until: deadline)
-                    return
-                }
-                guard status == 0 else { throw Problem(batch) }
-                plan = try Plan(request: request, batch: batch, app: app)
-                if dry { finish("Dry run, would:\n\(plan.summary)"); return }
-                session.preview(plan)
-                if case let .confirming(_, deadline) = session {
-                    try confirm(plan.summary, detail: "In \(app)", until: deadline)
-                    return
-                }
-            }
-            panel.show(.working, plan.request, detail: "Running…")
-            let (output, status) = try await invoke(plan.arguments, expected: plan.batch)
-            guard status == 0 else { throw Problem(output) }
-            finish(plan.report(output))
-        } catch {
-            if !Task.isCancelled { finish(error.localizedDescription, as: .failure) }
-        }
-    }
-
-    private func confirm(_ question: String, detail: String, until deadline: ContinuousClock.Instant) throws {
-        try hotKeys.enableEscape(true)
-        panel.show(.ask, question, detail: detail, hint: answers(chord))
-        timer = Task {
-            try? await Task.sleep(until: deadline, clock: .continuous)
-            if !Task.isCancelled { stop() }
-        }
-    }
-
-    /// The words of a correction count as said: the agent may type them and open sites they name.
-    private func correct() async {
-        let text = clean((try? await recording?.value) ?? heard ?? "")
-        mic = nil; recording = nil
-        // Always answered, whatever happened meanwhile: the agent holds until it hears say or resume.
-        let sending = session.sent()
-        if sending, !Task.isCancelled, isStop(text) { stop(); return }
-        tell(text.isEmpty || !sending ? .resume : .say(text))
-        guard !Task.isCancelled, case .agent = session else { return }
-        try? hotKeys.enableEscape(true)
-        showAgent()
-    }
-
-    private func ask(_ request: String, app: String) async {
-        guard let agent, !Task.isCancelled else { return }
-        try? hotKeys.enableEscape(true)
-        steps = []
-        panel.show(.agent, "Asking the agent…", hint: agentHint(chord))
-        do {
-            let args = [request, "--app", app, "--protocol"] + (agent.model.isEmpty ? [] : ["--model", agent.model])
-            let (output, status) = try await invoke(args, streaming: true)
-            finish("Agent\n" + fromAgent(output), as: status == 0 ? .agent : .failure)
-        } catch {
-            if !Task.isCancelled { finish(error.localizedDescription, as: .failure) }
-        }
+        if status == 0, text.isEmpty { done("", as: .done, number: number, reply: ""); return }
+        let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        done("Agent\n" + fromAgent(said), as: status == 0 ? .agent : .failure, number: number,
+             reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
     private func hear(_ message: AgentMessage) -> (String, Int32)? {
+        trace("agent says \(message)")
         switch message {
         case .step(let text), .other(let text):
+            // Never up while the agent clicks: it could stand in the way of the click.
+            if Drawing.clears(step: text) { overlay.clear() }
             steps.append(brief(text, characters: 440))
             while steps.count > 3 || steps.joined(separator: "\n").count > 450 { steps.removeFirst() }
             showAgent()
         case let .ask(id, question, detail):
-            guard session.ask(id) else { tell(.answer(id, yes: false)); return nil }
-            timer?.cancel()
-            panel.show(.ask, question, detail: detail, hint: questionHint(chord))
-            self.question = Task {
-                try? await Task.sleep(for: Session.answerWait)
-                guard !Task.isCancelled, session.expire(id) else { return }
-                tell(.answer(id, yes: false))
-                showAgent()
+            guard session.ask(.agent(id)) else { tell(.answer(id, yes: false)); return nil }
+            putQuestion(question, detail: detail)
+        case let .draw(marks, avoid):
+            // Only while the agent plainly works: never with a question or a correction up.
+            if session.phase == .working(.agent) {
+                overlay.show(marks, avoiding: avoid, panel: panel.isVisible ? panel.frame : .zero)
             }
         case .done(let text): return (text, 0)
         case .failed(let text): return (text, 1)
@@ -347,42 +741,24 @@ final class App: NSObject {
         return nil
     }
 
-    private func invoke(_ args: [String], expected: String? = nil, streaming: Bool = false) async throws -> (String, Int32) {
-        let child = Process(), pipe = Pipe(), input = Pipe(), errors = Pipe()
+    private func invoke(_ args: [String], expected: String? = nil) async throws -> (String, Int32) {
+        try Task.checkCancellation()
+        let child = Process(), pipe = Pipe()
         child.executableURL = URL(fileURLWithPath: ruby)
-        child.arguments = [wrangle, streaming ? "agent" : "do"] + args
+        child.arguments = [wrangle, "do"] + args
         var env = ProcessInfo.processInfo.environment
-        if streaming, let agent {
-            env["WRANGLE_PI"] = agent.pi
-            env["PATH"] = agent.path
-            child.standardInput = input
-        }
         env["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
         child.environment = env
-        // The agent's protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
-        child.standardOutput = pipe; child.standardError = streaming ? errors : pipe
+        child.standardOutput = pipe; child.standardError = pipe
+        child.standardInput = FileHandle.nullDevice
         try child.run()
-        process = child
-        if streaming { agentInput = input.fileHandleForWriting }
+        local = child
         defer {
-            if child.isRunning { child.terminate() }
-            process = nil
-            if streaming { agentInput = nil }
+            Self.end(child)
+            if local === child { local = nil }
         }
-        var output: String
-        if streaming {
-            let said = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }
-            var ended: (text: String, status: Int32)?
-            for try await line in pipe.fileHandleForReading.bytes.lines {
-                try Task.checkCancellation()
-                if let (text, status) = hear(AgentMessage(line)) { ended = (text, status) }
-            }
-            let stderr = String(decoding: await said.value, as: UTF8.self)
-            output = agentOutcome(ended: ended, stderr: ended == nil ? stderr : "", steps: steps).0
-        } else {
-            let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
-            output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+        let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
+        let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         await Task.detached { child.waitUntilExit() }.value
         try Task.checkCancellation()
         // The tool that acts calls its caller a terminal; here the permission belongs to this app.

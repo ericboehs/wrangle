@@ -38,11 +38,6 @@ public func keys(_ chord: String) -> String {
     return chord.lowercased().split(separator: "+").map { symbols[String($0)] ?? $0.capitalized }.joined()
 }
 
-/// Under a question: how to answer it.
-public func answers(_ chord: String) -> String {
-    "Tap \(keys(chord)) to do it  ·  hold to speak again  ·  esc to cancel"
-}
-
 // What the agent said, without the steps it reported on the way.
 public func answer(_ lines: [String]) -> String {
     lines.drop(while: { $0 == "Looking…" || $0.hasPrefix("Act: ") }).joined(separator: "\n")
@@ -79,15 +74,12 @@ public struct Plan: Equatable, Sendable {
             }.joined(separator: "-")
         }
 
-        var risky: Bool {
+        func risky(in app: Risk.App) -> Bool {
             switch action {
-            case "click":
-                let words = #"(?i)\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|restart|check\s*out|clear|archive|discard|reset|trash)\b"#
-                return says?.range(of: words, options: .regularExpression) != nil
-            case "key":
-                let parts = key?.lowercased().split(separator: "+") ?? []
-                return parts.contains("super") && ["q", "delete", "backspace"].contains(parts.last ?? "")
-            default: return false
+            case "click": Risk.click(says ?? "")
+            case "key": Risk.key(key ?? "", in: app)
+            case "type": Risk.typing(text ?? "", in: app)
+            default: false
             }
         }
     }
@@ -104,34 +96,55 @@ public struct Plan: Equatable, Sendable {
         return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
     }
 
-    public init(request: String, batch: String, app: String) throws {
+    /// `bundle`: the front app's bundle id, which stays the same in every language.
+    public init(request: String, batch: String, app: String, bundle: String = "") throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
         guard !steps.isEmpty, !app.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         self.request = request
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
-        risky = steps.contains(where: \.risky)
+        var front = Risk.App(name: app, bundle: bundle)
+        risky = steps.reduce(false) { risky, step in
+            // What follows an open happens in the app it opens; an address goes to a browser.
+            if step.action == "open" { front = Risk.App(name: step.app ?? "browser") }
+            return step.risky(in: front) || risky
+        }
     }
 }
-/// Under the agent at work, a correction being spoken, and a question from the agent.
-public func agentHint(_ chord: String) -> String { "Tap \(keys(chord)) to correct it  ·  esc to stop" }
-public func correctionHint(_ chord: String) -> String {
-    "Tap \(keys(chord)) to send the correction  ·  esc to drop it  ·  say “stop” to stop"
-}
-public func questionHint(_ chord: String) -> String {
-    "Tap \(keys(chord)) to allow just this  ·  hold to correct instead  ·  esc for no"
-}
-
-/// A correction that is only “stop” or “cancel” stops the agent instead.
-public func isStop(_ said: String) -> Bool {
-    ["stop", "cancel"].contains(clean(said).lowercased().trimmingCharacters(in: .punctuationCharacters))
+/// Under the HUD in a session: how to go on.
+public enum Hint {
+    public static func listening(_ chord: String) -> String {
+        "Just speak  ·  \(keys(chord)) or “stop listening” to end"
+    }
+    public static func working(_ chord: String) -> String {
+        "Speak to correct it  ·  “stop” or esc to stop it  ·  \(keys(chord)) to end"
+    }
+    public static func question(echoFree: Bool) -> String {
+        echoFree ? "Say “yes” to allow just this  ·  anything else, or esc, is no"
+            : "Spoken yes is off: voice processing is unavailable  ·  esc for no"
+    }
+    /// A yes that did not count: begun too soon, or not just "yes".
+    public static let again = "Not counted yet: say just “yes” again  ·  “no” or esc for no"
+    /// During a call nothing is heard, so only keys work.
+    public static func paused(_ chord: String, esc: Bool) -> String {
+        "Not listening meanwhile  ·  press \(esc ? "esc to stop it, " : "")\(keys(chord)) to stop"
+    }
 }
 
 /// One line from `wrangle agent --protocol`. Only `ask` ever becomes a question, and its words are the guard's;
 /// the model's words arrive only inside `step` and `done`, which the panel marks as the agent's.
 public enum AgentMessage: Equatable, Sendable {
     case step(String), ask(id: Int, question: String, detail: String), done(String), failed(String), other(String)
+    /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
+    /// `avoid`: the lines of text on the screen, which no label covers.
+    case draw([Mark], avoid: [CGRect] = [])
+
+    /// With the number of the request the line is about, as the app gave it.
+    public static func addressed(_ line: String) -> (request: Int?, message: AgentMessage) {
+        struct Wire: Decodable { let request: Int? }
+        return ((try? JSONDecoder().decode(Wire.self, from: Data(line.utf8)))?.request, AgentMessage(line))
+    }
 
     public init(_ line: String) {
         struct Wire: Decodable { let type: String; let text, question, detail: String?; let id: Int? }
@@ -143,6 +156,16 @@ public enum AgentMessage: Equatable, Sendable {
             self = .ask(id: id, question: question, detail: wire.detail ?? "")
         case "done": self = .done(wire.text ?? "")
         case "failed": self = .failed(wire.text ?? "")
+        case "draw":
+            let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+            let boxes = (object?["avoid"] as? [Any] ?? []).prefix(400).compactMap { box -> CGRect? in
+                let list = box as? [Any] ?? []
+                let numbers = list.compactMap { $0 as? NSNumber }.map(\.doubleValue)
+                guard numbers.count == list.count else { return nil }
+                guard numbers.count == 4, numbers.allSatisfy(\.isFinite) else { return nil }
+                return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+            }
+            self = .draw(Drawing.marks(object?["marks"] as? [[String: Any]] ?? []), avoid: boxes)
         default: self = .other(line)
         }
     }
@@ -151,6 +174,9 @@ public enum AgentMessage: Equatable, Sendable {
 /// What the app writes to `wrangle agent --protocol`, one JSON object a line.
 public enum AgentReply: Equatable, Sendable {
     case answer(Int, yes: Bool), say(String), hold, resume, stop
+    /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
+    /// carries its number.
+    case request(Int, String, app: String)
 
     public var line: String {
         let object: [String: Any] = switch self {
@@ -159,142 +185,11 @@ public enum AgentReply: Equatable, Sendable {
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]
+        case let .request(id, text, app): ["type": "request", "id": id, "text": text, "app": app]
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self) + "\n"
     }
-}
-
-public enum Session: Equatable {
-    case idle, listening, running, confirming(Plan, until: ContinuousClock.Instant)
-    case asking(String, app: String, until: ContinuousClock.Instant), agent(String, app: String)
-    /// Listening for a correction while the agent works. The agent holds: no further step runs meanwhile.
-    case correcting(String, app: String)
-    /// The correction is being written out. No question is shown meanwhile: it would hide the correction.
-    case sending(String, app: String)
-    /// The agent asks before one step. A tap that begins within `arming` of it appearing never approves.
-    case question(Int, request: String, app: String, shown: ContinuousClock.Instant, until: ContinuousClock.Instant)
-    /// The key went down on a question. A short tap answers it; holding on drops it and starts listening.
-    indirect case tapping(Session, since: ContinuousClock.Instant)
-
-    public static let tap = Duration.milliseconds(400)
-    public static let arming = Duration.milliseconds(1200)
-    public static let answerWait = Duration.seconds(30)
-
-    public enum Press: Equatable { case listen, submit, wait, stop, none, correct, say }
-    public enum Release: Equatable { case none, confirmed(Plan), ask(String, app: String), dropped, answer(Int, yes: Bool) }
-    public enum Escape: Equatable { case stop, resume, answer(Int, yes: Bool) }
-    /// A forgotten microphone is closed, and what it heard dropped, after this long.
-    public static let longest = Duration.seconds(60)
-
-    /// The microphone is open: for a request, or for a correction.
-    public var hearing: Bool {
-        if case .correcting = self { return true }
-        return self == .listening
-    }
-
-    public mutating func fallback(_ request: String, app: String, status: Int32, enabled: Bool, dry: Bool,
-                                  now: ContinuousClock.Instant = .now) -> ContinuousClock.Instant? {
-        guard self == .running, status == 2, enabled, !dry else { return nil }
-        let deadline = now + .seconds(8)
-        self = .asking(request, app: app, until: deadline)
-        return deadline
-    }
-
-    public mutating func press(now: ContinuousClock.Instant = .now) -> Press {
-        switch self {
-        // A tap starts listening, and the next one sends what was heard.
-        case .idle: self = .listening; return .listen
-        case .listening: self = .running; return .submit
-        case .asking(_, _, let deadline), .confirming(_, let deadline):
-            guard now < deadline else { self = .idle; return .stop }
-            self = .tapping(self, since: now)
-            return .wait
-        case .question: self = .tapping(self, since: now); return .wait
-        // While the agent works a tap listens for a correction, and the next sends it.
-        case let .agent(request, app): self = .correcting(request, app: app); return .correct
-        case let .correcting(request, app): self = .sending(request, app: app); return .say
-        case .running: self = .idle; return .stop
-        default: return .none
-        }
-    }
-
-    /// Still held after a tap's time: the user meant to speak again, so the pending question is dropped. On the
-    /// agent's question that is a correction, which says no to the step.
-    public mutating func hold(now: ContinuousClock.Instant = .now) -> Bool {
-        guard case let .tapping(pending, since) = self, now - since >= Session.tap else { return false }
-        if case let .question(_, request, app, _, _) = pending {
-            self = .correcting(request, app: app)
-        } else {
-            self = .listening
-        }
-        return true
-    }
-
-    public mutating func release(now: ContinuousClock.Instant = .now) -> Release {
-        switch self {
-        case let .tapping(.confirming(plan, deadline), since) where now - since < Session.tap && now < deadline:
-            self = .running
-            return .confirmed(plan)
-        case let .tapping(.asking(request, app, deadline), since) where now - since < Session.tap && now < deadline:
-            self = .agent(request, app: app)
-            return .ask(request, app: app)
-        case let .tapping(.question(id, request, app, shown, until), since):
-            guard now < until else { self = .agent(request, app: app); return .answer(id, yes: false) }
-            // Begun too soon after the question appeared: the user may have been reaching to talk.
-            guard since - shown >= Session.arming, now - since < Session.tap else {
-                self = .question(id, request: request, app: app, shown: shown, until: until)
-                return .none
-            }
-            self = .agent(request, app: app)
-            return .answer(id, yes: true)
-        case .tapping: self = .idle; return .dropped
-        default: return .none
-        }
-    }
-
-    /// Esc: while correcting it only drops the correction, on a question it says no, otherwise it stops.
-    public mutating func escape() -> Escape {
-        switch self {
-        case let .correcting(request, app): self = .agent(request, app: app); return .resume
-        case let .question(id, request, app, _, _), let .tapping(.question(id, request, app, _, _), _):
-            self = .agent(request, app: app)
-            return .answer(id, yes: false)
-        default: self = .idle; return .stop
-        }
-    }
-
-    /// The correction is sent (or dropped): the agent is at work again. False when the session moved on.
-    @discardableResult
-    public mutating func sent() -> Bool {
-        guard case let .sending(request, app) = self else { return false }
-        self = .agent(request, app: app)
-        return true
-    }
-
-    /// The agent asks. Only while it is plainly at work; otherwise the answer is no at once.
-    public mutating func ask(_ id: Int, now: ContinuousClock.Instant = .now) -> Bool {
-        guard case let .agent(request, app) = self else { return false }
-        self = .question(id, request: request, app: app, shown: now, until: now + Session.answerWait)
-        return true
-    }
-
-    /// Unanswered in time: no. True when that question was still up.
-    public mutating func expire(_ id: Int) -> Bool {
-        switch self {
-        case let .question(asked, request, app, _, _), let .tapping(.question(asked, request, app, _, _), _):
-            guard asked == id else { return false }
-            self = .agent(request, app: app)
-            return true
-        default: return false
-        }
-    }
-
-    public mutating func preview(_ plan: Plan, now: ContinuousClock.Instant = .now) {
-        if self == .running && plan.risky { self = .confirming(plan, until: now + .seconds(8)) }
-    }
-
-    public mutating func cancel() { self = .idle }
 }
 
 /// The app's long-running jobs, kept apart: the agent's run is never replaced by a correction's job, so a stop
@@ -305,6 +200,14 @@ public final class Jobs {
     public var agent: Task<Void, Never>?
 
     public init() {}
+
+    /// Starts `body` as the work. Cancelled before its first moment, it never begins.
+    public func start(_ body: @escaping @MainActor () async -> Void) {
+        work = Task {
+            guard !Task.isCancelled else { return }
+            await body()
+        }
+    }
 
     public func cancel() {
         work?.cancel()

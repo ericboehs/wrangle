@@ -77,8 +77,53 @@ class AgentCommandTest < Minitest::Test
         assert_includes args, arg
       end
       assert_equal "screen,act", args[args.index("--tools") + 1]
+      refute_includes args[args.index("--system-prompt") + 1], "draw"
       assert_equal Wrangle::AgentCommand::EXTENSION, args[args.index("-e") + 1]
     end
+  end
+
+  # Only the voice app can show a drawing: the tool and its words are offered there alone. What the tool placed
+  # reaches the app once, checked again, with labels only a step number or a few plain words, and
+  # the text lines a label keeps off.
+  def test_protocol_draws_what_the_tool_placed
+    fake(<<~'RUBY')
+      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV['WRANGLE_AGENT_DRAWS']]))
+      dir = ENV.fetch('WRANGLE_AGENT_DIR')
+      $stdin.gets
+      puts JSON.generate(type: 'tool_execution_start', toolName: 'draw', args: {marks: []})
+      marks = [{shape: 'circle', x: 10, y: 20, w: 60, h: 24, label: "1 \u202Eévil\nline", count: 2},
+               {shape: 'box', x: 5, y: 6, w: 7, h: 8, label: 'Étape 2'},
+               {shape: 'blob', x: 1, y: 1, w: 1, h: 1}, {shape: 'box', x: 0, y: 0, w: 2000, h: 900}]
+      avoid = [[1, 2, 3, 4], [1, 'x', 3, 4], 'y']
+      File.write(File.join(dir, 'drawing.json'), JSON.generate(marks:, avoid:))
+      puts JSON.generate(type: 'tool_execution_end', toolName: 'draw')
+      puts JSON.generate(type: 'tool_execution_end', toolName: 'draw')
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'There.'}]})
+    RUBY
+    # An app started by `open` has no language: the labels are read as UTF-8 all the same.
+    env = @command.first.merge("LANG" => nil, "LC_ALL" => "C", "LC_CTYPE" => nil)
+    lines = Open3.popen3(env, *@command.drop(1), "where is save", "--protocol") do |_input, output, _, child|
+      Timeout.timeout(10) do
+        read = Array.new(3) { JSON.parse(output.gets.force_encoding(Encoding::UTF_8)) }
+        assert_predicate child.value, :success?
+        read + output.readlines.map { JSON.parse(_1) }
+      end
+    end
+    assert_equal({ "type" => "step", "text" => "Drawing…" }, lines[0])
+    circle, box = lines[1]["marks"]
+    assert_equal({ "shape" => "circle", "x" => 10, "y" => 20, "w" => 60, "h" => 24, "label" => "" }, circle)
+    assert_equal [5, 6, 7, 8, "Étape 2"], box.values_at("x", "y", "w", "h", "label")
+    assert_equal [[[1, 2, 3, 4]], 2], [lines[1]["avoid"], lines[1]["marks"].size]
+    assert_equal "done", lines[2]["type"]
+    assert_equal 3, lines.size
+    assert_draw_offered
+  end
+
+  def assert_draw_offered
+    args, draws = JSON.parse(File.read("#{@fake}.args"))
+    assert_equal "1", draws
+    assert_equal "screen,act,draw", args[args.index("--tools") + 1]
+    assert_includes args[args.index("--system-prompt") + 1], "show them instead of doing it"
   end
 
   # The run is pinned to the app the user confirmed in; if another one came to the front, nothing starts.
@@ -206,7 +251,7 @@ class AgentCommandTest < Minitest::Test
       puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'ok'}]})
       puts JSON.generate(type: 'agent_settled')
     RUBY
-    reader, = IO.pipe
+    reader, app = IO.pipe
     command = Wrangle::AgentCommand.new(binary: @fake, limit: 0.3, wait: 0.6, input: reader,
                                         front: -> { %w[Notes com.apple.Notes] })
     out, = capture_io { assert_equal 0, command.run(["test", "--protocol"]) }
@@ -214,6 +259,7 @@ class AgentCommandTest < Minitest::Test
     assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => false },
                  JSON.parse(File.read("#{@fake}.reply")))
     assert_equal "false", File.read("#{@fake}.approved")
+    app.close
   end
 
   def bare_command(**)

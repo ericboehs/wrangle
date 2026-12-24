@@ -37,6 +37,7 @@ enum ThisMac {
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
     private static var scale = 2.0
     private static var origin = CGPoint.zero
+    private static var displaySize = CGSize.zero
     /// Kept here because the capture configuration does not hold on to its colour.
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
@@ -69,6 +70,7 @@ enum ThisMac {
         var batch: String?
         var shot: String?
         var front = false
+        var locate: String?
         while let first = args.first {
             args.removeFirst()
             let (flag, inline) = WrangleVNC.splitOption(first)
@@ -76,7 +78,7 @@ enum ThisMac {
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
-            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask"].contains(flag), !args.isEmpty else {
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
             let value = args.removeFirst()
@@ -85,11 +87,18 @@ enum ThisMac {
             case "--allow-ask": allowedAsks.append(value)
             case "--app": app = value
             case "--batch": batch = value
+            case "--locate": locate = value
             default: shot = value
             }
         }
         guard app == nil || !front, !pinned || app != nil, allowedAsks.isEmpty || refused != nil else {
             throw VNCUsageError(usage)
+        }
+        if let locate {
+            guard batch == nil, shot == nil, let app, pinned, let queries = DrawLocate.queries(locate) else {
+                throw VNCUsageError("usage: this-mac --app NAME --require-front --locate JSON")
+            }
+            return try await find(queries, in: app)
         }
         guard let batch else {
             guard let shot, app != nil || front else { throw VNCUsageError(usage) }
@@ -97,9 +106,9 @@ enum ThisMac {
             // Looking must never launch or activate an app.
             expected = frontmost()
             if let app, name(of: expected).caseInsensitiveCompare(app) != .orderedSame {
-                guard !pinned, let running = NSWorkspace.shared.runningApplications.first(where: {
-                    $0.localizedName?.caseInsensitiveCompare(app) == .orderedSame
-                }) else { throw VNCTransportError("\(app) is not in front") }
+                guard !pinned, let running = try find(app, among: NSWorkspace.shared.runningApplications) else {
+                    throw VNCTransportError("\(app) is not in front")
+                }
                 expected = running.processIdentifier
             }
             guard expected != 0 else { throw VNCTransportError("no front app") }
@@ -124,8 +133,10 @@ enum ThisMac {
         // Everything that can be wrong is found before anything is opened or sent.
         for case .openApp(let name) in parts {
             let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
-            if aliasRefused(asked: name, fileName: bundle.deletingPathExtension().lastPathComponent, strict: strict) {
-                throw VNCUsageError("use the app's full name, not an alias")
+            let fileName = bundle.deletingPathExtension().lastPathComponent
+            // The agent's guard judged the name asked for, so it must ask again with the app's own.
+            if aliasRefused(asked: name, fileName: fileName, strict: strict) {
+                throw VNCUsageError("use the app's full name, \(fileName), not \"\(name)\"")
             }
         }
         if let app, !pinned { _ = try path(of: app) }
@@ -192,10 +203,41 @@ enum ThisMac {
     // MARK: Apps
 
     private static func path(of name: String) throws -> String {
-        guard let path = NSWorkspace.shared.fullPath(forApplication: name) else {
-            throw VNCUsageError("there is no app named \"\(name)\"")
+        // The exact name wins; only when there is none do spaces and hyphens stop counting.
+        if let path = NSWorkspace.shared.fullPath(forApplication: name) { return path }
+        if let app = try AppNames.match(name, in: installed(), identity: { Bundle(path: $0.path)?.bundleIdentifier ?? $0.path }) {
+            return app.path
         }
-        return path
+        throw VNCUsageError("there is no app named \"\(name)\"")
+    }
+
+    /// The apps in the usual folders and one folder down (such as /Applications/Utilities), each by its file name
+    /// and by the name macOS shows.
+    private static func installed() -> [NamedApp] {
+        let files = FileManager.default
+        let folders = ["/Applications", "/System/Applications", "/System/Library/CoreServices/Applications",
+                       files.homeDirectoryForCurrentUser.path + "/Applications"]
+        func inside(_ folder: String) -> [String] {
+            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).sorted().map { "\(folder)/\($0)" }
+        }
+        let paths = folders.flatMap(inside).flatMap { $0.hasSuffix(".app") ? [$0] : inside($0) }
+        return paths.filter { $0.hasSuffix(".app") }.flatMap { path in
+            [URL(fileURLWithPath: path).lastPathComponent, files.displayName(atPath: path)].map {
+                NamedApp(name: $0.hasSuffix(".app") ? String($0.dropLast(4)) : $0, path: path)
+            }
+        }
+    }
+
+    /// The running app of that name, by the same rule: the exact name first.
+    private static func find(_ name: String, among running: [NSRunningApplication]) throws -> NSRunningApplication? {
+        if let exact = running.first(where: { $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame }) {
+            return exact
+        }
+        // An installed app has exactly this name: it is the one meant, and it is not running.
+        guard NSWorkspace.shared.fullPath(forApplication: name) == nil else { return nil }
+        let names = running.map { NamedApp(name: $0.localizedName ?? "", path: $0.bundleURL?.path ?? "pid \($0.processIdentifier)") }
+        guard let app = try AppNames.match(name, in: names) else { return nil }
+        return names.firstIndex(of: app).map { running[$0] }
     }
 
     /// The app that has the keyboard. NSWorkspace only learns of a switch when the run loop turns.
@@ -218,14 +260,13 @@ enum ThisMac {
             throw VNCTransportError("opened app does not match \(app)")
         }
         try await settle(on: running.processIdentifier, named: app)
-        if announced { print("open \"\(app)\" ok") }
+        if announced { print("open \"\(running.localizedName ?? app)\" ok") }
     }
 
     private static func running(named name: String) throws -> NSRunningApplication {
         CFRunLoopRunInMode(.defaultMode, 0.005, false)
-        guard let found = NSWorkspace.shared.runningApplications.first(where: {
-            $0.activationPolicy == .regular && $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame
-        }) else { throw VNCUsageError("\(name) is not running") }
+        let regular = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        guard let found = try find(name, among: regular) else { throw VNCUsageError("\(name) is not running") }
         return found
     }
 
@@ -244,7 +285,7 @@ enum ThisMac {
         try await pause(0.4)
         guard isHidden(target) else { throw VNCTransportError("could not hide \(name)") }
         if !pinned, expected == target.processIdentifier { expected = frontmost() }
-        print("hide \"\(name)\" ok")
+        print("hide \"\(target.localizedName ?? name)\" ok")
     }
 
     private static func open(url: URL) async throws {
@@ -340,7 +381,7 @@ enum ThisMac {
                 send: { step, targets in
                     number += 1
                     remark = nil
-                    if checkOnly { throw CheckedOnly(reasons: try preInput(step, to: targets.first)) }
+                    if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
                 },
                 refresh: { try await capture() },
@@ -401,15 +442,18 @@ enum ThisMac {
     private static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
 
     /// What an element says of itself. A text field's value is the user's own text, not a command.
-    private static func texts(of element: AXUIElement) -> [String] {
-        var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute]
-        if !FocusGuard.textRoles.contains(role(element) ?? "") { names.append(kAXValueAttribute) }
-        return names.compactMap { attribute(element, $0) as? String }
+    /// In a dialog a text role's value is read too: a read-only text area may hold the message.
+    private static func texts(of element: AXUIElement, inDialog: Bool = false) -> [String] {
+        FocusGuard.textAttributes(role: role(element), inDialog: inDialog).compactMap { attribute(element, $0) as? String }
     }
 
     /// The item highlighted in an open menu of the app's menu bar, submenus included.
     private static func highlightedMenuItem(in app: AXUIElement) -> AXUIElement? {
         let selected = { (item: AXUIElement) in attribute(item, kAXSelectedAttribute) as? Bool == true }
+        // A context menu is a menu of the app's own, outside the menu bar.
+        for menu in children(app) where role(menu) == "AXMenu" {
+            if let item = children(menu).first(where: selected) { return item }
+        }
         guard let bar = element(attribute(app, kAXMenuBarAttribute)) else { return nil }
         var open = children(bar).first(where: selected)
         var found: AXUIElement?
@@ -434,18 +478,156 @@ enum ThisMac {
         }
     }
 
-    /// The default buttons of the focused window and its sheets, each as what it says of itself.
-    private static func defaultButtons(in app: AXUIElement) -> [[String]] {
+    /// The default buttons of the focused window and its sheets, each as what it says of itself, with the text of
+    /// the window or sheet it belongs to (nil when unreadable).
+    private static func defaultButtons(in app: AXUIElement) -> [(texts: [String], owner: AXUIElement)] {
         guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return [] }
         let sheets = children(window).filter { role($0) == "AXSheet" }
-        return ([window] + sheets).compactMap { element(attribute($0, kAXDefaultButtonAttribute)) }.map(texts)
+        return ([window] + sheets).compactMap { owner in
+            element(attribute(owner, kAXDefaultButtonAttribute)).map { button in
+                let said = texts(of: button)
+                return (said, owner)
+            }
+        }
+    }
+
+    /// Every default button that would ask: its own risky word, or a generic one in a risky or unreadable dialog.
+    private static func defaultButtonReasons(in app: AXUIElement, refused: NSRegularExpression) -> [String?] {
+        let buttons = defaultButtons(in: app)
+        let prefix = "Return would press the default button"
+        return [FocusGuard.defaultButtonRefusal(buttons.map(\.texts), refused: refused)]
+            + buttons.map { button in
+                FocusGuard.dialogReason(prefix, control: button.texts, dialog: { dialogTexts(of: button.owner, fresh: true) },
+                                        refused: refused)
+            }
+    }
+
+    // MARK: The dialog around a generic button
+
+    /// A slow or hung app must not stall a check: each accessibility call gives up after a moment, and a
+    /// dialog read gives up after a wall-clock budget. Either reads as unreadable, which asks.
+    private static var timeoutSet = false
+    private static func limitAccessibility() {
+        guard !timeoutSet else { return }
+        timeoutSet = true
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    }
+
+    private static let readBudget: TimeInterval = 1.5
+    private static var readDeadline = Date.distantFuture
+    private static var expired: Bool { Date() > readDeadline }
+
+    private static func ancestors(of control: AXUIElement) -> [AXUIElement]? {
+        var found: [AXUIElement] = []
+        var node = control
+        while found.count < 40, let parent = element(attribute(node, kAXParentAttribute)) {
+            if expired { return nil }
+            found.append(parent)
+            node = parent
+        }
+        return found
+    }
+
+    /// What an element and what is inside it say, a bounded number of elements within the budget.
+    private static func walk(_ root: AXUIElement, limit: Int) -> (items: [FocusGuard.DialogItem], complete: Bool) {
+        FocusGuard.walk(root, limit: limit, children: children, read: { node, inControl in
+            FocusGuard.DialogItem(role: role(node), texts: texts(of: node, inDialog: true), inControl: inControl)
+        }, expired: { expired })
+    }
+
+    private static func frame(of node: AXUIElement) -> CGRect? {
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard let position = axValue(attribute(node, kAXPositionAttribute)),
+            let extent = axValue(attribute(node, kAXSizeAttribute)),
+            AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(extent, .cgSize, &size)
+        else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
+    /// What a dialog says: accessibility and the OCR lines inside it together. Nil when unreadable: the walk
+    /// was cut short, or nothing but its title and buttons reads.
+    private static func dialogTexts(of dialog: AXUIElement, fresh: Bool = false) -> [String]? {
+        limitAccessibility()
+        if fresh { readDeadline = Date().addingTimeInterval(readBudget) }
+        let (items, complete) = walk(dialog, limit: 300)
+        var seen: [String] = []
+        if let box = frame(of: dialog) {
+            let rect = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
+                              width: box.width * scale, height: box.height * scale)
+            seen = FocusGuard.lines(onScreen, inside: rect)
+        }
+        let title = [attribute(dialog, kAXTitleAttribute) as? String].compactMap { $0 }
+        return FocusGuard.dialogText(items: items, complete: complete && !expired, lines: seen, title: title)
+    }
+
+    /// The text of the dialog a control belongs to: see FocusGuard.dialogIndex for which ancestor that is.
+    private static func dialogTexts(around control: AXUIElement?) -> [String]? {
+        guard let control else { return nil }
+        limitAccessibility()
+        readDeadline = Date().addingTimeInterval(readBudget)
+        defer { readDeadline = .distantFuture }
+        guard let chain = ancestors(of: control) else { return nil }
+        let kinds = chain.map { (role: role($0), subrole: attribute($0, kAXSubroleAttribute) as? String) }
+        var cut = false
+        let index = FocusGuard.dialogIndex(kinds) { at in
+            let (items, complete) = walk(chain[at], limit: 60)
+            if !complete { cut = true }
+            return !FocusGuard.messages(items).isEmpty
+        }
+        // A group cut short may have hidden the message: fail closed rather than climb past it.
+        let modal = index.map { kinds[$0].role == "AXSheet" || FocusGuard.dialogSubroles.contains(kinds[$0].subrole ?? "") }
+        guard !cut || modal == true, !expired else { return nil }
+        guard let index else { return nil }
+        if let read = dialogTexts(of: chain[index]) { return read }
+        // A web page too big to read whole, its modal no group of its own: what shows of the page instead.
+        guard kinds[index].role == "AXWebArea" else { return nil }
+        return pageOnScreen(chain[index], outer: Array(chain[(index + 1)...]))
+    }
+
+    /// Set when a web page needed reading from the screen and there was no picture yet: the check takes one.
+    private static var wantsPicture = false
+
+    /// The OCR lines in the visible part of a web area, as a dialog's text: nil when there is no picture or
+    /// nothing but buttons reads there.
+    private static func pageOnScreen(_ page: AXUIElement, outer: [AXUIElement]) -> [String]? {
+        guard !onScreen.isEmpty else {
+            wantsPicture = true
+            return nil
+        }
+        guard let box = frame(of: page), let shown = FocusGuard.visible(box, within: outer.compactMap(frame(of:)))
+        else { return nil }
+        let rect = CGRect(x: (shown.minX - origin.x) * scale, y: (shown.minY - origin.y) * scale,
+                          width: shown.width * scale, height: shown.height * scale)
+        return FocusGuard.dialogText(items: [], complete: true, lines: FocusGuard.lines(onScreen, inside: rect))
+    }
+
+    /// Return in a true dialog that names no default button (Safari's confirm()): every button in it may be the
+    /// one pressed, so a risky one, or a generic one in a risky or unreadable dialog, asks.
+    private static func modalButtonReasons(around control: AXUIElement?, refused: NSRegularExpression) -> [String?] {
+        guard let control else { return [] }
+        limitAccessibility()
+        readDeadline = Date().addingTimeInterval(readBudget)
+        defer { readDeadline = .distantFuture }
+        guard let chain = ancestors(of: control) else { return ["Return would press a button in a dialog that cannot be read"] }
+        let kinds = chain.map { (role: role($0), subrole: attribute($0, kAXSubroleAttribute) as? String) }
+        guard let index = FocusGuard.modalIndex(kinds) else { return [] }
+        let (items, complete) = walk(chain[index], limit: 300)
+        let buttons = FocusGuard.buttons(items)
+        let prefix = "Return would press a button that reads"
+        return [FocusGuard.defaultButtonRefusal(buttons, refused: refused)] + buttons.map { button in
+            FocusGuard.dialogReason(prefix, control: button, dialog: {
+                complete ? FocusGuard.dialogText(items: items, complete: !expired, lines: []) : nil
+            }, refused: refused)
+        }
     }
 
     /// With --refuse-text, before every key without Command or Control and every typed character. `enter`: the
     /// key is Return, which also presses the dialog's default button.
     /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
-    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, askable: Bool = true) throws {
-        let (reasons, same) = try focusReasons(input, enter: enter, askable: askable)
+    private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, activates: Bool = false,
+                                   askable: Bool = true) throws {
+        let (reasons, same) = try focusReasons(input, enter: enter, activates: activates, askable: askable)
         switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
         case .proceed: return
         case .ask(let reason): throw AskFirst(reason)
@@ -456,22 +638,27 @@ enum ThisMac {
 
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
-    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, askable: Bool) throws
+    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false, askable: Bool) throws
         -> (reasons: [String?], same: Bool)
     {
         guard let refused else { return ([], true) }
         let app = AXUIElementCreateApplication(expected)
         wake(app)
+        limitAccessibility()
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
         let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
-        if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map(texts) ?? [],
+        if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map { texts(of: $0) } ?? [],
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
         // Both are read: a yes to the focused field's word never skips the dialog's default button.
         let reasons = [
-            FocusGuard.reason("what has the keyboard reads", texts: focused.map(texts) ?? [], refused: refused),
-            enter ? FocusGuard.defaultButtonRefusal(defaultButtons(in: app), refused: refused) : nil,
+            FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
+        ] + (enter ? defaultButtonReasons(in: app, refused: refused) + modalButtonReasons(around: focused, refused: refused) : [])
+            + [
+            activates ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map { texts(of: $0) } ?? [],
+                                                      dialog: { dialogTexts(around: focused) }, refused: refused) : nil,
+            input == .press ? focused.flatMap(pasteMenuReason) : nil,
         ]
         if askable { checkedFocus = focused }
         let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
@@ -480,7 +667,7 @@ enum ThisMac {
 
     /// Every check that can be made before anything of the step is sent, all of them run: a never-allowed refusal
     /// throws, and every reason to ask is returned, so the user is asked once about all of them. Sends nothing.
-    private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) throws -> [String] {
+    private static func preInput(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws -> [String] {
         try checkFront()
         var reasons: [String?] = []
         switch step.action {
@@ -488,11 +675,21 @@ enum ThisMac {
             guard let target, let refused else { break }
             reasons += lineReasons(at: target)
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
-            reasons.append(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused))
+            reasons += controlReasons(at: point, target: target, refused: refused)
         case .key(_, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if let input = FocusGuard.input(forKey: keysyms) {
-                reasons += try focusReasons(input, enter: keysyms.last == Keysyms.return, askable: true).reasons
+                let activates = FocusGuard.activates(keysyms)
+                wantsPicture = false
+                var found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
+                                             askable: true).reasons
+                // A big page is read from the screen: a picture only when one was needed, then checked again.
+                if wantsPicture, CGPreflightScreenCaptureAccess(), let lines = try? await read(try await capture()) {
+                    onScreen = lines
+                    found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
+                                             askable: true).reasons
+                }
+                reasons += found
             }
         case .type(_, let runs):
             let characters = runs.flatMap { run -> [String] in
@@ -520,10 +717,14 @@ enum ThisMac {
     private static var checkedFocus: AXUIElement?
 
     /// What the element under a point says of itself, and its control's when it sits inside one.
-    private static func controlTexts(at point: CGPoint) -> [String] {
+    private static func hitElement(at point: CGPoint) -> AXUIElement? {
         var hit: AXUIElement?
         AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
-        guard let hit else { return [] }
+        return hit
+    }
+
+    private static func controlTexts(at point: CGPoint) -> [String] {
+        guard let hit = hitElement(at: point) else { return [] }
         var said = texts(of: hit)
         let controls: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
                                      "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
@@ -538,8 +739,47 @@ enum ThisMac {
     /// a yes would rerun the step and click again.
     private static func checkControl(at point: CGPoint, askable: Bool) throws {
         guard let refused else { return }
-        try askFirst(FocusGuard.reason("the control there reads", texts: controlTexts(at: point), refused: refused),
-                     askable: askable)
+        let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
+        switch FocusGuard.verdict(controlReasons(at: point, target: target, refused: refused), allowed: allowedAsks,
+                                  askable: askable) {
+        case .proceed: return
+        case .ask(let reason): throw AskFirst(reason)
+        case .block(let reason):
+            throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
+        }
+    }
+
+    /// The control under a point: its own risky word, and for a generic one (by accessibility, or by the OCR line
+    /// there when accessibility reads nothing) the dialog around it.
+    private static func controlReasons(at point: CGPoint, target: VNCBatchPoint, refused: NSRegularExpression)
+        -> [String?]
+    {
+        limitAccessibility()
+        let hit = hitElement(at: point)
+        let said = controlTexts(at: point)
+        let control = FocusGuard.controlWords(said: said, lines: linesAt(target))
+        let menuItem = hit.flatMap { hit in
+            [hit] + [element(attribute(hit, kAXParentAttribute))].compactMap { $0 }
+        }?.first { role($0) == "AXMenuItem" }
+        return [
+            FocusGuard.reason("the control there reads", texts: said, refused: refused),
+            FocusGuard.dialogReason("the control there reads", control: control,
+                                    dialog: { dialogTexts(around: hit) }, refused: refused),
+            menuItem.flatMap(pasteMenuReason),
+        ]
+    }
+
+    /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks: Command-V never goes.
+    private static func pasteMenuReason(_ item: AXUIElement) -> String? {
+        FocusGuard.pasteMenuReason(role: role(item), title: attribute(item, kAXTitleAttribute) as? String,
+                                   commandChar: attribute(item, kAXMenuItemCmdCharAttribute) as? String,
+                                   modifiers: (attribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue)
+    }
+
+    private static func linesAt(_ target: VNCBatchPoint) -> [String] {
+        onScreen.filter {
+            (($0.x - 4)...($0.x + $0.w + 4)).contains(target.x) && (($0.y - 4)...($0.y + $0.h + 4)).contains(target.y)
+        }.map(\.text)
     }
 
     /// Put to the user unless they already said yes to exactly this reason for this step.
@@ -591,13 +831,13 @@ enum ThisMac {
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         precondition(!checkOnly, "--check-only never sends")
-        try askAll(try preInput(step, to: target))
+        try askAll(try await preInput(step, to: target))
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):
             if !keysyms.contains(Keysyms.meta), !keysyms.contains(Keysyms.control) { try checkNoPassword() }
             if let input = FocusGuard.input(forKey: keysyms) {
-                try checkFocus(input, enter: keysyms.last == Keysyms.return)
+                try checkFocus(input, enter: keysyms.last == Keysyms.return, activates: FocusGuard.activates(keysyms))
             }
             try press(keysyms, combo: combo)
             if FocusGuard.rereadsFront(strict: strict, keysyms: keysyms) {
@@ -899,6 +1139,7 @@ enum ThisMac {
         let configuration = SCStreamConfiguration()
         scale = Double(filter.pointPixelScale)
         origin = display.frame.origin
+        displaySize = display.frame.size
         // Without this macOS crops to what it draws and moves it to the corner: with no menu bar in the
         // picture, a window halfway down the display showed at the top, and every click landed above its text.
         configuration.sourceRect = CGRect(origin: .zero, size: display.frame.size)
@@ -928,11 +1169,27 @@ enum ThisMac {
         return frame
     }
 
+    /// For the agent's drawing: where each text is, in screen points. Looks only; sends nothing.
+    private static func find(_ queries: [String], in app: String) async throws -> Int32 {
+        try checkAllowed(looks: true)
+        expected = frontmost()
+        guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
+            throw VNCTransportError("\(app) is no longer in front")
+        }
+        let lines = try await WrangleVNC.recognizeText(try await capture())
+        try checkFront()
+        print(DrawLocate.report(display: CGRect(origin: origin, size: displaySize),
+                                found: queries.map { DrawLocate.find($0, in: lines, scale: scale, origin: origin) },
+                                lines: lines, scale: scale, origin: origin))
+        return 0
+    }
+
     private static func save(to path: String) async throws {
         if pinned { try checkFront() }
         let image = try await picture()
         if pinned { try checkFront() }
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
+        print(DrawLocate.displayLine(CGRect(origin: origin, size: displaySize)))
     }
 }

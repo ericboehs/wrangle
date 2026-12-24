@@ -36,9 +36,12 @@ public struct ClickPlace: Equatable, Sendable {
     }
 
     /// `element`: accessibility gives the very same thing there. With nothing to go by from it the screen's text must
-    /// be the same. Only letters beside it count: a player's time runs on.
+    /// be the same. A player's time runs on, so only letters count, and for another thing its numbers too: Invoice 101
+    /// is not Invoice 102.
     public func same(as other: ClickPlace, element: Bool) -> Bool {
         guard frame == other.frame, said == other.said, Self.steady(row) == Self.steady(other.row) else { return false }
+        guard element || (Self.numbers(row) == Self.numbers(other.row) && Self.numbers(beside) == Self.numbers(other.beside))
+        else { return false }
         if frame == nil || said.isEmpty { return lines == other.lines && Self.steady(beside) == Self.steady(other.beside) }
         return element || !Self.steady(row).isEmpty || Self.steady(beside) == Self.steady(other.beside)
     }
@@ -52,6 +55,13 @@ public struct ClickPlace: Equatable, Sendable {
         if frame == nil || said.isEmpty { return lines == first.lines && Self.kept(beside, first.beside) }
         // With no row to tell it by, a list that moved may have put its next row there.
         return frame == first.frame || !Self.split(row).rest.isEmpty || Self.kept(beside, first.beside)
+    }
+
+    /// Whether accessibility alone, read just now, can tell this from the next row. `beside` comes from the last
+    /// picture, so right before the button goes down it proves nothing. Where accessibility gives nothing at all there
+    /// is only that picture.
+    public func provable(element: Bool) -> Bool {
+        element || frame == nil || !Self.steady(row).isEmpty
     }
 
     /// How far a hover may move an edge: much less than any row is high.
@@ -71,9 +81,19 @@ public struct ClickPlace: Equatable, Sendable {
 
     /// The letters of texts without their times of day, and those of the times.
     private static func split(_ texts: [String]) -> (rest: [String], times: [String]) {
-        let time = /(?i)\b\d{1,2}(?:(?::\d{2}){1,2}(?:\s*[ap]\.?m\b)?|\s*[ap]\.?m\b)/
-        return (steady(texts.map { $0.replacing(time, with: " ") }),
-                steady(texts.flatMap { text in text.matches(of: time).map { String($0.output).lowercased() } }))
+        (steady(texts.map(withoutTimes)),
+         steady(texts.flatMap { text in text.matches(of: time).map { String($0.output).lowercased() } }))
+    }
+
+    /// The numbers in texts, other than times.
+    private static func numbers(_ texts: [String]) -> [String] {
+        texts.flatMap { withoutTimes($0).split { !$0.isNumber }.map(String.init) }
+    }
+
+    private static func withoutTimes(_ text: String) -> String { text.replacing(time, with: " ") }
+
+    private static var time: Regex<Substring> {
+        /(?i)\b\d{1,2}(?:(?::\d{2}){1,2}(?:\s*[ap]\.?m\b)?|\s*[ap]\.?m\b)/
     }
 
     /// Whether a new picture still has the words at the point they were found at. The page may have moved while the
@@ -89,7 +109,8 @@ public struct ClickPlace: Equatable, Sendable {
         }
         guard let first = here(old), let second = here(new), second.exact || !first.exact else { return false }
         guard numbered || old.count > 1 || new.count > 1 else { return true }
-        return kept(beside(target, lines: now), beside(target, lines: was))
+        let level = (now: beside(target, lines: now), was: beside(target, lines: was))
+        return kept(level.now, level.was) && numbers(level.now) == numbers(level.was)
     }
 
     private static func steady(_ texts: [String]) -> [String] {

@@ -88,6 +88,32 @@ final class ClickPlaceTests: XCTestCase {
         XCTAssertTrue(row("June").same(as: row("May"), element: true))
     }
 
+    /// Rows that differ only in a number: another button there is another row's.
+    func testAnotherNumberIsAnotherRow() {
+        func row(_ name: String, read: Bool) -> ClickPlace {
+            ClickPlace(frame: box, said: ["View"], row: read ? [name] : [], beside: [name], lines: ["View"])
+        }
+        for read in [true, false] {
+            XCTAssertFalse(row("Invoice 101", read: read).same(as: row("Invoice 102", read: read), element: false))
+            XCTAssertFalse(row("Invoice 101", read: read).hovered(from: row("Invoice 102", read: read), element: false))
+            XCTAssertTrue(row("Invoice 102", read: read).same(as: row("Invoice 102", read: read), element: false))
+            XCTAssertTrue(row("45 % done", read: read).same(as: row("44 % done", read: read), element: true))
+        }
+        let was = screen(["Invoice 101", "Invoice 102"], button: "View")
+        XCTAssertTrue(ClickPlace.stillSays("View", numbered: true, at: second, was: was, now: was))
+        XCTAssertFalse(ClickPlace.stillSays("View", numbered: true, at: second, was: was,
+                                            now: screen(["Invoice 100", "Invoice 101", "Invoice 102"], button: "View")))
+    }
+
+    /// The text beside it is as old as the last picture, so another button with no row of its own is not clicked.
+    func testAnOldPictureDoesNotProveTheRowBeforeThePress() {
+        let bare = ClickPlace(frame: box, said: ["View"], row: [], beside: ["Birch report"], lines: ["View"])
+        XCTAssertFalse(bare.provable(element: false))
+        XCTAssertTrue(bare.provable(element: true))
+        XCTAssertTrue(place(["Invoice for May"]).provable(element: false))
+        XCTAssertTrue(ClickPlace(frame: nil, said: [], row: [], lines: ["View"]).provable(element: false))
+    }
+
     func testTheRowOnTheScreenIsWhatIsLevelWithThePoint() {
         let lines = [("Delete", 700, 500), ("May", 300, 502), ("Invoice", 100, 501), ("June", 300, 540)].map {
             OCRLine(text: $0.0, confidence: 1, x: $0.1, y: $0.2, w: 60, h: 20)

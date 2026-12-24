@@ -1247,7 +1247,8 @@ enum ThisMac {
             let now = place(at: point, target: target)
             let element = still()
             // Also with the first record, so that small changes do not add up.
-            guard now.hovered(from: hovered, element: element), now.hovered(from: before, element: element)
+            guard now.hovered(from: hovered, element: element), now.hovered(from: before, element: element),
+                now.provable(element: element)
             else { throw changed }
         }
     }

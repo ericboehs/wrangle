@@ -119,6 +119,8 @@
   words must still be at that place in a second picture, with the pointer on or off, and what is there is compared once
   more right before the button goes down. It is recorded again once the mouse is there, so a row that shows its time or
   a card that lifts under the mouse does not stop the click.
+- Nor does it press a button alike in another row that came there after that second picture, where accessibility gives
+  no row for it (as in Safari), or in a row that differs only in a number, such as Invoice 101 and Invoice 102.
 - Shortcuts on this Mac, such as a tab by number, were now and then lost while reported as done; the keys are sent with
   short pauses.
 

@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Changed
+- A plain click by name on this Mac (“click Rose” by voice, or `wrangle do`; not the agent's) presses the control through
+  accessibility when it can, without moving your mouse or reading the screen's text. It has to be the only visible thing in
+  the app with that whole name, a button, link, checkbox or tab of the app itself, and not covered, turned off or behind a
+  sheet. It is checked again right before the press. A row of a table or sidebar is selected, and read back.
+  Web pages, browsers, Electron apps and everything in doubt go by the mouse as before, up to about half a second later.
+- A press is never repeated, even when macOS says it may have failed. If nothing shows that it worked, the result says so
+  and the rest of the request is not done. The same request said again by voice then uses the mouse.
+- A control of that name that is turned off is not clicked.
+
+### Added
+- `wrangle voice --mouse` and `WRANGLE_DIRECT_PRESS=0` make all clicks go by the mouse, as in 0.11.1.
+- `WRANGLE_VOICE_TRACE=1` says which way each click took, why, and how many milliseconds each stage took, and its times
+  now have fractions of a second. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
+
 ## [0.11.1] - 2026-12-24
 
 ### Security

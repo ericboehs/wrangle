@@ -586,6 +586,24 @@ the one with the M6 chip”, “click the top result”) is refused before anyth
 words a label. Names written with capitals (“The Last Kingdom”) are taken as labels. A request also stops when
 another app comes to the front or covers the place to click. Nothing is sent while the screen is locked, and
 nothing is typed while a password field has the keyboard.
+
+**Without the mouse where possible.** A plain click by name (`click Rose`, by voice or `wrangle do`, never the agent's)
+first looks for a control of the front window with exactly that whole accessibility name, and presses it through
+accessibility; your mouse is not touched. It works for buttons, links, checkboxes and tabs in an app's own window. A row
+of a table or sidebar with no control of that name is selected instead, and read back: that row and no other. It is
+pressed only if the windows of the app were read whole within half a second, nothing else visible there has that name,
+nothing covers its middle, and right before the press it, the text of its row and the windows on the screen are still the
+same. A control that is turned off is refused. In all other cases the click goes the way described above, up to about
+half a second later: with a number (“the second …”), a double or right click, a later step that looks for words, only
+part of a name, a risky word in the name you did not say, an “OK” in a dialog that says something risky or cannot be read,
+a system dialog, password prompt, open menu or a sheet over it, web pages, browsers and Electron apps, pop-up buttons,
+text fields, a row that is selected already, and a row with more steps after it.
+A press is never sent twice, even when macOS says it may have failed. If nothing shows within a second that it worked,
+the result says so and a longer request stops there; say the same again by voice and the mouse does it. There is less time
+to say “stop” than with the mouse; risky words still ask first. An app is taken at its word: one that names a control
+differently for accessibility than on the screen gets it pressed by that name. `WRANGLE_DIRECT_PRESS=0`, or
+`wrangle voice --mouse`, makes every click go by the mouse.
+
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app
 names and addresses; for something on the screen (“go to the pricing page”) `wrangle do` refuses and the voice app
 turns to its agent. Put quotes around an app name that reads like that. Tabs by number, and closing a tab in a named
@@ -642,7 +660,7 @@ arrives for two seconds (four after a change), it is opened again, and a questio
 
 **Opened without `wrangle voice`.** When macOS reopens the app (“Quit & Reopen” after a permission change) or you open
 it from Finder, it starts with the options `wrangle voice` last used: `--key`, `--speech`, `--no-vocabulary`,
-`--no-speak` and the agent's. It never remembers `--keep`, or anything of a dry run. If it already runs, the second copy
+`--no-speak`, `--mouse` and the agent's. It never remembers `--keep`, or anything of a dry run. If it already runs, the second copy
 quits by itself within about five seconds. Options it cannot use are refused with a message, not replaced.
 
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
@@ -690,7 +708,8 @@ between files `--audio question`, `idle` or `working` waits (in silence) until a
 nothing runs, or something runs, and `--audio pause:SECONDS` waits that long. Only your own files that no one
 else can change, read once at launch, are accepted. Files have no speaker to echo the Mac, so a “yes” in one
 counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to stderr (spoken words included), and
-why a step of the agent's failed.
+why a step of the agent's failed. For each click it also says whether it was a press or the mouse, why the mouse, and
+the milliseconds each stage took. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
 
 **Select, copy and paste.** Say “select all”, “select the word budget”, “select the second paragraph” (or sentence, or
 word), then “copy”, “cut” or “paste”; “select the word budget and copy it” works too. `wrangle do --here` also takes
@@ -891,7 +910,7 @@ what it may run into the app before signing it: this Ruby with its own library, 
 three compiled tools, each with its SHA-256. The app checks its own signature and every one of those files when it
 starts, and again that none has changed each time it runs something. If the contents of any differ it runs nothing and says to run
 `wrangle voice` again, which builds and signs it anew; so quit it and do that after you update the gem or Ruby, or edit
-a checkout. Its commands get a short list of environment variables (language and how the pointer is shown), no gems, and
+a checkout. Its commands get a short list of environment variables (language, how the pointer is shown and that clicks use the mouse only), no gems, and
 only macOS's own folders on PATH. pi and the agents' relay, whose code and settings Wrangle cannot vouch for, run
 **without** the app's permissions, and so does the overlay that draws the pointer. pi asks `wrangle agent` for each look
 or step, and that applies the limits above. What you said, the apps the agent may act in and your yes stay in
@@ -1645,7 +1664,7 @@ contact sheet without opening a browser. It needs `yt-dlp` and `ffmpeg` on PATH
 
 Safari and local desktop sessions, and requests on this Mac (`wrangle do`, `wrangle voice` and its agent), start a
 click-through overlay by default. Its blue arrow glides to each control without moving your cursor or delaying
-actions; only `wrangle do` and voice, whose clicks do use your cursor, wait for the glide first. The overlay starts in the background,
+actions; only `wrangle do` and voice, when a click uses your cursor, wait for the glide first. The overlay starts in the background,
 so the first few actions may not appear while Swift compiles it. Each point comes from the chosen
 ref's own frame, never from a model. For Safari scrolls the arrow moves to the viewport centre,
 an animated mouse shows the direction and Wrangle waits for smooth scrolling to settle before
@@ -1680,11 +1699,13 @@ change of only numbers or symbols, or to text that holds the old one (Ann to Joa
 | `WRANGLE_POINTER_WARP=1` | move the real cursor instead of the blue arrow |
 | `WRANGLE_OVERLAY_AUTOSTART=0` | only use an already running overlay |
 | `WRANGLE_OVERLAY_IDLE` | seconds without FIFO lines before the overlay quits (default 900; 0 keeps it running) |
+| `WRANGLE_DIRECT_PRESS=0` | `wrangle do` and voice click with the mouse only, never by accessibility |
 | overlay (`lib/wrangle/macos/overlay.swift`) | a ripple for each click and a caption for keys and typed text; a secret field shows only a character count |
 | `WRANGLE_OVERLAY_CURSOR=1` | the overlay draws the arrow itself, for a VM window that shows the host's cursor instead of the guest's |
 
 The overlay reads lines from a FIFO in the per-user temp directory (opened `O_NOFOLLOW`, written
 only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes `rest` (the blue pointer goes now),
+`press X Y` (a press without the mouse: a 150 ms glide, a ripple, gone after a second),
 `scroll up|down` (an animated wheel and chevrons beside the pointer) and `hud A || B || C` (a panel in the top-right
 corner that stays until the next `hud` line), which the bench uses for its on-screen stats.
 

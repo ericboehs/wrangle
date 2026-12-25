@@ -119,6 +119,12 @@ module Wrangle
       @run.menu && checked.step["action"] == "click" ? ["--after-right-click"] : []
     end
 
+    # A click on a name the user said may be a press without the mouse. All the Mac tool's checks run then too, and what
+    # it is not sure of goes to the mouse. Never after a yes or a right click, which are for the click they were for.
+    def said(guard, checked, waive)
+      waive.empty? && !@run.menu && guard.said_click?(checked) ? ["--said"] : []
+    end
+
     # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
     # first with --check-only, which sends nothing, so the user is asked once about all of them.
     def before_asking(guard, checked, index)
@@ -146,7 +152,8 @@ module Wrangle
     def mac(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
-      out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) + batch)
+      out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) +
+                                   said(guard, checked, waive) + batch)
       $stdout.print(@out = out)
       [err, status]
     end

@@ -144,6 +144,13 @@ module Wrangle
       refuse(e.message)
     end
 
+    # Whether it is a plain click with nothing to ask about, on a name that the user's own words hold whole.
+    def said_click?(checked)
+      step = checked.step
+      step["action"] == "click" && (step.keys - %w[action says wait]).empty? && checked.asks.empty? &&
+        !squash(step["says"]).empty? && said?(step["says"])
+    end
+
     # What the user is asked, composed here from the checked step and never from the model's words. Nil when it is
     # too long to show whole, which refuses instead.
     def self.question(checked, reasons = checked.asks)

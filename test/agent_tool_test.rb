@@ -168,6 +168,49 @@ class AgentToolTest < Minitest::Test
     assert_includes err, "password field"
   end
 
+  def said_flags = @calls.map { _1.include?("--said") }
+
+  # Only then may the Mac tool press the control instead of moving the mouse, with all its checks.
+  def test_a_plain_click_on_a_name_the_user_said_may_be_a_press
+    run_tool('click "Study Bible"', spoken: "Collect Study Bible.")
+    run_tool('click "study bible" then click "Earl"', spoken: "click study bible\nno, Earl")
+    assert_equal [true] * 3, said_flags
+    assert(@calls.all? { strict?(_1) && _1.include?("--require-front") && _1.include?("--shot") })
+  end
+
+  def test_any_other_click_goes_by_the_mouse
+    { 'click "Study Bible"' => "open the study", 'click "Bible"' => "the bibles", 'click "x"' => "click x",
+      'right click "Rose"' => "right click rose", 'double click "Rose"' => "double click rose",
+      'click the second "Rose"' => "click the second rose", "press Escape" => "press escape",
+      'type "rose"' => "type rose" }.each do |request, spoken|
+      run_tool(request, spoken:)
+      # So that the last case's right click does not count.
+      @run = run_with
+    end
+    assert_equal [false] * 8, said_flags
+  end
+
+  def test_no_press_while_a_menu_may_be_open_or_after_a_question
+    @run = run_with(menu: true)
+    run_tool('click "Rose"', spoken: "click rose")
+    assert_equal [false], said_flags
+    @calls.clear
+    @run = run_with
+    # Asked about by the guard: only checked, then clicked after a yes.
+    run_tool('click "Send"', spoken: "click send")
+    say_yes
+    run_tool('click "Send"', 0, spoken: "click send")
+    assert_equal [false, false], said_flags
+    # Asked about by the Mac tool.
+    @calls.clear
+    @run = run_with
+    @answers << ["", "Asks: [\"the control there reads \\\"Send\\\"\"]\n", Status.new(4)]
+    assert_equal Wrangle::AgentTool::ASK, run_tool('click "Rose"', spoken: "click rose").first
+    say_yes
+    run_tool('click "Rose"', 0, spoken: "click rose")
+    assert_equal [true, false], said_flags
+  end
+
   # The error the model gets says how to pick: the places as this-mac numbered them, and the words to use.
   def test_words_in_several_places_say_how_to_choose
     places = <<~TEXT

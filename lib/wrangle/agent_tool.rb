@@ -34,8 +34,7 @@ module Wrangle
       index = from || 0
       guard = @guard.call
       plan = guard.checked(request, from: index, selected: pending&.fetch("selected", nil))
-      approved = pending && approved?(guard, plan.first, index, pending) ? pending["reasons"] : nil
-      refuse("the screen changed since you asked; nothing was done") if pending && !approved
+      approved = still_approved(guard, plan.first, index, pending)
       last = index + plan.size
       loop do
         status = step(guard, plan.first, index, approved)
@@ -183,6 +182,14 @@ module Wrangle
       return pending if pending && pending["from"] == from
 
       refuse("nothing was asked about step #{from + 1}")
+    end
+
+    # What the yes covers, or nil when nothing was asked.
+    def still_approved(guard, step, index, pending)
+      return unless pending
+      return pending["reasons"] if approved?(guard, step, index, pending)
+
+      refuse("the screen changed since you asked; nothing was done")
     end
 
     # The yes must be for this digest, and must cover every reason the guard now has about the step.

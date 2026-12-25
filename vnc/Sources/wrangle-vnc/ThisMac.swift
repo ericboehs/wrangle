@@ -715,7 +715,7 @@ enum ThisMac {
                     return onScreen
                 },
                 remark: { remark },
-                named: { try await findNamed($0, places: $1) })
+                named: { try await findNamed($0, number: $1, places: $2) })
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
             // Nor after a direct press before it: whoever takes over would do that again.
             unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty
@@ -738,18 +738,19 @@ enum ThisMac {
     private static var display: CGRect { CGRect(origin: origin, size: displaySize) }
 
     /// The words of a click by what the app calls its controls: see NamedElements.
-    private static func findNamed(_ query: String, places: [VNCSaysMatch]) async throws -> NamedFind {
+    private static func findNamed(_ query: String, number: Int?, places: [VNCSaysMatch]) async throws -> NamedFind {
         try checkFront()
         let app = AXUIElementCreateApplication(expected)
         limitAccessibility()
         // The pictures hold a system dialog alone, so the name is that of one of its own buttons.
         if let root = SystemDialogs.root {
-            return NamedElements.find(query, window: root.element, places: places, strict: strict, display: display, scale: scale)
+            return NamedElements.find(query, number: number, window: root.element, places: places, strict: strict, display: display, scale: scale)
         }
         let asleep = !woken.contains(expected)
         wake(app)
         let look = { last in
-            NamedElements.find(query, in: app, places: places, strict: strict, display: display, scale: scale, bySound: last)
+            NamedElements.find(query, number: number, in: app, places: places, strict: strict, display: display, scale: scale,
+                               bySound: last)
         }
         var found = look(!asleep)
         // A Chromium app asked for the first time builds its tree now.
@@ -2160,5 +2161,18 @@ enum ThisMac {
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
         print(DrawLocate.displayLine(CGRect(origin: origin, size: displaySize)))
+        // Only for the agent, whose app in front has passed its guard.
+        guard pinned else { return }
+        limitAccessibility()
+        let app = AXUIElementCreateApplication(expected)
+        wake(app)
+        var icons = NamedElements.wordless(in: app, display: display)
+        // Safari and Chromium build a page's tree once it is asked for.
+        for _ in 0..<2 where !icons.ready {
+            try? await pause(0.3)
+            icons = NamedElements.wordless(in: app, display: display)
+        }
+        // The step was done and its picture taken, so this is no reason to fail.
+        if (try? checkFront()) != nil, let line = NamedTree.wordlessLine(icons.found) { print(line) }
     }
 }

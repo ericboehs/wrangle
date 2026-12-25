@@ -17,6 +17,10 @@ final class NamedElementTests: XCTestCase {
                              hidden: hidden, enabled: enabled, presses: presses)
             self.children = children
         }
+        init(_ node: NamedNode, _ children: [Item]) {
+            self.node = node
+            self.children = children
+        }
     }
 
     private func at(_ x: Double, _ y: Double, _ w: Double = 80, _ h: Double = 30) -> CGRect {
@@ -38,6 +42,47 @@ final class NamedElementTests: XCTestCase {
         let tree = tree([Item("AXButton", ["Build 412 is in TestFlight · Update"]), Item("AXButton", ["Settings"], in: at(10, 90))])
         XCTAssertEqual(name(tree.choose("update", strict: false), in: tree), "Build 412 is in TestFlight · Update")
         XCTAssertEqual(tree.choose("upda", strict: false), .none(nil))
+    }
+
+    /// A picture does not tell an agent what a profile picture or an icon is called.
+    func testButtonsThatShowNoWordsAreListedByName() {
+        func titled(_ item: Item) -> Item {
+            var node = item.node
+            node.titled = true
+            return Item(node, item.children)
+        }
+        let tree = tree([
+            Item("AXButton", ["Open user navigation menu"], in: at(560, 60, 32, 32)),
+            Item("AXPopUpButton", ["Create\u{202E} new\n…"], in: at(500, 60, 32, 32)),
+            titled(Item("AXButton", ["Eric Boehs"], in: at(500, 200, 32, 32))),
+            // Drawn, by its title or as text inside.
+            titled(Item("AXButton", ["Save"], in: at(10, 100))),
+            Item("AXLink", ["Pull requests"], in: at(10, 140), holds: [Item("AXStaticText", ["Pull requests"], in: at(10, 140))]),
+            // Not to be clicked by an agent, or nobody's to read.
+            Item("AXButton", ["Close"], subrole: "AXCloseButton"), Item("AXButton", ["Off"], enabled: false),
+            Item("AXTextField", ["Search"]), Item("AXRow", ["A message"]), Item("AXButton"),
+            Item("AXButton", [String(repeating: "x", count: 61)]), Item("AXButton", ["Far below"], in: at(10, 900)),
+        ])
+        XCTAssertEqual(tree.wordless().map(\.name), ["Create new …", "Open user navigation menu", "Eric Boehs"])
+        XCTAssertEqual(NamedTree.wordlessLine(Array(tree.wordless().dropFirst().prefix(1))), #"icons [["Open user navigation menu",576,76]]"#)
+        XCTAssertNil(NamedTree.wordlessLine([]))
+        let many = self.tree((0..<60).map { Item("AXButton", ["Icon \($0)"], in: at(10, Double($0) * 8, 8, 8)) })
+        XCTAssertEqual(many.wordless().count, NamedTree.mostWordless)
+        // And one is clicked by the name it was listed with.
+        XCTAssertEqual(name(tree.choose("Open user navigation menu", strict: true), in: tree), "Open user navigation menu")
+    }
+
+    func testOneOfTheSameNameIsCountedFromTheTopThenTheLeft() {
+        let tree = tree([Item("AXButton", ["More"], in: at(10, 300)), Item("AXButton", ["More"], in: at(300, 100)),
+                         Item("AXButton", ["More"], in: at(10, 100))])
+        guard case .several(let found) = tree.choose("More", strict: true) else { return XCTFail() }
+        XCTAssertEqual(tree.inOrder(found).map { tree.nodes[$0].frame.origin }, [CGPoint(x: 10, y: 100), CGPoint(x: 300, y: 100), CGPoint(x: 10, y: 300)])
+    }
+
+    func testAPageThatHasNothingYetIsAwaited() {
+        XCTAssertTrue(tree([Item("AXWebArea")]).awaitsPage)
+        XCTAssertFalse(tree([Item("AXWebArea", holds: [Item("AXGroup")])]).awaitsPage)
+        XCTAssertFalse(tree([Item("AXButton", ["Save"])]).awaitsPage)
     }
 
     func testASidebarItemThatIsAPlainGroupIsFoundByItsWholeNameOnly() {
@@ -240,13 +285,17 @@ final class NamedElementTests: XCTestCase {
 
     // MARK: In a batch
 
+    /// The number each look by name was given.
+    private var numbers: [Int?] = []
+
     private func run(_ json: String, lines: [OCRLine] = [], find: NamedFind) async throws -> (sent: [VNCBatchPoint], said: [String], asked: Int, unresolved: Bool) {
-        var sent: [VNCBatchPoint] = [], said: [String] = [], asked = 0
+        var sent: [VNCBatchPoint] = [], said: [String] = [], asked = 0, numbers: [Int?] = []
         let frame = Framebuffer(width: 100, height: 100)
         let outcome = try await VNCBatchRunner.run(
             steps: try VNCBatch.parse(json, asciiOnly: false), baseline: frame, state: nil, lastPointer: nil,
             send: { sent += $1 }, refresh: { frame }, pace: { _ in }, report: { said.append($0) },
-            recognize: { _ in lines }, named: { _, _ in asked += 1; return find })
+            recognize: { _ in lines }, named: { _, number, _ in asked += 1; numbers.append(number); return find })
+        self.numbers = numbers
         return (sent, said, asked, outcome.unresolved)
     }
 
@@ -265,6 +314,14 @@ final class NamedElementTests: XCTestCase {
         let two = try await run(click, find: NamedFind(.ambiguous([match("Update", 0), match("Update", 40)])))
         XCTAssertTrue(two.sent.isEmpty)
         XCTAssertTrue(two.said[0].contains("STOPPED: 2 things have that name"), two.said[0])
+        // Listed so that the next click can say which, by the number that then counts the names.
+        let listed = try await run(click, find: NamedFind(.ambiguous([match("Update", 0), match("Update", 40)]), numbered: true))
+        XCTAssertTrue(listed.said[0].contains("2 things have that name; say which by its number"), listed.said[0])
+        XCTAssertTrue(listed.said[2].contains("2. "), listed.said[2])
+        let second = #"[{"action":"click","says":"Update","number":2}]"#
+        let picked = try await run(second, find: NamedFind(.found(match("Update", 40))))
+        XCTAssertEqual(picked.sent, [VNCBatchPoint(x: 50, y: 15)])
+        XCTAssertEqual(numbers, [2])
         let none = try await run(click, find: NamedFind(.none, note: "what has that name is turned off"))
         XCTAssertTrue(none.sent.isEmpty)
         XCTAssertTrue(none.said[0].hasSuffix("nothing on the screen says \"Update\"; what has that name is turned off"), none.said[0])

@@ -68,7 +68,9 @@ enum NamedElements {
         var node = NamedNode(role: role, subrole: values[1] as? String ?? "", names: said, value: value,
                              help: values[4] as? String ?? "", frame: CGRect(origin: origin, size: size), hidden: values[7] as? Bool ?? false,
                              enabled: values[8] as? Bool ?? true)
-        if NamedTree.mayPress(query, node) {
+        node.titled = values[2] as? String == said.first && !FocusGuard.nonBlank(Array(said.prefix(1))).isEmpty
+        // An empty query looks for no name.
+        if !query.isEmpty, NamedTree.mayPress(query, node) {
             var actions: CFArray?
             node.presses = AXUIElementCopyActionNames(element, &actions) == .success
                 && (actions as? [String])?.contains(kAXPressAction) == true
@@ -76,7 +78,16 @@ enum NamedElements {
         return (node, values[9] as? [AXUIElement] ?? [])
     }
 
-    private static func walk(_ roots: [AXUIElement], display: CGRect, query: String) -> (tree: NamedTree, elements: [AXUIElement]) {
+    /// What the front window's buttons without words are called, for an agent that has only a picture. A window too big to
+    /// read in time gives what was read.
+    static func wordless(in app: AXUIElement, display: CGRect) -> (found: [(name: String, box: CGRect)], ready: Bool) {
+        guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { return ([], true) }
+        let tree = walk([window], display: display, query: "", budget: 0.5).tree
+        return (tree.wordless(), !tree.awaitsPage)
+    }
+
+    private static func walk(_ roots: [AXUIElement], display: CGRect, query: String,
+                             budget: TimeInterval = budget) -> (tree: NamedTree, elements: [AXUIElement]) {
         let deadline = Date().addingTimeInterval(budget)
         return NamedTree.walk(roots, display: display, limit: limit, expired: { Date() > deadline },
                               read: { read($0, query: query) })
@@ -84,16 +95,16 @@ enum NamedElements {
 
     /// Looks in the app's focused window and its open context menu. `places` is where the screen says the words
     /// already, when it says them more than once. `bySound`: the last look, with nothing of that name.
-    static func find(_ query: String, in app: AXUIElement, places: [VNCSaysMatch], strict: Bool, display: CGRect,
+    static func find(_ query: String, number: Int? = nil, in app: AXUIElement, places: [VNCSaysMatch], strict: Bool, display: CGRect,
                      scale: Double, bySound: Bool = false) -> NamedFind {
         let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             .filter { copy($0, kAXRoleAttribute) as? String == kAXMenuRole }
-        return find(query, window: element(copy(app, kAXFocusedWindowAttribute)), menus: menus, places: places,
+        return find(query, number: number, window: element(copy(app, kAXFocusedWindowAttribute)), menus: menus, places: places,
                     strict: strict, display: display, scale: scale, bySound: bySound && self.bySound && !strict)
     }
 
     /// The same in one window, such as a system dialog. Nil when it cannot be read.
-    static func find(_ query: String, window: AXUIElement?, menus: [AXUIElement] = [], places: [VNCSaysMatch],
+    static func find(_ query: String, number: Int? = nil, window: AXUIElement?, menus: [AXUIElement] = [], places: [VNCSaysMatch],
                      strict: Bool, display: CGRect, scale: Double, bySound: Bool = false) -> NamedFind {
         picked = nil
         sounded = nil
@@ -124,8 +135,14 @@ enum NamedElements {
                 ?? NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
         }
         switch tree.choose(query, strict: strict) {
-        case .found(let index): return pick(index, query)
-        case .several(let found): return NamedFind(.ambiguous(found.map(match)))
+        case .found(let index) where [nil, 1, -1].contains(number): return pick(index, query)
+        case .found(let index): return NamedFind(.ambiguous([match(index)]), numbered: true)
+        case .several(let found):
+            let found = tree.inOrder(found)
+            if let number, tree.complete, let index = number == -1 ? found.last : found.dropFirst(number - 1).first {
+                return pick(index, query)
+            }
+            return NamedFind(.ambiguous(found.map(match)), numbered: true)
         case .none(let note):
             guard bySound else { return NamedFind(.none, note: note) }
             let sound = tree.bySound(query, groups: groups)
@@ -157,6 +174,25 @@ enum NamedElements {
     /// The element under the point is in the picked control, or is something around it.
     private static func related(_ hit: AXUIElement, to picked: Picked) -> Bool {
         climbs(from: hit, to: picked.control) || climbs(from: picked.element, to: hit)
+            || (isDrawing(hit) && inPage(picked.control))
+    }
+
+    /// Safari gives an SVG picture on a page as a page of its own, empty and in no window, so nothing says what it is on.
+    private static func isDrawing(_ hit: AXUIElement) -> Bool {
+        guard copy(hit, kAXRoleAttribute) as? String == "AXWebArea", (copy(hit, kAXChildrenAttribute) as? [AXUIElement] ?? []).isEmpty,
+            let around = element(copy(hit, kAXParentAttribute))
+        else { return false }
+        return copy(around, kAXRoleAttribute) as? String == kAXScrollAreaRole && copy(around, kAXParentAttribute) == nil
+    }
+
+    private static func inPage(_ control: AXUIElement) -> Bool {
+        var node: AXUIElement? = control
+        for _ in 0..<60 {
+            guard let here = node else { return false }
+            if copy(here, kAXRoleAttribute) as? String == "AXWebArea" { return true }
+            node = element(copy(here, kAXParentAttribute))
+        }
+        return false
     }
 
     private static func climbs(from start: AXUIElement, to end: AXUIElement) -> Bool {

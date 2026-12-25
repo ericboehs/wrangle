@@ -18,6 +18,8 @@ public struct NamedNode: Equatable, Sendable {
     public var enabled: Bool
     /// It takes a press though its role does not say so.
     public var presses: Bool
+    /// Its first name is a title, which an app usually draws, unlike a description.
+    public var titled = false
     /// The part of it that shows: its frame cut to the window, scroll areas and display around it.
     public var shown: CGRect?
 
@@ -320,6 +322,57 @@ public struct NamedTree: Sendable {
             named.contains { !pressed.contains($0) && Self.plain.contains(nodes[$0].role) && nodes[$0].shown!.contains(place) }
         }
         return others.count < places.count && known ? one : nil
+    }
+
+    // MARK: Buttons without words
+
+    /// The window's own buttons, which are no business of a page.
+    private static let windowButtons: Set<String> = [
+        "AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton", "AXToolbarButton"]
+    public static let mostWordless = 40
+    static let wordlessLength = 60
+
+    /// Controls that show no words, such as an icon or a picture to click, by the names they have for a screen reader:
+    /// a picture of the window does not tell what they are called. From the top, then the left. Never a field, a row or
+    /// anything in one that is only read out, which may be a message.
+    public func wordless() -> [(name: String, box: CGRect)] {
+        let texts = Set(nodes.indices.filter { ["AXStaticText", "AXHeading"].contains(nodes[$0].role) && !nodes[$0].names.isEmpty }
+            .flatMap(ancestors(of:)))
+        let found = nodes.indices.compactMap { index -> (name: String, box: CGRect)? in
+            let node = nodes[index]
+            guard let box = node.shown, node.enabled, Self.controls.contains(node.role), !Self.windowButtons.contains(node.subrole),
+                !FocusGuard.textRoles.contains(node.role), !texts.contains(index),
+                let name = FocusGuard.nonBlank(node.names + [node.help]).first
+            else { return nil }
+            let line = FocusGuard.quoteLine(name).split(separator: " ").joined(separator: " ")
+            // A title too long for its button is not drawn on it.
+            let drawn = node.titled && box.width >= Double(line.count) * 5
+            return drawn || line.isEmpty || line.count > Self.wordlessLength ? nil : (line, box)
+        }
+        return Array(found.sorted { ($0.box.midY, $0.box.midX) < ($1.box.midY, $1.box.midX) }.prefix(Self.mostWordless))
+    }
+
+    /// A web page is there, but nothing of it yet.
+    public var awaitsPage: Bool {
+        nodes.indices.contains { page in
+            nodes[page].role == "AXWebArea" && nodes[page].shown != nil && !nodes.contains { $0.parent == page }
+        }
+    }
+
+    /// As "the second" counts them: from the top, then the left.
+    public func inOrder(_ found: [Int]) -> [Int] {
+        found.sorted {
+            let one = nodes[$0].shown ?? .zero, other = nodes[$1].shown ?? .zero
+            return (one.midY, one.midX) < (other.midY, other.midX)
+        }
+    }
+
+    /// After a picture: `icons [["Open user navigation menu",1398,652],…]`, each with its middle in screen points.
+    public static func wordlessLine(_ found: [(name: String, box: CGRect)]) -> String? {
+        let list: [[Any]] = found.map { [$0.name, Int($0.box.midX.rounded()), Int($0.box.midY.rounded())] }
+        guard !list.isEmpty, let json = try? JSONSerialization.data(withJSONObject: list, options: [.withoutEscapingSlashes])
+        else { return nil }
+        return "icons " + String(decoding: json, as: UTF8.self)
     }
 
     // MARK: Words nobody said

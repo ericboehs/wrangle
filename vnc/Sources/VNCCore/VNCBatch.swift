@@ -474,7 +474,7 @@ public enum VNCBatchRunner {
         recognize: ((Framebuffer) async throws -> [OCRLine])? = nil,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
         remark: () -> String? = { nil },
-        named: ((String, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
+        named: ((String, Int?, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
         var completed = 0
@@ -512,15 +512,15 @@ public enum VNCBatchRunner {
                 var decision = resolution.decision
                 var find: NamedFind?
                 // The words are nowhere to be read, or in several places: what the app calls its controls may tell.
-                // Never for a number: it counts places on the screen, and one name is not the second of anything.
-                if let named, step.number == nil, case .click = step.action {
+                // A number counts the places on the screen; only when there are none does it count the names.
+                if let named, step.number == nil || decision == .none, case .click = step.action {
                     switch decision {
                     case .found: break
                     case .none:
-                        find = try await named(query, [])
+                        find = try await named(query, step.number, [])
                         if let find { decision = find.decision }
                     case .ambiguous(let places):
-                        find = try await named(query, places)
+                        find = try await named(query, nil, places)
                         if let found = find?.decision, case .found = found { decision = found }
                     }
                 }
@@ -533,7 +533,8 @@ public enum VNCBatchRunner {
                 case .ambiguous(let matches):
                     let numbered = find?.numbered ?? true
                     let reason = if resolution.decision == .none {
-                        "STOPPED: \(matches.count) things have that name; say more of it"
+                        "STOPPED: \(matches.count == 1 ? "only 1 thing has" : "\(matches.count) things have") that name; say "
+                            + (numbered ? "which by its number, or more of it" : "more of it")
                     } else if step.number != nil {
                         "STOPPED: only \(matches.count) on the screen say\(matches.count == 1 ? "s" : "") that"
                     } else {

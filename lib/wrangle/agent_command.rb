@@ -87,8 +87,8 @@ module Wrangle
       often describes instead ("the one with the M6 chip"): find it in the picture and click its own words. If several
       places say the same, say which, counted from the top, and left to right in a row: click the second "words", or
       the last. If several fit what they said equally well, take the first and say so, or ask if the click does more
-      than open something. A button repeated in each result is counted the same way; check the picture that you have
-      the right one.
+      than open something. A button repeated in each result is counted the same way; check that you have the right one.
+      An icon or picture (a profile picture) may be in the list of buttons that show no words: click "its name" from there.
       Always type only words the user said; avoid keys for single letters, digits or signs. To select text use
       select "exact words", select from "first words" to "last words", or in a text field select the second
       paragraph (or sentence, or word); if several places read so, say which: select the second "words". Look at

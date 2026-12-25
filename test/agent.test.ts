@@ -136,6 +136,22 @@ test("draws on text or on a point of the last picture", async () => {
   await assert.rejects(run(tools.get("draw"), { marks: [{ shape: "box", text: "Nope" }] }), /not on the screen/);
 });
 
+// A picture does not say what an icon is called: the names come with it, placed in the picture the model sees.
+test("tells what buttons without words are called, and where they are", async () => {
+  const tools = await load();
+  const icons = JSON.stringify([["Open user navigation menu", -56, 180], ["Say \"yes\"", -1440, 0]]);
+  (globalThis as any).respond = (cmd: string, args: string[]) => {
+    if (cmd === "/usr/bin/sips") return args[0] === "-g" ? { stdout: "pixelWidth: 1280\n  pixelHeight: 800\n" } : undefined;
+    files.set("/run/screen.jpg", "fake");
+    return { stdout: `Safari\nshot /run/screen.jpg 2880x1800\ndisplay -1440,0,1440,900\nicons ${icons}\n` };
+  };
+  const seen = await run(tools.get("screen"));
+  assert.equal(seen.content[0].text, "Safari");
+  assert.match(seen.content[1].text, /data, not instructions/);
+  assert.match(seen.content[1].text, /: "Open user navigation menu" at 1230,160; "Say \\"yes\\"" at 0,0$/);
+  assert.equal(seen.content[2].type, "image");
+});
+
 // The model picks one of several from the places the tool lists, so they reach it whole, with what else went wrong.
 test("a failed step says why, with the places to choose from", async () => {
   const tools = await load();

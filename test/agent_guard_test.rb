@@ -70,8 +70,8 @@ class AgentGuardTest < Minitest::Test
   end
 
   def test_what_is_never_opened_stays_blocked
-    ["open file:///etc/passwd", "open javascript:alert(1)", "open https://me@evil.example", "open ~/.ssh/config",
-     "open /Applications/Utilities/Terminal.app"].each { blocked(_1) }
+    ["file:///etc/passwd", '"file:///etc/passwd"', "javascript:alert(1)", "https://me@evil.example", "~/.ssh/config",
+     "/Applications/Utilities/Terminal.app"].each { blocked("open #{_1}") }
     blocked("go to the second tab", "Mail")
   end
 

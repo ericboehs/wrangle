@@ -80,9 +80,9 @@ enum NamedElements {
 
     /// What the front window's buttons without words are called, for an agent that has only a picture. A window too big to
     /// read in time gives what was read.
-    static func wordless(in app: AXUIElement, display: CGRect) -> (found: [(name: String, box: CGRect)], ready: Bool) {
+    static func wordless(in app: AXUIElement, display: CGRect, budget: TimeInterval) -> (found: [NamedTree.Wordless], ready: Bool) {
         guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { return ([], true) }
-        let tree = walk([window], display: display, query: "", budget: 0.5).tree
+        let tree = walk([window], display: display, query: "", budget: budget).tree
         return (tree.wordless(), !tree.awaitsPage)
     }
 
@@ -142,7 +142,7 @@ enum NamedElements {
             if let number, tree.complete, let index = number == -1 ? found.last : found.dropFirst(number - 1).first {
                 return pick(index, query)
             }
-            return NamedFind(.ambiguous(found.map(match)), numbered: true)
+            return NamedFind(.ambiguous(found.map(match)), numbered: tree.complete)
         case .none(let note):
             guard bySound else { return NamedFind(.none, note: note) }
             let sound = tree.bySound(query, groups: groups)
@@ -165,24 +165,21 @@ enum NamedElements {
             NamedTree.names(picked.query, tree.nodes[index])
         else { throw VNCTransportError("what has that name moved or went away; nothing was clicked") }
         guard tree.complete else { throw VNCTransportError("what has that name cannot be read whole; nothing was clicked") }
-        guard let hit, related(hit, to: picked) else {
+        guard let hit, isReached(picked, by: hit, display: display) else {
             throw VNCTransportError("something else is over what has that name; nothing was clicked")
         }
         return picked.texts + tree.texts(of: index).filter { !picked.texts.contains($0) }
     }
 
-    /// The element under the point is in the picked control, or is something around it.
-    private static func related(_ hit: AXUIElement, to picked: Picked) -> Bool {
-        climbs(from: hit, to: picked.control) || climbs(from: picked.element, to: hit)
-            || (isDrawing(hit) && inPage(picked.control))
-    }
-
-    /// Safari gives an SVG picture on a page as a page of its own, empty and in no window, so nothing says what it is on.
-    private static func isDrawing(_ hit: AXUIElement) -> Bool {
-        guard copy(hit, kAXRoleAttribute) as? String == "AXWebArea", (copy(hit, kAXChildrenAttribute) as? [AXUIElement] ?? []).isEmpty,
-            let around = element(copy(hit, kAXParentAttribute))
-        else { return false }
-        return copy(around, kAXRoleAttribute) as? String == kAXScrollAreaRole && copy(around, kAXParentAttribute) == nil
+    /// The element under the point is in the picked control, or is something around it. On a web page that is not enough
+    /// to know that nothing covers it: a page answers for whatever it does not tell of.
+    private static func isReached(_ picked: Picked, by hit: AXUIElement, display: CGRect) -> Bool {
+        if climbs(from: hit, to: picked.control) { return true }
+        let around = climbs(from: picked.element, to: hit)
+        var owners: [pid_t] = [0, 0]
+        guard around || isDrawing(hit), AXUIElementGetPid(hit, &owners[0]) == .success,
+            AXUIElementGetPid(picked.control, &owners[1]) == .success, owners[0] == owners[1] else { return false }
+        return around && !inPage(picked.control) || isOver(picked, display: display)
     }
 
     private static func inPage(_ control: AXUIElement) -> Bool {
@@ -193,6 +190,31 @@ enum NamedElements {
             node = element(copy(here, kAXParentAttribute))
         }
         return false
+    }
+
+    /// Safari gives an SVG picture on a page as a page of its own, empty, in no window and with no place, so nothing says
+    /// what it is on: then `isOver` tells.
+    private static func isDrawing(_ hit: AXUIElement) -> Bool {
+        guard copy(hit, kAXRoleAttribute) as? String == "AXWebArea", (copy(hit, kAXChildrenAttribute) as? [AXUIElement] ?? []).isEmpty,
+            let around = element(copy(hit, kAXParentAttribute))
+        else { return false }
+        return copy(around, kAXRoleAttribute) as? String == kAXScrollAreaRole && copy(around, kAXParentAttribute) == nil
+    }
+
+    /// Whether the picked control is all there is under the pointer: its window is the one on top there, and that window
+    /// tells of nothing else at that place.
+    private static func isOver(_ picked: Picked, display: CGRect) -> Bool {
+        var pid: pid_t = 0
+        // What is under the pointer is known to be this app's, so another app's window is not over it: Notification Center,
+        // for one, has a see-through window over the whole screen while it shows anything.
+        guard AXUIElementGetPid(picked.control, &pid) == .success,
+            let window = element(copy(picked.control, kAXWindowAttribute)), let frame = ThisMac.frame(of: window),
+            let top = ThisMac.topBounds(at: picked.point, of: pid), abs(top.minX - frame.minX) < 2, abs(top.minY - frame.minY) < 2,
+            abs(top.width - frame.width) < 2, abs(top.height - frame.height) < 2
+        else { return false }
+        let (tree, elements) = walk([window], display: display, query: picked.query)
+        guard let control = elements.firstIndex(where: { CFEqual($0, picked.control) }) else { return false }
+        return tree.alone(control, at: picked.point)
     }
 
     private static func climbs(from start: AXUIElement, to end: AXUIElement) -> Bool {

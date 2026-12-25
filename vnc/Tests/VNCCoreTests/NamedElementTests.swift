@@ -53,7 +53,9 @@ final class NamedElementTests: XCTestCase {
         }
         let tree = tree([
             Item("AXButton", ["Open user navigation menu"], in: at(560, 60, 32, 32)),
-            Item("AXPopUpButton", ["Create\u{202E} new\n…"], in: at(500, 60, 32, 32)),
+            Item("AXPopUpButton", ["Create new\n…"], in: at(500, 60, 32, 32)),
+            // Its name as shown is not its name, so no click would find it.
+            Item("AXButton", ["Pin\u{202E} this"], in: at(440, 60, 32, 32)),
             titled(Item("AXButton", ["Eric Boehs"], in: at(500, 200, 32, 32))),
             // Drawn, by its title or as text inside.
             titled(Item("AXButton", ["Save"], in: at(10, 100))),
@@ -66,6 +68,10 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(tree.wordless().map(\.name), ["Create new …", "Open user navigation menu", "Eric Boehs"])
         XCTAssertEqual(NamedTree.wordlessLine(Array(tree.wordless().dropFirst().prefix(1))), #"icons [["Open user navigation menu",576,76]]"#)
         XCTAssertNil(NamedTree.wordlessLine([]))
+        // One letter with thousands of marks nobody sees, and text that only a screen reader gets.
+        let marks = self.tree([Item("AXButton", ["a" + String(repeating: "\u{FE0F}", count: 10_000)]),
+                               Item("AXButton", ["Bell"], in: at(10, 90), holds: [Item("AXStaticText", ["Bell"], in: at(10, 90, 1, 1))])])
+        XCTAssertEqual(marks.wordless().map(\.name), ["Bell"])
         let many = self.tree((0..<60).map { Item("AXButton", ["Icon \($0)"], in: at(10, Double($0) * 8, 8, 8)) })
         XCTAssertEqual(many.wordless().count, NamedTree.mostWordless)
         // And one is clicked by the name it was listed with.
@@ -77,6 +83,36 @@ final class NamedElementTests: XCTestCase {
                          Item("AXButton", ["More"], in: at(10, 100))])
         guard case .several(let found) = tree.choose("More", strict: true) else { return XCTFail() }
         XCTAssertEqual(tree.inOrder(found).map { tree.nodes[$0].frame.origin }, [CGPoint(x: 10, y: 100), CGPoint(x: 300, y: 100), CGPoint(x: 10, y: 300)])
+    }
+
+    /// Whatever number the list gives is the one that a click by it finds.
+    func testTheListAndTheNumberCountTheSame() {
+        let tree = tree([Item("AXButton", ["More"], in: at(300, 101, 20, 20)), Item("AXButton", ["More"], in: at(10, 102, 20, 20)),
+                         Item("AXButton", ["More"], in: at(200, 100, 20, 20)), Item("AXButton", ["Share"], in: at(10, 200, 20, 20)),
+                         // By its help only: a click on "Share" finds the other.
+                         Item("AXButton", help: "Share", in: at(60, 200, 20, 20)), Item("AXButton", help: "Pin", in: at(90, 200, 20, 20))])
+        let list = tree.wordless()
+        XCTAssertEqual(list.map(\.name), ["More", "More", "More", "Share", "Pin"])
+        XCTAssertEqual(list.map(\.number), [1, 2, 3, nil, nil])
+        XCTAssertEqual(list.prefix(3).map(\.box.minX), [10, 200, 300])
+        XCTAssertEqual(NamedTree.wordlessLine(Array(list.prefix(1))), #"icons [["More",20,112,1]]"#)
+    }
+
+    /// Safari does not say what an SVG under the pointer belongs to: it counts as the button's own only when nothing else is there.
+    func testWhatIsUnderADrawing() {
+        let spot = CGPoint(x: 26, y: 26)
+        let button = Item("AXButton", ["Profile"], in: at(10, 10, 32, 32), holds: [Item("AXImage", ["Eric"], in: at(10, 10, 32, 32))])
+        func over(_ items: [Item]) -> Bool {
+            let tree = tree([Item("AXWebArea", holds: [Item("AXGroup", holds: [button])] + items)])
+            let control = tree.nodes.firstIndex { $0.names == ["Profile"] }!
+            return tree.alone(control, at: spot)
+        }
+        XCTAssertTrue(over([]))
+        XCTAssertTrue(over([Item("AXGroup"), Item("AXButton", ["Elsewhere"], in: at(200, 10))]))
+        for cover in [Item("AXButton", ["Delete"]), Item("AXImage"), Item("AXStaticText", ["Sure?"]), Item("AXGroup", subrole: "AXApplicationDialog")] {
+            XCTAssertFalse(over([cover]), cover.node.role)
+        }
+        XCTAssertFalse(tree([button, Item("AXButton", ["Late"], in: at(200, 10))], limit: 3).alone(1, at: spot))
     }
 
     func testAPageThatHasNothingYetIsAwaited() {
@@ -341,15 +377,16 @@ final class NamedElementTests: XCTestCase {
     }
     private let second = #"[{"action":"click","says":"Update","number":2}]"#
 
-    /// A name found once is not the second of anything.
-    func testANumberIsNeverAnsweredByAName() async throws {
+    /// A number counts places on the screen as long as there is one. Only then it counts names, and says which it wants.
+    func testANumberIsAnsweredByANameOnlyWhenTheScreenSaysItNowhere() async throws {
         let named = NamedFind(.found(match("Update", 70)))
-        for seen in [[], lines(0)] {
-            let ran = try await run(second, lines: seen, find: named)
-            XCTAssertEqual(ran.asked, 0)
-            XCTAssertTrue(ran.sent.isEmpty)
-            XCTAssertTrue(ran.unresolved)
-        }
+        let one = try await run(second, lines: lines(0), find: named)
+        XCTAssertEqual(one.asked, 0)
+        XCTAssertTrue(one.sent.isEmpty)
+        XCTAssertTrue(one.unresolved)
+        let none = try await run(second, find: named)
+        XCTAssertEqual(numbers, [2])
+        XCTAssertEqual(none.sent, [VNCBatchPoint(x: 80, y: 15)])
         let ran = try await run(second, lines: lines(0, 40), find: named)
         XCTAssertEqual(ran.sent, [VNCBatchPoint(x: 50, y: 5)])
     }

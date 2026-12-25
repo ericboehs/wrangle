@@ -332,47 +332,86 @@ public struct NamedTree: Sendable {
     public static let mostWordless = 40
     static let wordlessLength = 60
 
+    public struct Wordless: Equatable, Sendable {
+        public let name: String
+        public let box: CGRect
+        /// Which of several it is, as "click the second" counts them; nil when it is the only one of that name.
+        public let number: Int?
+    }
+
     /// Controls that show no words, such as an icon or a picture to click, by the names they have for a screen reader:
     /// a picture of the window does not tell what they are called. From the top, then the left. Never a field, a row or
-    /// anything in one that is only read out, which may be a message.
-    public func wordless() -> [(name: String, box: CGRect)] {
-        let texts = Set(nodes.indices.filter { ["AXStaticText", "AXHeading"].contains(nodes[$0].role) && !nodes[$0].names.isEmpty }
-            .flatMap(ancestors(of:)))
-        let found = nodes.indices.compactMap { index -> (name: String, box: CGRect)? in
+    /// anything in one that is only read out, which may be a message. Each is what a click by its name, or by that and its
+    /// number, finds.
+    public func wordless() -> [Wordless] {
+        let texts = Set(nodes.indices.filter {
+            ["AXStaticText", "AXHeading"].contains(nodes[$0].role) && nodes[$0].shown != nil && !nodes[$0].names.isEmpty
+        }.flatMap(ancestors(of:)))
+        let named = nodes.indices.compactMap { index -> (index: Int, name: String)? in
             let node = nodes[index]
             guard let box = node.shown, node.enabled, Self.controls.contains(node.role), !Self.windowButtons.contains(node.subrole),
                 !FocusGuard.textRoles.contains(node.role), !texts.contains(index),
-                let name = FocusGuard.nonBlank(node.names + [node.help]).first
+                let name = FocusGuard.nonBlank(node.names + [node.help]).first,
+                // Counted so, as one letter may carry thousands of marks that do not show.
+                name.unicodeScalars.count <= Self.wordlessLength
             else { return nil }
             let line = FocusGuard.quoteLine(name).split(separator: " ").joined(separator: " ")
             // A title too long for its button is not drawn on it.
             let drawn = node.titled && box.width >= Double(line.count) * 5
-            return drawn || line.isEmpty || line.count > Self.wordlessLength ? nil : (line, box)
+            return drawn || line.isEmpty ? nil : (index, line)
         }
-        return Array(found.sorted { ($0.box.midY, $0.box.midX) < ($1.box.midY, $1.box.midX) }.prefix(Self.mostWordless))
+        let order = inOrder(named.map(\.index))
+        var counted: [String: [Int]] = [:]
+        return named.sorted { order.firstIndex(of: $0.index)! < order.firstIndex(of: $1.index)! }.prefix(Self.mostWordless).compactMap { index, name in
+            let same = counted[name] ?? inOrder(candidates(name).found).map { control(of: $0) ?? $0 }
+            counted[name] = same
+            guard let at = same.firstIndex(of: index), let box = nodes[index].shown else { return nil }
+            return Wordless(name: name, box: box, number: same.count > 1 ? at + 1 : nil)
+        }
+    }
+
+    /// After a picture: `icons [["Open user navigation menu",1398,652],["More",20,30,2],…]`, each with its middle in
+    /// screen points, and which one it is of several.
+    public static func wordlessLine(_ found: [Wordless]) -> String? {
+        let list: [[Any]] = found.map { [$0.name, Int($0.box.midX.rounded()), Int($0.box.midY.rounded())] + ($0.number.map { [$0] } ?? []) }
+        guard !list.isEmpty, let json = try? JSONSerialization.data(withJSONObject: list, options: [.withoutEscapingSlashes])
+        else { return nil }
+        return "icons " + String(decoding: json, as: UTF8.self)
+    }
+
+    /// Whether nothing else the window tells of is at the point: only the control, what it is in and what is in it.
+    public func alone(_ control: Int, at point: CGPoint) -> Bool {
+        guard complete, nodes[control].shown?.contains(point) == true else { return false }
+        let around = Set(ancestors(of: control))
+        return nodes.indices.allSatisfy { index in
+            let node = nodes[index]
+            guard node.shown?.contains(point) == true, index != control, !around.contains(index),
+                !ancestors(of: index).contains(control) else { return true }
+            // A plain group is only how a page is laid out, unless it is a dialog.
+            return node.role == "AXGroup" && !node.presses && !node.subrole.contains("Dialog") && node.names.isEmpty
+        }
     }
 
     /// A web page is there, but nothing of it yet.
     public var awaitsPage: Bool {
         nodes.indices.contains { page in
             nodes[page].role == "AXWebArea" && nodes[page].shown != nil && !nodes.contains { $0.parent == page }
+                && !ancestors(of: page).contains { nodes[$0].role == "AXWebArea" }
         }
     }
 
-    /// As "the second" counts them: from the top, then the left.
+    /// As "the second" counts them: from the top, then the left. A few points up or down are the same row.
     public func inOrder(_ found: [Int]) -> [Int] {
-        found.sorted {
-            let one = nodes[$0].shown ?? .zero, other = nodes[$1].shown ?? .zero
-            return (one.midY, one.midX) < (other.midY, other.midX)
+        let box = { (index: Int) in self.nodes[index].shown ?? .zero }
+        var rows: [[Int]] = []
+        for index in found.sorted(by: { (box($0).midY, box($0).midX) < (box($1).midY, box($1).midX) }) {
+            if let first = rows.last?.first, box(index).midY - box(first).midY <= min(10, box(first).height / 2) {
+                rows[rows.count - 1].append(index)
+            } else {
+                rows.append([index])
+            }
         }
-    }
-
-    /// After a picture: `icons [["Open user navigation menu",1398,652],…]`, each with its middle in screen points.
-    public static func wordlessLine(_ found: [(name: String, box: CGRect)]) -> String? {
-        let list: [[Any]] = found.map { [$0.name, Int($0.box.midX.rounded()), Int($0.box.midY.rounded())] }
-        guard !list.isEmpty, let json = try? JSONSerialization.data(withJSONObject: list, options: [.withoutEscapingSlashes])
-        else { return nil }
-        return "icons " + String(decoding: json, as: UTF8.self)
+        return rows.flatMap { $0.sorted { box($0).midX < box($1).midX } }
     }
 
     // MARK: Words nobody said

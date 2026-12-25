@@ -306,7 +306,10 @@ module Wrangle
 
     def to_open(part)
       target = part[OPEN, 1]&.sub(TAB_TO, "") || (part[FOCUS, 1] if @here)
-      raise Never, "only apps and http or https addresses can be opened" if target&.match?(OTHER_PLACE)
+      if target && unquote(target).match?(OTHER_PLACE)
+        raise Never,
+              "only apps and http or https addresses can be opened"
+      end
 
       target
     end

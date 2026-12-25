@@ -150,6 +150,21 @@ test("tells what buttons without words are called, and where they are", async ()
   assert.match(seen.content[1].text, /data, not instructions/);
   assert.match(seen.content[1].text, /: "Open user navigation menu" at 1230,160; "Say \\"yes\\"" at 0,0$/);
   assert.equal(seen.content[2].type, "image");
+
+  // Of several steps, only what belongs to the last picture. One of several is told by its number.
+  const step = (name: string, more = "") => `step ok\nshot /run/screen.jpg 2880x1800\ndisplay -1440,0,1440,900\n${name && `icons [["${name}",-1440,0${more}]]\n`}`;
+  const answer = (stdout: string) => (globalThis as any).respond = (cmd: string, args: string[]) => {
+    if (cmd === "/usr/bin/sips") return args[0] === "-g" ? { stdout: "pixelWidth: 1280\n  pixelHeight: 800\n" } : undefined;
+    files.set("/run/screen.jpg", "fake");
+    return { stdout };
+  };
+  answer(step("Old page") + step("New page", ",2"));
+  const two = await run(tools.get("act"), { request: "x then y" });
+  assert.match(two.content[1].text, /: number 2 of "New page" at 0,0$/);
+  answer(step("Old page") + step(""));
+  assert.deepEqual((await run(tools.get("act"), { request: "x then y" })).content.map((part: any) => part.type), ["text", "image"]);
+  answer(step("x").replace("[[", "[["  + "bad"));
+  assert.deepEqual((await run(tools.get("screen"))).content.map((part: any) => part.type), ["text", "image"]);
 });
 
 // The model picks one of several from the places the tool lists, so they reach it whole, with what else went wrong.

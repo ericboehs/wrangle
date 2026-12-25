@@ -164,8 +164,10 @@ module Wrangle
       said = said(guard, checked, waive)
       out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) +
                                    said + batch)
-      $stdout.print(@out = out)
-      @run.unproven = name(checked) if said.any? && out.include?(NOTHING_CHANGED)
+      $stdout.print(out)
+      # The names of icons are the page's own words: never taken for what the tool says of a step.
+      @out = out.gsub(/^icons .*$/, "")
+      @run.unproven = name(checked) if said.any? && @out.include?(NOTHING_CHANGED)
       [err, status]
     end
 

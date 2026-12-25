@@ -45,6 +45,17 @@ final class LocalBatchTests: XCTestCase {
         XCTAssertFalse(Browsers.isSure(router, wasThere: false, changed: true))
     }
 
+    /// A page may change its own title and address meanwhile.
+    func testABrowserThatWasInFrontHasToShowTheSite() {
+        let url = URL(string: "https://github.com/settings")!, was = ["7", "Mail", "https://mail.example/"]
+        func opened(_ now: [String]) -> Bool { Browsers.opened(url, was: was, now: now) }
+        XCTAssertTrue(opened(["7", "Settings", "https://www.github.com/settings/profile"]))
+        XCTAssertFalse(opened(was))
+        XCTAssertFalse(opened(["7", "Mail (1)", "https://mail.example/"]))
+        XCTAssertFalse(opened(["7", "GitHub", "https://mail.example/github.com"]))
+        XCTAssertTrue(opened(["8", "Settings", ""]))
+    }
+
     func testTheWheelIsAStepOfItsOwn() throws {
         let parts = try LocalBatch.parse(#"[{"action":"key","key":"a"},{"action":"wheel","to":"top"}]"#)
         XCTAssertEqual(parts.last, .wheel(.top, by: nil, number: 2))

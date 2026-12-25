@@ -539,7 +539,7 @@ enum ThisMac {
         if Browsers.isKnown(running.bundleIdentifier) {
             try await settle(on: running.processIdentifier, named: running.localizedName ?? "the browser")
         } else {
-            guard try await settle(behind: running, before: before, page: page) else {
+            guard try await settle(behind: running, before: before, page: page, url: url) else {
                 print("open \(url.absoluteString) \(Browsers.unsure)")
                 return false
             }
@@ -561,7 +561,7 @@ enum ThisMac {
 
     /// The app that takes addresses is no browser, and may only hand them on to one (URL Router, Choosy, Velja): waits
     /// for the app the address ended up in. False when that may still be another one.
-    private static func settle(behind handler: NSRunningApplication, before: pid_t, page: [String]) async throws -> Bool {
+    private static func settle(behind handler: NSRunningApplication, before: pid_t, page: [String], url: URL) async throws -> Bool {
         let deadline = Date().addingTimeInterval(8)
         var front = frontmost()
         var since = Date()
@@ -569,7 +569,10 @@ enum ThisMac {
         while true {
             let now = frontmost()
             if now != front { (front, since) = (now, Date()) }
-            if now == before, !changed, self.page(of: now) != page { (changed, since) = (true, Date()) }
+            if now == before, !changed {
+                let there = self.page(of: now)
+                if Browsers.opened(url, was: page, now: there) { (changed, since) = (true, Date()) }
+            }
             let bundle = NSRunningApplication(processIdentifier: now)?.bundleIdentifier
             if let wait = Browsers.settles(after: bundle, wasThere: now == before, changed: changed,
                                             isHandler: now == handler.processIdentifier),
@@ -2057,6 +2060,11 @@ enum ThisMac {
         }?[kCGWindowOwnerPID as String] as? pid_t
     }
 
+    /// The app's own window that is on top at the point.
+    static func topBounds(at point: CGPoint, of pid: pid_t) -> CGRect? {
+        windows().first { $0[kCGWindowOwnerPID as String] as? pid_t == pid && bounds(of: $0).contains(point) }.map(bounds)
+    }
+
     /// Front to back, without the overlay that shows the pointer: clicks pass through it.
     static func windows() -> [[String: Any]] {
         (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
@@ -2163,16 +2171,18 @@ enum ThisMac {
         try WrangleVNC.writeImage(image: image, to: path)
         print("shot \(path) \(image.width)x\(image.height)")
         print(DrawLocate.displayLine(CGRect(origin: origin, size: displaySize)))
-        // Only for the agent, whose app in front has passed its guard.
-        guard pinned else { return }
+        // Only for the agent, whose app in front has passed its guard. With a system's dialog up only that counts.
+        guard pinned, SystemDialogs.shown == nil else { return }
         limitAccessibility()
         let app = AXUIElementCreateApplication(expected)
         wake(app)
-        var icons = NamedElements.wordless(in: app, display: display)
-        // Safari and Chromium build a page's tree once it is asked for.
-        for _ in 0..<2 where !icons.ready {
-            try? await pause(0.3)
-            icons = NamedElements.wordless(in: app, display: display)
+        // All of it together: the step is done, and this only adds to what is known. Safari and Chromium build a page's
+        // tree once it is asked for.
+        let deadline = Date().addingTimeInterval(1)
+        var icons = NamedElements.wordless(in: app, display: display, budget: 0.5)
+        while !icons.ready, deadline.timeIntervalSinceNow > 0.3 {
+            try? await pause(0.2)
+            icons = NamedElements.wordless(in: app, display: display, budget: min(0.5, deadline.timeIntervalSinceNow))
         }
         // The step was done and its picture taken, so this is no reason to fail.
         if (try? checkFront()) != nil, let line = NamedTree.wordlessLine(icons.found) { print(line) }

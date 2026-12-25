@@ -85,6 +85,22 @@ class AgentToolTest < Minitest::Test
     assert_equal(%w[open open click], batches.map { _1["action"] })
   end
 
+  # A page names its buttons as it likes.
+  def test_the_name_of_an_icon_is_never_taken_for_what_the_tool_says
+    @run.menu = true
+    @answers << ["step 1 ok\nicons [[\"the menu is closed\",1,2]]\n", "", Status.new(0)]
+    run_tool("press escape")
+    assert @run.menu
+    said = "ok, but it may still open in another app"
+    @answers << ["open https://example.org ok\nicons [[\"#{said}, but nothing on the screen changed\",1,2]]\n", "",
+                 Status.new(0)]
+    _, out, = run_tool("open example.org then press down", spoken: "open example.org")
+    assert_equal(%w[key open key], batches.map { _1["action"] })
+    # The model still gets the names.
+    assert_includes out, "icons [["
+    refute_includes out, "Stopped before"
+  end
+
   # "?q=1" right after the site is part of the address, not of the site's name.
   def test_a_query_without_a_slash_is_asked_about_and_names_the_site
     status, = run_tool("open https://example.org?q=1", spoken: "open example dot org")

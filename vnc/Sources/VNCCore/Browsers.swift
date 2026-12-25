@@ -21,6 +21,15 @@ public enum Browsers {
         return isHandler ? 1.5 : nil
     }
 
+    /// Whether a front window (its number, title and address) that changed did so for this address: a page may change its
+    /// own title. A browser that does not tell the address is taken at its new window or title.
+    public static func opened(_ url: URL, was: [String], now: [String]) -> Bool {
+        guard was != now, let shown = now.last, let host = url.host else { return false }
+        guard !shown.isEmpty else { return true }
+        func site(_ host: String) -> String { host.lowercased().hasPrefix("www.") ? String(host.lowercased().dropFirst(4)) : host.lowercased() }
+        return URL(string: shown)?.host.map { site($0) == site(host) } ?? false
+    }
+
     /// Whether the address is known to have opened there, so that further steps may follow.
     public static func isSure(_ front: String?, wasThere: Bool, changed: Bool) -> Bool {
         isKnown(front) && (!wasThere || changed)

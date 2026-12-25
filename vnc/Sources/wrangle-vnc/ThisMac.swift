@@ -544,9 +544,12 @@ enum ThisMac {
         return lines
     }
 
-    /// Whether the words are on the screen now, read as the mouse way reads them: that way then has this picture's text.
-    static func says(_ query: String) async throws -> Bool {
-        !VNCSays.places(query: query, in: try await read(try await capture())).isEmpty
+    /// Where the words are on the screen now, read as the mouse way reads them: that way then has this picture's text.
+    static func written(_ query: String) async throws -> [Written] {
+        VNCSays.places(query: query, in: try await read(try await capture())).map { place in
+            Written(box: CGRect(x: origin.x + Double(place.x) / scale, y: origin.y + Double(place.y) / scale,
+                                width: Double(place.w) / scale, height: Double(place.h) / scale), alone: place.exact)
+        }
     }
 
     struct Moved: Error {

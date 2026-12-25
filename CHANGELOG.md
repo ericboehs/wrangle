@@ -24,6 +24,9 @@
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- A button that shows just the words you said but has a longer accessibility name (“Update”, called “Build 412 is in TestFlight
+  · Update”) is pressed directly when the click is the whole request and the screen says those words exactly once, on a line
+  of their own inside it.
 - A spoken click that goes by sound (“rows” for Rose) presses the control directly instead of looking for the words for two
   seconds first. The screen's text is read once before, and words written there still win. Words that only appear a moment
   later no longer do.

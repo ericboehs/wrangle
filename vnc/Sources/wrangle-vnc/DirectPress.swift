@@ -41,17 +41,21 @@ enum ScreenPicture {
 
 /// Pictures of one window, for the proof that a press did something. One pixel a point is enough to see a change.
 private actor WindowPictures {
-    private let number: Int
-    private var filter: SCContentFilter?
+    /// The window as ScreenCaptureKit knows it, looked up while the app is read. That takes no picture.
+    private let filter: Task<Window?, Never>
+    /// Made once and only read after.
+    private struct Window: @unchecked Sendable { let filter: SCContentFilter }
 
-    init(of number: Int) { self.number = number }
+    init(of number: Int) {
+        filter = Task.detached {
+            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            return content?.windows.first { Int($0.windowID) == number }
+                .map { Window(filter: SCContentFilter(desktopIndependentWindow: $0)) }
+        }
+    }
 
     func take() async -> Framebuffer? {
-        if filter == nil {
-            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            filter = content?.windows.first { Int($0.windowID) == number }.map { SCContentFilter(desktopIndependentWindow: $0) }
-        }
-        guard let filter else { return nil }
+        guard let filter = await filter.value?.filter else { return nil }
         let configuration = SCStreamConfiguration()
         configuration.width = max(1, Int(filter.contentRect.width))
         configuration.height = max(1, Int(filter.contentRect.height))
@@ -208,7 +212,7 @@ private final class FrontApp: PressWorld {
         return screen != nil
     }
 
-    func says(_ query: String) async -> Bool? { try? await ThisMac.says(query) }
+    func written(_ query: String) async -> [Written]? { try? await ThisMac.written(query) }
 
     func shows(_ shown: CGRect) -> Bool {
         before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
@@ -295,7 +299,7 @@ extension ThisMac {
                     let app = FrontApp(expected, keeps: !rest.isEmpty)
                     // What is typed next goes to a list only after the mouse clicked there.
                     outcome = try await DirectPress.run(
-                        query, rows: rest.isEmpty && later.isEmpty,
+                        query, rows: rest.isEmpty && later.isEmpty, alone: rest.isEmpty && later.isEmpty && previous == nil,
                         sound: NamedElements.bySound ? DirectPress.Sound(groups: NamedElements.groups) : nil,
                         next: next, in: app, lap: { trace.add($0, $1) })
                     screen = app.screen

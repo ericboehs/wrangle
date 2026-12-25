@@ -595,10 +595,14 @@ pressed only if the windows of the app were read whole within half a second, not
 nothing covers its middle, and right before the press it, the text of its row and the windows on the screen are still the
 same. A control that is turned off is refused. In all other cases the click goes the way described above, usually up to
 about half a second later: with a number (“the second …”), a double or right click, a click after a key or typed text
-(until the request opens something or scrolls), a click with a later step that waits for text or is a click of another kind, only part of a name, a risky word in the
+(until the request opens something or scrolls), a click with a later step that waits for text or is a click of another kind, only part of a name (but see below), a risky word in the
 name you did not say, an “OK” in a dialog that says something risky or cannot be read, a system dialog, password prompt,
 open menu, a sheet or a dialog drawn in the window over it, web pages, browsers and Electron apps, pop-up buttons, text
 fields, a row that is selected already, and a row with more steps after it.
+Some buttons show one word and are called a whole sentence for accessibility. When the click is the whole request, nothing
+is called just what you said and such a button has it in its name, the screen's text is read once. If the words stand there
+exactly once, on a line of their own, inside that button and inside no row, field or other control, it is pressed directly,
+with the same checks and the rule about risky words for its whole name and help.
 In a request with several clicks, the next one waits until the press has changed something outside the control it pressed
 and the window has then stayed the same for a quarter of a second, or until a second has passed; for the same name twice
 it always waits the second. If its name is not there yet, it looks for about one more second before the mouse takes over;

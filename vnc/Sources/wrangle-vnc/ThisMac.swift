@@ -544,6 +544,11 @@ enum ThisMac {
         return lines
     }
 
+    /// Whether the words are on the screen now, read as the mouse way reads them: that way then has this picture's text.
+    static func says(_ query: String) async throws -> Bool {
+        !VNCSays.places(query: query, in: try await read(try await capture())).isEmpty
+    }
+
     struct Moved: Error {
         let to: pid_t
         var covers = false
@@ -634,7 +639,7 @@ enum ThisMac {
             // Nor after a direct press before it: whoever takes over would do that again.
             unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty
                 && !SystemDialogs.passwordPrompt(front: expected)
-            if outcome.stoppedAt == nil, let (heard, name) = NamedElements.sounded { print("Heard “\(heard)”, clicked “\(name)”") }
+            if outcome.stoppedAt == nil, let (heard, name) = NamedElements.sounded { print(NamedElements.heard(heard, clicked: name)) }
             if unfound, !NamedElements.near.isEmpty, let near = try? JSONEncoder().encode(NamedElements.near) {
                 print("Sounds like: \(String(decoding: near, as: UTF8.self))")
             }
@@ -1085,7 +1090,7 @@ enum ThisMac {
         let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
         guard !open.isEmpty else { return }
         if let sounded = NamedElements.sounded {
-            throw VNCTransportError("“\(sounded.name)” only sounds like what was said, and needs your yes; say its name")
+            throw VNCTransportError("“\(FocusGuard.quoteLine(sounded.name))” only sounds like what was said, and needs your yes; say its name")
         }
         // A yes to a plain request runs it again, so a step already sent would be sent twice.
         guard opening else { throw VNCTransportError("\(open[0]), which needs your yes; ask for that step by itself") }

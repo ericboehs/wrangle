@@ -309,6 +309,9 @@ public protocol PressWorld: AnyObject {
     /// Takes the picture from before the press, and waits for it. False when there is none. Asked only when something is
     /// about to be pressed or selected.
     func pictured() async -> Bool
+    /// Whether the screen's text has the words, as the mouse way reads them: one look, with no wait for them to come up.
+    /// Nil when it cannot be read. Asked only when a control sounds like them.
+    func says(_ query: String) async -> Bool?
     /// Whether that picture shows anything at all there.
     func shows(_ box: CGRect) -> Bool
     func checkFront() throws
@@ -329,13 +332,21 @@ public protocol PressWorld: AnyObject {
 }
 
 public enum PressOutcome: Equatable, Sendable {
-    /// `remark`: what to add to the line about the step, as nothing shows that it worked.
-    case pressed(remark: String?)
+    /// `remark`: what to add to the line about the step, as nothing shows that it worked. `sounded`: the name pressed in
+    /// place of the words heard.
+    case pressed(remark: String?, sounded: String? = nil)
     case turnedOff
     case mouse(PressDecline)
 }
 
 public enum DirectPress {
+    /// `--by-sound`: with nothing of that name, the one control that sounds like it may be pressed. `groups`: see
+    /// `NamedTree.bySound`.
+    public struct Sound: Sendable {
+        let groups: Bool
+        public init(groups: Bool) { self.groups = groups }
+    }
+
     /// How long the press may take to show something.
     public static let patience = 1.0
     static let interval = 0.05
@@ -380,6 +391,40 @@ public enum DirectPress {
             let effect = look.outside || world.scene() != scene || world.title() != title
             if settling.isOver(effect: effect, still: look.still, from: began, to: world.clock) { return }
             try await world.pause(interval)
+        }
+    }
+
+    /// The press for a name, and with `sound`, when nothing at all has it, for the control that sounds like it. That one
+    /// is read, checked and pressed by its own name, like any other. Whatever is in doubt about it goes the way of a name
+    /// that is not there: to the mouse, which reads the screen for longer and may still go by sound.
+    @MainActor
+    public static func run<World: PressWorld>(_ query: String, rows: Bool, sound: Sound?, next: String? = nil, in world: World,
+                                              lap: (String, Int) -> Void = { _, _ in })
+        async throws -> PressOutcome
+    {
+        let outcome = try await run(query, rows: rows, next: next, in: world, lap: lap)
+        guard outcome == .mouse(.noName), let sound else { return outcome }
+        var began = world.clock
+        func done(_ stage: String) {
+            lap(stage, Int(((world.clock - began) * 1000).rounded()))
+            began = world.clock
+        }
+        let scene = world.scene()
+        func sounds() -> String? { (try? world.read(query))?.tree.onlyBySound(query, groups: sound.groups) }
+        let name = sounds()
+        done("sound")
+        guard let name else { return outcome }
+        // What is written on the screen comes first, though accessibility knows nothing of it.
+        let written = await world.says(query)
+        done("screen text")
+        // Reading took a moment: the same name must still be the one, in the same windows.
+        guard written == false, sounds() == name, world.scene() == scene else { return outcome }
+        switch try await run(name, rows: rows, next: next, in: world, lap: lap) {
+        case .pressed(let remark, _): return .pressed(remark: remark, sounded: name)
+        case .turnedOff: return outcome
+        case .mouse(let why):
+            lap("by sound not pressed as \(why.rawValue)", 0)
+            return outcome
         }
     }
 

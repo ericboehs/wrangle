@@ -208,6 +208,8 @@ private final class FrontApp: PressWorld {
         return screen != nil
     }
 
+    func says(_ query: String) async -> Bool? { try? await ThisMac.says(query) }
+
     func shows(_ shown: CGRect) -> Bool {
         before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
     }
@@ -292,8 +294,10 @@ extension ThisMac {
                     trace = PressTrace()
                     let app = FrontApp(expected, keeps: !rest.isEmpty)
                     // What is typed next goes to a list only after the mouse clicked there.
-                    outcome = try await DirectPress.run(query, rows: rest.isEmpty && later.isEmpty, next: next, in: app,
-                                                        lap: { trace.add($0, $1) })
+                    outcome = try await DirectPress.run(
+                        query, rows: rest.isEmpty && later.isEmpty,
+                        sound: NamedElements.bySound ? DirectPress.Sound(groups: NamedElements.groups) : nil,
+                        next: next, in: app, lap: { trace.add($0, $1) })
                     screen = app.screen
                     let wait: Bool = switch outcome {
                     case .mouse(let why): why.passes
@@ -323,9 +327,10 @@ extension ThisMac {
         case .turnedOff:
             print(line("STOPPED: what has that name is turned off"))
             return false
-        case .pressed(let remark):
+        case .pressed(let remark, let sounded):
             if tracing { print(trace.line(mouse: nil)) }
             print(line(nil) + (remark.map { ", \($0)" } ?? ""))
+            if let sounded { print(NamedElements.heard(query, clicked: sounded)) }
             opening = false
             guard !rest.isEmpty || !later.isEmpty else { return true }
             guard remark == nil else {

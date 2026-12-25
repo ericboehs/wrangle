@@ -24,6 +24,9 @@
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- A spoken click that goes by sound (“rows” for Rose) presses the control directly instead of looking for the words for two
+  seconds first. The screen's text is read once before, and words written there still win. Words that only appear a moment
+  later no longer do.
 - A plain click by name on this Mac (“click Rose” by voice, or `wrangle do`; not the agent's) presses the control through
   accessibility when it can, without moving your mouse or reading the screen's text. It has to be the only visible thing in
   the app with that whole name, a button, link, checkbox or tab of the app itself, and not covered, turned off or behind a

@@ -23,6 +23,10 @@ enum NamedElements {
     /// The name clicked in place of the words heard, and the names that came near when none was.
     static var sounded: (heard: String, name: String)?
     static var near: [String] = []
+    /// What Wrangle Voice shows for it (Plan.report).
+    static func heard(_ words: String, clicked name: String) -> String {
+        "Heard “\(FocusGuard.quoteLine(words))”, clicked “\(FocusGuard.quoteLine(name))”"
+    }
     private static let budget: TimeInterval = 1.5
     private static let limit = 4000
 
@@ -126,7 +130,7 @@ enum NamedElements {
             guard bySound else { return NamedFind(.none, note: note) }
             let sound = tree.bySound(query, groups: groups)
             if let (index, name) = sound.found {
-                sounded = (FocusGuard.quoteLine(query), FocusGuard.quoteLine(name))
+                sounded = (query, name)
                 return pick(index, name)
             }
             near = sound.near.map { FocusGuard.quoteLine($0) }

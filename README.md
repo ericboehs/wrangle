@@ -762,6 +762,12 @@ another window of the app has the very name, except in browsers and Electron app
 windows are not read. Known limit: names that sound the same or nearly so, such as Rose and Ross or Maria and Mario, are
 not always told apart, so when only the other one is there, it may be clicked. The card says what was.
 
+Such a control is pressed directly too, by its own name and with every check above. Before that the screen's text is read
+once, as the mouse way reads it: if the words are written anywhere in the app, also where accessibility does not say so,
+or if the text cannot be read, the click goes there by the mouse as before. That one look replaces the two seconds of
+looking again, so words that only come up a moment later no longer win over a name that sounds like them. In any doubt
+the mouse way does it all, those two seconds included.
+
 The same holds for an app. When the whole spoken request opens, switches to or hides one and no app has that name, the
 name is compared by sound with your installed and running apps: `Heard “Botswana”, opened “Botsun”`. An app that has the
 name always wins. If two sound alike, or none is close enough, nothing opens and you are told which come near: `there is

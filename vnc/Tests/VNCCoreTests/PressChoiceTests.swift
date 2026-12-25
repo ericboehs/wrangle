@@ -35,6 +35,10 @@ private final class World: PressWorld {
     /// What happens while the first picture is awaited.
     var meanwhile: () -> Void = {}
     var pictureChanges = false
+    /// Whether the screen's text has the words, how often that was asked, and what happens while it is read.
+    var written: Bool? = false
+    var reading: () -> Void = {}
+    private(set) var looks = 0
     /// What the window shows outside the control that is pressed, and all it shows.
     var elsewhere = 0, drawing = 0
     /// What happens at a time, each once.
@@ -71,6 +75,7 @@ private final class World: PressWorld {
     func takesPress(_ element: Item) -> Bool { pressable }
     func selection(of table: Item) -> [Item]? { meanwhile(); return selected }
     func pictured() async -> Bool { pictures += 1; meanwhile(); before = elsewhere; last = nil; return picture }
+    func says(_ query: String) async -> Bool? { looks += 1; clock += 0.4; reading(); return written }
     func shows(_ box: CGRect) -> Bool { drawn }
     func checkFront() throws { if !front { throw WentAway() } }
     func show(at point: CGPoint) { pointed.append(point) }
@@ -119,6 +124,128 @@ final class PressChoiceTests: XCTestCase {
 
     private func sidebar(_ rows: [Item]) -> Item {
         Item("AXScrollArea", in: at(10, 10, 200, 300), holds: [Item("AXOutline", ["Sidebar"], in: at(10, 10, 200, 300), holds: rows)])
+    }
+
+    // MARK: By sound
+
+    private func bySound(_ world: World, _ query: String = "rows", groups: Bool = true, lap: (String, Int) -> Void = { _, _ in })
+        async throws -> PressOutcome
+    {
+        try await DirectPress.run(query, rows: true, sound: .init(groups: groups), in: world, lap: lap)
+    }
+
+    /// Nothing is pressed or shown, and the mouse way looks as it does for a name that is not there.
+    private func leaves(_ world: World, _ query: String = "rows", groups: Bool = true, line: UInt = #line) async throws {
+        let outcome = try await bySound(world, query, groups: groups)
+        XCTAssertEqual(outcome, .mouse(.noName), line: line)
+        XCTAssertEqual(world.presses + world.selections, 0, line: line)
+        XCTAssertTrue(world.pointed.isEmpty, line: line)
+    }
+
+    func testTheOneControlThatSoundsLikeItIsPressedByItsOwnName() async throws {
+        let button = rose()
+        let world = World([button, Item("AXButton", ["Lily"], in: at(100, 10))])
+        world.works = { button.node.value = "on" }
+        do { let r = try await bySound(world); XCTAssertEqual(r, .pressed(remark: nil, sounded: "Rose")) }
+        XCTAssertTrue(world.presses == 1 && world.pressed[0] === button)
+        XCTAssertEqual(world.looks, 1)
+        // A row is selected, as for its name.
+        let list = World([sidebar([row(10, ["Rose", "See you"]), row(50, ["Lily"])])])
+        list.works = { list.selected = [list.windows[0].children[0].children[0].children[0]] }
+        do { let r = try await bySound(list); XCTAssertEqual(r, .pressed(remark: nil, sounded: "Rose")) }
+        XCTAssertEqual(list.selections, 1)
+        // Nothing shows that it worked: said, and not pressed again.
+        let still = World([rose()])
+        do { let r = try await bySound(still); XCTAssertEqual(r, .pressed(remark: VNCBatchReport.nothingChanged, sounded: "Rose")) }
+        XCTAssertEqual(still.presses, 1)
+    }
+
+    func testOnlyAskedForAndOnlyWithNothingOfThatName() async throws {
+        do { let world = World([rose()]); try await declines(.noName, world, "rows"); XCTAssertEqual(world.looks, 0) }
+        // The very name wins, and the screen's text is not read for it.
+        let both = World([rose(), Item("AXButton", ["Rows"], in: at(100, 10))])
+        both.pictureChanges = true
+        do { let r = try await bySound(both); XCTAssertEqual(r, .pressed(remark: nil)) }
+        XCTAssertTrue(both.pressed[0].node.names == ["Rows"] && both.looks == 0)
+        do {
+            let r = try await bySound(World([rose(), Item("AXButton", ["Rows"], in: at(100, 10), enabled: false)]))
+            XCTAssertEqual(r, .turnedOff)
+        }
+        // In part, in its help, or turned off, something has the words.
+        for other in [Item("AXButton", ["Rows and Columns"], in: at(100, 10)), Item("AXButton", ["Table"], help: "Rows", in: at(100, 10)),
+                      Item("AXButton", ["All Rows"], in: at(100, 10), enabled: false)] {
+            let world = World([rose(), other])
+            try await leaves(world)
+            XCTAssertEqual(world.looks, 0)
+        }
+    }
+
+    func testWordsOnTheScreenBeatWhatSoundsLikeThem() async throws {
+        for written in [true, nil] {
+            let world = World([rose()])
+            world.written = written
+            try await leaves(world)
+            XCTAssertEqual(world.looks, 1)
+        }
+        // Nor is the screen read when nothing sounds like it.
+        let world = World([Item("AXButton", ["Lily"])])
+        try await leaves(world)
+        XCTAssertEqual(world.looks, 0)
+    }
+
+    func testASoundIsNoReasonToSkipAnyCheck() async throws {
+        let twins = [rose(), Item("AXButton", ["Rose"], in: at(100, 10))]
+        try await leaves(World(twins))
+        // Two that sound alike, one that is turned off, risky, a message's group, or longer than what was heard.
+        try await leaves(World([rose(), Item("AXButton", ["Roze"], in: at(100, 10))]))
+        try await leaves(World([Item("AXButton", ["Rose"], enabled: false)]))
+        try await leaves(World([Item("AXButton", ["Send"])]), "sent")
+        try await leaves(World([Item("AXButton", ["Rose"], help: "Deletes it: delete")]))
+        try await leaves(World([Item("AXGroup", ["Rose"], presses: true)]), groups: false)
+        try await leaves(World([Item("AXButton", ["Dan"])]), "Dana")
+        try await leaves(World([Item("AXWebArea", in: at(0, 0, 600, 500), holds: [rose()])]))
+        // In a window behind, or under a sheet.
+        try await leaves(World([], others: [Item("AXWindow", in: at(0, 0, 600, 500), holds: [rose()])]))
+        try await leaves(World([rose(), Item("AXSheet", in: at(200, 100, 300, 200))]))
+        for change: (World) -> Void in [{ $0.limit = 2 }, { $0.cover = Item("AXWindow") }, { $0.drawn = false }, { $0.picture = false },
+                                        { $0.pressable = false }, { $0.answer = .notSent }] {
+            let world = World([rose(), Item("AXButton", ["Lily"], in: at(100, 10))])
+            change(world)
+            let outcome = try await bySound(world)
+            if world.limit == 2 { XCTAssertEqual(outcome, .mouse(.cutShort)) } else { XCTAssertEqual(outcome, .mouse(.noName)) }
+            XCTAssertEqual(world.presses, world.answer == .notSent ? 1 : 0)
+        }
+    }
+
+    func testWhatChangesWhileTheScreenIsReadStopsAPressBySound() async throws {
+        for change: (World) -> Void in [
+            { $0.number += 1 }, { $0.windows[0].children = [] }, { $0.windows[0].children[0].node.enabled = false },
+            { $0.windows[0].children.append(Item("AXButton", ["Rows"], in: CGRect(x: 100, y: 10, width: 80, height: 30))) },
+            { $0.windows[0].children.append(Item("AXButton", ["Rose"], in: CGRect(x: 100, y: 10, width: 80, height: 30))) },
+        ] {
+            let world = World([rose()])
+            world.reading = { change(world) }
+            try await leaves(world)
+        }
+        // And while the picture is taken, as for a name.
+        let world = World([rose()])
+        world.meanwhile = { world.windows[0].children[0].node.names = ["Lily"] }
+        try await leaves(world)
+        // Another app in front ends the request.
+        let gone = World([rose()])
+        gone.reading = { gone.front = false }
+        do { _ = try await bySound(gone); XCTFail("pressed") } catch is WentAway {}
+        XCTAssertEqual(gone.presses, 0)
+    }
+
+    func testTheTraceOfAPressBySoundHasNoName() async throws {
+        var trace = PressTrace()
+        let world = World([rose()])
+        world.cover = Item("AXWindow")
+        _ = try await bySound(world, lap: { trace.add($0, $1) })
+        let line = trace.line(mouse: .noName)
+        XCTAssertTrue(line.contains("screen text 400 ms") && line.contains("something else is at its middle"), line)
+        XCTAssertFalse(line.lowercased().contains("rose") || line.contains("rows"), line)
     }
 
     // MARK: Which requests

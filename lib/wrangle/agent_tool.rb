@@ -164,6 +164,8 @@ module Wrangle
       said = said(guard, checked, waive)
       out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) +
                                    said + batch)
+      # With no language set, as in an app that `open` started, it arrives marked as plain ASCII.
+      out = out.to_s.dup.force_encoding(Encoding::UTF_8).scrub
       $stdout.print(out)
       # The names of icons are the page's own words: never taken for what the tool says of a step.
       @out = out.gsub(/^icons .*$/, "")

@@ -98,6 +98,40 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(NamedTree.wordlessLine(Array(list.prefix(1))), #"icons [["More",20,112,1]]"#)
     }
 
+    /// A number is only given when a click is sure to count the same.
+    func testNoNumberWhereAClickMayCountOtherwise() {
+        let two = [Item("AXButton", ["More"], in: at(10, 100, 20, 20)), Item("AXButton", ["More"], in: at(40, 100, 20, 20))]
+        XCTAssertEqual(tree(two).wordless().map(\.number), [1, 2])
+        for other in [Item("AXGroup", ["More"], in: at(10, 200)), Item("AXStaticText", ["More below"], in: at(10, 200))] {
+            XCTAssertEqual(tree(two + [other]).wordless().map(\.number), [nil, nil], other.node.role)
+        }
+        XCTAssertEqual(tree(two + [Item("AXButton", ["Late"], in: at(10, 300, 20, 20))], limit: 3).wordless().map(\.number), [nil, nil])
+    }
+
+    /// A table on a web page gives its cells by row and again by column.
+    func testATableIsNotCountedTwice() {
+        let button = Item("AXButton", ["Edit"], in: at(10, 10, 20, 20))
+        let cell = Item("AXCell", in: at(10, 10), holds: [button])
+        let table = Item("AXTable", holds: [Item("AXRow", in: at(10, 10), holds: [cell]), Item("AXColumn", in: at(10, 10), holds: [cell])])
+        let tree = tree([table])
+        XCTAssertEqual(tree.wordless(), [NamedTree.Wordless(name: "Edit", box: button.node.frame, number: nil)])
+        guard case .found(let index) = tree.choose("Edit", strict: true) else { return XCTFail() }
+        XCTAssertTrue(tree.alone(index, at: CGPoint(x: 20, y: 20)))
+        // Columns without rows are all there is.
+        XCTAssertEqual(self.tree([Item("AXTable", holds: [Item("AXColumn", holds: [button])])]).wordless().count, 1)
+    }
+
+    /// A page as big as a walk reads, with long texts, is no reason to wait.
+    func testTheListIsQuickOnABigPage() {
+        let long = String(repeating: "very long help ", count: 140)
+        let items = (0..<3900).map { Item("AXButton", ["Icon \($0 % 700)"], help: long, in: at(Double($0 % 50) * 8, Double($0 / 50) * 6, 8, 6)) }
+        let tree = tree(items, limit: 4000)
+        let start = Date()
+        XCTAssertEqual(tree.wordless().count, NamedTree.mostWordless)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 8) // Unoptimized, on a busy Mac.
+        XCTAssertEqual(tree.wordless(expired: { true }), [])
+    }
+
     /// Safari does not say what an SVG under the pointer belongs to: it counts as the button's own only when nothing else is there.
     func testWhatIsUnderADrawing() {
         let spot = CGPoint(x: 26, y: 26)
@@ -112,6 +146,9 @@ final class NamedElementTests: XCTestCase {
         for cover in [Item("AXButton", ["Delete"]), Item("AXImage"), Item("AXStaticText", ["Sure?"]), Item("AXGroup", subrole: "AXApplicationDialog")] {
             XCTAssertFalse(over([cover]), cover.node.role)
         }
+        // A row without a size may hold what covers it.
+        XCTAssertFalse(over([Item("AXRow", in: at(10, 10, 0, 0), holds: [Item("AXButton", ["Delete account"])])]))
+        XCTAssertTrue(over([Item("AXRow", in: at(10, 5000), holds: [Item("AXButton", ["Far"])])]))
         XCTAssertFalse(tree([button, Item("AXButton", ["Late"], in: at(200, 10))], limit: 3).alone(1, at: spot))
     }
 

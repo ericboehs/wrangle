@@ -2179,6 +2179,8 @@ enum ThisMac {
         // All of it together: the step is done, and this only adds to what is known. Safari and Chromium build a page's
         // tree once it is asked for.
         let deadline = Date().addingTimeInterval(1)
+        limitAccessibility(to: 0.25)
+        defer { limitAccessibility(to: nil) }
         var icons = NamedElements.wordless(in: app, display: display, budget: 0.5)
         while !icons.ready, deadline.timeIntervalSinceNow > 0.3 {
             try? await pause(0.2)

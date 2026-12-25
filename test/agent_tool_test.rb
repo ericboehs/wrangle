@@ -96,6 +96,11 @@ class AgentToolTest < Minitest::Test
                  Status.new(0)]
     _, out, = run_tool("open example.org then press down", spoken: "open example.org")
     assert_equal(%w[key open key], batches.map { _1["action"] })
+    # And in an app that `open` started, where no language is set, a name is no reason to fail what was done.
+    @run.menu = false
+    @answers << ["step 1 ok\nicons [[\"Créer …\",1,2]]\n".dup.force_encoding(Encoding::US_ASCII), "", Status.new(0)]
+    assert_equal 0, run_tool('right click "To"').first
+    assert @run.menu
     # The model still gets the names.
     assert_includes out, "icons [["
     refute_includes out, "Stopped before"

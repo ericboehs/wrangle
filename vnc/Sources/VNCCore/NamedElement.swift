@@ -42,6 +42,8 @@ public struct NamedTree: Sendable {
     public var nodes: [NamedNode] = []
     /// False when the walk was cut short: a name found once may then be there twice.
     public var complete = true
+    /// A row without a size of its own was not read into; what is in it may show all the same.
+    var hollow = false
 
     /// Roles that one press works as a whole.
     static let controls = FocusGuard.controlRoles.union([
@@ -84,7 +86,10 @@ public struct NamedTree: Sendable {
             let clip = floats.contains(node.role) ? display : outer
             let cut = node.frame.intersection(clip)
             node.shown = cut.isNull || cut.width < 2 || cut.height < 2 ? nil : cut
-            if rows.contains(node.role), node.shown == nil { continue }
+            if rows.contains(node.role), node.shown == nil {
+                if node.frame.width < 2 || node.frame.height < 2 { tree.hollow = true }
+                continue
+            }
             tree.nodes.append(node)
             elements.append(element)
             let inside = clips.contains(node.role) && !cut.isNull ? cut : clip
@@ -112,12 +117,23 @@ public struct NamedTree: Sendable {
 
     enum Match: Equatable { case exact, inside }
 
-    static func match(_ query: String, _ text: String) -> Match? {
-        let wanted = words(query), there = words(text)
+    /// A text made ready to compare, for one that is compared many times.
+    struct Said {
+        let words: [String]
+        let whole: String
+        init(_ text: String) {
+            words = NamedTree.words(text)
+            whole = words.isEmpty ? VNCSays.normalize(text) : ""
+        }
+    }
+
+    static func match(_ query: String, _ text: String) -> Match? { match(Said(query), Said(text)) }
+
+    static func match(_ query: Said, _ text: Said) -> Match? {
+        let wanted = query.words, there = text.words
         // A name that is only a sign, such as "+".
         if wanted.isEmpty || there.isEmpty {
-            let query = VNCSays.normalize(query)
-            return !query.isEmpty && query == VNCSays.normalize(text) ? .exact : nil
+            return wanted.isEmpty && there.isEmpty && !query.whole.isEmpty && query.whole == text.whole ? .exact : nil
         }
         if wanted == there { return .exact }
         guard there.count > wanted.count else { return nil }
@@ -137,7 +153,9 @@ public struct NamedTree: Sendable {
             || (["AXGroup", "AXImage"].contains(node.role) && !FocusGuard.nonBlank(node.names + [node.help]).isEmpty)
     }
 
-    static func match(_ query: String, anyOf texts: [String]) -> Match? {
+    static func match(_ query: String, anyOf texts: [String]) -> Match? { match(Said(query), anyOf: texts.map(Said.init)) }
+
+    static func match(_ query: Said, anyOf texts: [Said]) -> Match? {
         let found = texts.compactMap { match(query, $0) }
         return found.contains(.exact) ? .exact : found.first
     }
@@ -192,17 +210,36 @@ public struct NamedTree: Sendable {
     /// The elements of the best kind that `query` names: by its whole name before by words of it, what takes a click
     /// before what only shows text, and any name before help. One button and the text in it are one element.
     func candidates(_ query: String) -> (found: [Int], byHelp: Bool, off: Bool) {
+        candidates(Said(query), said: nodes.map { ($0.names.map(Said.init), Said($0.help)) }, twice: twice())
+    }
+
+    /// What a table gives a second time, by column, when it gives its rows.
+    func twice() -> Set<Int> {
+        let tables = Set(nodes.filter { $0.role == "AXRow" }.compactMap(\.parent))
+        var found = Set<Int>()
+        // A parent always comes before what is in it.
+        for (index, node) in nodes.enumerated() {
+            guard let parent = node.parent else { continue }
+            if found.contains(parent) || node.role == "AXColumn" && tables.contains(parent) { found.insert(index) }
+        }
+        return found
+    }
+
+    typealias Texts = (names: [Said], help: Said)
+
+    func candidates(_ query: Said, said: [Texts], twice: Set<Int>) -> (found: [Int], byHelp: Bool, off: Bool) {
         var tiers: [[Int]] = [[], [], [], []]
         var off = tiers.count
         for (index, node) in nodes.enumerated() where node.shown != nil && node.subrole != "AXSecureTextField" {
+            let named = Self.match(query, anyOf: said[index].names)
+            guard !twice.contains(index), named != nil || Self.match(query, said[index].help) != nil else { continue }
             let control = control(of: index)
-            let named = Self.match(query, anyOf: node.names)
             let tier: Int
             switch (named, control) {
             case (.exact, .some): tier = 0
             case (.exact, nil) where Self.plain.contains(node.role): tier = 1
             case (.inside, .some): tier = 2
-            case (nil, .some(index)) where Self.match(query, node.help) != nil: tier = 3
+            case (nil, .some(index)): tier = 3
             default: continue
             }
             if !node.enabled || control.map({ !nodes[$0].enabled }) == true {
@@ -215,7 +252,8 @@ public struct NamedTree: Sendable {
         // "Update" that is turned off is not "Update All".
         guard at < tiers.count, at <= off else { return ([], false, off < tiers.count) }
         var pressed: Set<Int> = []
-        let inner = tiers[at].filter { outer in !tiers[at].contains { ancestors(of: $0).contains(outer) } }
+        let around = Set(tiers[at].flatMap(ancestors(of:)))
+        let inner = tiers[at].filter { !around.contains($0) }
         let found = inner.filter { index in
             guard let control = control(of: index), isWhole(control) else { return true }
             return pressed.insert(control).inserted
@@ -342,32 +380,51 @@ public struct NamedTree: Sendable {
     /// Controls that show no words, such as an icon or a picture to click, by the names they have for a screen reader:
     /// a picture of the window does not tell what they are called. From the top, then the left. Never a field, a row or
     /// anything in one that is only read out, which may be a message. Each is what a click by its name, or by that and its
-    /// number, finds.
-    public func wordless() -> [Wordless] {
+    /// number, finds. `expired`: no time is left, so what is found by then is all.
+    public func wordless(expired: () -> Bool = { false }) -> [Wordless] {
+        let twice = twice()
         let texts = Set(nodes.indices.filter {
             ["AXStaticText", "AXHeading"].contains(nodes[$0].role) && nodes[$0].shown != nil && !nodes[$0].names.isEmpty
         }.flatMap(ancestors(of:)))
-        let named = nodes.indices.compactMap { index -> (index: Int, name: String)? in
-            let node = nodes[index]
+        var names: [Int: String] = [:]
+        for (index, node) in nodes.enumerated() {
             guard let box = node.shown, node.enabled, Self.controls.contains(node.role), !Self.windowButtons.contains(node.subrole),
-                !FocusGuard.textRoles.contains(node.role), !texts.contains(index),
+                !FocusGuard.textRoles.contains(node.role), !texts.contains(index), !twice.contains(index),
                 let name = FocusGuard.nonBlank(node.names + [node.help]).first,
                 // Counted so, as one letter may carry thousands of marks that do not show.
                 name.unicodeScalars.count <= Self.wordlessLength
-            else { return nil }
+            else { continue }
             let line = FocusGuard.quoteLine(name).split(separator: " ").joined(separator: " ")
             // A title too long for its button is not drawn on it.
             let drawn = node.titled && box.width >= Double(line.count) * 5
-            return drawn || line.isEmpty ? nil : (index, line)
+            if !drawn, !line.isEmpty { names[index] = line }
         }
-        let order = inOrder(named.map(\.index))
-        var counted: [String: [Int]] = [:]
-        return named.sorted { order.firstIndex(of: $0.index)! < order.firstIndex(of: $1.index)! }.prefix(Self.mostWordless).compactMap { index, name in
-            let same = counted[name] ?? inOrder(candidates(name).found).map { control(of: $0) ?? $0 }
-            counted[name] = same
-            guard let at = same.firstIndex(of: index), let box = nodes[index].shown else { return nil }
-            return Wordless(name: name, box: box, number: same.count > 1 ? at + 1 : nil)
+        // Each text once, and no more of a long one than a short name could be found in.
+        let ready = { (text: String) in Said(String(String.UnicodeScalarView(text.unicodeScalars.prefix(200)))) }
+        var said: [Texts] = []
+        for node in nodes {
+            guard !expired() else { return [] }
+            said.append((node.names.map(ready), ready(node.help)))
         }
+        var counted: [String: (same: [Int], sure: Bool)] = [:]
+        var list: [Wordless] = []
+        for index in inOrder(Array(names.keys)).prefix(Self.mostWordless) {
+            guard !expired() else { break }
+            let name = names[index]!
+            if counted[name] == nil {
+                let query = Said(name)
+                let same = inOrder(candidates(query, said: said, twice: twice).found).map { control(of: $0) ?? $0 }
+                // Where the name stands anywhere else, a number may count that too, and what was not read is not counted.
+                let elsewhere = same.count > 1 && nodes.indices.contains {
+                    nodes[$0].shown != nil && !twice.contains($0) && !same.contains($0)
+                        && Self.match(query, anyOf: said[$0].names) != nil && !ancestors(of: $0).contains(where: same.contains)
+                }
+                counted[name] = (same, complete && !elsewhere)
+            }
+            guard let (same, sure) = counted[name], let at = same.firstIndex(of: index), let box = nodes[index].shown else { continue }
+            list.append(Wordless(name: name, box: box, number: same.count > 1 && sure ? at + 1 : nil))
+        }
+        return list
     }
 
     /// After a picture: `icons [["Open user navigation menu",1398,652],["More",20,30,2],…]`, each with its middle in
@@ -381,11 +438,11 @@ public struct NamedTree: Sendable {
 
     /// Whether nothing else the window tells of is at the point: only the control, what it is in and what is in it.
     public func alone(_ control: Int, at point: CGPoint) -> Bool {
-        guard complete, nodes[control].shown?.contains(point) == true else { return false }
-        let around = Set(ancestors(of: control))
+        guard complete, !hollow, nodes[control].shown?.contains(point) == true else { return false }
+        let around = Set(ancestors(of: control)), twice = twice()
         return nodes.indices.allSatisfy { index in
             let node = nodes[index]
-            guard node.shown?.contains(point) == true, index != control, !around.contains(index),
+            guard node.shown?.contains(point) == true, index != control, !around.contains(index), !twice.contains(index),
                 !ancestors(of: index).contains(control) else { return true }
             // A plain group is only how a page is laid out, unless it is a dialog.
             return node.role == "AXGroup" && !node.presses && !node.subrole.contains("Dialog") && node.names.isEmpty

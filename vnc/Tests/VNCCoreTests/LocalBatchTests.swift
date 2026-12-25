@@ -54,6 +54,10 @@ final class LocalBatchTests: XCTestCase {
         XCTAssertFalse(opened(["7", "Mail (1)", "https://mail.example/"]))
         XCTAssertFalse(opened(["7", "GitHub", "https://mail.example/github.com"]))
         XCTAssertTrue(opened(["8", "Settings", ""]))
+        // Gone for a moment, or the site was there already and only its title changed.
+        XCTAssertFalse(opened(["7", "", ""]))
+        XCTAssertFalse(Browsers.opened(url, was: ["7", "GitHub", "https://github.com/"], now: ["7", "(1) GitHub", "https://github.com/"]))
+        XCTAssertTrue(Browsers.opened(url, was: ["7", "GitHub", ""], now: ["7", "Settings", ""]))
     }
 
     func testTheWheelIsAStepOfItsOwn() throws {

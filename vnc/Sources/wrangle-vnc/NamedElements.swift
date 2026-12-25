@@ -82,8 +82,9 @@ enum NamedElements {
     /// read in time gives what was read.
     static func wordless(in app: AXUIElement, display: CGRect, budget: TimeInterval) -> (found: [NamedTree.Wordless], ready: Bool) {
         guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { return ([], true) }
-        let tree = walk([window], display: display, query: "", budget: budget).tree
-        return (tree.wordless(), !tree.awaitsPage)
+        let deadline = Date().addingTimeInterval(budget)
+        let tree = walk([window], display: display, query: "", budget: budget * 0.7).tree
+        return (tree.wordless(expired: { Date() > deadline }), !tree.awaitsPage)
     }
 
     private static func walk(_ roots: [AXUIElement], display: CGRect, query: String,
@@ -176,10 +177,14 @@ enum NamedElements {
     private static func isReached(_ picked: Picked, by hit: AXUIElement, display: CGRect) -> Bool {
         if climbs(from: hit, to: picked.control) { return true }
         let around = climbs(from: picked.element, to: hit)
-        var owners: [pid_t] = [0, 0]
-        guard around || isDrawing(hit), AXUIElementGetPid(hit, &owners[0]) == .success,
-            AXUIElementGetPid(picked.control, &owners[1]) == .success, owners[0] == owners[1] else { return false }
-        return around && !inPage(picked.control) || isOver(picked, display: display)
+        guard around || isDrawing(hit) else { return false }
+        if around, !inPage(picked.control) { return true }
+        return pid(of: hit) == pid(of: picked.control) && isOver(picked, display: display)
+    }
+
+    private static func pid(of element: AXUIElement) -> pid_t? {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(element, &pid) == .success ? pid : nil
     }
 
     private static func inPage(_ control: AXUIElement) -> Bool {
@@ -204,11 +209,11 @@ enum NamedElements {
     /// Whether the picked control is all there is under the pointer: its window is the one on top there, and that window
     /// tells of nothing else at that place.
     private static func isOver(_ picked: Picked, display: CGRect) -> Bool {
-        var pid: pid_t = 0
         // What is under the pointer is known to be this app's, so another app's window is not over it: Notification Center,
         // for one, has a see-through window over the whole screen while it shows anything.
-        guard AXUIElementGetPid(picked.control, &pid) == .success,
-            let window = element(copy(picked.control, kAXWindowAttribute)), let frame = ThisMac.frame(of: window),
+        // The window's app: a page may be another process of it.
+        guard let window = element(copy(picked.control, kAXWindowAttribute)), let frame = ThisMac.frame(of: window),
+            let pid = pid(of: window),
             let top = ThisMac.topBounds(at: picked.point, of: pid), abs(top.minX - frame.minX) < 2, abs(top.minY - frame.minY) < 2,
             abs(top.width - frame.width) < 2, abs(top.height - frame.height) < 2
         else { return false }

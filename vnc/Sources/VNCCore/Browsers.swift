@@ -25,7 +25,9 @@ public enum Browsers {
     /// own title. A browser that does not tell the address is taken at its new window or title.
     public static func opened(_ url: URL, was: [String], now: [String]) -> Bool {
         guard was != now, let shown = now.last, let host = url.host else { return false }
-        guard !shown.isEmpty else { return true }
+        guard !shown.isEmpty else { return was.last?.isEmpty == true || was.first != now.first }
+        // The same address in the same window with another title is the page's own doing.
+        guard was.last != shown || was.first != now.first else { return false }
         func site(_ host: String) -> String { host.lowercased().hasPrefix("www.") ? String(host.lowercased().dropFirst(4)) : host.lowercased() }
         return URL(string: shown)?.host.map { site($0) == site(host) } ?? false
     }

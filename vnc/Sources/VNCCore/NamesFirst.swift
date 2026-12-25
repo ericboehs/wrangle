@@ -161,28 +161,37 @@ public enum NamesFirst {
     public static func doubts(_ query: String, lines: [OCRLine], picture: Framebuffer, box: CGRect, scale: Double,
                               wordless: Bool) -> NamesDecline? {
         guard !ClickEffect.isBlank(box, in: picture) else { return .covered }
-        guard let read = text(of: lines, on: box, slack: 3 * scale) else { return .unread }
-        guard !read.isEmpty else {
-            // Text that was missed is wider than it is high; an icon is not.
-            let icon = max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
-            return wordless && icon ? nil : .unread
-        }
-        guard !VNCSays.places(query: query, in: read).isEmpty else { return .otherWords }
+        let icon = wordless && max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
+        guard let read = text(of: lines, on: box, slack: 3 * scale, icon: icon) else { return .unread }
+        guard !read.isEmpty else { return icon ? nil : .unread }
         let texts = read.map(\.text)
         guard NamedTree.unsaid(query, in: texts + [texts.joined(separator: " ")], strict: false) == nil else { return .risky }
+        if icon, read.count == 1, drawing(read[0]) { return nil }
+        guard read.allSatisfy({ $0.confidence >= 0.5 }) else { return .unread }
+        guard !VNCSays.places(query: query, in: read).isEmpty else { return .otherWords }
         return missed(read, in: picture, box: box, scale: scale) ? .unread : nil
+    }
+
+    /// A drawing can read as a letter or a couple of marks. Keep confident short words (Go),
+    /// and never discard a longer word just because its box looks square.
+    private static func drawing(_ line: OCRLine) -> Bool {
+        let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let letters = text.filter { $0.isLetter || $0.isNumber }.count
+        if text.count <= 2 { return letters < 2 || line.confidence < 0.5 }
+        return line.confidence < 0.5 && letters <= 2 && min(line.w, line.h) > 0
+            && Double(max(line.w, line.h)) <= 1.5 * Double(min(line.w, line.h))
     }
 
     /// The words on the control. One line may go on to what is beside it. Nil when it is not clear whether a word is on it,
     /// or what it is.
-    static func text(of lines: [OCRLine], on box: CGRect, slack: Double) -> [OCRLine]? {
+    static func text(of lines: [OCRLine], on box: CGRect, slack: Double, icon: Bool = false) -> [OCRLine]? {
         let on = box.insetBy(dx: -slack, dy: -slack)
         var found: [OCRLine] = []
         for line in lines {
             let place = CGRect(x: line.x, y: line.y, width: max(1, line.w), height: max(1, line.h))
             let cut = place.intersection(box)
             guard !cut.isNull, cut.height >= place.height / 4, cut.width > 0 else { continue }
-            guard line.confidence >= 0.5 else { return nil }
+            guard line.confidence >= 0.5 || (icon && on.contains(place)) else { return nil }
             if on.contains(place) {
                 found.append(line)
                 continue

@@ -223,6 +223,36 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(doubts([], on: icon, wordless: true), .covered)
     }
 
+    func testOnlyAWordlessIconCanReadAsAStrayMark() {
+        let icon = at(100, 60, 96, 80)
+        for (text, confidence) in [("O", 1.0), (".", 0.2), ("oo", 0.3), ("(•)", 0.4)] {
+            let mark = line(text, x: 125, confidence: confidence)
+            XCTAssertNil(doubts([mark], on: icon, wordless: true), text)
+            XCTAssertNotNil(doubts([mark], on: icon), text)
+            XCTAssertNotNil(doubts([mark], on: at(100, 60, 130, 130), wordless: true), text)
+            XCTAssertNotNil(doubts([mark], on: at(100, 60, 125, 60), wordless: true), text)
+        }
+        let dot = line(".", x: 125, confidence: 0.2)
+        XCTAssertNotNil(doubts([dot, line("Next", x: 140)], on: icon, wordless: true))
+        XCTAssertNotNil(doubts([line(".....", x: 125, confidence: 0.2)], on: icon, wordless: true))
+        XCTAssertNotNil(doubts([line("oo", x: 185, confidence: 0.2)], on: icon, wordless: true))
+    }
+
+    func testIconCannotHideOtherWordsOrRisks() {
+        let icon = at(100, 60, 96, 80)
+        for text in ["Go", "Next"] {
+            XCTAssertEqual(doubts([line(text, x: 115)], on: icon, wordless: true), .otherWords)
+        }
+        for text in ["New", "Next"] {
+            XCTAssertEqual(doubts([line(text, x: 115, confidence: 0.3)], on: icon, wordless: true), .unread)
+        }
+        for text in ["OK", "Pay", "Delete"] {
+            for confidence in [0.2, 1.0] {
+                XCTAssertEqual(doubts([line(text, x: 115, confidence: confidence)], on: icon, wordless: true), .risky, text)
+            }
+        }
+    }
+
     func testTheSmallPictureIsNeverLowAndStaysInside() throws {
         let boxes = [CGRect(x: 401, y: 501, width: 100, height: 40), CGRect(x: 0, y: 0, width: 60, height: 30),
                      CGRect(x: 1900, y: 1560, width: 100, height: 40), CGRect(x: 0, y: 700, width: 2000, height: 300)]

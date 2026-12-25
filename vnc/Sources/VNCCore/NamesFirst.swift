@@ -166,7 +166,8 @@ public enum NamesFirst {
         guard !read.isEmpty else { return icon ? nil : .unread }
         let texts = read.map(\.text)
         guard NamedTree.unsaid(query, in: texts + [texts.joined(separator: " ")], strict: false) == nil else { return .risky }
-        if icon, read.count == 1, drawing(read[0]) { return nil }
+        // A letter in a drawing is no word, but small words may stand beside it.
+        if icon, read.count == 1, drawing(read[0]) { return missed(read, in: picture, box: box, scale: scale) ? .unread : nil }
         guard read.allSatisfy({ $0.confidence >= 0.5 }) else { return .unread }
         guard !VNCSays.places(query: query, in: read).isEmpty else { return .otherWords }
         return missed(read, in: picture, box: box, scale: scale) ? .unread : nil

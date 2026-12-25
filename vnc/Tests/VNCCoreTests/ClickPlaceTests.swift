@@ -42,6 +42,10 @@ final class ClickPlaceTests: XCTestCase {
             XCTAssertTrue(place(row, frame: lifted).hovered(from: first, element: true), "\(row)")
         }
         XCTAssertTrue(place(["Invoice for May"], frame: box.insetBy(dx: -4, dy: -4)).hovered(from: first, element: true))
+        // Also when the point is given: a card that grows on all sides by a little, and shows a time.
+        let middle = CGPoint(x: box.midX, y: box.midY)
+        XCTAssertTrue(place(["Invoice for May", "2:31 PM"], frame: box.insetBy(dx: -2, dy: -1))
+            .hovered(from: first, element: true, at: middle))
     }
 
     func testBoldHoverNeedsTheSameHitWordsAndRowAtThePoint() {

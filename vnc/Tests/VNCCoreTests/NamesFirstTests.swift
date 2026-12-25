@@ -282,6 +282,10 @@ final class NamesFirstTests: XCTestCase {
             XCTAssertNotNil(doubts([mark], on: at(100, 60, 130, 130), wordless: true), text)
             XCTAssertNotNil(doubts([mark], on: at(100, 60, 125, 60), wordless: true), text)
         }
+        // Something as wide as a word beside the letter, or below it, that was not read.
+        let letter = OCRLine(text: "O", confidence: 1, x: 106, y: 66, w: 20, h: 20)
+        XCTAssertNil(doubts([letter], marks: [at(108, 68, 16, 16)], on: icon, wordless: true))
+        XCTAssertEqual(doubts([letter], marks: [at(108, 68, 16, 16), at(112, 110, 60, 14)], on: icon, wordless: true), .unread)
         let dot = line(".", x: 125, confidence: 0.2)
         XCTAssertNotNil(doubts([dot, line("Next", x: 140)], on: icon, wordless: true))
         XCTAssertNotNil(doubts([line(".....", x: 125, confidence: 0.2)], on: icon, wordless: true))

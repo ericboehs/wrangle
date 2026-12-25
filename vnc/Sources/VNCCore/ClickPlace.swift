@@ -86,7 +86,7 @@ public struct ClickPlace: Equatable, Sendable {
     public func hovered(from first: ClickPlace, element: Bool, alike: Bool = false, at point: CGPoint? = nil) -> Bool {
         if same(as: first, element: element, alike: alike) { return true }
         guard element, role == first.role, said == first.said, Self.kept(row, first.row) else { return false }
-        if !Self.near(frame, first.frame) || (point != nil && frame?.width != first.frame?.width) {
+        if !Self.near(frame, first.frame) {
             guard let point, let frame, let old = first.frame, role?.isEmpty == false, !FocusGuard.nonBlank(said).isEmpty,
                 Self.resized(frame, old, at: point) else { return false }
             return lines == first.lines && row == first.row && beside == first.beside

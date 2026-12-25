@@ -1274,7 +1274,8 @@ enum ThisMac {
                 at: point, lines: linesAt(target), front: expected, agent: strict,
                 answered: answered)
             guard let refused else { break }
-            if NamedElements.picked == nil { reasons += lineReasons(at: target) }
+            // The whole line at the point, also when the control was found by its name.
+            reasons += lineReasons(at: target)
             reasons += controlReasons(at: point, target: target, refused: refused)
             let pick = try pickReason(at: point, target: target)
             // With its menu gone, a yes to an item must not go to whatever says the same now.

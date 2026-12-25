@@ -140,9 +140,8 @@ module Wrangle
       # Only a click, a key or typing has checks of the Mac tool's own; an address has the guard's reasons alone.
       return ask(guard, checked, index, checked.asks) unless CHECKABLE.include?(checked.step["action"])
 
-      out, err, status = @mac.call(guard.look + guard.strict(checked) +
-                                   after_right_click(checked) + ["--check-only", "--batch",
-                                                                 JSON.generate([checked.step])])
+      out, err, status = tool(guard.look + guard.strict(checked) + after_right_click(checked) +
+                              ["--check-only", "--batch", JSON.generate([checked.step])])
       found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))
       return ask(guard, checked, index, (checked.asks + found).uniq) if found
 
@@ -158,14 +157,17 @@ module Wrangle
       code.nil? || code == ASK ? 1 : code
     end
 
+    # With no language set, as in an app that `open` started, its words arrive marked as plain ASCII.
+    def tool(args)
+      out, err, status = @mac.call(args)
+      [*[out, err].map { _1.to_s.dup.force_encoding(Encoding::UTF_8).scrub }, status]
+    end
+
     def mac(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
       said = said(guard, checked, waive)
-      out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) +
-                                   said + batch)
-      # With no language set, as in an app that `open` started, it arrives marked as plain ASCII.
-      out = out.to_s.dup.force_encoding(Encoding::UTF_8).scrub
+      out, err, status = tool(guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch)
       $stdout.print(out)
       # The names of icons are the page's own words: never taken for what the tool says of a step.
       @out = out.gsub(/^icons .*$/, "")

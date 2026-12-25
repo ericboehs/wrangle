@@ -554,9 +554,24 @@ enum ThisMac {
             $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
         }?[kCGWindowNumber as String] as? Int
         let window = element(attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute))
-        return ["\(number ?? 0)"] + [kAXTitleAttribute, kAXDocumentAttribute].map { name in
-            window.flatMap { attribute($0, name) as? String } ?? ""
+        return ["\(number ?? 0)", window.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "", window.flatMap(address) ?? ""]
+    }
+
+    /// The address of the web page in the window, as the page has it: Safari's windows do not tell.
+    private static func address(in window: AXUIElement) -> String? {
+        var queue = [window]
+        var next = 0
+        let deadline = Date().addingTimeInterval(0.3)
+        while next < queue.count, next < 600, Date() < deadline {
+            let node = queue[next]
+            next += 1
+            guard role(node) == "AXWebArea" else {
+                queue += children(node)
+                continue
+            }
+            if let url = attribute(node, kAXURLAttribute) as? URL { return url.absoluteString }
         }
+        return nil
     }
 
     /// The app that takes addresses is no browser, and may only hand them on to one (URL Router, Choosy, Velja): waits

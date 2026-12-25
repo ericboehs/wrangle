@@ -102,8 +102,10 @@ final class NamedElementTests: XCTestCase {
     func testNoNumberWhereAClickMayCountOtherwise() {
         let two = [Item("AXButton", ["More"], in: at(10, 100, 20, 20)), Item("AXButton", ["More"], in: at(40, 100, 20, 20))]
         XCTAssertEqual(tree(two).wordless().map(\.number), [1, 2])
-        for other in [Item("AXGroup", ["More"], in: at(10, 200)), Item("AXStaticText", ["More below"], in: at(10, 200))] {
-            XCTAssertEqual(tree(two + [other]).wordless().map(\.number), [nil, nil], other.node.role)
+        for other in [Item("AXGroup", ["More"], in: at(10, 200)), Item("AXStaticText", ["More below"], in: at(10, 200)),
+                      Item("AXGroup", help: "More", in: at(10, 200)), Item("AXButton", ["x"], help: String(repeating: "y ", count: 200) + "More", in: at(10, 200))] {
+            let numbers = tree(two + [other]).wordless().filter { $0.name == "More" }.map(\.number)
+            XCTAssertEqual(numbers, [nil, nil], other.node.role)
         }
         XCTAssertEqual(tree(two + [Item("AXButton", ["Late"], in: at(10, 300, 20, 20))], limit: 3).wordless().map(\.number), [nil, nil])
     }
@@ -117,6 +119,14 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(tree.wordless(), [NamedTree.Wordless(name: "Edit", box: button.node.frame, number: nil)])
         guard case .found(let index) = tree.choose("Edit", strict: true) else { return XCTFail() }
         XCTAssertTrue(tree.alone(index, at: CGPoint(x: 20, y: 20)))
+        // Its row is out of sight, so it was read by its column alone: a sticky header, or a cell over several rows.
+        let sticky = Item("AXCell", in: at(100, 10), holds: [Item("AXButton", ["Edit"], in: at(100, 10, 20, 20)), Item("AXButton", ["Select all"], in: at(130, 10, 20, 20))])
+        let long = self.tree([Item("AXTable", holds: [
+            Item("AXRow", in: at(10, 10), holds: [cell]), Item("AXRow", in: at(10, 5000), holds: [sticky]),
+            Item("AXColumn", in: at(10, 10), holds: [cell]), Item("AXColumn", in: at(100, 10), holds: [sticky])])])
+        guard case .found = long.choose("Select all", strict: true) else { return XCTFail() }
+        guard case .several(let both) = long.choose("Edit", strict: true) else { return XCTFail() }
+        XCTAssertEqual(both.count, 2)
         // Columns without rows are all there is.
         XCTAssertEqual(self.tree([Item("AXTable", holds: [Item("AXColumn", holds: [button])])]).wordless().count, 1)
     }

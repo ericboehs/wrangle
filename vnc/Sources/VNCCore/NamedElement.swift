@@ -213,14 +213,27 @@ public struct NamedTree: Sendable {
         candidates(Said(query), said: nodes.map { ($0.names.map(Said.init), Said($0.help)) }, twice: twice())
     }
 
-    /// What a table gives a second time, by column, when it gives its rows.
+    /// What a table gives a second time, by column, when it gave the same cell in a row. A row out of sight is not read
+    /// into, but a cell of it may show: that one is there by its column alone.
     func twice() -> Set<Int> {
-        let tables = Set(nodes.filter { $0.role == "AXRow" }.compactMap(\.parent))
-        var found = Set<Int>()
+        guard nodes.contains(where: { $0.role == "AXColumn" }) else { return [] }
+        struct Cell: Hashable { let table: Int; let x, y, w, h: Double }
+        func cell(_ index: Int, of table: Int) -> Cell {
+            let frame = nodes[index].frame
+            return Cell(table: table, x: frame.minX, y: frame.minY, w: frame.width, h: frame.height)
+        }
+        var read = Set<Cell>(), found = Set<Int>()
+        for (index, node) in nodes.enumerated() {
+            if let row = node.parent, nodes[row].role == "AXRow", let table = nodes[row].parent { read.insert(cell(index, of: table)) }
+        }
         // A parent always comes before what is in it.
         for (index, node) in nodes.enumerated() {
-            guard let parent = node.parent else { continue }
-            if found.contains(parent) || node.role == "AXColumn" && tables.contains(parent) { found.insert(index) }
+            if let parent = node.parent, found.contains(parent) {
+                found.insert(index)
+            } else if let column = node.parent, nodes[column].role == "AXColumn", let table = nodes[column].parent,
+                read.contains(cell(index, of: table)) {
+                found.insert(index)
+            }
         }
         return found
     }
@@ -399,12 +412,17 @@ public struct NamedTree: Sendable {
             let drawn = node.titled && box.width >= Double(line.count) * 5
             if !drawn, !line.isEmpty { names[index] = line }
         }
-        // Each text once, and no more of a long one than a short name could be found in.
-        let ready = { (text: String) in Said(String(String.UnicodeScalarView(text.unicodeScalars.prefix(200)))) }
+        // Each text once, and only the start of a long one: then no number is given, as a click reads all of it.
+        var cut = false
+        func ready(_ text: String, _ node: NamedNode) -> Said {
+            let start = text.unicodeScalars.prefix(200)
+            if start.endIndex != text.unicodeScalars.endIndex, node.shown != nil { cut = true }
+            return Said(String(String.UnicodeScalarView(start)))
+        }
         var said: [Texts] = []
         for node in nodes {
             guard !expired() else { return [] }
-            said.append((node.names.map(ready), ready(node.help)))
+            said.append((node.names.map { ready($0, node) }, ready(node.help, node)))
         }
         var counted: [String: (same: [Int], sure: Bool)] = [:]
         var list: [Wordless] = []
@@ -417,9 +435,10 @@ public struct NamedTree: Sendable {
                 // Where the name stands anywhere else, a number may count that too, and what was not read is not counted.
                 let elsewhere = same.count > 1 && nodes.indices.contains {
                     nodes[$0].shown != nil && !twice.contains($0) && !same.contains($0)
-                        && Self.match(query, anyOf: said[$0].names) != nil && !ancestors(of: $0).contains(where: same.contains)
+                        && Self.match(query, anyOf: said[$0].names + [said[$0].help]) != nil
+                        && !ancestors(of: $0).contains(where: same.contains)
                 }
-                counted[name] = (same, complete && !elsewhere)
+                counted[name] = (same, complete && !cut && !elsewhere)
             }
             guard let (same, sure) = counted[name], let at = same.firstIndex(of: index), let box = nodes[index].shown else { continue }
             list.append(Wordless(name: name, box: box, number: same.count > 1 && sure ? at + 1 : nil))
@@ -442,7 +461,9 @@ public struct NamedTree: Sendable {
         let around = Set(ancestors(of: control)), twice = twice()
         return nodes.indices.allSatisfy { index in
             let node = nodes[index]
+            // A column is only how a table tells of its cells.
             guard node.shown?.contains(point) == true, index != control, !around.contains(index), !twice.contains(index),
+                node.role != "AXColumn",
                 !ancestors(of: index).contains(control) else { return true }
             // A plain group is only how a page is laid out, unless it is a dialog.
             return node.role == "AXGroup" && !node.presses && !node.subrole.contains("Dialog") && node.names.isEmpty

@@ -101,6 +101,11 @@ class AgentToolTest < Minitest::Test
     @answers << ["step 1 ok\nicons [[\"Créer …\",1,2]]\n".dup.force_encoding(Encoding::US_ASCII), "", Status.new(0)]
     assert_equal 0, run_tool('right click "To"').first
     assert @run.menu
+    # A question with such a word is still put.
+    ask = "Asks: [\"the control there reads “Löschen”\"]\n".dup.force_encoding(Encoding::US_ASCII)
+    @answers << ["", ask, Status.new(4)]
+    assert_equal Wrangle::AgentTool::ASK, run_tool('click "To"').first
+    assert_includes pending["detail"], "Löschen"
     # The model still gets the names.
     assert_includes out, "icons [["
     refute_includes out, "Stopped before"

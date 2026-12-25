@@ -635,8 +635,7 @@ enum ThisMac {
     // MARK: Steps
 
     /// The last two pictures and their text: telling a new match from an old one reads the previous picture again.
-    /// `whole`: read in one go, not joined from an earlier one.
-    private static var seen: [(frame: Framebuffer, lines: [OCRLine], whole: Bool)] = []
+    private static var seen: [(frame: Framebuffer, lines: [OCRLine])] = []
 
     /// With WRANGLE_CLICK_TRACE=1: the stages of the mouse way, each from the end of the one before. Never a name.
     static var stages = PressTrace()
@@ -651,23 +650,14 @@ enum ThisMac {
     /// The picture the step's words were looked up in last.
     private static var latest: Framebuffer?
 
-    /// Only the lines level with what changed are read again when one of the last two pictures is much like this one.
-    /// `whole`: all of it, unless that was done.
-    private static func read(_ frame: Framebuffer, whole: Bool = false) async throws -> [OCRLine] {
+    /// All of it, unless one of the last two pictures was the very same: a part read by itself may miss a line.
+    private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
         let same = { (known: Framebuffer) in
             known.width == frame.width && known.height == frame.height && known.pixels == frame.pixels
         }
-        if let known = seen.first(where: { (!whole || $0.whole) && same($0.frame) }) { return known.lines }
-        var joined: [OCRLine]?
-        if !whole, let plan = seen.compactMap({
-            PartialRead.plan($0.frame, lines: $0.lines, new: frame, step: Int(scale.rounded(.up)))
-        }).min(by: { $0.rows < $1.rows }) {
-            var read: [[OCRLine]] = []
-            for band in plan.bands { read.append(try await WrangleVNC.recognizeText(frame.cropped(to: band))) }
-            joined = PartialRead.join(plan, read: read)
-        }
-        let lines = if let joined { joined } else { try await WrangleVNC.recognizeText(frame) }
-        seen = Array(([(frame, lines, joined == nil)] + seen.filter { !same($0.frame) }).prefix(2))
+        if let known = seen.first(where: { same($0.frame) }) { return known.lines }
+        let lines = try await WrangleVNC.recognizeText(frame)
+        seen = Array(([(frame, lines)] + seen).prefix(2))
         return lines
     }
 
@@ -768,6 +758,7 @@ enum ThisMac {
                 },
                 remark: { remark },
                 named: {
+                    lap("waited")
                     defer { lap("names") }
                     return try await findNamed($0, number: $1, places: $2)
                 })
@@ -1621,22 +1612,14 @@ enum ThisMac {
             // Something may only have passed by there.
             try await pause(0.1)
             picture = try await capture()
-            // Whole, so that nothing is refused for how a part of the picture reads by itself.
-            onScreen = try await read(picture, whole: true)
-            lap("read whole")
+            onScreen = try await read(picture)
+            lap("read once more")
             guard ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) else { throw changed }
         }
         guard shows == (origin, scale) else { throw changed }
         if let query { alike = ClickPlace.several(query, was, onScreen) }
-        var hovered = place(at: point, target: target)
-        if !hovered.hovered(from: before, element: still(), alike: alike) {
-            // Nor here for how a part of the same picture reads by itself.
-            onScreen = try await read(picture, whole: true)
-            if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) { throw changed }
-            if let query { alike = ClickPlace.several(query, was, onScreen) }
-            hovered = place(at: point, target: target)
-            guard hovered.hovered(from: before, element: still(), alike: alike) else { throw changed }
-        }
+        let hovered = place(at: point, target: target)
+        guard hovered.hovered(from: before, element: still(), alike: alike) else { throw changed }
         arrived = before
         defer { arrived = nil }
         lap("place again")

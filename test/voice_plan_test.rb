@@ -34,7 +34,8 @@ class VoicePlanTest < Minitest::Test
 
   def test_what_asks_first
     risky = [{ action: "click", says: "Delete" }, { action: "click", says: "Sign out" },
-             { action: "click", says: "Empty Trash" }, { action: "key", key: "super+q" },
+             { action: "click", says: "Empty Trash" }, { action: "click", says: "Cancel subscription" },
+             { action: "key", key: "super+q" },
              { action: "key", key: "super+BackSpace" }, { action: "key", key: "ctrl+q" },
              { action: "key", key: "alt+F4" }, { action: "key", key: "super+w" },
              { action: "key", key: "super+shift+q" },
@@ -43,7 +44,8 @@ class VoicePlanTest < Minitest::Test
              { action: "key", key: "Delete" }, { action: "key", key: "shift+Delete" }]
     risky.each { assert plan([{ action: "key", key: "ctrl+t" }, _1]).risky?, _1.inspect }
 
-    safe = [{ action: "click", says: "Save" }, { action: "click", says: "Sender" }, { action: "key", key: "ctrl+w" },
+    safe = [{ action: "click", says: "Save" }, { action: "click", says: "Cancel" },
+            { action: "click", says: "Sender" }, { action: "key", key: "ctrl+w" },
             { action: "key", key: "q" }, { action: "type", text: "delete everything" },
             { action: "open", url: "pay.com" }]
     safe.each { refute plan([_1]).risky?, _1.inspect }

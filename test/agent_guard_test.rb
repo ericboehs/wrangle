@@ -37,7 +37,7 @@ class AgentGuardTest < Minitest::Test
     labels = %w[delete send buy pay purchase remove erase empty submit post restart order checkout subscribe
                 unsubscribe transfer install allow trust authorize discard trash reset publish merge deploy]
     labels += ["Shut Down", "don't save", "Don’t Save", "Check out", "Checkout", "Repost", "Retweet", "Reply",
-               "Force Quit", "Uninstall"]
+               "Force Quit", "Uninstall", "Cancel Subscription", "Cancel your free trial", "Close account"]
     labels.each do |label|
       ["click", "double click"].each do |verb|
         blocked(%(open Notes then type hi then #{verb} "Please #{label.upcase}…"))
@@ -49,6 +49,7 @@ class AgentGuardTest < Minitest::Test
       assert_match(/archive, clear, quit or sign out/, asks(%(click "#{label}")).join)
     end
     refute_match(/archive|disable/, Wrangle::AgentGuard::STRICT.last)
+    %w[Cancel Close Account Subscriptions].each { arguments(%(click "#{_1}")) }
     # Cut words, and generic buttons the Mac tool judges by their dialog, no longer ask by themselves.
     %w[Replace Comment Share Follow Like Leave Run Execute
        Commit Push Auto-fill Autofill OK Yes

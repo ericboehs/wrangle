@@ -51,6 +51,10 @@
 - Apple's recognizer uses its dictation model when there are names to expect, if that is installed, as the other one
   takes no names.
 
+### Fixed
+- Cancelling a subscription, membership, trial, booking or account asks first, as deleting and buying do.
+- In Safari, a checkbox or radio button the page draws over a transparent native one is listed and can be pressed.
+
 ## [0.11.1] - 2026-12-24
 
 ### Security

@@ -10,7 +10,9 @@ module Wrangle
   # window asks unless it is all that was asked for and the window is known not to be a terminal.
   class VoicePlan
     RISKY_WORDS = /\b(delete|send|buy|pay|purchase|remove|erase|empty|submit|post|sign\s+out|log\s*out|shut\s+down|
-                    restart|check\s*out|clear|archive|discard|reset|trash)\b/ix
+                    restart|check\s*out|clear|archive|discard|reset|trash|
+                    (?:cancel|end|close|deactivate)\s+(?:\w+\s+){0,2}
+                    (?:subscription|membership|account|trial|booking|reservation|appointment)s?)\b/ix
     # [modifiers, key]: Command-Q, Command-Delete and Command-Backspace on the Mac; Ctrl-Q, Alt-F4 and Delete here,
     # which in a file manager moves to the trash (Shift-Delete deletes for good). Any Super chord asks too: the
     # desktop takes those, to open a terminal, close a window or change workspace, and the steps after it go there.

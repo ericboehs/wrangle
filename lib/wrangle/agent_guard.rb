@@ -74,7 +74,9 @@ module Wrangle
     WORDS = ["delete", "remove", "erase", "empty", "trash", "discard", "reset", "don['’]t\\s+save", "send",
              "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order",
              'check\\s*out', "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "trust",
-             "authorize", 'shut\\s+down', "restart", 'force\\s+quit', "merge", "deploy"].freeze
+             "authorize", 'shut\\s+down', "restart", 'force\\s+quit', "merge", "deploy",
+             '(?:cancel|end|close|deactivate)\\s+(?:\\w+\\s+){0,2}' \
+             '(?:subscription|membership|account|trial|booking|reservation|appointment)s?'].freeze
     # Asked about in the label the agent clicks, but not looked for in the text there, where they are everyday words.
     LABELS = /\b(?:archive|clear|quit|disable|sign[\s-]*out|log[\s-]*out)\b/i
     # Also handed to the Mac tool, which checks the line of text a click really lands on.

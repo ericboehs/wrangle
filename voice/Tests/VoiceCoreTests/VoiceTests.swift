@@ -20,14 +20,15 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     for label in ["DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
                   "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout",
                   "Discard", "Reset", "Move to Trash", "Reply", "Reply All", "Publish", "Repost", "Place order", "Place Order",
-                  "Subscribe", "Install", "Don’t Save"] {
+                  "Subscribe", "Install", "Don’t Save", "Cancel Subscription", "Cancel my free trial", "End Membership",
+                  "Close Account"] {
         let p = try plan(#"[{"action":"open","app":"Mail"},{"action":"click","says":"\#(label)"}]"#)
         #expect(p.risky, "\(label)")
     }
     for key in ["super+shift+Delete", "alt+super+BackSpace"] {
         #expect(try plan(#"[{"action":"key","key":"\#(key)"}]"#).risky)
     }
-    for label in ["Clear History…", "Archive"] {
+    for label in ["Clear History…", "Archive", "Cancel", "Close", "Account", "Subscriptions"] {
         #expect(try !plan(#"[{"action":"click","says":"\#(label)"}]"#).risky, "\(label)")
     }
     #expect(try !plan(#"[{"action":"key","key":"super+q"}]"#).risky)

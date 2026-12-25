@@ -80,6 +80,8 @@
   takes no names.
 
 ### Fixed
+- A mouse click by accessibility name also checks what is drawn on the control, before and after the mouse arrives.
+  A risky word you did not say (such as “Delete” on a button called “Billing”) stops the click. The agent asks instead.
 - An address opens when the default browser is an app that hands addresses on to one, such as URL Router, Choosy or Velja.
   Wrangle waited for that app to come to the front, which it never does.
 - What the agent draws is still there when its answer tells you to look at it; it went away as soon as the agent had

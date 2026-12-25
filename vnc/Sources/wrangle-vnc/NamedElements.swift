@@ -186,13 +186,13 @@ enum NamedElements {
 
     /// Reads the picked element again: it must still be there, still have that name, and be what a click there
     /// reaches. Returns everything it says now and said when picked. Throws when it is not the same any more.
-    static func check(_ picked: Picked, hit: AXUIElement?, display: CGRect) throws -> [String] {
+    static func check(_ picked: Picked, hit: AXUIElement?, display: CGRect) throws -> (texts: [String], box: CGRect) {
         let (tree, elements) = walk([picked.control], display: display, query: picked.query)
         if let target = picked.target {
             guard tree.stands(target, picked.query), elements.contains(where: { CFEqual($0, picked.element) })
             else { throw NamesDecline.changed }
             guard let hit, isReached(picked, by: hit, display: display) else { throw NamesDecline.covered }
-            return picked.texts
+            return (picked.texts, target.box)
         }
         guard let index = elements.firstIndex(where: { CFEqual($0, picked.element) }),
             let shown = tree.nodes[index].shown, shown.contains(picked.point),
@@ -202,7 +202,8 @@ enum NamedElements {
         guard let hit, isReached(picked, by: hit, display: display) else {
             throw VNCTransportError("something else is over what has that name; nothing was clicked")
         }
-        return picked.texts + tree.texts(of: index).filter { !picked.texts.contains($0) }
+        let box = tree.nodes[0].frame
+        return (picked.texts + tree.texts(of: index).filter { !picked.texts.contains($0) }, box.isEmpty ? shown : box)
     }
 
     /// The element under the point is in the picked control, or is something around it. On a web page that is not enough

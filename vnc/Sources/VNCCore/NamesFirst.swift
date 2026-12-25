@@ -182,6 +182,41 @@ public enum NamesFirst {
             && Double(max(line.w, line.h)) <= 1.5 * Double(min(line.w, line.h))
     }
 
+    /// In the whole picture, keep even faint or partly overlapping words. A missing word box leaves that
+    /// word in doubt, not its neighbours whose boxes put them clearly outside the control.
+    static func visible(_ lines: [OCRLine], on box: CGRect) -> [String] {
+        func touches(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> Bool {
+            !box.intersection(CGRect(x: x, y: y, width: max(1, w), height: max(1, h))).isEmpty
+        }
+        let read = lines.compactMap { line -> String? in
+            guard touches(line.x, line.y, line.w, line.h) else { return nil }
+            let tokens = line.text.split(whereSeparator: \.isWhitespace)
+            let words = zip(tokens, VNCSays.tokenWordBoxes(line: line)).compactMap { token, boxes -> Substring? in
+                guard !boxes.isEmpty else { return token }
+                let word = VNCSays.unionBox(boxes, line: line)
+                return touches(word.x, word.y, word.w, word.h) ? token : nil
+            }
+            return words.isEmpty ? nil : words.joined(separator: " ")
+        }
+        return read.count > 1 ? read + [read.joined(separator: " ")] : read
+    }
+
+    /// A plain click refuses unsaid risks. The agent asks instead, binding its yes to the steadier accessibility texts.
+    public static func namedReasons(_ query: String, texts: [String], lines: [OCRLine], on box: CGRect,
+                                    refused: NSRegularExpression?) throws -> [String?] {
+        let shown = visible(lines, on: box)
+        guard let refused else {
+            if let words = NamedTree.unsaid(query, in: shown, strict: false) { throw NamedRefusal(words: words) }
+            return []
+        }
+        return [
+            FocusGuard.reason("the text there reads", texts: shown, refused: refused, tagged: texts),
+            NamedTree.unsaid(query, in: texts + shown, strict: true).map {
+                "the control's name also says \($0) (#\(FocusGuard.tag(texts)))"
+            },
+        ]
+    }
+
     /// The words on the control. One line may go on to what is beside it. Nil when it is not clear whether a word is on it,
     /// or what it is.
     static func text(of lines: [OCRLine], on box: CGRect, slack: Double, icon: Bool = false) -> [OCRLine]? {

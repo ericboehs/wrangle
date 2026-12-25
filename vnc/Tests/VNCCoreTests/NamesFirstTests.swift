@@ -206,6 +206,56 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(doubts([broken]), .unread)
     }
 
+    func testWholeScreenNamedClickChecksOnlyWhatTheControlMayShow() throws {
+        func check(_ lines: [OCRLine], _ query: String = "billing") throws {
+            _ = try NamesFirst.namedReasons(query, texts: ["Billing"], lines: lines, on: box, refused: nil)
+        }
+        try check([])
+        try check([line("EB")])
+        try check([line("Delete"), line("EB")], "delete billing")
+        try check([line("EB Delete", x: 390), line("Delete EB", x: 30)])
+        try check([line("Delete", y: 120)])
+        var missing = line("EB Delete", x: 390)
+        missing.words = []
+        for lines in [[line("Delete")], [line("Delete", x: 419)], [line("Delete", y: 119, confidence: 0.2)],
+                      [line("Delete EB", x: 90)], [missing], [line("Log"), line("Out", y: 105)]] {
+            XCTAssertThrowsError(try check(lines)) { XCTAssertTrue($0 is NamedRefusal) }
+        }
+    }
+
+    func testStrictNamedClickAsksAboutTextAwayFromThePoint() throws {
+        let refused = try NSRegularExpression(pattern: "Archive")
+        func reasons(_ lines: [OCRLine]) throws -> [String] {
+            try NamesFirst.namedReasons("billing", texts: ["Billing"], lines: lines, on: box, refused: refused).compactMap { $0 }
+        }
+        XCTAssertTrue(try reasons([line("EB Archive", x: 390)]).isEmpty)
+        XCTAssertTrue(try reasons([line("EB")]).isEmpty)
+        XCTAssertTrue(try reasons([line("Archive", x: 105)]).contains { $0.contains("the text there reads \"Archive\"") })
+        XCTAssertTrue(try reasons([line("Delete", x: 105)]).contains { $0.contains("also says \"Delete\"") })
+    }
+
+    func testHoverRiskStopsTheBatchWithoutHandingItOn() async throws {
+        let frame = Framebuffer(width: 600, height: 200)
+        let step = try VNCBatch.parse(#"[{"action":"click","says":"Billing","number":2,"button":"right"}]"#, asciiOnly: false)
+        var report: [String] = []
+        let result = try await VNCBatchRunner.run(
+            steps: step, baseline: frame, state: nil, lastPointer: nil,
+            send: { _, _ in
+                for text in ["EB", "Delete"] {
+                    _ = try NamesFirst.namedReasons("Billing", texts: ["Billing"], lines: [self.line(text)], on: self.box, refused: nil)
+                }
+                XCTFail("sent a click")
+            }, refresh: { frame }, pace: { _ in }, report: { report.append($0) }, recognize: { _ in [] },
+            named: { _, _, _ in
+                NamedFind(.found(VNCSaysMatch(text: "Billing", exact: true, x: 100, y: 60, w: 320, h: 60,
+                                               lineX: 100, lineY: 60, lineW: 320, lineH: 60)))
+            })
+        XCTAssertFalse(result.unresolved)
+        XCTAssertEqual(result.completed, 0)
+        XCTAssertEqual(result.stoppedAt, 0)
+        XCTAssertTrue(report.last?.hasSuffix("what has that in its name also says \"Delete\"; say its whole name") == true)
+    }
+
     func testTextThatWasMissedIsNoticed() {
         // An icon beside the word, then a word where nothing was read, beside it and below it.
         XCTAssertNil(doubts([line("Billing")], marks: [CGRect(x: 108, y: 74, width: 32, height: 32)]))

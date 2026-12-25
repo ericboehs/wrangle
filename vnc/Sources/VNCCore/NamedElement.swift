@@ -283,7 +283,7 @@ public struct NamedTree: Sendable {
         // Nobody may have seen the rest of the name. An agent's click asks about it; a plain one has nobody to ask,
         // and one of several is no reason to hand it on to the agent either.
         if !strict, let words = unsaid(query, among: found, byHelp: byHelp) {
-            return .refused("what has that in its name also says \(words); say its whole name")
+            return .refused(NamedRefusal(words: words).note)
         }
         guard found.count == 1 else { return .several(found) }
         guard complete else { return .none(Self.unread) }
@@ -534,6 +534,12 @@ public struct NamedTree: Sendable {
         pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
             .compactMap { Range($0.range, in: text).map { key(String(text[$0])) } }
     }
+}
+
+/// A name can still be refused after it was picked, including when the pointer arrives.
+public struct NamedRefusal: Error {
+    let words: String
+    var note: String { "what has that in its name also says \(words); say its whole name" }
 }
 
 /// What looking by name came to, and why when it found nothing to click.

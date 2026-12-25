@@ -502,6 +502,13 @@ public enum VNCBatchRunner {
                         completed: completed, stoppedAt: index, finalFrame: current, lastPointer: pointer)
                 }
             }
+            func missing(_ words: String, find: NamedFind?, frame: Framebuffer?) -> VNCBatchOutcome {
+                let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(words))"
+                    + (find?.note.map { "; \($0)" } ?? "")
+                report(VNCBatchReport.stepLine(number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
+                return VNCBatchOutcome(completed: completed, stoppedAt: index, finalFrame: frame,
+                                       lastPointer: pointer, unresolved: find?.refused != true)
+            }
             var resolvedPoints: [VNCBatchPoint]?
             if let query {
                 guard let recognize else { throw VNCUsageError("says needs text recognition") }
@@ -550,19 +557,17 @@ public enum VNCBatchRunner {
                         completed: completed, stoppedAt: index, finalFrame: resolution.frame,
                         lastPointer: pointer, unresolved: unresolved)
                 case .none:
-                    let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(query))"
-                        + (find?.note.map { "; \($0)" } ?? "")
-                    report(
-                        VNCBatchReport.stepLine(
-                            number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
-                    return VNCBatchOutcome(
-                        completed: completed, stoppedAt: index, finalFrame: resolution.frame,
-                        lastPointer: pointer, unresolved: unresolved)
+                    return missing(query, find: find, frame: resolution.frame)
                 }
             }
             let targets = try resolvedPoints ?? points(
                 for: step, state: state, width: baseline.width, height: baseline.height)
-            try await send(step, targets)
+            do {
+                try await send(step, targets)
+            } catch let refusal as NamedRefusal {
+                guard let query else { throw refusal }
+                return missing(query, find: NamedFind(.none, note: refusal.note, refused: true), frame: current)
+            }
             if let last = targets.last { pointer = last }
             let pointForLine = query != nil ? targets.first : nil
             if let expect = step.expect {

@@ -976,15 +976,17 @@ enum ThisMac {
             usleep(50_000)
             hit = hitElement(at: point)
         }
-        let texts = try NamedElements.check(picked, hit: hit, display: display)
+        let (texts, box) = try NamedElements.check(picked, hit: hit, display: display)
+        // The fast path has already checked its own crop. The whole picture is current here, also after glide.
+        guard picked.target == nil else { return [] }
+        let pixels = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
+                            width: box.width * scale, height: box.height * scale)
+        let reasons = try NamesFirst.namedReasons(picked.query, texts: texts, lines: onScreen, on: pixels, refused: refused)
         guard let refused else { return [] }
-        return [
+        return reasons + [
             FocusGuard.reason("the control there reads", texts: texts, refused: refused),
             FocusGuard.dialogReason("the control there reads", control: texts,
                                     dialog: { dialogTexts(around: picked.element) }, refused: refused),
-            NamedTree.unsaid(picked.query, in: texts, strict: true).map {
-                "the control's name also says \($0) (#\(FocusGuard.tag(texts)))"
-            },
             pasteMenuReason(picked.control),
         ]
     }
@@ -1272,7 +1274,7 @@ enum ThisMac {
                 at: point, lines: linesAt(target), front: expected, agent: strict,
                 answered: answered)
             guard let refused else { break }
-            reasons += lineReasons(at: target)
+            if NamedElements.picked == nil { reasons += lineReasons(at: target) }
             reasons += controlReasons(at: point, target: target, refused: refused)
             let pick = try pickReason(at: point, target: target)
             // With its menu gone, a yes to an item must not go to whatever says the same now.

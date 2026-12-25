@@ -4,8 +4,14 @@ import Foundation
 /// sent to the wrong place, or to something that does nothing, looks the same as a good one otherwise.
 public enum ClickEffect {
     /// How long a click may take to show something, and how often to look.
-    static let patience = 1.0
-    static let interval = 0.05
+    static let patience = Duration.seconds(1)
+    static let interval = Duration.milliseconds(50)
+
+    static func remaining(since first: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Duration {
+        let wait = Duration.milliseconds(100)
+        guard let first else { return wait }
+        return max(.zero, wait - first.duration(to: now))
+    }
 
     /// Clicks and watches. True when something changed, false when nothing did, and nil when the screen was
     /// already moving by itself (a film, an animation), so that nothing can be said.
@@ -13,7 +19,7 @@ public enum ClickEffect {
     /// The pointer must be there already: what lights up under it is not the click's doing. `first`: a picture from then,
     /// and when it was taken, to compare the first look with.
     public static func watch(
-        x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0, first: (picture: Framebuffer, at: Date)? = nil,
+        x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0, first: (picture: Framebuffer, at: ContinuousClock.Instant)? = nil,
         look: () async throws -> Framebuffer,
         click: () async throws -> Void,
         elsewhere: () -> Bool = { false },
@@ -24,23 +30,21 @@ public enum ClickEffect {
         }
         var before: Framebuffer
         if let first { before = first.picture } else { before = try await look() }
-        var wait = first.map { max(0, 0.1 - Date().timeIntervalSince($0.at)) } ?? 0.1
         var steady = false
-        for _ in 0..<4 where !steady {
-            try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            wait = 0.1
+        for attempt in 0..<4 where !steady {
+            try await Task.sleep(for: remaining(since: attempt == 0 ? first?.at : nil))
             let next = try await look()
             steady = !differ(before, next)
             before = next
         }
         try await click()
         guard steady else { return nil }
-        let deadline = Date().addingTimeInterval(patience)
+        let deadline = ContinuousClock.now + patience
         repeat {
-            try await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            try await Task.sleep(for: interval)
             if elsewhere() { return true }
             if differ(before, try await look()) { return true }
-        } while Date() < deadline
+        } while ContinuousClock.now < deadline
         return false
     }
 

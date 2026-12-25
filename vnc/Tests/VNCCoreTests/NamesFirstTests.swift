@@ -349,12 +349,19 @@ final class NamesFirstTests: XCTestCase {
 
     // MARK: The effect
 
+    func testOnlyTheRemainderOfTheFirstSteadyWaitIsNeeded() {
+        let start = ContinuousClock.now
+        XCTAssertEqual(ClickEffect.remaining(since: nil, now: start), .milliseconds(100))
+        XCTAssertEqual(ClickEffect.remaining(since: start, now: start + .milliseconds(37)), .milliseconds(63))
+        XCTAssertEqual(ClickEffect.remaining(since: start, now: start + .milliseconds(120)), .zero)
+    }
+
     private func watch(_ looks: [Framebuffer], first: Framebuffer) async throws -> (changed: Bool?, before: Int) {
         var left = looks
         var seen = 0
         var before = 0
         let changed = try await ClickEffect.watch(
-            x: 120, y: 70, first: (first, Date()),
+            x: 120, y: 70, first: (first, .now),
             look: {
                 seen += 1
                 return left.count > 1 ? left.removeFirst() : left[0]

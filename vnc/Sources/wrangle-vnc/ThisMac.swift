@@ -830,7 +830,7 @@ enum ThisMac {
     }
     private static var close: Close?
     /// The whole screen with the mouse there already, for `ClickEffect`.
-    private static var hovered: (picture: Framebuffer, at: Date)?
+    private static var hovered: (picture: Framebuffer, at: ContinuousClock.Instant)?
     /// The button of this step went down: whatever happens then, nothing clicks again.
     private static var isDown = false
 
@@ -907,7 +907,7 @@ enum ThisMac {
         // The displays may have been arranged anew.
         guard MacCursor.displays.contains(display) else { throw NamesDecline.changed }
         guard let picture = try? await capture(only: wholeScreen) else { throw NamesDecline.noPicture }
-        hovered = (picture, Date())
+        hovered = (picture, .now)
         lap("hover")
         let strip = picture.cropped(to: close.strip)
         if !ClickEffect.alike(close.first, strip) {

@@ -82,6 +82,7 @@
   takes no names.
 
 ### Fixed
+- Changing the system clock no longer changes how long Wrangle waits for the screen to settle or a click to take effect.
 - A mouse click by accessibility name also checks what is drawn on the control, before and after the mouse arrives.
   A risky word you did not say (such as “Delete” on a button called “Billing”) stops the click. The agent asks instead.
 - An address opens when the default browser is an app that hands addresses on to one, such as URL Router, Choosy or Velja.

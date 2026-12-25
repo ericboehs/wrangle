@@ -548,13 +548,15 @@ enum ThisMac {
         return true
     }
 
-    /// The app's front window and its title, which change when an address opens in it.
+    /// The app's front window, its title and the address in it, which change when an address opens in it.
     private static func page(of pid: pid_t) -> [String] {
         let number = windows().first {
             $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
         }?[kCGWindowNumber as String] as? Int
         let window = element(attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute))
-        return ["\(number ?? 0)", window.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? ""]
+        return ["\(number ?? 0)"] + [kAXTitleAttribute, kAXDocumentAttribute].map { name in
+            window.flatMap { attribute($0, name) as? String } ?? ""
+        }
     }
 
     /// The app that takes addresses is no browser, and may only hand them on to one (URL Router, Choosy, Velja): waits

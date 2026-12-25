@@ -115,6 +115,8 @@ public enum Drawing {
             // At the edge of the screen (a profile picture, a corner button) the outline gives way, not the mark.
             if mark.shape == .circle || mark.shape == .box {
                 outline = outline.intersection(screen.insetBy(dx: edge, dy: edge))
+                // Nothing, or a sliver, is left of one that is all but off the screen.
+                guard outline.width >= 12, outline.height >= 12 else { return nil }
             }
             guard fits(outline) else { return nil }
             var tail: CGPoint?

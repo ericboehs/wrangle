@@ -195,7 +195,13 @@ enum ThisMac {
             if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
-            case .openURL(let url, let browser): try await open(url: url, in: browser)
+            case .openURL(let url, let browser):
+                let sure = try await open(url: url, in: browser)
+                if !sure, index + 1 < parts.count {
+                    WrangleVNC.output.err("the steps after opening the address were not done: another app may still come to the front")
+                    if let shot { try await save(to: shot) }
+                    return 1
+                }
             case .hideApp(let name): try await hide(app: name)
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }
@@ -511,11 +517,13 @@ enum ThisMac {
         AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
     }
 
-    private static func open(url: URL, in browser: String?) async throws {
+    /// Whether the app now in front is surely the one the address opened in.
+    private static func open(url: URL, in browser: String?) async throws -> Bool {
         precondition(!checkOnly, "--check-only never sends")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let before = frontmost()
+        let page = page(of: before)
         let running: NSRunningApplication
         if let browser {
             let bundle = URL(fileURLWithPath: try path(of: browser)).resolvingSymlinksInPath()
@@ -531,25 +539,42 @@ enum ThisMac {
         if Browsers.isKnown(running.bundleIdentifier) {
             try await settle(on: running.processIdentifier, named: running.localizedName ?? "the browser")
         } else {
-            try await settle(behind: running, before: before)
+            guard try await settle(behind: running, before: before, page: page) else {
+                print("open \(url.absoluteString) \(Browsers.unsure)")
+                return false
+            }
         }
         print("open \(url.absoluteString) ok")
+        return true
+    }
+
+    /// The app's front window and its title, which change when an address opens in it.
+    private static func page(of pid: pid_t) -> [String] {
+        let number = windows().first {
+            $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
+        }?[kCGWindowNumber as String] as? Int
+        let window = element(attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute))
+        return ["\(number ?? 0)", window.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? ""]
     }
 
     /// The app that takes addresses is no browser, and may only hand them on to one (URL Router, Choosy, Velja): waits
-    /// for the app the address ended up in.
-    private static func settle(behind handler: NSRunningApplication, before: pid_t) async throws {
+    /// for the app the address ended up in. False when that may still be another one.
+    private static func settle(behind handler: NSRunningApplication, before: pid_t, page: [String]) async throws -> Bool {
         let deadline = Date().addingTimeInterval(8)
         var front = frontmost()
         var since = Date()
+        var changed = false
         while true {
             let now = frontmost()
             if now != front { (front, since) = (now, Date()) }
+            if now == before, !changed, self.page(of: now) != page { (changed, since) = (true, Date()) }
             let bundle = NSRunningApplication(processIdentifier: now)?.bundleIdentifier
-            if let wait = Browsers.settles(after: bundle, wasThere: now == before, isHandler: now == handler.processIdentifier),
+            if let wait = Browsers.settles(after: bundle, wasThere: now == before, changed: changed,
+                                            isHandler: now == handler.processIdentifier),
                 Date().timeIntervalSince(since) >= wait
             {
-                return try await settle(on: now, named: name(of: now))
+                try await settle(on: now, named: name(of: now))
+                return Browsers.isSure(bundle, wasThere: now == before, changed: changed)
             }
             guard Date() < deadline else {
                 throw VNCTransportError("\(handler.localizedName ?? "the default browser") took the address, but no browser came to the front")

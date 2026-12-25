@@ -27,13 +27,22 @@ final class LocalBatchTests: XCTestCase {
     /// The default "browser" may only hand addresses on, and never come to the front itself.
     func testWhereAnAddressEndsUp() {
         let router = "com.example.router", safari = "com.apple.Safari"
-        XCTAssertEqual(Browsers.settles(after: safari, wasThere: false, isHandler: false), 0.25)
+        func settles(_ app: String?, wasThere: Bool, changed: Bool = false) -> Double? {
+            Browsers.settles(after: app, wasThere: wasThere, changed: changed, isHandler: app == router)
+        }
+        XCTAssertEqual(settles(safari, wasThere: false), 0.25)
+        XCTAssertEqual(settles(safari, wasThere: true, changed: true), 0.5)
         // It may still be about to give way to another browser.
-        XCTAssertEqual(Browsers.settles(after: safari, wasThere: true, isHandler: false), 1.5)
+        XCTAssertEqual(settles(safari, wasThere: true), 3)
         // One that asks which browser to use stays in front.
-        XCTAssertEqual(Browsers.settles(after: router, wasThere: false, isHandler: true), 1.5)
-        XCTAssertNil(Browsers.settles(after: "com.apple.mail", wasThere: true, isHandler: false))
-        XCTAssertNil(Browsers.settles(after: nil, wasThere: false, isHandler: false))
+        XCTAssertEqual(settles(router, wasThere: false), 1.5)
+        XCTAssertNil(settles("com.apple.mail", wasThere: true))
+        XCTAssertNil(settles(nil, wasThere: false))
+        // Steps that follow go only where the address surely opened.
+        XCTAssertTrue(Browsers.isSure(safari, wasThere: false, changed: false))
+        XCTAssertTrue(Browsers.isSure(safari, wasThere: true, changed: true))
+        XCTAssertFalse(Browsers.isSure(safari, wasThere: true, changed: false))
+        XCTAssertFalse(Browsers.isSure(router, wasThere: false, changed: true))
     }
 
     func testTheWheelIsAStepOfItsOwn() throws {

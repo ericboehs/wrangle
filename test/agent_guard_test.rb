@@ -19,7 +19,7 @@ class AgentGuardTest < Minitest::Test
   # Nothing is done either, but the agent may say it another way.
   def unknown(request, ...)
     error = assert_raises(Wrangle::AgentGuard::Refused, request.to_s) { arguments(request, ...) }
-    assert_match(/\ANothing was done: .*not a limit/, error.message)
+    assert_match(/\ANothing was done: .*Say it as one of/, error.message)
   end
 
   def test_a_click_on_one_of_several_is_judged_by_its_own_words
@@ -59,15 +59,25 @@ class AgentGuardTest < Minitest::Test
   def test_only_a_browser_that_came_to_the_front_is_added_to_the_run
     pinned = []
     run = Struct.new(:said, :asks) { define_method(:pin) { |*app| pinned << app } }.new("", true)
+    router = -> { ["URL Router", "com.example.router"] }
     [["Safari", "com.apple.Safari"], ["Mail", "com.apple.mail"], ["Safari", ""]].each do |front|
-      Wrangle::AgentGuard.new(front:, run:).pin_browser
+      Wrangle::AgentGuard.new(front:, run:, browser: router).pin_browser
     end
+    # A default that is a browser is where it opened, whatever is in front by now.
+    Wrangle::AgentGuard.new(front: ["Google Chrome", "com.google.Chrome"], run:,
+                            browser: -> { ["Safari", "com.apple.Safari"] }).pin_browser
     assert_equal [["Safari", "com.apple.Safari"]], pinned
+  end
+
+  def test_what_is_never_opened_stays_blocked
+    ["open file:///etc/passwd", "open javascript:alert(1)", "open https://me@evil.example", "open ~/.ssh/config",
+     "open /Applications/Utilities/Terminal.app"].each { blocked(_1) }
+    blocked("go to the second tab", "Mail")
   end
 
   def test_wording_nobody_understands_is_no_limit
     error = assert_raises(Wrangle::AgentGuard::Refused) { arguments("open the billing page of GitHub") }
-    assert_match(/\ANothing was done: .*not a limit/, error.message)
+    assert_match(/\ANothing was done: .*Say it as one of/, error.message)
     refute_match(/Blocked|by hand/, error.message)
   end
 
@@ -250,7 +260,7 @@ class AgentGuardTest < Minitest::Test
     request = "type a, b and go to the second tab"
     assert_equal Wrangle::Instant.new(here: true).steps(request),
                  Wrangle::Instant.new(here: true, front: "Safari").steps(request)
-    unknown(request, "Mail", spoken: request)
+    blocked(request, "Mail", spoken: request)
   end
 
   # Whatever was said, the guard sees the send at the end too, and nothing is typed.

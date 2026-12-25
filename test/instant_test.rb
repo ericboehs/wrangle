@@ -287,9 +287,11 @@ class InstantTest < Minitest::Test
     ["open github.com", "open github.com in my browser", "open github.com in a new tab", "open a new tab to github.com",
      "open github.com in the default browser"].each { assert_equal open[], here.steps(_1), _1 }
     ["open github.com in 5 minutes", "open github.com in Terminal", "open github.com in Notes",
-     "open GitHub billing in Safari", "open a new tab to the pricing page"].each do |request|
+     "open GitHub billing in Safari", "open a new tab to the pricing page", "open report.pdf in Chrome",
+     "open README.md in Safari", "switch to github.com in Safari", "focus on github.com in Safari"].each do |request|
       assert_raises(Wrangle::Instant::NotUnderstood, request) { here.steps(request) }
     end
+    assert_equal "https://obsidian.md", here.steps("open https://obsidian.md in Safari").first["url"]
     steps = here.steps("open github.com in Safari and then scroll down")
     assert_equal(%w[open wheel], steps.map { _1["action"] })
     linux = Wrangle::Instant.new(here: true, linux: true)

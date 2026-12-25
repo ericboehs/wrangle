@@ -72,6 +72,19 @@ class AgentToolTest < Minitest::Test
     assert_includes @calls.first, "--allow-ask"
   end
 
+  # The default "browser" handed the address on while Safari was in front, and nothing there has changed yet.
+  def test_steps_after_an_address_wait_until_it_is_seen_where_it_opened
+    @answers << ["open https://example.org ok, but it may still open in another app\n", "", Status.new(0)]
+    status, out, = run_tool('open example.org then click "To"', spoken: "open example.org and click To")
+    assert_equal 0, status
+    assert_equal(["open"], batches.map { _1["action"] })
+    assert_match(/Stopped before step 2: look where the address opened/, out)
+
+    status, = run_tool('open example.org then click "To"', spoken: "open example.org and click To")
+    assert_equal 0, status
+    assert_equal(%w[open open click], batches.map { _1["action"] })
+  end
+
   # "?q=1" right after the site is part of the address, not of the site's name.
   def test_a_query_without_a_slash_is_asked_about_and_names_the_site
     status, = run_tool("open https://example.org?q=1", spoken: "open example dot org")
@@ -320,7 +333,7 @@ class AgentToolTest < Minitest::Test
   end
 
   def test_never_means_never
-    ["open Terminal", "press cmd+space", 'click "To" then open 1Password'].each do |request|
+    ["open Terminal", "press cmd+space", "open file:///etc/passwd", 'click "To" then open 1Password'].each do |request|
       status, _, err = run_tool(request)
       assert_equal 2, status, request
       assert_includes err, "Blocked"
@@ -328,9 +341,6 @@ class AgentToolTest < Minitest::Test
     status, _, err = run_tool("type x", front: %w[Terminal com.apple.Terminal])
     assert_equal 2, status
     assert_includes err, "Blocked"
-    status, _, err = run_tool("open file:///etc/passwd")
-    assert_equal 2, status
-    assert_includes err, "Nothing was done"
     assert_empty @calls
     status, _, err = run_tool("type #{"word " * 120}", spoken: "word " * 120)
     assert_equal 0, status, err

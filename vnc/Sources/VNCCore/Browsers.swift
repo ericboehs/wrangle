@@ -14,9 +14,18 @@ public enum Browsers {
 
     /// How long the app in front has to have been there before the address counts as opened in it, when the app that
     /// took the address is not a known browser. Nil: it is not a place an address opens in. A browser that just came
-    /// to the front is it; one that was there before may still be about to give way to another.
-    public static func settles(after front: String?, wasThere: Bool, isHandler: Bool) -> Double? {
-        if isKnown(front), !wasThere { return 0.25 }
-        return isKnown(front) || isHandler ? 1.5 : nil
+    /// to the front is it, and so is one whose front window changed; one where nothing changed may still be about to
+    /// give way to another.
+    public static func settles(after front: String?, wasThere: Bool, changed: Bool, isHandler: Bool) -> Double? {
+        if isKnown(front) { return !wasThere ? 0.25 : changed ? 0.5 : 3 }
+        return isHandler ? 1.5 : nil
     }
+
+    /// Whether the address is known to have opened there, so that further steps may follow.
+    public static func isSure(_ front: String?, wasThere: Bool, changed: Bool) -> Bool {
+        isKnown(front) && (!wasThere || changed)
+    }
+
+    /// What the report ends with when it is not. `AgentTool` in Ruby looks for it (keep them together).
+    public static let unsure = "ok, but it may still open in another app"
 }

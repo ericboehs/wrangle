@@ -147,8 +147,10 @@ module Wrangle
       result
     rescue Instant::Describes => e # Wording, not a limit: the agent may put it another way.
       raise Refused, "Nothing was done: #{e.message}"
+    rescue Instant::Never => e
+      refuse(e.message)
     rescue Instant::NotUnderstood => e
-      raise Refused, "Nothing was done: #{e.message}. That is about the wording, not a limit: say it as one of the " \
+      raise Refused, "Nothing was done: #{e.message}. Say it as one of the " \
                      "plain requests you were given, such as open github.com or click \"Settings\"."
     end
 
@@ -198,10 +200,12 @@ module Wrangle
                                               reasons.uniq.sort]))
     end
 
-    # The default "browser" may be an app that only hands addresses on to one. After an address was opened, the browser
-    # that came to the front is where this run goes on; any other app is not.
+    # The default "browser" may be an app that only hands addresses on to one. After an address was opened there, the
+    # browser that came to the front is where this run goes on; any other app is not.
     def pin_browser
-      @run&.pin(@front, @bundle.to_s) if BROWSERS.include?(normalize(@bundle))
+      return if @run.nil? || !BROWSERS.include?(normalize(@bundle)) || BROWSERS.include?(normalize(@browser.call&.last))
+
+      @run.pin(@front, @bundle.to_s)
     end
 
     private

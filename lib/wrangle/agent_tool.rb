@@ -39,10 +39,9 @@ module Wrangle
       last = index + plan.size
       loop do
         status = step(guard, plan.first, index, approved)
-        return status unless status.zero?
-
         index += 1
-        return 0 if index == last
+        return status if !status.zero? || index == last
+        return look_first(index) if unsure?(plan.first.step)
 
         approved = nil
         selected = plan[1].selected
@@ -82,7 +81,7 @@ module Wrangle
       return ask(guard, checked, index, (checked.asks + still_open(approved, asked) + asked).uniq) if asked
 
       if status.success?
-        @guard.call.pin_browser if checked.step["url"]
+        opened(checked.step)
         return 0
       end
 
@@ -208,6 +207,18 @@ module Wrangle
       puts "Paused before step #{index + 1}: the user is speaking. That step and the rest were not done; " \
            "follow what they say next. #{done(index)}".strip
       PAUSED
+    end
+
+    # The default "browser" handed the address on, and nothing shows yet where it opened (Browsers.unsure in Swift).
+    def unsure?(step) = step["url"] && @out.to_s.include?("ok, but it may still open in another app")
+
+    def opened(step)
+      @guard.call.pin_browser if step["url"] && !step["app"] && !unsure?(step)
+    end
+
+    def look_first(index)
+      puts "Stopped before step #{index + 1}: look where the address opened, then go on. #{done(index)}"
+      0
     end
 
     # The steps of this request that already ran, so the model does not run them again.

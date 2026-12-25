@@ -17,6 +17,8 @@ module Wrangle
     class NotUnderstood < Error; end
     # A click whose target is told by what it is like, not by its label.
     class Describes < NotUnderstood; end
+    # Plain enough, but never done, however it is worded.
+    class Never < NotUnderstood; end
 
     # phrase => [Linux key, macOS key]
     KEYS = {
@@ -66,6 +68,11 @@ module Wrangle
     LOCAL = /\A(?:localhost|\d)/i
     # "github.com in Safari", "github.com in a new tab": an address and where to open it.
     IN_BROWSER = /\A(?<address>\S+)\s+(?:in|with|using)\s+(?:(?:my|the)\s+)?(?<browser>\S.*?)(?:\s+app)?\z/i
+    OPEN = /\A(?:open|go to|launch|start)\s+(.+)\z/i
+    # file:, javascript: and the like, a path, or an address with a user name.
+    OTHER_PLACE = %r{\A(?:(?!https?://)[a-z][a-z0-9+.-]*:[^\s\d]|/|~|https?://[^/\s]*@)}i
+    # "report.pdf in Chrome" is a file, though md and zip end addresses too: those need their https://.
+    FILE = %r{\A[^/:]+\.(?:pdf|md|txt|rtf|docx?|xlsx?|pptx?|csv|html?|json|zip|png|jpe?g|gif|mov|mp[34])\z}i
     TAB_TO = /\Aa\s+new\s+tab\s+(?:to|for|with|at)\s+(?=\S+\.\S+\z)/i
     ANY_BROWSER = /\A(?:(?:default|web)\s+)?browser\z|\A(?:an?\s+)?new\s+tab\z/i
     APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
@@ -178,7 +185,7 @@ module Wrangle
       @now = @now.call if @now.respond_to?(:call)
       return if @now.nil? || TabPhrase.tabbed?(@now)
 
-      raise NotUnderstood, "#{@now} is not known to have tabs that a key picks by number"
+      raise Never, "#{@now} is not known to have tabs that a key picks by number"
     end
 
     def app_name(app) = @mac ? TabPhrase::SHORT.fetch(app, app) : app
@@ -272,10 +279,10 @@ module Wrangle
     end
 
     def opened(part)
-      target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] || (part[FOCUS, 1] if @here) or return
-      target = target.sub(TAB_TO, "")
-      place = address(target) if @here
+      place = address(part[OPEN, 1]) if @here
       return opened_here(*place) if place
+
+      target = to_open(part) or return
 
       name = unquote(target)
       # "the pricing page" is something on the screen, which the agent can look for.
@@ -297,10 +304,17 @@ module Wrangle
        { "action" => "key", "key" => "Return", "wait" => 1 }]
     end
 
+    def to_open(part)
+      target = part[OPEN, 1]&.sub(TAB_TO, "") || (part[FOCUS, 1] if @here)
+      raise Never, "only apps and http or https addresses can be opened" if target&.match?(OTHER_PLACE)
+
+      target
+    end
+
     # "github.com in Safari": the address, and the browser when one is named. Nil for anything else.
     def address(target)
-      found = target.match(IN_BROWSER)
-      return unless found && found[:address].match?(HOST)
+      found = target&.match(IN_BROWSER)
+      return unless found && found[:address].match?(HOST) && !found[:address].match?(FILE)
       return [found[:address], nil] if found[:browser].match?(ANY_BROWSER)
 
       # Linux opens addresses in the default browser only.

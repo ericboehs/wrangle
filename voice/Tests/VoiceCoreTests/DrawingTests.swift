@@ -106,6 +106,10 @@ private let panel = CGRect(x: 520, y: 34, width: 400, height: 90)
     // Right in the corner too, but not half off the screen, and never into the panel.
     let corner = Mark(shape: .circle, target: CGRect(x: 1410, y: 2530, width: 30, height: 30))
     #expect(Drawing.placed([corner], screens: [tall], keepOut: panel).count == 1)
+    for x in [0.0, 1, 1439] {
+        let speck = Mark(shape: .box, target: CGRect(x: x, y: 636, width: 1, height: 1))
+        #expect(Drawing.placed([speck], screens: [tall], keepOut: panel).isEmpty)
+    }
     let off = Mark(shape: .circle, target: CGRect(x: 1420, y: 636, width: 48, height: 48))
     #expect(Drawing.placed([off], screens: [tall], keepOut: panel).isEmpty)
     #expect(Drawing.placed([corner], screens: [tall], keepOut: corner.target.offsetBy(dx: -40, dy: 0)).isEmpty)

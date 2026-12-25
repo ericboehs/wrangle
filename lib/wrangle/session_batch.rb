@@ -82,10 +82,17 @@ module Wrangle
 
       result = perform_act(action, step, settle)
       entry.merge!(result.slice("executed", "kind", "retried", "upload"), "ok" => true)
-      entry["shot"] = yield(entry["kind"]) if step["shot"]
-      entry
+      entry["shot"] = batch_shot { yield(entry["kind"]) } if step["shot"]
+      entry.compact
     rescue Wrangle::Error, ArgumentError => e
       entry.merge("ok" => false, "error" => e.message)
+    end
+
+    # The step itself was done: when it made Safari ask something, there is just no picture.
+    def batch_shot
+      yield
+    rescue PromptUp
+      nil
     end
 
     def requested_files(step)

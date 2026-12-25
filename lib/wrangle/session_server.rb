@@ -201,9 +201,8 @@ module Wrangle
       raise ArgumentError, "The MCP backend cannot attach to an existing window" if mcp? && @options["window_id"]
 
       driving = { timing: @timing, bridge: Bridges.for(@options), prompts: SafariPrompts.for(@options) }
-      if @options["window_id"]
-        return Safari.attach(window_id: @options["window_id"], display: @options["display"], **driving)
-      end
+      window_id = @options["window_id"]
+      return Safari.attach(window_id:, display: @options["display"], **driving) if window_id
 
       url = @options.fetch("url")
       return Safari.open(url, in_window: @options["in_window"], **driving) if @options["in_window"]
@@ -239,8 +238,8 @@ module Wrangle
 
     def answer(request)
       { "ok" => true, "value" => handle(request) }
-    rescue ApprovalRequired => e
-      approval_refusal(e)
+    rescue ApprovalRequired, PromptUnclear => e
+      prompt_refusal(e)
     rescue Wrangle::Error => e
       refusal(e.class.name.split("::").last, e.message, terminal: e.is_a?(ScopeLost) || e.is_a?(DeliveryUnknown))
     rescue ArgumentError => e
@@ -343,7 +342,7 @@ module Wrangle
     end
 
     def arrived?(page, expect)
-      !expect.nil? && page["text"].match?(expect)
+      !expect.nil? && !page["prompt"] && page["text"].match?(expect)
     end
 
     def departed?(baseline, page)
@@ -355,6 +354,7 @@ module Wrangle
       range = request["select_range"]
       return perform_answer(action, request, settle, expect) if action["kind"] == "prompt"
 
+      refuse_approval(request)
       result = { "executed" => label(action), "kind" => action["kind"] }
       outcome = deliver(action, result, text: request["text"], select_range: range,
                                         direction: request["direction"], amount: request["amount"],
@@ -429,7 +429,7 @@ module Wrangle
                    "action" => "The page kept moving faster than a decision could be made; look at " \
                                "it yourself and act by ref" }
       end
-      proven = expect ? fresh_text(request).match?(expect) : nil
+      proven = fresh_text(request) && arrived?(@page, expect) if expect
       { "goal" => request["goal"], "legs" => Array(request["plan"]).length,
         "steps" => steps, "stopped" => steps.last&.fetch("operation", nil),
         "expected" => expect&.source, "proven" => proven }

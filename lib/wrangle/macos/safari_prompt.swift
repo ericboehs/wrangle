@@ -13,17 +13,22 @@ struct Refused: Error { let code, message: String }
 /// An app that hangs must not hold up the caller: each question to it, and all of a reading, ends after this long.
 let patience: Float = 0.25
 let budget = 1.0
-let mostNodes = 300
-let mostText = 1500
+let mostNodes = 1500
 
 // pure: these take and give plain values only; test/safari_prompt_test.rb runs them.
+/// In Unicode scalars, as one letter may carry any number of accents.
+let mostText = 1500
+/// They take up room and show nothing.
+let blanks: Set<UInt32> = [0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0]
+
 /// One line without control characters or those that change the direction of text, which could make it read as another.
 func clean(_ text: String) -> String {
-    let kept = text.unicodeScalars.compactMap { scalar -> Character? in
+    var kept = String.UnicodeScalarView()
+    for scalar in text.unicodeScalars.prefix(mostText + 1) where !blanks.contains(scalar.value) {
         switch scalar.properties.generalCategory {
-        case .format, .surrogate, .privateUse, .unassigned: nil
-        case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator: " "
-        default: Character(scalar)
+        case .format, .surrogate, .privateUse, .unassigned: break
+        case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator: kept.append(" ")
+        default: kept.append(scalar)
         }
     }
     return String(kept).split(separator: " ").joined(separator: " ")
@@ -33,6 +38,17 @@ func clean(_ text: String) -> String {
 func each(_ texts: [String]) -> [String] {
     var seen = Set<String>()
     return texts.map(clean).filter { !$0.isEmpty && seen.insert($0).inserted }
+}
+/// As much as may be shown, and whether that is all of it.
+func bounded(_ texts: [String]) -> (texts: [String], whole: Bool) {
+    var left = mostText, shown: [String] = []
+    for text in texts {
+        let part = text.unicodeScalars.prefix(left)
+        shown.append(String(String.UnicodeScalarView(part)))
+        if part.count < text.unicodeScalars.count { return (shown, false) }
+        left -= part.count
+    }
+    return (shown, true)
 }
 // end pure
 
@@ -112,10 +128,12 @@ func find(in place: Place, _ reading: Reading) -> (element: AXUIElement, kind: S
         var next: [AXUIElement] = []
         for element in level {
             // Neither the toolbar nor the page, which is in a scroll area: a page could name something of its own so.
-            guard !["AXWebArea", kAXScrollAreaRole, kAXToolbarRole, kAXButtonRole].contains(reading.role(element)) else { continue }
+            guard !["AXWebArea", kAXScrollAreaRole, kAXToolbarRole, kAXButtonRole, kAXRadioButtonRole,
+                    kAXOutlineRole, kAXListRole, kAXTableRole].contains(reading.role(element)) else { continue }
             let name = reading.string(element, kAXIdentifierAttribute)
             if name == "AXSafariModalDialog" { found.append(element) } else if !name.hasPrefix("BrowserView") { next += reading.children(element) }
         }
+        if !found.isEmpty { break }
         level = next
     }
     if found.count > 1 { reading.cut() }
@@ -147,6 +165,9 @@ func prompt(in place: Place) throws -> Prompt? {
                 let on = (reading.value(child, kAXValueAttribute) as? NSNumber)?.boolValue == true
                 texts.append(reading.string(child, kAXTitleAttribute) + (on ? " [checked]" : " [not checked]"))
             case kAXTextFieldRole: secure = secure || reading.string(child, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
+            // A choice that would not be in what the user is asked about.
+            case kAXPopUpButtonRole, kAXMenuButtonRole, kAXComboBoxRole, kAXRadioButtonRole, kAXRadioGroupRole, kAXSliderRole, "AXLink":
+                reading.cut()
             default: walk(child, depth + 1)
             }
         }
@@ -154,9 +175,9 @@ func prompt(in place: Place) throws -> Prompt? {
     let title = clean(reading.string(top, kAXTitleAttribute))
     walk(top, 0)
     let all = each([title] + texts)
-    if all.isEmpty || all.joined().count > mostText || buttons.contains(where: { $0.name.isEmpty || $0.name.count > 80 }) { reading.cut() }
-    let shown = all.map { String($0.prefix(mostText)) }
-    return Prompt(content: ["kind": kind, "title": title, "texts": shown, "buttons": buttons.map(\.name), "secure": secure,
+    let (shown, whole) = bounded(all)
+    if all.isEmpty || !whole || buttons.contains(where: { $0.name.isEmpty || $0.name.unicodeScalars.count > 80 }) { reading.cut() }
+    return Prompt(content: ["kind": kind, "title": bounded([title]).texts[0], "texts": shown, "buttons": buttons.map(\.name), "secure": secure,
                             "complete": reading.complete], buttons: buttons)
 }
 
@@ -181,12 +202,16 @@ func press(_ button: String, of expected: [String: Any], in place: Place) throws
     guard named.count == 1 else { throw Refused(code: "changed", message: "there is no single button of that name") }
     let answer = AXUIElementPerformAction(named[0].element, kAXPressAction as CFString)
     if [.actionUnsupported, .attributeUnsupported].contains(answer) { throw Refused(code: "not_pressed", message: "the button takes no press") }
+    // Gone before the press, or by it: nobody knows.
+    guard [.success, .cannotComplete].contains(answer) else { return ["gone": false] }
     let end = ProcessInfo.processInfo.systemUptime + 2
     var gone = false
     repeat {
         usleep(50_000)
-        // Not readable is not gone.
-        do { gone = try prompt(in: again(place)).map { !same($0.content, expected) } ?? true } catch { continue }
+        // Not readable, or not all of it, is not gone.
+        do {
+            gone = try prompt(in: again(place)).map { $0.content["complete"] as? Bool == true && !same($0.content, expected) } ?? true
+        } catch { continue }
     } while !gone && ProcessInfo.processInfo.systemUptime < end
     return ["gone": gone]
 }

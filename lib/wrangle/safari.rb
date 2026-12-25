@@ -176,8 +176,8 @@ module Wrangle
     # Return one snapshot.js observation of the scoped tab.
     def observe
       ensure_open
-      prompt = asked
-      prompt ? prompt_page(prompt) : observe_page
+      prompt = asked || catch(:prompt) { return observe_page }
+      prompt_page(prompt)
     end
 
     # Compare an observed decision with current page state, without mutating anything.
@@ -276,8 +276,6 @@ module Wrangle
       result = nil
       loop do
         result = look_at_page
-        return prompt_page(result["prompt"]) if result["status"] == "prompt"
-
         if result["status"] == "epoch_lost"
           # Our own window may navigate and be rebound. A handed-over tab may not: if the user went
           # somewhere else, the session is over.
@@ -297,6 +295,7 @@ module Wrangle
         raise BridgeError, "The scoped Safari page returned an incomplete observation"
       end
 
+      only_the_page(state)
       state["fingerprint"] = Observation.fingerprint(state)
       @expected_url = state["url"]
       @expect_navigation = false
@@ -330,14 +329,14 @@ module Wrangle
       built
     end
 
-    def page_request(request, epoch: nil, timeout: nil)
+    def page_request(request, epoch: nil, waiting: nil)
       # Binding a document or changing one is worth the extra Apple Events; a read is guarded by the epoch.
       # An action is delivered to a window the user can see: the bridge brings it forward first.
       request["allow_drag"] = true if ENV["WRANGLE_DRAG"] == "1" && %w[observe install marker].include?(request["op"])
       input = request["op"] == "act" || request["drag"]
       bound = input && Safari.raise? ? scope.merge("raise" => true) : scope
       @bridge.evaluate(bound, request.merge("epoch" => epoch || @epoch),
-                       verify: VERIFIED_OPS.include?(request["op"]), **{ timeout: }.compact)
+                       verify: VERIFIED_OPS.include?(request["op"]), **{ waiting: }.compact)
     rescue BridgeCallError => e
       poison(ScopeLost.new(e.message)) if e.scope?
       raise

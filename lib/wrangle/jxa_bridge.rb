@@ -19,6 +19,7 @@ module Wrangle
     SCRIPTS = File.expand_path("js", __dir__)
     MAX_LINE_BYTES = 4_000_000
     STDERR_LINES = 50
+    WAIT = 1.5
 
     EOF = :eof
     INVALID = :invalid
@@ -66,8 +67,9 @@ module Wrangle
       end
     end
 
-    # Send one operation and return its validated value.
-    def request(op, timeout: nil, **params)
+    # Send one operation and return its validated value. `waiting` is called about every WAIT seconds without an
+    # answer; it may throw, and then the answer is discarded when it comes. It must not use the bridge.
+    def request(op, timeout: nil, waiting: nil, **params)
       @lock.synchronize do
         ensure_running
         id = @next_id
@@ -77,7 +79,7 @@ module Wrangle
         rescue Errno::EPIPE, IOError
           raise BridgeError, "The bridge is no longer accepting requests"
         end
-        response = receive(id, timeout || @request_timeout)
+        response = receive(id, timeout || @request_timeout, waiting)
         raise BridgeCallError.new(response["code"], response["error"]) unless response["ok"]
 
         response.fetch("value")
@@ -88,11 +90,12 @@ module Wrangle
     #
     # The request is encoded here and passed into a fixed page function as a single JSON argument.
     # It is never interpolated into the program's structure.
-    def evaluate(scope, page_request, verify: false, timeout: nil)
+    def evaluate(scope, page_request, verify: false, timeout: nil, waiting: nil)
       raise ArgumentError, "Bridge evaluation needs a scope and a request" unless scope.is_a?(Hash) &&
                                                                                   page_request.is_a?(Hash)
 
-      value = request("eval", scope: scope, payload: payload(page_request), verify: verify, timeout: timeout)
+      value = request("eval", scope: scope, payload: payload(page_request), verify: verify, timeout: timeout,
+                              waiting: waiting)
       result = value["result"]
       raise BridgeError, "Bridge evaluation returned no page result" unless result.is_a?(String)
 
@@ -184,14 +187,15 @@ module Wrangle
       raise BridgeError, "Could not start osascript: #{e.message}"
     end
 
-    def receive(id, timeout)
+    def receive(id, timeout, waiting = nil)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
       loop do
         remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
         raise BridgeTimeout, "Bridge request #{id} timed out" if remaining <= 0
 
-        message = @lines.pop(timeout: remaining)
-        raise BridgeTimeout, "Bridge request #{id} timed out" if message.nil?
+        message = @lines.pop(timeout: waiting ? [remaining, WAIT].min : remaining)
+        next waiting&.call if message.nil?
+
         raise BridgeError, "The bridge exited#{" (#{@stderr.last})" if @stderr.any?}" if message == EOF
         raise BridgeError, "The bridge returned an oversized line" if message == OVERSIZED
         raise BridgeError, "The bridge wrote invalid JSON" if message == INVALID

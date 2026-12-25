@@ -73,6 +73,9 @@ module Wrangle
   # Safari itself asks something in the window, so the page can't be used until that is answered.
   class PromptUp < Error; end
 
+  # A button of Safari's own prompt was pressed, and nothing shows that it worked. It is not pressed again.
+  class PromptUnclear < Error; end
+
   # The user has to say yes to this first. Nothing was sent.
   class ApprovalRequired < Error; end
 

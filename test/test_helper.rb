@@ -117,9 +117,9 @@ class ReusableJxaBridge
     @bridge.request(op, timeout: timeout || @request_timeout, **parameters)
   end
 
-  def evaluate(scope, page_request, verify: false, timeout: nil)
+  def evaluate(scope, page_request, verify: false, timeout: nil, waiting: nil)
     ensure_running
-    @bridge.evaluate(scope, page_request, verify:, timeout: timeout || @request_timeout)
+    @bridge.evaluate(scope, page_request, verify:, waiting:, timeout: timeout || @request_timeout)
   end
 
   def running? = @started && !@closed && @bridge.running?

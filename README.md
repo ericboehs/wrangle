@@ -155,10 +155,11 @@ cross-origin frame cannot be read; the observation counts them in `frames_skippe
 **What Safari itself asks.** A question such as “Do you want to allow downloads on …?”, for your location or microphone, or
 whether to leave a page is Safari's, not the page's. On macOS a session reads it through Accessibility, which the terminal
 has to be allowed. While it is up, `observe` and `act` show its text and buttons in place of the page, and nothing else works
-in that window: page actions, `text` and screenshots are refused. *Cancel*, *Don’t Allow* and *Stay on Page* are
+in that window: page actions, `text` and screenshots are refused. *Cancel* and *Don’t Allow* are
 pressed at once. Any other
 button is refused at first, with the exact question; `wrangle act REF --approve` then presses it, once, and only if Safari
-still asks the very same. Approve only what you were asked about. A sign-in prompt can only be cancelled, and a prompt can't be
+still asks the very same. “Leave this page?” is an alert of all of Safari, which may be about another window, so there every
+button needs that yes. Approve only what you were asked about. A sign-in prompt can only be cancelled, and a prompt can't be
 answered in `steps` or by `wrangle run`, which stop there. Text that comes from the page (an alert) is marked as its own words.
 Not with the `mcp` and `cdp` backends. If prompts can't be read, for example because the window is on another desktop, a note
 says so once and the rest works as before.

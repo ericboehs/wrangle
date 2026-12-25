@@ -1457,7 +1457,8 @@ module Wrangle
       warn "hint: #{reply["hint"]}" if reply["hint"]
       return TERMINAL if reply["terminal"]
 
-      %w[StalePage ArgumentError PromptUp ApprovalRequired].include?(reply["class"]) ? STALE : (options && UNAVAILABLE)
+      look_again = %w[StalePage ArgumentError PromptUp ApprovalRequired PromptUnclear]
+      look_again.include?(reply["class"]) ? STALE : (options && UNAVAILABLE)
     end
 
     def emit(value)

@@ -106,7 +106,7 @@ module Wrangle
         break if outcome == :stop
 
         tally.merge!(soft: 0, missed: 0, done: tally[:done] + 1)
-        break if @expect && @session.page["text"].match?(@expect)
+        break if @expect && !@session.page["prompt"] && @session.page["text"].match?(@expect)
         break if @session.stalled?
       end
       steps

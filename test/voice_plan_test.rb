@@ -35,6 +35,7 @@ class VoicePlanTest < Minitest::Test
   def test_what_asks_first
     risky = [{ action: "click", says: "Delete" }, { action: "click", says: "Sign out" },
              { action: "click", says: "Empty Trash" }, { action: "click", says: "Cancel subscription" },
+             { action: "click", says: "Cancel Disney+ subscription" }, { action: "click", says: "Cancel\u00a0plan" },
              { action: "key", key: "super+q" },
              { action: "key", key: "super+BackSpace" }, { action: "key", key: "ctrl+q" },
              { action: "key", key: "alt+F4" }, { action: "key", key: "super+w" },

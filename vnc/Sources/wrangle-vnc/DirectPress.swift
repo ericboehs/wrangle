@@ -317,7 +317,8 @@ extension ThisMac {
                     let app = FrontApp(expected, keeps: !rest.isEmpty)
                     // What is typed next goes to a list only after the mouse clicked there.
                     outcome = try await DirectPress.run(
-                        query, rows: rest.isEmpty && later.isEmpty, alone: rest.isEmpty && later.isEmpty && previous == nil,
+                        query, rows: rest.isEmpty && later.isEmpty,
+                        alone: rest.isEmpty && later.isEmpty && previous == nil && opening,
                         sound: NamedElements.bySound ? DirectPress.Sound(groups: NamedElements.groups) : nil,
                         next: next, in: app, lap: { trace.add($0, $1) })
                     screen = app.screen

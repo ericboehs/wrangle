@@ -330,7 +330,8 @@ public struct NamedTree: Sendable {
         "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "always", "trust", "authorize",
         "shut\\s+down", "restart", "force\\s+quit", "quit", "sign[\\s-]*out", "log[\\s-]*out", "merge", "deploy", "approve", "accept", "run",
         "confirm", "connect", "enable", "disable", "cut", "paste", "retry", "regenerate",
-        #"(?:cancel|end|close|deactivate)\s+(?:\w+\s+){0,2}(?:subscription|membership|account|trial|booking|reservation|appointment)s?"#,
+        "(?:cancel|end|close|deactivate)[[:space:]]+(?:[^[:space:]]+[[:space:]]+){0,4}(?:subscription|membership|account|trial|booking|reservation|appointment)s?",
+        "cancel[[:space:]]+(?:[^[:space:]]+[[:space:]]+){0,4}plan",
     ]
     private static func pattern(_ words: [String]) -> NSRegularExpression {
         try! NSRegularExpression(pattern: #"(?i)\b(?:"# + words.joined(separator: "|") + #")\b"#)

@@ -10,6 +10,8 @@ module Wrangle
   # `wrangle agent` (AgentRun); after a yes the extension calls again from that step, so a step already done never runs
   # twice. Only `wrangle agent` gives the yes, bound to the digest of that one step; the model only ever sets REQUEST.
   class AgentTool
+    # How the Mac tool ends the line of a step that showed nothing (VNCBatchReport.nothingChanged).
+    NOTHING_CHANGED = ", but nothing on the screen changed"
     ASK = 4
     CHECKABLE = %w[click key type].freeze
     # Not a failure: the user is speaking. Told apart from 0 so no later step runs.
@@ -122,8 +124,13 @@ module Wrangle
     # A click on a name the user said may be a press without the mouse. All the Mac tool's checks run then too, and what
     # it is not sure of goes to the mouse. Never after a yes or a right click, which are for the click they were for.
     def said(guard, checked, waive)
-      waive.empty? && !@run.menu && guard.said_click?(checked) ? ["--said"] : []
+      return [] unless waive.empty? && !@run.menu && guard.said_click?(checked)
+
+      # Some apps take a press and do nothing: the mouse has the next try.
+      @run.unproven == name(checked) ? [] : ["--said"]
     end
+
+    def name(checked) = checked.step["says"].to_s.downcase.split.join(" ")
 
     # The guard's reasons alone would leave the Mac tool's to be asked one at a time, a yes each: its checks run
     # first with --check-only, which sends nothing, so the user is asked once about all of them.
@@ -152,9 +159,11 @@ module Wrangle
     def mac(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
+      said = said(guard, checked, waive)
       out, err, status = @mac.call(guard.look + guard.strict(checked) + waive + after_right_click(checked) +
-                                   said(guard, checked, waive) + batch)
+                                   said + batch)
       $stdout.print(@out = out)
+      @run.unproven = name(checked) if said.any? && out.include?(NOTHING_CHANGED)
       [err, status]
     end
 

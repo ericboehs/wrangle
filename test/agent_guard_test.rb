@@ -37,7 +37,9 @@ class AgentGuardTest < Minitest::Test
     labels = %w[delete send buy pay purchase remove erase empty submit post restart order checkout subscribe
                 unsubscribe transfer install allow trust authorize discard trash reset publish merge deploy]
     labels += ["Shut Down", "don't save", "Don’t Save", "Check out", "Checkout", "Repost", "Retweet", "Reply",
-               "Force Quit", "Uninstall", "Cancel Subscription", "Cancel your free trial", "Close account"]
+               "Force Quit", "Uninstall", "Cancel Subscription", "Cancel your free trial", "Close account",
+               "Cancel Disney+ subscription", "Cancel 30-day trial", "Cancel my Apple Music family subscription",
+               "Cancel plan", "Cancel\u00a0subscription"]
     labels.each do |label|
       ["click", "double click"].each do |verb|
         blocked(%(open Notes then type hi then #{verb} "Please #{label.upcase}…"))

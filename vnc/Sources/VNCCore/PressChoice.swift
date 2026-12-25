@@ -34,6 +34,7 @@ public enum PressDecline: String, Error, Equatable, Sendable {
     case changed = "it changed while it was read"
     case notTaken = "the app did not take it"
     case otherWords = "the words heard may mean something else"
+    case notWritten = "the screen does not show those words on it"
     case asks = "a check of the agent's has a question"
 
     /// The app's windows were not read, or nothing there has that name. For any other reason something may have it, and then
@@ -138,8 +139,8 @@ public enum PressAnswer: Equatable, Sendable {
     public init(_ error: AXError) {
         switch error {
         case .success: self = .sent
-        case .actionUnsupported, .attributeUnsupported, .invalidUIElement: self = .notSent
-        // Also whatever is not known here: a second press is worse than none.
+        case .actionUnsupported, .attributeUnsupported: self = .notSent
+        // Also a control that is gone, as the press itself may have done that, and whatever is not known here: a second press is worse than none.
         default: self = .maybe
         }
     }

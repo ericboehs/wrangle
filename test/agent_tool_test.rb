@@ -178,6 +178,12 @@ class AgentToolTest < Minitest::Test
     assert(@calls.all? { strict?(_1) && _1.include?("--require-front") && _1.include?("--shot") })
   end
 
+  def test_a_press_that_showed_nothing_is_not_tried_again_without_the_mouse
+    @answers << ["step 1 click \"Earl\" ok, but nothing on the screen changed\n", "", Status.new(0)]
+    3.times { |i| run_tool(%(click "#{i == 2 ? "Rose" : "Earl"}"), spoken: "click Earl, then Rose") }
+    assert_equal [true, false, true], said_flags
+  end
+
   def test_any_other_click_goes_by_the_mouse
     { 'click "Study Bible"' => "open the study", 'click "Bible"' => "the bibles", 'click "x"' => "click x",
       'right click "Rose"' => "right click rose", 'double click "Rose"' => "double click rose",

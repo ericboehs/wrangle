@@ -14,9 +14,10 @@ public struct Sentences: Sendable {
     /// 2 chunks ≈ 0.5 s before the speech.
     public static let prerollChunks = 2
     public static let longest = 60 * rate
-    /// After a pause a chunk is only quiet when it is also this much lower than the loudest one. A faint word that the
-    /// detector misses may still be heard by the recognizer, and it may be “stop”.
-    static let faint: Float = 0.1
+    /// After a pause a chunk is only quiet when it is also no louder than twice the room before the speech, kept between
+    /// these parts of the loudest one. A faint word that the detector misses may still be heard by the recognizer, and it
+    /// may be “stop”. Wrongly not quiet costs only the head start.
+    static let faint: ClosedRange<Float> = 0.02...0.1
 
     public enum Event: Equatable, Sendable {
         case started
@@ -37,6 +38,7 @@ public struct Sentences: Sendable {
     private var quiet = 0
     private var paused = false
     private var loudest: Float = 0
+    private var room: Float = 0
 
     public init() {}
 
@@ -56,6 +58,7 @@ public struct Sentences: Sendable {
             started = preroll.first?.at ?? at
             speech = at
             current = preroll.flatMap(\.samples) + samples
+            room = preroll.map { Sentences.level($0.samples) }.min() ?? 0
             preroll = []
             quiet = 0
             paused = false
@@ -68,7 +71,7 @@ public struct Sentences: Sendable {
         var events = [Event]()
         let level = Sentences.level(samples)
         loudest = max(loudest, level)
-        if paused, !calm || level > loudest * Sentences.faint { events = [.resumed]; paused = false }
+        if paused, !calm || level > min(max(room * 2, loudest * Sentences.faint.lowerBound), loudest * Sentences.faint.upperBound) { events = [.resumed]; paused = false }
         guard quiet >= Sentences.quietChunks || sentence.count >= Sentences.longest else {
             current = sentence
             if calm, !paused { events.append(.paused(samples: sentence)); paused = true }

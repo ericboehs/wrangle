@@ -387,10 +387,10 @@ final class PressChoiceTests: XCTestCase {
 
     func testOnlyAPressThatWasCertainlyNotSentMayBeTriedAnotherWay() {
         XCTAssertEqual(PressAnswer(.success), .sent)
-        for error in [AXError.cannotComplete, .failure, .illegalArgument, .notImplemented, .apiDisabled] {
+        for error in [AXError.cannotComplete, .failure, .illegalArgument, .notImplemented, .apiDisabled, .invalidUIElement] {
             XCTAssertEqual(PressAnswer(error), .maybe, "\(error.rawValue)")
         }
-        for error in [AXError.actionUnsupported, .attributeUnsupported, .invalidUIElement] {
+        for error in [AXError.actionUnsupported, .attributeUnsupported] {
             XCTAssertEqual(PressAnswer(error), .notSent, "\(error.rawValue)")
         }
     }

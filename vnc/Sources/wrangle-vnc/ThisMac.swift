@@ -1198,6 +1198,13 @@ enum ThisMac {
         }
         let point = CGPoint(x: box.midX, y: box.midY)
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
+        // A button that approves something is judged by all its dialog says, and here only a strip of it was read.
+        guard !FocusGuard.isGeneric(linesAt(target)) else { throw PressDecline.asks }
+        // The words may be drawn somewhere else, with this only called so.
+        let inside = box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -2, dy: -2)
+        guard case .click(.says(let words), _, _) = step.action, VNCSays.places(query: words, in: onScreen).contains(where: {
+            inside.contains(CGPoint(x: (Double($0.x) + Double($0.w) / 2) / scale, y: (Double($0.y) + Double($0.h) / 2) / scale))
+        }) else { throw PressDecline.notWritten }
         guard try await preInput(step, to: target).isEmpty else { throw PressDecline.asks }
         // A cursor that blinks level with it is no other text: read again, twice and no more.
         for last in [false, true] {

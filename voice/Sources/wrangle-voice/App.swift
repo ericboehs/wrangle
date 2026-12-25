@@ -899,9 +899,15 @@ final class App: NSObject {
         try child.run()
         started()
         defer { end(child) }
-        let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
+        // Given up, as by “stop”, nobody waits for it to finish by itself.
+        let data = await withTaskCancellationHandler {
+            let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
+            await Task.detached { child.waitUntilExit() }.value
+            return data
+        } onCancel: {
+            Task { @MainActor in end(child) }
+        }
         let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        await Task.detached { child.waitUntilExit() }.value
         try Task.checkCancellation()
         // The tool that acts calls its caller a terminal; here the permission belongs to this app.
         let said = output.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")

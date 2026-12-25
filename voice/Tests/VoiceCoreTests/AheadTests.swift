@@ -40,8 +40,9 @@ private func events(_ probabilities: [Float], levels: [Float]? = nil) -> String 
     // It ends when it always did, but the words before the pause are not taken for all of it.
     #expect(events([0.9, 0.1, 0.1, 0.1], levels: [0.1, 0.05, 0.001, 0.02]) == "sp-rE")
     #expect(events([0.9, 0.1, 0.1, 0.1], levels: [0.1, 0.05, 0.02, 0.001]) == "sprpE")
+    #expect(events([0, 0.9, 0.1, 0.1, 0.1], levels: [0.001, 0.5, 0.05, 0.001, 0.04]) == "-sp-rE")
     // The noise of a room is no word.
-    #expect(events([0.9, 0.1, 0.1, 0.1], levels: [0.1, 0.05, 0.005, 0.005]) == "sp-E")
+    #expect(events([0, 0.9, 0.1, 0.1, 0.1], levels: [0.004, 0.1, 0.05, 0.005, 0.005]) == "-sp-E")
 }
 
 @Test func aSentenceCutInSpeechHasNoPauseAtItsEnd() {
@@ -53,7 +54,7 @@ private func events(_ probabilities: [Float], levels: [Float]? = nil) -> String 
 @Test func aPauseHoldsWhatWasSaidUpToIt() {
     var sentences = Sentences()
     var said = [Int]()
-    for probability: Float in [0, 0, 0.9, 0.9, 0.05, 0.05, 0.05] {
+    for probability: Float in [0.05, 0.05, 0.9, 0.9, 0.05, 0.05, 0.05] {
         for event in sentences.feed(chunk(probability / 10), probability: probability, at: .now) {
             switch event {
             case let .paused(samples), let .ended(samples, _, _, _): said.append(samples.count / Sentences.chunk)

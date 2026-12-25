@@ -618,8 +618,9 @@ differently for accessibility than on the screen gets it pressed by that name. `
 **The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
 there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
 whole name and only one control has it. All checks of the agent's clicks are made for it too, right up to the press: the
-text on the screen level with the control is read, and must look the same just before. With anything to ask, a word such as “OK” or
-“Open” in all the control says, a row of a list, a click after a right click or after a yes, or any case above that is the
+text on the screen level with the control is read, must show those words on it, and must look the same just before. With
+anything to ask, a word such as “OK” or “Open” in all the control says or shows, a press of that name that showed nothing,
+a row of a list, a click after a right click or after a yes, or any case above that is the
 mouse's, the mouse does it as before.
 
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app

@@ -12,6 +12,9 @@ enum NamedElements {
         let query: String
         let point: CGPoint
         let texts: [String]
+        /// Set for a click that found its name first and read only the control: it must be the very same, and nothing
+        /// unclear may be over it.
+        var target: NamedTarget?
     }
 
     static var picked: Picked?
@@ -157,10 +160,40 @@ enum NamedElements {
         }
     }
 
+    /// The one control on a page that the words can mean, with nothing over it. Reads all windows of the app that may show.
+    static func certain(_ query: String, in app: AXUIElement, stack: [CGRect], display: CGRect) -> Result<Picked, NamesDecline> {
+        picked = nil
+        sounded = nil
+        near = []
+        guard let window = element(copy(app, kAXFocusedWindowAttribute)), let front = ThisMac.frame(of: window)
+        else { return .failure(.unreadable) }
+        let others = (copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).filter {
+            !CFEqual($0, window) && copy($0, kAXMinimizedAttribute) as? Bool != true
+        }
+        // One whose place is not known is read too.
+        let showing = NamesFirst.uncovered(others.map { ThisMac.frame(of: $0) ?? .null }, by: front, stack: stack).map { others[$0] }
+        let (tree, elements) = walk([window] + showing, display: display, query: query, budget: 0.5)
+        switch tree.certain(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }) {
+        case .failure(let why): return .failure(why)
+        case .success(let target):
+            let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
+                               texts: tree.texts(of: target.index), target: target)
+            guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
+            else { return .failure(.covered) }
+            return .success(found)
+        }
+    }
+
     /// Reads the picked element again: it must still be there, still have that name, and be what a click there
     /// reaches. Returns everything it says now and said when picked. Throws when it is not the same any more.
     static func check(_ picked: Picked, hit: AXUIElement?, display: CGRect) throws -> [String] {
         let (tree, elements) = walk([picked.control], display: display, query: picked.query)
+        if let target = picked.target {
+            guard tree.stands(target, picked.query), elements.contains(where: { CFEqual($0, picked.element) })
+            else { throw NamesDecline.changed }
+            guard let hit, isReached(picked, by: hit, display: display) else { throw NamesDecline.covered }
+            return picked.texts
+        }
         guard let index = elements.firstIndex(where: { CFEqual($0, picked.element) }),
             let shown = tree.nodes[index].shown, shown.contains(picked.point),
             NamedTree.names(picked.query, tree.nodes[index])
@@ -176,6 +209,9 @@ enum NamedElements {
     /// to know that nothing covers it: a page answers for whatever it does not tell of.
     private static func isReached(_ picked: Picked, by hit: AXUIElement, display: CGRect) -> Bool {
         if climbs(from: hit, to: picked.control) { return true }
+        // Something around it answers for a cover the page does not tell of. A picture that says nothing of where it is may
+        // be the control's own only when that shows no text.
+        if let target = picked.target, !target.wordless || !isDrawing(hit) { return false }
         let around = climbs(from: picked.element, to: hit)
         guard around || isDrawing(hit) else { return false }
         if around, !inPage(picked.control) { return true }

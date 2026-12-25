@@ -10,9 +10,10 @@ public enum ClickEffect {
     /// Clicks and watches. True when something changed, false when nothing did, and nil when the screen was
     /// already moving by itself (a film, an animation), so that nothing can be said.
     ///
-    /// The pointer must be there already: what lights up under it is not the click's doing.
+    /// The pointer must be there already: what lights up under it is not the click's doing. `first`: a picture from then,
+    /// and when it was taken, to compare the first look with.
     public static func watch(
-        x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0,
+        x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0, first: (picture: Framebuffer, at: Date)? = nil,
         look: () async throws -> Framebuffer,
         click: () async throws -> Void,
         elsewhere: () -> Bool = { false },
@@ -21,10 +22,13 @@ public enum ClickEffect {
         func differ(_ before: Framebuffer, _ after: Framebuffer) -> Bool {
             changed(before: before, after: after, x: x, y: y, scale: scale, ignoringTop: ignoringTop)
         }
-        var before = try await look()
+        var before: Framebuffer
+        if let first { before = first.picture } else { before = try await look() }
+        var wait = first.map { max(0, 0.1 - Date().timeIntervalSince($0.at)) } ?? 0.1
         var steady = false
         for _ in 0..<4 where !steady {
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            wait = 0.1
             let next = try await look()
             steady = !differ(before, next)
             before = next

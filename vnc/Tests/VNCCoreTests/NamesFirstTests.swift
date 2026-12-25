@@ -1,0 +1,265 @@
+import CoreGraphics
+import XCTest
+
+@testable import VNCCore
+
+final class NamesFirstTests: XCTestCase {
+    private let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
+
+    private final class Item {
+        let node: NamedNode
+        let children: [Item]
+        init(_ role: String, _ names: [String] = [], help: String = "", subrole: String = "",
+             in frame: CGRect = CGRect(x: 100, y: 100, width: 160, height: 30), enabled: Bool = true, holds children: [Item] = []) {
+            node = NamedNode(role: role, subrole: subrole, names: names, help: help, frame: frame, enabled: enabled)
+            self.children = children
+        }
+    }
+
+    private func at(_ x: Double, _ y: Double, _ w: Double = 160, _ h: Double = 30) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
+
+    private func walk(_ roots: [Item], limit: Int = 1000) -> NamedTree {
+        NamedTree.walk(roots, display: display, limit: limit, expired: { false }, read: { ($0.node, $0.children) }).tree
+    }
+
+    private func page(_ items: [Item], beside: [Item] = [], title: String = "GitHub") -> [Item] {
+        [Item("AXWindow", [title], in: at(0, 0, 900, 700), holds: beside + [Item("AXWebArea", in: at(0, 60, 900, 640), holds: items)])]
+    }
+
+    private func link(_ name: String, shows: String? = nil, in frame: CGRect = CGRect(x: 100, y: 100, width: 160, height: 30),
+                      enabled: Bool = true, help: String = "") -> Item {
+        let inside = shows.map { [Item("AXStaticText", [$0], in: frame.insetBy(dx: 10, dy: 5))] } ?? []
+        return Item("AXLink", [name], help: help, in: frame, enabled: enabled, holds: inside)
+    }
+
+    private func why(_ query: String, _ tree: NamedTree, loaded: Bool = true) -> NamesDecline? {
+        guard case .failure(let reason) = tree.certain(query, loaded: { _ in loaded }) else { return nil }
+        return reason
+    }
+
+    private func target(_ query: String, _ tree: NamedTree) throws -> NamedTarget {
+        try tree.certain(query, loaded: { _ in true }).get()
+    }
+
+    // MARK: The tree
+
+    func testTheOnlyLinkThatHasTheWordsIsCertain() throws {
+        let tree = walk(page([link("Billing and licensing", shows: "Billing and licensing"), link("Emails", shows: "Emails", in: at(100, 200))]))
+        let found = try target("billing", tree)
+        XCTAssertEqual(tree.nodes[found.control].role, "AXLink")
+        XCTAssertEqual(found.box, at(100, 100))
+        XCTAssertEqual(found.point, CGPoint(x: 180, y: 115))
+        XCTAssertFalse(found.wordless)
+        XCTAssertEqual(why("licen", tree), .noName)
+    }
+
+    func testTheWordsAnywhereElseLeaveItToTheScreen() {
+        let one = link("Billing and licensing")
+        let others = [
+            link("Billing", in: at(100, 200)), Item("AXHeading", ["Billing"], in: at(100, 200)),
+            Item("AXStaticText", ["See billing below"], in: at(100, 200)), Item("AXButton", ["Edit"], help: "Billing", in: at(100, 200)),
+            Item("AXImage", ["Billing"], in: at(100, 200)), link("Billing", in: at(100, 200), enabled: false),
+        ]
+        // The whole name of one is no reason to leave out the other, which a person may have meant.
+        for other in others { XCTAssertNotNil(why("billing", walk(page([one, other]))), other.node.role) }
+        XCTAssertEqual(why("billing", walk(page([one, link("Billing plans", in: at(100, 200))]))), .several)
+        XCTAssertEqual(why("billing", walk(page([one], beside: [Item("AXRadioButton", ["Billing tab"], in: at(100, 20))]))), .several)
+        XCTAssertEqual(why("billing", walk(page([one], title: "Billing"))), .several)
+        // Another window of the app.
+        XCTAssertEqual(why("billing", walk(page([one]) + page([link("Billing plans", in: at(100, 200))]))), .several)
+        // Nobody sees it there.
+        XCTAssertNil(why("billing", walk(page([one, link("Billing", in: at(100, 2000))]))))
+    }
+
+    func testOnlyATreeThatIsWholeAndLoadedCounts() {
+        let items = page([link("Billing")])
+        XCTAssertNil(why("billing", walk(items)))
+        XCTAssertEqual(why("billing", walk(items, limit: 2)), .cutShort)
+        XCTAssertEqual(why("billing", walk(items), loaded: false), .loading)
+        XCTAssertEqual(why("billing", walk(page([]))), .loading)
+        XCTAssertEqual(why("billing", walk(page([link("Billing"), Item("AXRow", in: at(100, 200, 100, 0))]))), .cutShort)
+    }
+
+    func testTurnedOffPartlyHiddenOrRiskyIsNotCertain() {
+        XCTAssertEqual(why("billing", walk(page([link("Billing", enabled: false)]))), .disabled)
+        XCTAssertEqual(why("billing", walk(page([link("Billing", in: at(100, 685))]))), .partShown)
+        XCTAssertEqual(why("billing", walk(page([link("Billing", in: at(100, 100, 300, 300))]))), .size)
+        XCTAssertEqual(why("billing", walk(page([link("Delete billing")]))), .risky)
+        XCTAssertEqual(why("billing", walk(page([link("Billing", shows: "Delete it")]))), .risky)
+        XCTAssertEqual(why("billing", walk(page([link("Billing", help: "Cancel your subscription")]))), .risky)
+        XCTAssertNil(why("delete billing", walk(page([link("Delete billing")]))))
+    }
+
+    func testFieldsRowsMenusAndWhatIsNotOnAPageAreLeft() {
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXRow", "AXCell", "AXGroup", "AXStaticText", "AXMenuItem", "AXSlider"] {
+            XCTAssertNotNil(why("billing", walk(page([Item(role, ["Billing"])]))), role)
+        }
+        XCTAssertNotNil(why("billing", walk(page([Item("AXButton", ["Billing"], subrole: "AXSecureTextField")]))))
+        XCTAssertEqual(why("billing", walk(page([Item("AXGroup")], beside: [Item("AXButton", ["Billing"], in: at(100, 20))]))), .notOnPage)
+        let menu = Item("AXMenu", in: at(300, 300), holds: [Item("AXMenuItem", ["Copy"], in: at(300, 300))])
+        XCTAssertEqual(why("billing", walk(page([link("Billing"), menu]))), .menu)
+        XCTAssertEqual(why("billing", walk(page([link("Billing")], beside: [Item("AXSheet", in: at(200, 200))]))), .dialog)
+        // A control in a control.
+        let nested = Item("AXButton", ["Billing"], holds: [link("More", in: at(200, 105, 30, 20))])
+        XCTAssertEqual(why("billing", walk(page([nested]))), .kind)
+    }
+
+    func testAnIconHasNoText() throws {
+        let icon = Item("AXButton", ["Open menu"], in: at(100, 100, 32, 32), holds: [Item("AXImage", in: at(108, 108, 16, 16))])
+        XCTAssertTrue(try target("open menu", walk(page([icon]))).wordless)
+        XCTAssertFalse(try target("open menu", walk(page([link("Open menu", shows: "Menu")]))).wordless)
+    }
+
+    // MARK: Read again with the mouse there
+
+    func testItMustStillBeTheSameInTheSamePlace() throws {
+        let found = try target("billing", walk(page([link("Billing", shows: "Billing")])))
+        XCTAssertTrue(walk([link("Billing", shows: "Billing")]).stands(found, "billing"))
+        // Lifted by a hover.
+        XCTAssertTrue(walk([link("Billing", shows: "Billing", in: at(100, 97))]).stands(found, "billing"))
+        let others = [
+            link("Billing", shows: "Billing", in: at(100, 120)), link("Billing", shows: "Delete"), link("Billing plans", shows: "Billing"),
+            link("Billing", shows: "Billing", enabled: false), link("Billing", shows: "Billing", help: "Sends it"),
+            Item("AXButton", ["Billing"], holds: [Item("AXStaticText", ["Billing"])]),
+        ]
+        for now in others { XCTAssertFalse(walk([now]).stands(found, "billing")) }
+        XCTAssertFalse(walk([link("Billing", shows: "Billing")], limit: 1).stands(found, "billing"))
+        XCTAssertFalse(NamedTree().stands(found, "billing"))
+    }
+
+    // MARK: Other windows
+
+    func testOnlyWindowsBehindTheOneInFrontAreLeftOut() {
+        let front = at(0, 0, 900, 700), panel = at(50, 50, 200, 200), wide = at(500, 0, 800, 700)
+        XCTAssertEqual(NamesFirst.uncovered([panel], by: front, stack: [front, panel]), [])
+        XCTAssertEqual(NamesFirst.uncovered([panel], by: front, stack: [panel, front]), [0])
+        XCTAssertEqual(NamesFirst.uncovered([wide, panel], by: front, stack: [front, wide, panel]), [0])
+        XCTAssertEqual(NamesFirst.uncovered([front], by: front, stack: [front, front]), [])
+        // Not known to be behind it.
+        XCTAssertEqual(NamesFirst.uncovered([panel], by: front, stack: [front]), [0])
+        XCTAssertEqual(NamesFirst.uncovered([panel], by: front, stack: [panel]), [0])
+        XCTAssertEqual(NamesFirst.uncovered([.null], by: front, stack: [front]), [0])
+    }
+
+    // MARK: What is drawn
+
+    private let box = CGRect(x: 100, y: 60, width: 320, height: 60)
+
+    /// White, with these marks in black.
+    private func picture(_ marks: [CGRect]) -> Framebuffer {
+        var frame = Framebuffer(width: 600, height: 200)
+        frame.putImage(x: 0, y: 0, width: 600, height: 200, pixels: [UInt32](repeating: 0xFFFF_FFFF, count: 120_000))
+        for mark in marks {
+            let (width, height) = (Int(mark.width), Int(mark.height))
+            frame.putImage(x: Int(mark.minX), y: Int(mark.minY), width: width, height: height,
+                           pixels: [UInt32](repeating: 0xFF00_0000, count: width * height))
+        }
+        return frame
+    }
+
+    /// Words of 10 pixels a letter.
+    private func line(_ text: String, x: Int = 150, y: Int = 76, confidence: Double = 1) -> OCRLine {
+        var words: [OCRWord] = []
+        var left = x
+        for word in text.split(separator: " ") {
+            words.append(OCRWord(text: String(word), confidence: 1, x: left, y: y, w: word.count * 10, h: 28))
+            left += word.count * 10 + 10
+        }
+        return OCRLine(text: text, confidence: confidence, x: x, y: y, w: left - 10 - x, h: 28, words: words)
+    }
+
+    private func doubts(_ lines: [OCRLine], marks: [CGRect] = [], on box: CGRect? = nil, wordless: Bool = false) -> NamesDecline? {
+        let ink = lines.map { CGRect(x: $0.x, y: $0.y + 4, width: $0.w, height: 20) }
+        return NamesFirst.doubts("billing", lines: lines, picture: picture(ink + marks), box: box ?? self.box, scale: 2, wordless: wordless)
+    }
+
+    func testTheWordsMustBeDrawnOnIt() {
+        XCTAssertNil(doubts([line("Billing and licensing")]))
+        XCTAssertEqual(doubts([line("Next")]), .otherWords)
+        XCTAssertEqual(doubts([line("Next")], wordless: true), .otherWords)
+        XCTAssertEqual(doubts([line("Delete billing")]), .risky)
+        XCTAssertEqual(doubts([line("Billing", y: 60), line("Delete it", y: 92)]), .risky)
+        XCTAssertEqual(doubts([line("Billing", confidence: 0.3)]), .unread)
+        // Below it, or beside it on the same line.
+        XCTAssertEqual(doubts([line("Billing", y: 150)], marks: [CGRect(x: 150, y: 80, width: 60, height: 20)]), .unread)
+        XCTAssertEqual(doubts([line("Emails", x: 110), line("Billing", x: 440)]), .otherWords)
+    }
+
+    func testOfALineThatGoesOnOnlyTheWordsOnItCount() {
+        XCTAssertNil(doubts([line("Billing and more of Delete", x: 280)], on: CGRect(x: 270, y: 60, width: 130, height: 60)))
+        XCTAssertEqual(doubts([line("Billing and more", x: 280)], on: CGRect(x: 320, y: 60, width: 130, height: 60)), .unread)
+        // No box for a word: it may be on it.
+        var broken = line("Billing and more", x: 380)
+        broken.words = []
+        XCTAssertEqual(doubts([broken]), .unread)
+    }
+
+    func testTextThatWasMissedIsNoticed() {
+        // An icon beside the word, then a word where nothing was read, beside it and below it.
+        XCTAssertNil(doubts([line("Billing")], marks: [CGRect(x: 108, y: 74, width: 32, height: 32)]))
+        XCTAssertEqual(doubts([line("Billing")], marks: [CGRect(x: 300, y: 80, width: 60, height: 20)]), .unread)
+        XCTAssertEqual(doubts([line("Billing")], marks: [CGRect(x: 150, y: 124, width: 60, height: 20)],
+                              on: CGRect(x: 100, y: 40, width: 320, height: 120)), .unread)
+    }
+
+    func testNoTextIsOnlyRightForAnIcon() {
+        let icon = CGRect(x: 100, y: 60, width: 64, height: 64), mark = CGRect(x: 116, y: 76, width: 32, height: 32)
+        XCTAssertNil(doubts([], marks: [mark], on: icon, wordless: true))
+        XCTAssertEqual(doubts([], marks: [mark], on: icon, wordless: false), .unread)
+        XCTAssertEqual(doubts([], marks: [mark], on: CGRect(x: 100, y: 60, width: 110, height: 64), wordless: true), .unread)
+        // Nothing is drawn there at all.
+        XCTAssertEqual(doubts([], on: icon, wordless: true), .covered)
+    }
+
+    func testTheSmallPictureIsNeverLowAndStaysInside() throws {
+        let boxes = [CGRect(x: 401, y: 501, width: 100, height: 40), CGRect(x: 0, y: 0, width: 60, height: 30),
+                     CGRect(x: 1900, y: 1560, width: 100, height: 40), CGRect(x: 0, y: 700, width: 2000, height: 300)]
+        for box in boxes {
+            let areas = try XCTUnwrap(NamesFirst.areas(of: box, scale: 2, width: 2000, height: 1600))
+            let small = areas.small
+            XCTAssertTrue(small.inside(width: 2000, height: 1600))
+            XCTAssertGreaterThanOrEqual(small.height, 160)
+            XCTAssertTrue(CGRect(x: small.x, y: small.y, width: small.width, height: small.height).contains(box))
+            XCTAssertEqual([small.x % 2, small.y % 2, small.width % 2, small.height % 2], [0, 0, 0, 0])
+            XCTAssertEqual(areas.strip, Framebuffer.Rect(x: 0, y: small.y, width: 2000, height: small.height))
+        }
+        XCTAssertNil(NamesFirst.areas(of: CGRect(x: 1950, y: 0, width: 100, height: 40), scale: 2, width: 2000, height: 1600))
+    }
+
+    func testChangesBesideTheSmallPictureAreToldApart() {
+        let small = Framebuffer.Rect(x: 100, y: 0, width: 200, height: 200), was = picture([])
+        XCTAssertTrue(NamesFirst.alike(was, picture([CGRect(x: 150, y: 50, width: 20, height: 20)]), beside: small))
+        XCTAssertFalse(NamesFirst.alike(was, picture([CGRect(x: 90, y: 50, width: 20, height: 20)]), beside: small))
+        XCTAssertFalse(NamesFirst.alike(was, picture([CGRect(x: 500, y: 50, width: 20, height: 20)]), beside: small))
+        XCTAssertTrue(NamesFirst.alike(was, was, beside: Framebuffer.Rect(x: 0, y: 0, width: 600, height: 200)))
+    }
+
+    // MARK: The effect
+
+    private func watch(_ looks: [Framebuffer], first: Framebuffer) async throws -> (changed: Bool?, before: Int) {
+        var left = looks
+        var seen = 0
+        var before = 0
+        let changed = try await ClickEffect.watch(
+            x: 120, y: 70, first: (first, Date()),
+            look: {
+                seen += 1
+                return left.count > 1 ? left.removeFirst() : left[0]
+            },
+            click: { before = seen })
+        return (changed, before)
+    }
+
+    func testAPictureTakenWithTheMouseThereIsTheFirstLook() async throws {
+        let plain = picture([]), lit = picture([CGRect(x: 100, y: 60, width: 80, height: 20)])
+        let still = try await watch([plain], first: plain)
+        XCTAssertEqual(still.changed, false)
+        XCTAssertEqual(still.before, 1)
+        // What lights up late, but before the click, is not the click's doing.
+        let hover = try await watch([lit], first: plain)
+        XCTAssertEqual(hover.changed, false)
+        XCTAssertEqual(hover.before, 2)
+        let worked = try await watch([plain, lit], first: plain)
+        XCTAssertEqual(worked.changed, true)
+    }
+}

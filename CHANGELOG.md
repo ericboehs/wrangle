@@ -40,6 +40,11 @@
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- A plain click on a web page (“click billing” by voice, or `wrangle do`; not the agent's) looks for the control by its
+  accessibility name first, and reads only the screen's text on it instead of the whole screen twice. The mouse still
+  clicks, after all the usual checks. It has to be the only thing in the window that says the words, on a page that has
+  loaded, and show them too; whatever is in doubt goes the way it did before. `--mouse` and `WRANGLE_DIRECT_PRESS=0` turn
+  it off. Known limit: the same words in a picture, or typed into a field, are not noticed.
 - `WRANGLE_CLICK_TRACE=1` gives the stages of a click by the mouse too, as on every web page. A picture's text is used
   again only when every pixel is the same.
 - The voice agent's plain click on a name that you said yourself is a press too, after all its usual checks. It reads only

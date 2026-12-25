@@ -1,0 +1,243 @@
+import CoreGraphics
+import Foundation
+
+/// A plain click on a web page that finds its control by the name accessibility gives it and reads only the screen's text
+/// on that control, not the whole screen. It is for what is certain alone: whatever is in doubt before the button goes
+/// down is a `NamesDecline`, and then the screen is read as for any other click, as if nobody had looked.
+///
+/// For the trace, so none ever holds a name.
+public enum NamesDecline: String, Error, Equatable, Sendable {
+    case unreadable = "the window cannot be read"
+    case cutShort = "the window could not be read whole in time"
+    case loading = "the page is still loading"
+    case dialog = "a dialog or sheet is up"
+    case menu = "a menu is open"
+    case noName = "nothing has that name"
+    case several = "more than one thing says that"
+    case disabled = "it is turned off"
+    case kind = "a kind of control this is not for"
+    case notOnPage = "it is not on a web page"
+    case partShown = "only a part of it shows"
+    case size = "too large or too small"
+    case risky = "it says more that is risky"
+    case covered = "something else is at its middle"
+    case noPicture = "no picture of it"
+    case unread = "its text could not be read for sure"
+    case otherWords = "it shows other words"
+    case changed = "it changed"
+}
+
+/// The one control a click by its words can only mean, as the tree gave it.
+public struct NamedTarget: Equatable, Sendable {
+    /// What has the name, and the control it is in: often a link and the text inside.
+    public let index: Int
+    public let control: Int
+    /// All of the control, on the screen.
+    public let box: CGRect
+    /// The middle of what has the name.
+    public let point: CGPoint
+    let role: String
+    /// All that the control and what is in it say of themselves.
+    let said: [String]
+    /// The tree knows of no text in it, only of a name.
+    public let wordless: Bool
+}
+
+extension NamedTree {
+    /// What this clicks. No row, field or menu item.
+    static let clicked = pressed.union(["AXPopUpButton", "AXMenuButton"])
+
+    private func isOther(_ index: Int) -> Bool {
+        let node = nodes[index]
+        return Self.controls.contains(node.role) || Self.rows.contains(node.role)
+            || FocusGuard.textRoles.contains(node.role) || node.subrole == "AXSecureTextField"
+    }
+
+    private func said(of control: Int) -> [String] {
+        FocusGuard.nonBlank(within(control).flatMap { nodes[$0].names + [nodes[$0].value, nodes[$0].help] })
+    }
+
+    /// The only control `query` can mean, by the rules of any click by name, on a page that was read whole, with the words
+    /// nowhere else in the tree. `loaded`: whether a web area says that it has loaded.
+    public func certain(_ query: String, loaded: (Int) -> Bool) -> Result<NamedTarget, NamesDecline> {
+        guard complete, !hollow else { return .failure(.cutShort) }
+        let shown = nodes.indices.filter { nodes[$0].shown != nil }
+        guard !awaitsPage, shown.allSatisfy({ nodes[$0].role != "AXWebArea" || loaded($0) }) else { return .failure(.loading) }
+        guard !shown.contains(where: { nodes[$0].role == "AXMenu" }) else { return .failure(.menu) }
+        let index: Int
+        switch choose(query, strict: false) {
+        case .found(let found): index = found
+        case .several: return .failure(.several)
+        case .none: return .failure(.noName)
+        case .refused: return .failure(candidates(query).off ? .disabled : .risky)
+        }
+        guard let control = ([index] + ancestors(of: index)).first(where: isOther), Self.clicked.contains(nodes[control].role),
+            nodes[control].subrole != "AXSecureTextField"
+        else { return .failure(.kind) }
+        let around = ancestors(of: control), inside = within(control)
+        guard around.contains(where: { nodes[$0].role == "AXWebArea" }) else { return .failure(.notOnPage) }
+        guard !around.contains(where: { Self.controls.contains(nodes[$0].role) }),
+            !inside.contains(where: { $0 != control && isOther($0) })
+        else { return .failure(.kind) }
+        guard inside.allSatisfy({ nodes[$0].enabled }) else { return .failure(.disabled) }
+        // Also a heading or plain text, and a tab or window of that name: a person may mean any of them.
+        let own = Set(inside).union(twice())
+        guard shown.allSatisfy({ own.contains($0) || Self.match(query, anyOf: nodes[$0].names + [nodes[$0].value, nodes[$0].help]) == nil })
+        else { return .failure(.several) }
+        guard shown.allSatisfy({
+            around.contains($0) || !(nodes[$0].role == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(nodes[$0].subrole))
+        }) else { return .failure(.dialog) }
+        guard let box = nodes[control].shown, let place = nodes[index].shown, Self.near(box, nodes[control].frame, by: 1),
+            Self.near(place, nodes[index].frame, by: 1), box.insetBy(dx: -1, dy: -1).contains(CGPoint(x: place.midX, y: place.midY))
+        else { return .failure(.partShown) }
+        guard box.width >= 4, box.height >= 4, box.height <= 160 else { return .failure(.size) }
+        let said = said(of: control)
+        guard Self.unsaid(query, in: said, strict: false) == nil else { return .failure(.risky) }
+        let text = inside.contains { at in
+            let node = nodes[at]
+            guard !FocusGuard.nonBlank(node.names + [node.value]).isEmpty else { return false }
+            return ["AXStaticText", "AXHeading"].contains(node.role) || !node.value.isEmpty
+                || (node.titled && box.width >= Double(node.names.first?.count ?? 0) * 5)
+        }
+        return .success(NamedTarget(index: index, control: control, box: box, point: CGPoint(x: place.midX, y: place.midY),
+                                    role: nodes[control].role, said: said, wordless: !text))
+    }
+
+    /// Whether this, which is `target`'s control read again by itself, is still the same in the same place. A hover may
+    /// lift it by a few points.
+    public func stands(_ target: NamedTarget, _ query: String) -> Bool {
+        guard complete, let control = nodes.first else { return false }
+        return control.role == target.role && Self.near(control.frame, target.box, by: ClickPlace.lift + 1)
+            && control.shown?.contains(target.point) == true && nodes.allSatisfy(\.enabled)
+            && said(of: 0) == target.said && nodes.contains { Self.names(query, $0) }
+    }
+
+    private static func near(_ one: CGRect, _ other: CGRect, by most: CGFloat) -> Bool {
+        [one.minX - other.minX, one.minY - other.minY, one.maxX - other.maxX, one.maxY - other.maxY].allSatisfy { abs($0) <= most }
+    }
+}
+
+public enum NamesFirst {
+    /// Which of the app's other windows may show anything beside the one in front. `stack`: all of the app's windows on
+    /// the screen, from the front. One that is not in it is read all the same.
+    public static func uncovered(_ others: [CGRect], by front: CGRect, stack: [CGRect]) -> [Int] {
+        let at = stack.firstIndex { WindowFrames.same($0, front) }
+        return others.indices.filter { index in
+            guard let at, let place = stack.firstIndex(where: { WindowFrames.same($0, others[index]) }) else { return true }
+            return place < at || !front.insetBy(dx: -2, dy: -2).contains(others[index])
+        }
+    }
+
+    /// The parts of the picture for a control: `small`, whose text is read, and `strip`, the same but as wide as the picture,
+    /// to notice what changes level with it. `box`: the control, in pixels. A very low picture sometimes reads as empty, so
+    /// neither is lower than 80 points. Nil when the control is not all in the picture.
+    public static func areas(of box: CGRect, scale: Double, width: Int, height: Int) -> (small: Framebuffer.Rect, strip: Framebuffer.Rect)? {
+        guard CGRect(x: 0, y: 0, width: width, height: height).contains(box) else { return nil }
+        let step = max(1, Int(scale.rounded(.up)))
+        func span(_ from: CGFloat, _ to: CGFloat, margin: Double, least: Double, all: Int) -> (at: Int, length: Int) {
+            let wanted = max(to - from + 2 * margin * scale, least * scale)
+            let length = min(all, (Int(wanted.rounded(.up)) + step - 1) / step * step + step)
+            let at = min(max(0, Int((from + to - CGFloat(length)) / 2)), all - length)
+            return (at / step * step, length)
+        }
+        let x = span(box.minX, box.maxX, margin: 24, least: 240, all: width)
+        let y = span(box.minY, box.maxY, margin: 16, least: 80, all: height)
+        return (.init(x: x.at, y: y.at, width: x.length, height: y.length), .init(x: 0, y: y.at, width: width, height: y.length))
+    }
+
+    /// Whether two pictures of the strip look the same to the left and right of the small part.
+    public static func alike(_ one: Framebuffer, _ other: Framebuffer, beside small: Framebuffer.Rect) -> Bool {
+        let right = small.x + small.width
+        return [Framebuffer.Rect(x: 0, y: 0, width: small.x, height: one.height),
+                Framebuffer.Rect(x: right, y: 0, width: one.width - right, height: one.height)].allSatisfy {
+            $0.width <= 0 || ClickEffect.alike(one.cropped(to: $0), other.cropped(to: $0))
+        }
+    }
+
+    /// Why what is drawn on the control does not settle it, or nil. The name does not prove what it shows: a link called
+    /// "Next" may read "Delete account". `lines`: the text of `picture`; `box`: the control in it, in pixels.
+    public static func doubts(_ query: String, lines: [OCRLine], picture: Framebuffer, box: CGRect, scale: Double,
+                              wordless: Bool) -> NamesDecline? {
+        guard !ClickEffect.isBlank(box, in: picture) else { return .covered }
+        guard let read = text(of: lines, on: box, slack: 3 * scale) else { return .unread }
+        guard !read.isEmpty else {
+            // Text that was missed is wider than it is high; an icon is not.
+            let icon = max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
+            return wordless && icon ? nil : .unread
+        }
+        guard !VNCSays.places(query: query, in: read).isEmpty else { return .otherWords }
+        let texts = read.map(\.text)
+        guard NamedTree.unsaid(query, in: texts + [texts.joined(separator: " ")], strict: false) == nil else { return .risky }
+        return missed(read, in: picture, box: box, scale: scale) ? .unread : nil
+    }
+
+    /// The words on the control. One line may go on to what is beside it. Nil when it is not clear whether a word is on it,
+    /// or what it is.
+    static func text(of lines: [OCRLine], on box: CGRect, slack: Double) -> [OCRLine]? {
+        let on = box.insetBy(dx: -slack, dy: -slack)
+        var found: [OCRLine] = []
+        for line in lines {
+            let place = CGRect(x: line.x, y: line.y, width: max(1, line.w), height: max(1, line.h))
+            let cut = place.intersection(box)
+            guard !cut.isNull, cut.height >= place.height / 4, cut.width > 0 else { continue }
+            guard line.confidence >= 0.5 else { return nil }
+            if on.contains(place) {
+                found.append(line)
+                continue
+            }
+            let tokens = line.text.split(whereSeparator: \.isWhitespace).map(String.init)
+            var words: [(text: String, boxes: [OCRWord])] = []
+            for (token, boxes) in zip(tokens, VNCSays.tokenWordBoxes(line: line)) {
+                guard !boxes.isEmpty else { return nil }
+                let all = VNCSays.unionBox(boxes, line: line)
+                let word = CGRect(x: all.x, y: all.y, width: max(1, all.w), height: max(1, all.h))
+                let part = word.intersection(on)
+                let share = part.isNull ? 0 : part.width * part.height / (word.width * word.height)
+                if share > 0.75 { words.append((token, boxes)) } else if share > 0.25 { return nil }
+            }
+            guard !words.isEmpty else { continue }
+            let boxes = words.flatMap(\.boxes), all = VNCSays.unionBox(boxes, line: line)
+            found.append(OCRLine(text: words.map(\.text).joined(separator: " "), confidence: line.confidence,
+                                 x: all.x, y: all.y, w: all.w, h: all.h, words: boxes))
+        }
+        return found
+    }
+
+    /// Whether something as wide as a word is drawn on the control where no text was read, above, below or beside the lines
+    /// that were. An icon beside a word is about as wide as the line is high.
+    static func missed(_ read: [OCRLine], in picture: Framebuffer, box: CGRect, scale: Double) -> Bool {
+        let inside = box.insetBy(dx: min(3 * scale, box.width / 4), dy: min(3 * scale, box.height / 4))
+        guard let high = read.map(\.h).min(), high > 0, let area = Framebuffer.Rect(
+            x: Int(inside.minX.rounded(.up)), y: Int(inside.minY.rounded(.up)), width: Int(inside.width), height: Int(inside.height)
+        ).clipped(width: picture.width, height: picture.height) else { return true }
+        let rows = area.y..<area.y + area.height, columns = area.x..<area.x + area.width
+        var counts: [UInt32: Int] = [:]
+        for y in rows { for x in columns { counts[picture.pixels[y * picture.width + x] & 0xFFFFFF, default: 0] += 1 } }
+        guard let ground = counts.max(by: { ($0.value, $0.key) < ($1.value, $1.key) })?.key else { return true }
+        let known = read.map { line in
+            (x: line.x - line.h / 2...line.x + max(0, line.w) + line.h / 2,
+             y: line.y - line.h * 3 / 10...line.y + max(0, line.h) + line.h * 3 / 10)
+        }
+        // Rows between two edges have the same lines on them.
+        let edges = Set([rows.lowerBound, rows.upperBound] + known.flatMap { [$0.y.lowerBound, $0.y.upperBound + 1] })
+            .filter { $0 >= rows.lowerBound && $0 <= rows.upperBound }.sorted()
+        let gap = max(1, high / 2), most = high * 8 / 5
+        for (top, bottom) in zip(edges, edges.dropFirst()) {
+            let here = known.filter { $0.y.contains(top) }.map(\.x)
+            var start: Int?
+            var last = 0
+            for x in columns where !here.contains(where: { $0.contains(x) }) {
+                guard (top..<bottom).contains(where: { differs(picture.pixels[$0 * picture.width + x], ground) }) else { continue }
+                if start == nil || x - last > gap { start = x }
+                last = x
+                if x - start! >= most { return true }
+            }
+        }
+        return false
+    }
+
+    private static func differs(_ a: UInt32, _ b: UInt32) -> Bool {
+        let shifts: [UInt32] = [16, 8, 0]
+        return shifts.contains { (shift: UInt32) -> Bool in abs(Int((a >> shift) & 0xFF) - Int((b >> shift) & 0xFF)) > 24 }
+    }
+}

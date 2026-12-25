@@ -625,7 +625,13 @@ A press is never sent twice, even when macOS says it may have failed. If nothing
 the result says so and a longer request stops there; say the same again by voice and the mouse does it. There is less time
 to say “stop” than with the mouse; risky words still ask first. An app is taken at its word: one that names a control
 differently for accessibility than on the screen gets it pressed by that name. `WRANGLE_DIRECT_PRESS=0`, or
-`wrangle voice --mouse`, makes every click go by the mouse.
+`wrangle voice --mouse`, makes every click go by the mouse, and reads the whole screen for each.
+
+On a web page a click that is the whole request goes by the mouse too, but the control is looked for by its accessibility
+name first, and only the screen's text on that control is read. That takes a page that has loaded and was read whole, one
+link, button, checkbox or tab on it that has the words, nothing else that says them, and nothing over it. The control must
+also show the words, unless it is an icon. Anything else, and anything in doubt before the button goes down, is read from
+the whole screen as before. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 
 **The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
 there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
@@ -1793,7 +1799,7 @@ change of only numbers or symbols, or to text that holds the old one (Ann to Joa
 | `WRANGLE_POINTER_WARP=1` | move the real cursor instead of the blue arrow |
 | `WRANGLE_OVERLAY_AUTOSTART=0` | only use an already running overlay |
 | `WRANGLE_OVERLAY_IDLE` | seconds without FIFO lines before the overlay quits (default 900; 0 keeps it running) |
-| `WRANGLE_DIRECT_PRESS=0` | `wrangle do` and voice click with the mouse only, never by accessibility |
+| `WRANGLE_DIRECT_PRESS=0` | `wrangle do` and voice click with the mouse only, never by accessibility, and read the whole screen first |
 | overlay (`lib/wrangle/macos/overlay.swift`) | a ripple for each click and a caption for keys and typed text; a secret field shows only a character count |
 | `WRANGLE_OVERLAY_CURSOR=1` | the overlay draws the arrow itself, for a VM window that shows the host's cursor instead of the guest's |
 

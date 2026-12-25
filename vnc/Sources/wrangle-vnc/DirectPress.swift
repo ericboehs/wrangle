@@ -348,6 +348,9 @@ extension ThisMac {
                 stages.add("mouse", Int(Date().timeIntervalSince(began) * 1000))
                 if tracing { print(stages.line(mouse: why)) }
             }
+            // An app that draws web pages, with nothing against a press but that.
+            if why == .drawsPages, rest.isEmpty, later.isEmpty, previous == nil,
+                let done = try await clickByName(query, step, number: first) { return done }
             return try await run(steps, first: first, previous: previous)
         case .turnedOff:
             print(line("STOPPED: what has that name is turned off"))

@@ -38,6 +38,8 @@ enum ThisMac {
     static var said = false
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
+    /// The whole request is one plain click by its words.
+    private static var onlyClick = false
     private static var onScreen: [OCRLine] = []
     static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -143,6 +145,7 @@ enum ThisMac {
             throw VNCUsageError("--by-sound takes one plain click by its words, or one app to open or hide, and nothing else")
         }
         let lone = LocalBatch.loneClick(parts)
+        onlyClick = lone != nil
         guard !said || (strict && pinned && lone != nil && allowedAsks.isEmpty && !checkOnly && !afterRightClick) else {
             throw VNCUsageError("--said takes one plain click of the agent's by its words, and nothing else")
         }
@@ -782,6 +785,153 @@ enum ThisMac {
     }
 
     private static var display: CGRect { CGRect(origin: origin, size: displaySize) }
+
+    // MARK: By name first
+
+    /// The control a click found by its name, where only the text on it was read: what `glide` compares with.
+    private struct Close {
+        let query: String
+        let wordless: Bool
+        /// In pixels of the whole picture.
+        let box: CGRect
+        let small: Framebuffer.Rect
+        let strip: Framebuffer.Rect
+        /// The strip before the mouse came.
+        let first: Framebuffer
+        /// What its small part says.
+        var lines: [OCRLine] = []
+        var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
+
+        /// The text of the small part, once nothing about it is in doubt.
+        @MainActor func read(_ strip: Framebuffer) async throws -> [OCRLine] {
+            let picture = strip.cropped(to: part)
+            // Text that cannot be read is no refusal: the other way reads it anew.
+            guard let lines = try? await WrangleVNC.recognizeText(picture) else { throw NamesDecline.unread }
+            let inside = box.offsetBy(dx: -Double(small.x), dy: -Double(small.y))
+            if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale, wordless: wordless) { throw why }
+            return lines
+        }
+
+        /// Those lines where they are in the whole picture.
+        func placed(_ lines: [OCRLine]) -> [OCRLine] {
+            lines.map { line in
+                var line = line
+                line.x += small.x
+                line.y += small.y
+                line.words = line.words.map { word in
+                    var word = word
+                    word.x += small.x
+                    word.y += small.y
+                    return word
+                }
+                return line
+            }
+        }
+    }
+    private static var close: Close?
+    /// The whole screen with the mouse there already, for `ClickEffect`.
+    private static var hovered: (picture: Framebuffer, at: Date)?
+    /// The button of this step went down: whatever happens then, nothing clicks again.
+    private static var isDown = false
+
+    /// A plain click on a web page, by the name of the control, when that is certain and what is drawn on it agrees: only
+    /// the text on it is read. All checks of a click by the mouse follow. Nil when the screen is to be read as ever;
+    /// nothing was clicked then.
+    static func clickByName(_ query: String, _ step: VNCBatchStep, number: Int) async throws -> Bool? {
+        guard onlyClick, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
+        defer { (close, hovered) = (nil, nil) }
+        remark = nil
+        isDown = false
+        do {
+            let target = try await aim(query, step)
+            try await send(step, to: target)
+            SystemDialogs.end()
+            print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false, point: target)
+                + (remark.map { ", \($0)" } ?? ""))
+            return true
+        } catch let why as NamesDecline {
+            // Only checks before the button give one.
+            guard !isDown else { throw VNCTransportError("clicked, but what is there changed meanwhile") }
+            NamedElements.picked = nil
+            onScreen = []
+            lap("not by name as \(why.rawValue)")
+            return nil
+        } catch let moved as Moved {
+            stopped(at: number, by: moved)
+            return false
+        }
+    }
+
+    /// Finds the control, reads what is drawn on it, and returns where to click.
+    private static func aim(_ query: String, _ step: VNCBatchStep) async throws -> VNCBatchPoint {
+        // What can be captured is looked up while the page is read. That takes no picture.
+        let content = Task.detached { try await Shareable.now() }
+        SystemDialogs.begin([step], front: expected)
+        guard SystemDialogs.find(front: expected) == nil else { throw NamesDecline.dialog }
+        try checkFront()
+        let app = AXUIElementCreateApplication(expected)
+        // An app that does not answer must not hold up the other way.
+        limitAccessibility(to: 0.25)
+        wake(app)
+        let stack = windows().filter { $0[kCGWindowOwnerPID as String] as? pid_t == expected }.map(bounds)
+        let all = MacCursor.displays.reduce(CGRect.null) { $0.union($1) }
+        let found = NamedElements.certain(query, in: app, stack: stack, display: all)
+        limitAccessibility(to: nil)
+        lap("by name")
+        let picked = try found.get()
+        guard let target = picked.target else { throw NamesDecline.noName }
+        do {
+            looked = try look(at: try await content.value.content).filter
+        } catch { throw NamesDecline.noPicture }
+        guard SystemDialogs.shown == nil else { throw NamesDecline.dialog }
+        guard menuWindows().isEmpty else { throw NamesDecline.menu }
+        let box = CGRect(x: (target.box.minX - origin.x) * scale, y: (target.box.minY - origin.y) * scale,
+                         width: target.box.width * scale, height: target.box.height * scale)
+        guard display.contains(target.box),
+            let areas = NamesFirst.areas(of: box, scale: scale, width: wholeScreen.width, height: wholeScreen.height)
+        else { throw NamesDecline.partShown }
+        guard let strip = try? await capture(only: areas.strip) else { throw NamesDecline.noPicture }
+        lap("strip")
+        var now = Close(query: query, wordless: target.wordless, box: box, small: areas.small, strip: areas.strip, first: strip)
+        let lines = try await now.read(strip)
+        now.lines = lines
+        onScreen = now.placed(lines)
+        lap("strip read")
+        close = now
+        NamedElements.picked = picked
+        return VNCBatchPoint(x: Int((target.point.x - origin.x) * scale), y: Int((target.point.y - origin.y) * scale))
+    }
+
+    /// With the mouse there: a new picture of the whole screen.
+    private static func compare(with close: Close) async throws -> Framebuffer {
+        // The displays may have been arranged anew.
+        guard MacCursor.displays.contains(display) else { throw NamesDecline.changed }
+        guard let picture = try? await capture(only: wholeScreen) else { throw NamesDecline.noPicture }
+        hovered = (picture, Date())
+        lap("hover")
+        let strip = picture.cropped(to: close.strip)
+        if !ClickEffect.alike(close.first, strip) {
+            try await reread(strip, of: close)
+            lap("strip read again")
+        }
+        return picture
+    }
+
+    /// The strip looks different from the first one: it is read again, and must say the same on the control and beside it.
+    private static func reread(_ strip: Framebuffer, of close: Close) async throws {
+        guard let point = NamedElements.picked?.point else { throw NamesDecline.changed }
+        let x = Int((point.x - origin.x) * scale), y = Int((point.y - origin.y) * scale) - close.strip.y
+        let lines = try await close.read(strip)
+        guard ClickPlace.stillLevel(nil, alike: false, at: VNCBatchPoint(x: x - close.small.x, y: y), was: close.lines, now: lines)
+        else { throw NamesDecline.changed }
+        if !NamesFirst.alike(close.first, strip, beside: close.part) {
+            guard let was = try? await WrangleVNC.recognizeText(close.first), let now = try? await WrangleVNC.recognizeText(strip)
+            else { throw NamesDecline.unread }
+            guard ClickPlace.stillLevel(nil, alike: false, at: VNCBatchPoint(x: x, y: y), was: was, now: now)
+            else { throw NamesDecline.changed }
+        }
+        onScreen = close.placed(lines)
+    }
 
     /// The words of a click by what the app calls its controls: see NamedElements.
     private static func findNamed(_ query: String, number: Int?, places: [VNCSaysMatch]) async throws -> NamedFind {
@@ -1541,10 +1691,14 @@ enum ThisMac {
             guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count, sure: sure) }
             let shown = windowNumbers()
             lap("submenu")
+            let quick = close != nil
             let effect = try await ClickEffect.watch(
                 x: target.x, y: target.y, scale: max(1, Int(scale)),
-                ignoringTop: Int(NSStatusBar.system.thickness * 2 * scale),
-                look: { try await capture() },
+                ignoringTop: Int(NSStatusBar.system.thickness * 2 * scale), first: hovered,
+                look: {
+                    if quick, !isDown { return try await capture(only: wholeScreen) }
+                    return try await capture()
+                },
                 click: {
                     lap("steady")
                     try await click(at: point, right: button == 4, count: count, sure: sure)
@@ -1591,6 +1745,7 @@ enum ThisMac {
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         limitAccessibility()
         let was = onScreen
+        let named = close
         let under = hitElement(at: point)
         let before = place(at: point, target: target)
         let dialog = SystemDialogs.target
@@ -1604,10 +1759,15 @@ enum ThisMac {
         move(to: point)
         lap("place")
         try await pause(0.15)
-        var picture = try await capture()
-        lap("hover")
-        onScreen = try await read(picture)
-        lap("read again")
+        var picture: Framebuffer
+        if let named {
+            picture = try await compare(with: named)
+        } else {
+            picture = try await capture()
+            lap("hover")
+            onScreen = try await read(picture)
+            lap("read again")
+        }
         if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) {
             // Something may only have passed by there.
             try await pause(0.1)
@@ -1629,8 +1789,8 @@ enum ThisMac {
         try checkFront()
         // Accessibility may give a row's button to another row, or tell nothing: a new picture of the strip level with
         // the point costs little, and its text is read only when it looks different.
-        guard let area = ClickPlace.strip(target, lines: onScreen, width: picture.width, height: picture.height,
-                                          step: Int(scale.rounded(.up))) else { throw changed }
+        guard let area = named?.strip ?? ClickPlace.strip(target, lines: onScreen, width: picture.width, height: picture.height,
+                                                          step: Int(scale.rounded(.up))) else { throw changed }
         let level = VNCBatchPoint(x: target.x, y: target.y - area.y)
         let first = picture.cropped(to: area)
         var known = first
@@ -1642,6 +1802,12 @@ enum ThisMac {
             for last in [false, true] where reads < 2 {
                 let strip = try await capture(only: area)
                 if ClickEffect.alike(strip, known) { break }
+                if let named {
+                    try await reread(strip, of: named)
+                    known = strip
+                    reads += 1
+                    return false
+                }
                 let old = if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
                 texts = old
                 if ClickPlace.stillLevel(query, alike: alike, at: level, was: old, now: try await WrangleVNC.recognizeText(strip)) {
@@ -1872,6 +2038,7 @@ enum ThisMac {
                 try checkControl(at: point, askable: number == 1)
                 done = number == 1 ? try await sure() : true
             }
+            isDown = true
             if number == 1 { pointer.click(at: point) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
@@ -2141,7 +2308,21 @@ enum ThisMac {
 
     /// The app in front, a dialog on top of it and the menu bar, and nothing else: a click by text must not land in another app.
     private static func picture() async throws -> CGImage {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let (filter, size) = try look(at: try await Shareable.now().content)
+        looked = filter
+        return try await picture(filter, of: CGRect(origin: .zero, size: size))
+    }
+
+    /// Made once and only read after.
+    private struct Shareable: @unchecked Sendable {
+        let content: SCShareableContent
+        static func now() async throws -> Shareable {
+            Shareable(content: try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true))
+        }
+    }
+
+    /// What to take a picture of, and where that is.
+    private static func look(at content: SCShareableContent) throws -> (filter: SCContentFilter, size: CGSize) {
         let pid = expected == 0 ? frontmost() : expected
         let held = SystemDialogs.content(front: pid, in: content)
         guard !held.apps.isEmpty else {
@@ -2156,8 +2337,12 @@ enum ThisMac {
         scale = Double(filter.pointPixelScale)
         origin = display.frame.origin
         displaySize = display.frame.size
-        looked = filter
-        return try await picture(filter, of: CGRect(origin: .zero, size: display.frame.size))
+        return (filter, display.frame.size)
+    }
+
+    /// All of the last picture, in its pixels.
+    private static var wholeScreen: Framebuffer.Rect {
+        .init(x: 0, y: 0, width: Int(displaySize.width * scale), height: Int(displaySize.height * scale))
     }
 
     /// What the last picture was taken of. Finding that out again takes longer than a small picture.

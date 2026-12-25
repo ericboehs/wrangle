@@ -695,6 +695,13 @@ until then the panel says “Opening microphone…”, and the shortcut cancels.
 starts, not at the first session. Someone else in the room saying “yes” while a
 question is up is not ruled out. Answers from your agent sessions are only shown, not read aloud, during a session.
 
+**A head start in the pause.** A sentence is over after about 0.8 s of quiet, as before. From the first quarter second of
+it, the words so far are already transcribed and their steps worked out on this Mac (`wrangle do --dry-run`, which sends
+nothing). If the quiet lasts, that is used, and only for the same words with the same app in front. If you go on
+speaking, it is thrown away, as it is by “stop”, Esc, the end of the session or a call. Nothing is pressed, typed, opened,
+asked or sent before the sentence is over, and the screen is read anew for every click. Only with Parakeet: Apple's
+recognizer gets ready for one sentence at a time.
+
 **Speech.** FluidAudio's voice detector finds where each sentence starts and ends; [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
 (through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes it, with
 a live guess on the panel while you speak. **The first start downloads the model, about 630 MB, once** (to

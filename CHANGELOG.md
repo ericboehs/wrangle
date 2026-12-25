@@ -24,6 +24,8 @@
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- Wrangle Voice transcribes what you said and works out its steps while it waits to hear whether you are done, and throws that
+  away if you go on. The length of that quiet is the same, and nothing is done before it is over. Not with `--speech apple`.
 - A button that shows just the words you said but has a longer accessibility name (“Update”, called “Build 412 is in TestFlight
   · Update”) is pressed directly when the click is the whole request and the screen says those words exactly once, on a line
   of their own inside it.

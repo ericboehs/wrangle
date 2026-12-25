@@ -531,7 +531,13 @@ private func log(_ looks: [(Sound, Double, Double)]) -> SoundLog {
     var events = [Sentences.Event]()
     var index = 0
     func feed(_ probability: Float) {
-        events += sentences.feed(chunk, probability: probability, at: at(Double(index) * step))
+        // The pauses in between end nothing: see AheadTests.
+        events += sentences.feed(chunk, probability: probability, at: at(Double(index) * step)).filter { event in
+            switch event {
+            case .paused, .resumed: false
+            default: true
+            }
+        }
         index += 1
     }
     for _ in 0..<5 { feed(0) }

@@ -14,9 +14,17 @@ public struct Sentences: Sendable {
     /// 2 chunks ≈ 0.5 s before the speech.
     public static let prerollChunks = 2
     public static let longest = 60 * rate
+    /// After a pause a chunk is only quiet when it is also this much lower than the loudest one. A faint word that the
+    /// detector misses may still be heard by the recognizer, and it may be “stop”.
+    static let faint: Float = 0.1
 
     public enum Event: Equatable, Sendable {
         case started
+        /// The first quiet chunk, which may be the end: what was said so far, that chunk included. Nothing is over yet.
+        case paused(samples: [Float])
+        /// There is more to hear, so what was said before the pause is not all. From a pause to the end without this, all
+        /// was quiet.
+        case resumed
         /// `started`: the first sample, pre-roll included. `speech`: the first loud chunk.
         case ended(samples: [Float], started: ContinuousClock.Instant, speech: ContinuousClock.Instant,
                    ended: ContinuousClock.Instant)
@@ -27,6 +35,8 @@ public struct Sentences: Sendable {
     private var started = ContinuousClock.now
     private var speech = ContinuousClock.now
     private var quiet = 0
+    private var paused = false
+    private var loudest: Float = 0
 
     public init() {}
 
@@ -48,18 +58,30 @@ public struct Sentences: Sendable {
             current = preroll.flatMap(\.samples) + samples
             preroll = []
             quiet = 0
+            paused = false
+            loudest = Sentences.level(samples)
             return [.started]
         }
         sentence += samples
         quiet = probability < Sentences.quietBelow ? quiet + 1 : probability >= Sentences.threshold ? 0 : quiet
+        let calm = probability < Sentences.quietBelow
+        var events = [Event]()
+        let level = Sentences.level(samples)
+        loudest = max(loudest, level)
+        if paused, !calm || level > loudest * Sentences.faint { events = [.resumed]; paused = false }
         guard quiet >= Sentences.quietChunks || sentence.count >= Sentences.longest else {
             current = sentence
-            return []
+            if calm, !paused { events.append(.paused(samples: sentence)); paused = true }
+            return events
         }
         current = nil
         quiet = 0
-        return [.ended(samples: Array(sentence.prefix(Sentences.longest)), started: started, speech: speech,
-                       ended: at + length)]
+        return events + [.ended(samples: Array(sentence.prefix(Sentences.longest)), started: started, speech: speech,
+                                ended: at + length)]
+    }
+
+    private static func level(_ samples: [Float]) -> Float {
+        samples.isEmpty ? 0 : (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
     }
 
     /// The source ended or the session stopped: what was being said is dropped, never acted on half heard.

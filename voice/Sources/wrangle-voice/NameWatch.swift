@@ -111,6 +111,14 @@ final class NameWatch {
         kAXSizeAttribute, kAXHiddenAttribute, kAXChildrenAttribute,
     ]
 
+    /// The names in the front window as they are now, for a request that may be a click on one of them.
+    nonisolated static func now(_ pid: pid_t, groups: Bool) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.1)
+            return read(pid, groups: groups)
+        }.value
+    }
+
     nonisolated private static func read(_ pid: pid_t, groups: Bool) -> [String] {
         let until = ContinuousClock.now + ScreenNames.budget
         let app = AXUIElementCreateApplication(pid)

@@ -637,6 +637,9 @@ final class App: NSObject {
             }
             let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
             try Task.checkCancellation()
+            if status == 2, !answering, !dry, !mouse, let front,
+               let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
+               try await press(click, pid: front.processIdentifier, number: number) { return }
             if status == 2, agent != nil, !dry {
                 if direct, session.delegate() {
                     startAgent(request, app: app, number: number)
@@ -663,6 +666,27 @@ final class App: NSObject {
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
+    }
+
+    /// Presses the control whose name is all but the first word, when that word may be a misheard “click”. False when
+    /// nothing was pressed, and the request goes on as it was heard.
+    private func press(_ click: Misheard, pid: pid_t, number: Int) async throws -> Bool {
+        // Said again after a press that showed nothing: the agent can look.
+        guard !click.plan.repeats(unproven) else { return false }
+        let groups = !ScreenNames.hasMessages(app: click.plan.app, bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+        guard click.isAmong(await NameWatch.now(pid, groups: groups)) else { return false }
+        try Task.checkCancellation()
+        bubble.hide(now: true)
+        unproven = nil
+        let (said, status) = try await invoke(click.arguments, Plan.clicking(mouse: false, trace: tracing))
+        let (output, ways) = Plan.traced(said)
+        ways.forEach { trace($0) }
+        guard status != Plan.unfound else { return false }
+        guard status == 0 else { throw Problem(output) }
+        if Plan.unproven(output) { unproven = click.plan }
+        pasted = click.plan.leavesPaste(pasted)
+        done(click.plan.report(output), as: .done, number: number)
+        return true
     }
 
     private func run(_ plan: Plan, allowing: [String] = [], number: Int) async {
@@ -745,7 +769,7 @@ final class App: NSObject {
     private func launchAgent(_ model: String) throws {
         let output = Pipe(), input = Pipe()
         let child = try runner.command(["agent", "--session"] + (model.isEmpty ? [] : ["--model", model]),
-                                       ["WRANGLE_PI": runner.seal.pi])
+                                       Plan.clicking(mouse: mouse, trace: false).merging(["WRANGLE_PI": runner.seal.pi]) { $1 })
         child.standardInput = input
         // The protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
         child.standardOutput = output

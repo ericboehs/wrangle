@@ -224,6 +224,15 @@ public enum NamesFirst {
         var found: [OCRLine] = []
         for line in lines {
             let place = CGRect(x: line.x, y: line.y, width: max(1, line.w), height: max(1, line.h))
+            // Vision can give an icon's mark a box larger than the button itself. Keep it for the risk
+            // and single-drawing checks above, even when its edges would make a word uncertain.
+            if icon, !on.contains(place), box.contains(CGPoint(x: place.midX, y: place.midY)) {
+                if drawing(line) {
+                    found.append(line)
+                    continue
+                }
+                if !line.text.contains(where: \.isWhitespace) { return nil }
+            }
             let cut = place.intersection(box)
             guard !cut.isNull, cut.height >= place.height / 4, cut.width > 0 else { continue }
             guard line.confidence >= 0.5 || (icon && on.contains(place)) else { return nil }

@@ -285,7 +285,28 @@ final class NamesFirstTests: XCTestCase {
         let dot = line(".", x: 125, confidence: 0.2)
         XCTAssertNotNil(doubts([dot, line("Next", x: 140)], on: icon, wordless: true))
         XCTAssertNotNil(doubts([line(".....", x: 125, confidence: 0.2)], on: icon, wordless: true))
-        XCTAssertNotNil(doubts([line("oo", x: 185, confidence: 0.2)], on: icon, wordless: true))
+        XCTAssertNil(doubts([line("oo", x: 185, confidence: 0.2)], on: icon, wordless: true))
+        XCTAssertNotNil(doubts([line("oo", x: 187, confidence: 0.2)], on: icon, wordless: true))
+    }
+
+    func testOnlyAnIconCanHaveAnOversizedDrawingCentredOnIt() {
+        let icon = at(100, 60, 48, 48)
+        func reading(_ text: String, confidence: Double = 0.2, x: Int = 90) -> OCRLine {
+            OCRLine(text: text, confidence: confidence, x: x, y: 50, w: 68, h: 68)
+        }
+        let mark = reading("O")
+        let ink = [at(104, 64, 40, 40)]
+        func check(_ line: OCRLine, wordless: Bool = true) -> NamesDecline? {
+            NamesFirst.doubts("billing", lines: [line], picture: picture(ink), box: icon, scale: 2, wordless: wordless)
+        }
+        XCTAssertNil(check(mark))
+        XCTAssertNil(check(reading("O", confidence: 1)))
+        XCTAssertEqual(check(mark, wordless: false), .unread)
+        XCTAssertEqual(check(reading("O", x: 115)), .unread)
+        XCTAssertEqual(check(reading("Go", confidence: 1)), .unread)
+        XCTAssertEqual(check(reading("Next")), .unread)
+        XCTAssertEqual(check(reading("Delete")), .unread)
+        XCTAssertEqual(check(reading("OK")), .risky)
     }
 
     func testIconCannotHideOtherWordsOrRisks() {

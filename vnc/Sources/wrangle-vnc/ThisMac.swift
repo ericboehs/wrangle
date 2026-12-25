@@ -34,6 +34,10 @@ enum ThisMac {
     static var checkOnly = false
     /// With --after-right-click: the agent's last click was one, so this one may pick in a menu the page draws.
     private static var afterRightClick = false
+    /// With --said: the user's own words hold the name the agent clicks, so it may be a press.
+    static var said = false
+    /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
+    static var misheard: MisheardClick?
     private static var onScreen: [OCRLine] = []
     static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -76,6 +80,7 @@ enum ThisMac {
         var shot: String?
         var front = false
         var locate: String?
+        var heard: String?
         while let first = args.first {
             args.removeFirst()
             let (flag, inline) = WrangleVNC.splitOption(first)
@@ -84,9 +89,10 @@ enum ThisMac {
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
+            if flag == "--said" { said = true; continue }
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
             if flag == "--no-groups" { NamedElements.groups = false; continue }
-            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners"].contains(flag), !args.isEmpty else {
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
             let value = args.removeFirst()
@@ -97,6 +103,7 @@ enum ThisMac {
             case "--app": app = value
             case "--batch": batch = value
             case "--locate": locate = value
+            case "--misheard": heard = value
             default: shot = value
             }
         }
@@ -134,6 +141,17 @@ enum ThisMac {
         }
         guard !NamedElements.bySound || (!strict && allowedAsks.isEmpty && LocalBatch.mayGoBySound(parts)) else {
             throw VNCUsageError("--by-sound takes one plain click by its words, or one app to open or hide, and nothing else")
+        }
+        let lone = LocalBatch.loneClick(parts)
+        guard !said || (strict && pinned && lone != nil && allowedAsks.isEmpty && !checkOnly && !afterRightClick) else {
+            throw VNCUsageError("--said takes one plain click of the agent's by its words, and nothing else")
+        }
+        if let heard {
+            guard !strict, pinned, allowedAsks.isEmpty, !NamedElements.bySound, shot == nil, let lone
+            else { throw VNCUsageError("--misheard takes one plain click by its words, and nothing else") }
+            // Another verb is no mistake: the request goes on as it was heard.
+            guard let click = MisheardClick(heard, clicks: lone) else { return LocalBatch.unfound }
+            misheard = click
         }
         if NamedElements.bySound, let name = LocalBatch.appToFind(parts[0]), let app = try heardApp(name, part: parts[0]) {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
@@ -592,7 +610,7 @@ enum ThisMac {
 
     /// The steps just run stopped at their first one, whose words are nowhere or in several places, by the names of
     /// controls too, with no check in the way: nothing was sent.
-    private static var unfound = false
+    static var unfound = false
 
     /// `previous`: the picture from before the direct press that came right before these steps.
     static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
@@ -803,7 +821,7 @@ enum ThisMac {
     /// A slow or hung app must not stall a check: each accessibility call gives up after a moment, and a
     /// dialog read gives up after a wall-clock budget. Either reads as unreadable, which asks.
     private static var timeoutSet = false
-    private static func limitAccessibility() {
+    static func limitAccessibility() {
         guard !timeoutSet else { return }
         timeoutSet = true
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
@@ -1147,6 +1165,40 @@ enum ThisMac {
                                     dialog: { dialogTexts(around: hit) }, refused: refused),
             menuItem.flatMap(pasteMenuReason),
         ]
+    }
+
+    static func refuses(_ texts: [String]) -> Bool { refused.map { FocusGuard.risky(texts, refused: $0) != nil } ?? true }
+
+    /// For a press of the agent's on the control in `box`: all that is checked before a click of its, by the text of the
+    /// screen level with the control. A reason to ask leaves it to the mouse way, which asks; what is refused throws, as
+    /// there. Reading took a moment, so the screen must still look the same there. Returns the check for right before.
+    static func checkAround(_ box: CGRect, _ step: VNCBatchStep) async throws -> () throws -> Void {
+        let picture = try await capture()
+        guard display.contains(box), let area = PressRules.surroundings(
+            of: box.offsetBy(dx: -origin.x, dy: -origin.y), scale: scale, width: picture.width, height: picture.height)
+        else { throw PressDecline.noPicture }
+        var known = picture.cropped(to: area)
+        // Text that cannot be read is no refusal: the mouse way reads it anew.
+        func read(_ strip: Framebuffer) async throws -> [OCRLine] {
+            do { return try await WrangleVNC.recognizeText(strip) } catch { throw PressDecline.noPicture }
+        }
+        let lines = try await read(known)
+        onScreen = lines.map { line in
+            var line = line
+            line.y += area.y
+            return line
+        }
+        let point = CGPoint(x: box.midX, y: box.midY)
+        let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
+        guard try await preInput(step, to: target).isEmpty else { throw PressDecline.asks }
+        // A cursor that blinks level with it is no other text: read again, twice and no more.
+        for last in [false, true] {
+            let now = try await capture(only: area)
+            if ClickEffect.alike(known, now) { break }
+            guard !last, try await read(now).map(\.text) == lines.map(\.text) else { throw PressDecline.changed }
+            known = now
+        }
+        return { try checkControl(at: point, askable: true) }
     }
 
     // MARK: Open menus

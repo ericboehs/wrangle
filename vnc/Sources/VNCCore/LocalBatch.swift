@@ -60,11 +60,15 @@ public enum LocalBatch {
     /// Only one plain click by its words, or one app to open or hide, may go by how it sounds: nothing after it lands in
     /// a place guessed so.
     public static func mayGoBySound(_ parts: [LocalPart]) -> Bool {
-        if parts.count == 1, appToFind(parts[0]) != nil { return true }
+        (parts.count == 1 && appToFind(parts[0]) != nil) || loneClick(parts) != nil
+    }
+
+    /// The words of a request that is one plain click by its words.
+    public static func loneClick(_ parts: [LocalPart]) -> String? {
         guard parts.count == 1, case .steps(let steps, _) = parts[0], steps.count == 1, steps[0].number == nil,
-            steps[0].expect == nil, case .click(.says, let button, let count) = steps[0].action
-        else { return false }
-        return button == 1 && count == 1
+            steps[0].expect == nil, case .click(.says(let words), 1, 1) = steps[0].action
+        else { return nil }
+        return words
     }
 
     /// The app a step is about, by the name asked for.

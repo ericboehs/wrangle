@@ -92,6 +92,13 @@ private final class FrontApp: PressWorld {
     private let keeps: Bool
     /// The whole screen before the press, for the mouse if it does the next step.
     private(set) var screen: Framebuffer?
+    /// Set for a press with rules of its own. `judge`: why not to press what the first reading of the windows found, or
+    /// nil. `prepare`: once that is there and uncovered, all checks that take time; what it throws ends the press.
+    /// `sure`: right before the press.
+    var judge: ((NamedTree) -> PressDecline?)?
+    var prepare: (() async throws -> Void)?
+    var sure: (() throws -> Void)?
+    private(set) var refusal: (any Error)?
     /// What `look` saw last.
     private var last: (window: Same, box: CGRect, pictures: WindowPictures?, picture: Framebuffer?)?
 
@@ -160,7 +167,9 @@ private final class FrontApp: PressWorld {
         guard !bar.contains(where: { title in
             (ThisMac.attribute(title, kAXTitleAttribute) as? String).map { NamedTree.isWhole(query, $0) } ?? false
         }) else { throw PressDecline.several }
-        return walk([window] + others(), query, until: deadline)
+        let found = walk([window] + others(), query, until: deadline)
+        if let why = judge?(found.tree) { throw why }
+        return found
     }
 
     func read(again element: AXUIElement, _ query: String) -> (tree: NamedTree, elements: [AXUIElement]) {
@@ -202,6 +211,10 @@ private final class FrontApp: PressWorld {
     }
 
     func pictured() async -> Bool {
+        do { try await prepare?() } catch {
+            refusal = error
+            return false
+        }
         before = await pictures?.take()
         guard before != nil, keeps else { return before != nil }
         screen = try? await ThisMac.capture()
@@ -212,7 +225,10 @@ private final class FrontApp: PressWorld {
         before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
     }
 
-    func checkFront() throws { try ThisMac.checkFront() }
+    func checkFront() throws {
+        try ThisMac.checkFront()
+        try sure?()
+    }
     func show(at point: CGPoint) { ThisMac.pointer.press(at: point) }
 
     func press(_ element: AXUIElement) -> PressAnswer {
@@ -273,6 +289,8 @@ extension ThisMac {
         guard let step = steps.first, case .click(.says(let query), _, _) = step.action else {
             return try await run(steps, first: first, previous: previous)
         }
+        if let misheard { return try await pressMisheard(misheard, step, number: first) }
+        if said, let done = try await pressSaid(query, step, number: first) { return done }
         let rest = Array(steps.dropFirst())
         var screen: Framebuffer?
         var trace = PressTrace()
@@ -338,5 +356,87 @@ extension ThisMac {
             try await pause(step.wait ?? (clicks ? 0 : 0.2))
             return try await carryOut(rest, first: first + 1, later: later, previous: screen)
         }
+    }
+}
+
+// MARK: Presses with rules of their own
+
+extension ThisMac {
+    /// `--misheard`: the press or nothing. Not pressed, the request goes to the agent as it was heard, so this looks once and
+    /// neither takes a picture of the screen nor reads one.
+    private static func pressMisheard(_ click: MisheardClick, _ step: VNCBatchStep, number: Int) async throws -> Bool {
+        var trace = PressTrace()
+        var outcome = PressOutcome.mouse(.off)
+        var name = click.name
+        if pressing {
+            limitAccessibility(to: 0.25)
+            defer { limitAccessibility(to: nil) }
+            let app = FrontApp(expected, keeps: false)
+            app.judge = { tree in
+                switch tree.plain(click, groups: NamedElements.groups) {
+                case .failure(let why): return why
+                case .success(let index):
+                    name = tree.written(click.name, in: index)
+                    return nil
+                }
+            }
+            do {
+                outcome = try await DirectPress.run(click.name, rows: true, in: app, lap: { trace.add($0, $1) })
+            } catch let moved as Moved {
+                stopped(at: number, by: moved)
+                return false
+            }
+        }
+        guard case .pressed(let remark) = outcome else {
+            let why = if case .mouse(let why) = outcome { why } else { PressDecline.disabled }
+            if tracing { print(trace.line(notPressed: why)) }
+            unfound = true
+            return false
+        }
+        if tracing { print(trace.line(mouse: nil)) }
+        print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false) + (remark.map { ", \($0)" } ?? ""))
+        print("Heard “\(FocusGuard.quoteLine(click.heard))”, clicked “\(FocusGuard.quoteLine(name))”")
+        return true
+    }
+
+    /// `--said`: a click of the agent's on a name the user said. Every check of the agent's clicks runs, on the text of
+    /// the screen around the control instead of all of it. Nil when the mouse is to do it, and nothing was sent then.
+    private static func pressSaid(_ query: String, _ step: VNCBatchStep, number: Int) async throws -> Bool? {
+        guard PressRules.declines([step], on: pressing, agent: false, answered: checkOnly || !allowedAsks.isEmpty) == nil else { return nil }
+        limitAccessibility()
+        var trace = PressTrace()
+        let app = FrontApp(expected, keeps: false)
+        var box: CGRect?
+        app.judge = { tree in
+            switch tree.plain(query, rows: false) {
+            case .failure(let why): return why
+            case .success(let index):
+                box = tree.nodes[index].shown
+                return refuses(tree.texts(of: index)) ? .risky : nil
+            }
+        }
+        app.prepare = {
+            guard let box else { throw PressDecline.covered }
+            let began = Date()
+            app.sure = try await checkAround(box, step)
+            trace.add("agent's checks", Int(Date().timeIntervalSince(began) * 1000))
+        }
+        let outcome: PressOutcome
+        do {
+            outcome = try await DirectPress.run(query, rows: false, in: app, lap: { trace.add($0, $1) })
+            if let refusal = app.refusal, !(refusal is PressDecline) { throw refusal }
+        } catch let moved as Moved {
+            stopped(at: number, by: moved)
+            return false
+        }
+        guard case .pressed(let remark) = outcome else {
+            let why = if let why = app.refusal as? PressDecline { why } else if case .mouse(let why) = outcome { why } else { PressDecline.disabled }
+            if tracing { print(trace.line(notPressed: why)) }
+            return nil
+        }
+        opening = false
+        if tracing { print(trace.line(mouse: nil)) }
+        print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false) + (remark.map { ", \($0)" } ?? ""))
+        return true
     }
 }

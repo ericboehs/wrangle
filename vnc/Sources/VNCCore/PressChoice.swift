@@ -33,6 +33,8 @@ public enum PressDecline: String, Error, Equatable, Sendable {
     case noPicture = "no picture of the window"
     case changed = "it changed while it was read"
     case notTaken = "the app did not take it"
+    case otherWords = "the words heard may mean something else"
+    case asks = "a check of the agent's has a question"
 
     /// The app's windows were not read, or nothing there has that name. For any other reason something may have it, and then
     /// nothing else is clicked because it sounds like it.
@@ -498,6 +500,9 @@ public struct PressTrace: Sendable {
 
     public init() {}
     public mutating func add(_ stage: String, _ milliseconds: Int) { stages.append((stage, milliseconds)) }
+
+    /// Nothing was pressed, and nobody clicked yet either.
+    public func line(notPressed why: PressDecline) -> String { line(mouse: why).replacingOccurrences(of: "mouse (", with: "no press (") }
 
     /// `why`: the reason the mouse did it; nil for a press.
     public func line(mouse why: PressDecline?) -> String {

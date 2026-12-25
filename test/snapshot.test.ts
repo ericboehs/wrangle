@@ -43,6 +43,7 @@ class FakeElement extends FakeNode {
   labels: FakeElement[] = [];
   style: { display: string } = { display: "block" };
   hidden = false;
+  transparent = false;
   disabled = false;
   checked = false;
   value = "";
@@ -128,8 +129,10 @@ class FakeElement extends FakeNode {
     return { ...this.rect, left: this.rect.x, top: this.rect.y, right: this.rect.x + this.rect.width, bottom: this.rect.y + this.rect.height };
   }
 
-  checkVisibility() {
-    return !this.hidden && this.style.display !== "none";
+  checkVisibility({ checkOpacity = false } = {}): boolean {
+    if (this.hidden || this.style.display === "none") return false;
+    for (let node: FakeElement | null = this; checkOpacity && node; node = node.parentElement) if (node.transparent) return false;
+    return true;
   }
 
   getRootNode(): FakeNode {
@@ -303,6 +306,26 @@ test("radio and checkbox listings show their state in words, never the form valu
   const checkbox = state.actions.find((action) => action.role === "checkbox");
   assert.equal(checkbox?.label, "Non-stop only [not checked]");
   assert.equal(checkbox?.checked, "false");
+});
+
+test("a transparent native checkbox over a drawn box is listed, unless what holds it is transparent too", () => {
+  const listed = (transparentHolder: boolean, type: string) => {
+    const doc = new FakeDocument();
+    const holder = doc.createElement("div");
+    holder.transparent = transparentHolder;
+    const box = radio(doc, "input", "", { type });
+    box.type = type;
+    box.transparent = true;
+    box.labels = [radio(doc, "label", "I accept the terms")];
+    holder.append(box);
+    doc.body.append(holder);
+    const state = runSnapshot(doc) as { actions: Array<Record<string, unknown>> };
+    return Array.from(state.actions, (action) => action.label).filter((label) => String(label).includes("terms"));
+  };
+  assert.deepEqual(listed(false, "checkbox"), ["I accept the terms [not checked]"]);
+  assert.deepEqual(listed(false, "radio"), ["I accept the terms [not selected]"]);
+  assert.deepEqual(listed(true, "checkbox"), []);
+  assert.deepEqual(listed(false, "text"), []);
 });
 
 test("custom role radios in a shadow root show aria-checked, and unknown states show nothing", () => {

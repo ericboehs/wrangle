@@ -34,6 +34,9 @@ func clean(_ text: String) -> String {
     return String(kept).split(separator: " ").joined(separator: " ")
 }
 
+/// More than `clean` keeps.
+func isCut(_ text: String) -> Bool { text.unicodeScalars.prefix(mostText + 1).count > mostText }
+
 /// The texts in the order they stand, each once.
 func each(_ texts: [String]) -> [String] {
     var seen = Set<String>()
@@ -158,13 +161,18 @@ func prompt(in place: Place) throws -> Prompt? {
             switch reading.role(child) {
             case "AXWebArea": reading.cut()
             case kAXButtonRole:
-                let title = reading.string(child, kAXTitleAttribute)
-                buttons.append((clean(title.isEmpty ? reading.string(child, kAXDescriptionAttribute) : title), child))
+                var title = reading.string(child, kAXTitleAttribute)
+                if title.isEmpty { title = reading.string(child, kAXDescriptionAttribute) }
+                if isCut(title) { reading.cut() }
+                buttons.append((clean(title), child))
             case kAXStaticTextRole, kAXTextAreaRole: texts.append(reading.string(child, kAXValueAttribute))
             case kAXCheckBoxRole:
                 let on = (reading.value(child, kAXValueAttribute) as? NSNumber)?.boolValue == true
                 texts.append(reading.string(child, kAXTitleAttribute) + (on ? " [checked]" : " [not checked]"))
-            case kAXTextFieldRole: secure = secure || reading.string(child, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
+            // Something to fill in is for the user.
+            case kAXTextFieldRole:
+                reading.cut()
+                secure = secure || reading.string(child, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
             // A choice that would not be in what the user is asked about.
             case kAXPopUpButtonRole, kAXMenuButtonRole, kAXComboBoxRole, kAXRadioButtonRole, kAXRadioGroupRole, kAXSliderRole, "AXLink":
                 reading.cut()
@@ -172,9 +180,11 @@ func prompt(in place: Place) throws -> Prompt? {
             }
         }
     }
-    let title = clean(reading.string(top, kAXTitleAttribute))
+    texts.append(reading.string(top, kAXTitleAttribute))
+    let title = clean(texts[0])
     walk(top, 0)
-    let all = each([title] + texts)
+    if texts.contains(where: isCut) { reading.cut() }
+    let all = each(texts)
     let (shown, whole) = bounded(all)
     if all.isEmpty || !whole || buttons.contains(where: { $0.name.isEmpty || $0.name.unicodeScalars.count > 80 }) { reading.cut() }
     return Prompt(content: ["kind": kind, "title": bounded([title]).texts[0], "texts": shown, "buttons": buttons.map(\.name), "secure": secure,

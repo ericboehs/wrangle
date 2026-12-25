@@ -9,6 +9,8 @@ module Wrangle
   module SafariPrompting
     include SafariPromptPage
 
+    CHECK_SECONDS = 2
+
     def prompt_note = @prompts&.note
 
     private
@@ -20,10 +22,12 @@ module Wrangle
 
       seen = @prompts.look(@window_id, keen: !@up.nil?)
       if tab && seen.is_a?(Hash) && seen["kind"] != "alert"
-        in_own_tab
-        seen = @prompts.look(@window_id, keen: true)
+        in_own_tab(seen)
+        again = @prompts.look(@window_id, keen: true)
+        seen = again unless again == :unknown
       end
-      remember(seen) unless seen == :unknown
+      @unsure = seen == :unknown
+      remember(seen) unless @unsure
       @up
     end
 
@@ -35,9 +39,13 @@ module Wrangle
       @unclear = nil if @unclear && (seen.nil? || (seen["complete"] && seen != @unclear))
     end
 
-    # Raises when the user moved on to another tab, and brings back this session's own.
-    def in_own_tab
-      @bridge.request("check", scope: scope)
+    # Raises when the user moved on to another tab, and brings back this session's own. The address is not compared: a
+    # page may change its own. While an alert of this very page is up, Safari answers no such question: that the look at
+    # the page found it there is the answer.
+    def in_own_tab(seen)
+      @bridge.request("check", scope: scope.except("url"), timeout: CHECK_SECONDS)
+    rescue BridgeTimeout
+      raise unless seen == @up
     rescue BridgeCallError => e
       poison(ScopeLost.new(e.message)) if e.scope?
       raise
@@ -66,7 +74,7 @@ module Wrangle
       prompt = page["prompt"]
       button = action["button"]
       now = asked
-      raise PromptUnclear, "A button of that prompt was pressed once already" if @unclear && @unclear == prompt
+      raise PromptUnclear, "A button of that prompt was pressed once already" if @unclear
       raise StalePage, "What Safari asks changed or is gone. Observe again." unless now == prompt
 
       approval(prompt, button, approve)

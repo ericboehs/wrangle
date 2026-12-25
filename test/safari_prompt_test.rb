@@ -167,7 +167,53 @@ class SafariPromptTest < Minitest::Test
     click = before["actions"].find { _1["kind"] == "click" }
     assert_raises(Wrangle::PromptUp) { safari.act(click, before) }
     assert_equal 0, page_acts
-    assert_equal page["text"], safari.observe["text"]
+    assert_equal "#{page["text"]} It was last seen a moment ago and can't be checked now; bring the window into view.",
+                 safari.observe["text"]
+    @prompts.blind = 0
+    @prompts.up = nil
+    refute safari.observe["prompt"]
+  end
+
+  # Seen once, and then the look after the check of the tab fails.
+  def test_one_just_seen_is_not_forgotten
+    safari = session
+    page = safari.observe
+    @prompts.up = DOWNLOAD
+    prompts = @prompts
+    looks = 0
+    prompts.define_singleton_method(:look) { |*, **| (looks += 1) == 1 ? DOWNLOAD : :unknown }
+    click = page["actions"].find { _1["kind"] == "click" }
+    assert_raises(Wrangle::PromptUp) { safari.act(click, page) }
+    assert_equal 0, page_acts
+  end
+
+  # While a page waits for its own alert, Safari answers nothing about that tab either.
+  def test_an_alert_that_blocks_the_page_can_be_closed
+    safari = session
+    alert = DOWNLOAD.merge("title" => "", "buttons" => ["Close"])
+    prompts = @prompts
+    checks = []
+    safari.define_singleton_method(:page_request) do |_request, waiting:, **|
+      prompts.up = alert
+      waiting.call
+    end
+    safari.instance_variable_get(:@bridge).define_singleton_method(:request) do |operation, timeout: nil, scope: {}, **|
+      checks << [operation, timeout, scope.key?("url")]
+      raise Wrangle::BridgeTimeout, "blocked"
+    end
+    page = safari.observe
+    page = safari.observe if page["prompt"]
+    safari.act(button(page, "Close"), page)
+    assert_equal ["Close"], @prompts.pressed
+    assert_equal [["check", 2, false]], checks.uniq
+  end
+
+  def test_a_tab_that_can_not_be_checked_is_not_taken_for_ours
+    safari = session(DOWNLOAD)
+    safari.instance_variable_get(:@bridge).define_singleton_method(:request) do |*, **|
+      raise Wrangle::BridgeTimeout, "blocked"
+    end
+    assert_raises(Wrangle::BridgeTimeout) { safari.observe }
   end
 
   def test_a_failed_look_does_not_forget_a_press
@@ -180,7 +226,8 @@ class SafariPromptTest < Minitest::Test
     @prompts.blind = 1
     safari.observe
     @prompts.up = DOWNLOAD.merge("complete" => false)
-    safari.observe
+    part = safari.observe
+    assert_raises(Wrangle::PromptUnclear) { safari.act(button(part, "Cancel"), part) }
     @prompts.up = DOWNLOAD
     2.times { assert_raises(Wrangle::PromptUnclear) { safari.act(allow, page, approve: true) } }
     assert_equal ["Allow"], @prompts.pressed
@@ -420,6 +467,8 @@ class SafariPromptTest < Minitest::Test
     'clean("Al\u{3164}low\u{2800}")' => "Allow",
     'bounded(each([String(repeating: "x", count: 2000)])).whole' => "false",
     'bounded(["a" + String(repeating: "\u{301}", count: 2_000_000)]).texts[0].unicodeScalars.count' => "1500",
+    'isCut("Short" + String(repeating: " ", count: 1600) + "more")' => "true",
+    'isCut("Short")' => "false",
     'bounded(["a", "b"])' => '(texts: ["a", "b"], whole: true)'
   }.freeze
 

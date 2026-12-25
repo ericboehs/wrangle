@@ -47,6 +47,7 @@ module Wrangle
     def prompt_text(prompt)
       text = "#{asker(prompt)}: #{prompt["texts"].map { JSON.generate(_1) }.join(" ")}. " \
              "Names and addresses in it come from the site."
+      text += " It was last seen a moment ago and can't be checked now; bring the window into view." if @unsure
       return "#{text} Only the user can fill that in." if prompt["secure"]
 
       prompt["complete"] ? text : "#{text} It could not be read whole, so only the user can agree to it."

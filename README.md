@@ -161,7 +161,7 @@ button is refused at first, with the exact question; `wrangle act REF --approve`
 still asks the very same. “Leave this page?” is an alert of all of Safari, which may be about another window, so there every
 button needs that yes. Approve only what you were asked about. A sign-in prompt can only be cancelled, and a prompt can't be
 answered in `steps` or by `wrangle run`, which stop there. Text that comes from the page (an alert) is marked as its own words.
-Not with the `mcp` and `cdp` backends. If prompts can't be read, for example because the window is on another desktop, a note
+Not with the `mcp` and `cdp` backends. A prompt with something to fill in is for the user. If prompts can't be read, for example because the window is on another desktop, a note
 says so once and the rest works as before.
 
 Page dialogs never block. While a session holds a document, an alert is noted, a confirm is

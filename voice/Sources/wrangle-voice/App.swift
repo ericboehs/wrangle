@@ -665,14 +665,7 @@ final class App: NSObject {
             guard status == 0 else { throw Problem(batch) }
             let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
-            // Only the kinds of data on the clipboard are looked at, never what it holds.
-            let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
-            if plan.asks(secretClipboard: secret, pasted: pasted) {
-                guard session.ask(.plan(plan)) else { return }
-                putQuestion(plan.summary, detail: secret ? "In \(app). The clipboard holds something marked secret, such as a password." : "In \(app)")
-                return
-            }
-            await run(plan, number: number)
+            await runOrAsk(plan, number: number)
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
@@ -717,6 +710,14 @@ final class App: NSObject {
         }
     }
 
+    private func runOrAsk(_ plan: Plan, number: Int) async {
+        // Only the kinds of data on the clipboard are looked at, never what it holds.
+        let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
+        guard plan.asks(secretClipboard: secret, pasted: pasted) else { return await run(plan, number: number) }
+        guard session.ask(.plan(plan)) else { return }
+        putQuestion(plan.summary, detail: secret ? "In \(plan.app). The clipboard holds something marked secret, such as a password." : "In \(plan.app)")
+    }
+
     private func run(_ plan: Plan, allowing: [String] = [], number: Int) async {
         // Never in the way of a click.
         bubble.hide(now: true)
@@ -733,10 +734,22 @@ final class App: NSObject {
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))
                 return
             }
+            if status == Plan.noApp, !dry, allowing.isEmpty {
+                if let click = plan.clickInstead {
+                    trace("no app has that name, so looking on the screen")
+                    try await clickInstead(click, of: plan, number: number)
+                    return
+                }
+                if agent != nil, direct, session.delegate() {
+                    trace("no app has that name, so to the agent")
+                    startAgent(plan.said, app: plan.app, number: number)
+                    return
+                }
+            }
             // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
             if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
-                startAgent(plan.request, app: plan.app, number: number, sounds: Plan.sounds(output))
+                startAgent(plan.said, app: plan.app, number: number, sounds: Plan.sounds(output))
                 return
             }
             guard status == 0 else { throw Problem(Plan.failure(output)) }
@@ -745,6 +758,15 @@ final class App: NSObject {
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
+    }
+
+    /// What was no app's name may be a link or a button: a click like any other, with the same questions.
+    private func clickInstead(_ request: String, of opening: Plan, number: Int) async throws {
+        let (batch, status) = try await invoke(preview(request, opening.app))
+        try Task.checkCancellation()
+        guard status == 0 else { throw Problem(batch) }
+        let click = try Plan(request: request, batch: batch, app: opening.app, bundle: opening.bundle, said: opening.said)
+        await runOrAsk(click, number: number)
     }
 
     private func resolve(_ ask: Ask, yes: Bool) {

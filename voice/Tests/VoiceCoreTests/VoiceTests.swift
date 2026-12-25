@@ -229,3 +229,25 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     let plan = try Plan(request: "click Rose", batch: #"[{"action":"click","says":"Rose"}]"#, app: "Botsun")
     #expect(plan.report(output) == "✓ Click “Rose”")
 }
+
+@Test func aNameNoAppHasIsLookedForOnTheScreen() throws {
+    func plan(_ request: String, _ batch: String, said: String? = nil) throws -> Plan {
+        try Plan(request: request, batch: batch, app: "Safari", bundle: "com.apple.Safari", said: said)
+    }
+    let billing = #"[{"action":"open","app":"billing"}]"#
+    #expect(try plan("Go to billing", billing).clickInstead == "click \"billing\"")
+    #expect(try plan("Can you open billing", billing).clickInstead == "click \"billing\"")
+    // Only an app can be launched, and with more to do the agent sees the whole of it.
+    #expect(try plan("Launch billing", billing).clickInstead == nil)
+    #expect(try plan("go to billing and scroll down", #"[{"action":"open","app":"billing"},{"action":"wheel","to":"down"}]"#).clickInstead == nil)
+    #expect(try plan("go to github.com", #"[{"action":"open","url":"https://github.com"}]"#).clickInstead == nil)
+    #expect(try plan("hide billing", #"[{"action":"hide","app":"billing"}]"#).clickInstead == nil)
+
+    // The click asks as any other does, goes by the words as heard, and keeps what was said for the agent.
+    let click = try plan("click \"billing\"", #"[{"action":"click","says":"billing"}]"#, said: "Go to billing")
+    #expect(click.said == "Go to billing")
+    #expect(!click.risky)
+    #expect(!click.arguments(allowing: []).contains("--by-sound"))
+    #expect(try plan("click billing", #"[{"action":"click","says":"billing"}]"#).arguments(allowing: []).contains("--by-sound"))
+    #expect(try plan("click \"delete account\"", #"[{"action":"click","says":"delete account"}]"#, said: "go to delete account").risky)
+}

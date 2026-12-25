@@ -41,6 +41,10 @@ public enum LocalBatch {
     /// places, so that nothing at all was sent. The voice app may then hand the request to the agent.
     public static let unfound: Int32 = 7
 
+    /// The exit status when no app has a name that was to be opened: nothing was opened or sent. It may be something on
+    /// the screen, as in "go to billing".
+    public static let noApp: Int32 = 8
+
     /// After a selection nobody could check, only another selection or a plain copy may follow: a cut, a paste,
     /// typing or anything else would act on what may be the wrong text. `single`: the agent's runs, one step at a
     /// time, cannot see what comes next, so they always stop and the agent looks at the picture first.

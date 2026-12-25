@@ -187,6 +187,10 @@ struct WrangleVNC {
         } catch let error as VNCUsageError {
             fail(error.message)
             code = 2
+        } catch let error as ThisMac.NoApp {
+            fail(error.description)
+            // The agent has no other way to go: for it this is a wrong name.
+            code = ThisMac.strict ? 2 : LocalBatch.noApp
         } catch let error as AskFirst {
             fail(error.message)
             code = 4

@@ -249,9 +249,12 @@ enum ThisMac {
 
     // MARK: Apps
 
+    /// No app has the name. Found out before anything is opened or sent.
+    struct NoApp: Error, CustomStringConvertible { let description: String }
+
     private static func path(of name: String) throws -> String {
         if let soundedApp, soundedApp.app.name == name { return soundedApp.app.path }
-        guard let path = try installedPath(of: name) else { throw VNCUsageError(AppNames.missing(name)) }
+        guard let path = try installedPath(of: name) else { throw NoApp(description: AppNames.missing(name)) }
         return path
     }
 
@@ -272,7 +275,10 @@ enum ThisMac {
         case .clear(let app):
             soundedApp = (FocusGuard.quoteLine(name), app)
             return app
-        case .near(let names): throw VNCUsageError(AppNames.missing(name, near: names))
+        case .near(let names):
+            let missing = AppNames.missing(name, near: names)
+            if case .hideApp = part { throw VNCUsageError(missing) }
+            throw NoApp(description: missing)
         }
     }
 

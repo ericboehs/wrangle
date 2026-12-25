@@ -126,6 +126,10 @@ public struct Plan: Equatable, Sendable {
     }
 
     public let request, batch, app, summary: String
+    /// What the user said, and the front app's bundle id.
+    public let said, bundle: String
+    /// The one app to open, when that is all there is to do.
+    private let appAlone: String?
     public let risky: Bool
     /// It pastes, so what is on the clipboard matters.
     public let pastes: Bool
@@ -231,14 +235,28 @@ public struct Plan: Equatable, Sendable {
     /// `wrangle do` exits with this when its first click found its words nowhere, or in several places: nothing was sent.
     public static let unfound: Int32 = 7
 
+    /// And with this when no app has the name it was to open: nothing was opened or sent.
+    public static let noApp: Int32 = 8
+
+    /// For then: the same name as a click on the screen, as “go to billing” may mean a link there. Nil when it can only
+    /// have been an app, or when there was more to do.
+    public var clickInstead: String? {
+        guard let appAlone, request.range(of: #"\b(launch|start)\b"#, options: [.regularExpression, .caseInsensitive]) == nil,
+              !appAlone.contains(where: { "\"“”".contains($0) }) else { return nil }
+        return "click \"\(appAlone)\""
+    }
+
     /// Whether a run that ended so goes to the agent, which can see the screen, instead of being shown as not done.
     public static func handsOver(_ status: Int32, direct: Bool) -> Bool { direct && status == unfound }
 
     /// `bundle`: the front app's bundle id, which stays the same in every language.
-    public init(request: String, batch: String, app: String, bundle: String = "") throws {
+    /// `said`: the user's own words, when `request` was made from them.
+    public init(request: String, batch: String, app: String, bundle: String = "", said: String? = nil) throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
         guard !steps.isEmpty, !app.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         self.request = request
+        self.said = said ?? request
+        self.bundle = bundle
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
@@ -258,8 +276,10 @@ public struct Plan: Equatable, Sendable {
         messages = ScreenNames.hasMessages(app: app, bundle: bundle)
         let only = steps.count == 1 ? steps[0] : nil
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
-        bySound = lone && !risky || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
-            && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle)
+        appAlone = lone && only?.action == "open" ? only?.app : nil
+        // Words that were tried as an app's name already have to be there as they were heard.
+        bySound = said == nil && (lone && !risky || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
+            && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle))
         pastes = pasting
         returnsUnpasted = unpasted
         leaves = steps.contains { ["open", "click", "hide"].contains($0.action) || $0.returns }

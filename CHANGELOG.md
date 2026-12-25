@@ -6,6 +6,9 @@
 - The agent can click icons and pictures. With each picture it gets the names that buttons without words have for screen
   readers (`aria-label`, `aria-labelledby`, `alt` and the like on web pages), such as “Open user navigation menu” for your
   profile picture on GitHub.
+- "Go to billing" or "open billing", said to Wrangle Voice on a Mac when no app is named Billing, clicks what says so on
+  the screen, with the questions any click asks. If nothing there does, the agent looks. It was refused before: "there is
+  no app named …".
 - "Open github.com in Safari" (or Chrome, Firefox, Edge, Arc…) opens the address in that browser, and "in a new tab" or
   "in my browser" in the default one. Every check of an address stays the same.
 - Asked for a page of a site, such as "open GitHub billing", the agent may offer its whole address. You see it, and say

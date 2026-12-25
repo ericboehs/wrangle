@@ -275,6 +275,12 @@ public struct NamedTree: Sendable {
         }
     }
 
+    /// The name to press for `query` when nothing has it in any way: not whole, in part, in its help or turned off.
+    func onlyBySound(_ query: String, groups: Bool) -> String? {
+        guard complete, choose(query, strict: false) == .none(nil) else { return nil }
+        return bySound(query, groups: groups).found?.name
+    }
+
     private func sure(_ name: String) -> (index: Int, name: String)? {
         guard complete,
             case .found(let index) = choose(name, strict: false),

@@ -595,10 +595,14 @@ pressed only if the windows of the app were read whole within half a second, not
 nothing covers its middle, and right before the press it, the text of its row and the windows on the screen are still the
 same. A control that is turned off is refused. In all other cases the click goes the way described above, usually up to
 about half a second later: with a number (“the second …”), a double or right click, a click after a key or typed text
-(until the request opens something or scrolls), a click with a later step that waits for text or is a click of another kind, only part of a name, a risky word in the
+(until the request opens something or scrolls), a click with a later step that waits for text or is a click of another kind, only part of a name (but see below), a risky word in the
 name you did not say, an “OK” in a dialog that says something risky or cannot be read, a system dialog, password prompt,
 open menu, a sheet or a dialog drawn in the window over it, web pages, browsers and Electron apps, pop-up buttons, text
 fields, a row that is selected already, and a row with more steps after it.
+Some buttons show one word and are called a whole sentence for accessibility. When the click is the whole request, nothing
+is called just what you said and such a button has it in its name, the screen's text is read once. If the words stand there
+exactly once, on a line of their own, inside that button and inside no row, field or other control, it is pressed directly,
+with the same checks and the rule about risky words for its whole name and help.
 In a request with several clicks, the next one waits until the press has changed something outside the control it pressed
 and the window has then stayed the same for a quarter of a second, or until a second has passed; for the same name twice
 it always waits the second. If its name is not there yet, it looks for about one more second before the mouse takes over;
@@ -698,6 +702,13 @@ until then the panel says “Opening microphone…”, and the shortcut cancels.
 starts, not at the first session. Someone else in the room saying “yes” while a
 question is up is not ruled out. Answers from your agent sessions are only shown, not read aloud, during a session.
 
+**A head start in the pause.** A sentence is over after about 0.8 s of quiet, as before. From the first quarter second of
+it, the words so far are already transcribed and their steps worked out on this Mac (`wrangle do --dry-run`, which sends
+nothing). If the quiet lasts, that is used, and only for the same words with the same app in front. If you go on
+speaking, it is thrown away, as it is by “stop”, Esc, the end of the session or a call. Nothing is pressed, typed, opened,
+asked or sent before the sentence is over, and the screen is read anew for every click. Only with Parakeet: Apple's
+recognizer gets ready for one sentence at a time.
+
 **Speech.** FluidAudio's voice detector finds where each sentence starts and ends; [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
 (through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes it, with
 a live guess on the panel while you speak. **The first start downloads the model, about 630 MB, once** (to
@@ -768,6 +779,12 @@ request goes to the agent, or is shown as not done, with the names that come nea
 another window of the app has the very name, except in browsers and Electron apps and with `--mouse`, where the other
 windows are not read. Known limit: names that sound the same or nearly so, such as Rose and Ross or Maria and Mario, are
 not always told apart, so when only the other one is there, it may be clicked. The card says what was.
+
+Such a control is pressed directly too, by its own name and with every check above. Before that the screen's text is read
+once, as the mouse way reads it: if the words are written anywhere in the app, also where accessibility does not say so,
+or if the text cannot be read, the click goes there by the mouse as before. That one look replaces the two seconds of
+looking again, so words that only come up a moment later no longer win over a name that sounds like them. In any doubt
+the mouse way does it all, those two seconds included.
 
 The same holds for an app. When the whole spoken request opens, switches to or hides one and no app has that name, the
 name is compared by sound with your installed and running apps: `Heard “Botswana”, opened “Botsun”`. An app that has the

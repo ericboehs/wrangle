@@ -30,6 +30,14 @@
 - The voice agent's plain click on a name that you said yourself is a press too, after all its usual checks. It reads only
   the screen's text level with the control instead of the whole screen twice: about half the time in a virtual Mac. Rows
   of a list, and whatever is in doubt or asks, go by the mouse as before.
+- Wrangle Voice transcribes what you said and works out its steps while it waits to hear whether you are done, and throws that
+  away if you go on. The length of that quiet is the same, and nothing is done before it is over. Not with `--speech apple`.
+- A button that shows just the words you said but has a longer accessibility name (“Update”, called “Build 412 is in TestFlight
+  · Update”) is pressed directly when the click is the whole request and the screen says those words exactly once, on a line
+  of their own inside it.
+- A spoken click that goes by sound (“rows” for Rose) presses the control directly instead of looking for the words for two
+  seconds first. The screen's text is read once before, and words written there still win. Words that only appear a moment
+  later no longer do.
 - A plain click by name on this Mac (“click Rose” by voice, or `wrangle do`; not the agent's) presses the control through
   accessibility when it can, without moving your mouse or reading the screen's text. It has to be the only visible thing in
   the app with that whole name, a button, link, checkbox or tab of the app itself, and not covered, turned off or behind a

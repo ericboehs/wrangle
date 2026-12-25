@@ -41,17 +41,21 @@ enum ScreenPicture {
 
 /// Pictures of one window, for the proof that a press did something. One pixel a point is enough to see a change.
 private actor WindowPictures {
-    private let number: Int
-    private var filter: SCContentFilter?
+    /// The window as ScreenCaptureKit knows it, looked up while the app is read. That takes no picture.
+    private let filter: Task<Window?, Never>
+    /// Made once and only read after.
+    private struct Window: @unchecked Sendable { let filter: SCContentFilter }
 
-    init(of number: Int) { self.number = number }
+    init(of number: Int) {
+        filter = Task.detached {
+            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            return content?.windows.first { Int($0.windowID) == number }
+                .map { Window(filter: SCContentFilter(desktopIndependentWindow: $0)) }
+        }
+    }
 
     func take() async -> Framebuffer? {
-        if filter == nil {
-            let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            filter = content?.windows.first { Int($0.windowID) == number }.map { SCContentFilter(desktopIndependentWindow: $0) }
-        }
-        guard let filter else { return nil }
+        guard let filter = await filter.value?.filter else { return nil }
         let configuration = SCStreamConfiguration()
         configuration.width = max(1, Int(filter.contentRect.width))
         configuration.height = max(1, Int(filter.contentRect.height))
@@ -221,6 +225,8 @@ private final class FrontApp: PressWorld {
         return screen != nil
     }
 
+    func written(_ query: String) async -> [Written]? { try? await ThisMac.written(query) }
+
     func shows(_ shown: CGRect) -> Bool {
         before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
     }
@@ -310,8 +316,10 @@ extension ThisMac {
                     trace = PressTrace()
                     let app = FrontApp(expected, keeps: !rest.isEmpty)
                     // What is typed next goes to a list only after the mouse clicked there.
-                    outcome = try await DirectPress.run(query, rows: rest.isEmpty && later.isEmpty, next: next, in: app,
-                                                        lap: { trace.add($0, $1) })
+                    outcome = try await DirectPress.run(
+                        query, rows: rest.isEmpty && later.isEmpty, alone: rest.isEmpty && later.isEmpty && previous == nil,
+                        sound: NamedElements.bySound ? DirectPress.Sound(groups: NamedElements.groups) : nil,
+                        next: next, in: app, lap: { trace.add($0, $1) })
                     screen = app.screen
                     let wait: Bool = switch outcome {
                     case .mouse(let why): why.passes
@@ -341,9 +349,10 @@ extension ThisMac {
         case .turnedOff:
             print(line("STOPPED: what has that name is turned off"))
             return false
-        case .pressed(let remark):
+        case .pressed(let remark, let sounded):
             if tracing { print(trace.line(mouse: nil)) }
             print(line(nil) + (remark.map { ", \($0)" } ?? ""))
+            if let sounded { print(NamedElements.heard(query, clicked: sounded)) }
             opening = false
             guard !rest.isEmpty || !later.isEmpty else { return true }
             guard remark == nil else {
@@ -387,7 +396,7 @@ extension ThisMac {
                 return false
             }
         }
-        guard case .pressed(let remark) = outcome else {
+        guard case .pressed(let remark, _) = outcome else {
             let why = if case .mouse(let why) = outcome { why } else { PressDecline.disabled }
             if tracing { print(trace.line(notPressed: why)) }
             unfound = true
@@ -395,7 +404,7 @@ extension ThisMac {
         }
         if tracing { print(trace.line(mouse: nil)) }
         print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false) + (remark.map { ", \($0)" } ?? ""))
-        print("Heard “\(FocusGuard.quoteLine(click.heard))”, clicked “\(FocusGuard.quoteLine(name))”")
+        print(NamedElements.heard(click.heard, clicked: name))
         return true
     }
 
@@ -429,7 +438,7 @@ extension ThisMac {
             stopped(at: number, by: moved)
             return false
         }
-        guard case .pressed(let remark) = outcome else {
+        guard case .pressed(let remark, _) = outcome else {
             let why = if let why = app.refusal as? PressDecline { why } else if case .mouse(let why) = outcome { why } else { PressDecline.disabled }
             if tracing { print(trace.line(notPressed: why)) }
             return nil

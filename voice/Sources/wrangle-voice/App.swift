@@ -30,6 +30,8 @@ final class App: NSObject {
     private var ticker, timer: Task<Void, Never>?
     /// The agent's run and any other job, apart, so a stop reaches both.
     private let jobs = Jobs()
+    /// The steps for what was said before a pause, in case it was the end. Nothing is sent for them.
+    private let planned = Ahead<PlanKey, Previewed>()
     /// A running `wrangle do`, and the agent.
     private var local, agentProcess: Process?
     /// What the app tells the agent: `wrangle agent --session`, one for the whole session.
@@ -254,6 +256,8 @@ final class App: NSObject {
             panel.level(value)
         }
         ear.sentence = { [weak self] heard in self?.hear(heard) }
+        ear.paused = { [weak self] text in self?.plan(ahead: text) }
+        ear.resumed = { [weak self] in self?.planned.drop() }
         ear.lost = { [weak self] in
             guard let self, session.active else { return }
             trace("the microphone changed")
@@ -419,6 +423,7 @@ final class App: NSObject {
     }
 
     private func escape() {
+        planned.drop()
         let effects = session.escape()
         guard effects.isEmpty else { apply(effects); return }
         _ = desk.escape()
@@ -431,6 +436,7 @@ final class App: NSObject {
     private func stopWork() -> Task<Void, Never>? {
         overlay.clear()
         let work = jobs.work
+        planned.drop()
         jobs.cancel()
         tell(.stop)
         if let local { Self.end(local) }
@@ -635,7 +641,11 @@ final class App: NSObject {
                 startAgent(request, app: app, number: number)
                 return
             }
-            let (batch, status) = try await invoke([request, "--app", app, "--dry-run"])
+            let known = await planned.take(PlanKey(request: request, app: app, bundle: front?.bundleIdentifier ?? "",
+                                                   process: front?.processIdentifier ?? 0))
+            try Task.checkCancellation()
+            if known != nil { trace("planned in the pause") }
+            let (batch, status) = if let known { (known.output, known.status) } else { try await invoke(preview(request, app)) }
             try Task.checkCancellation()
             if status == 2, !answering, !dry, !mouse, let front,
                let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
@@ -687,6 +697,24 @@ final class App: NSObject {
         pasted = click.plan.leavesPaste(pasted)
         done(click.plan.report(output), as: .done, number: number)
         return true
+    }
+
+    private struct Previewed: Sendable { let output: String; let status: Int32 }
+
+    /// The arguments that turn a request into its steps and send nothing.
+    private func preview(_ request: String, _ app: String) -> [String] { [request, "--app", app, "--dry-run"] }
+
+    /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
+    /// shows and asks nothing. `act` takes them only for the same words in the same app.
+    private func plan(ahead text: String) {
+        guard let request = session.request(in: text), let front = NSWorkspace.shared.frontmostApplication,
+              let app = front.localizedName, !app.isEmpty else { return planned.drop() }
+        let key = PlanKey(request: request, app: app, bundle: front.bundleIdentifier ?? "", process: front.processIdentifier)
+        planned.begin(key) { [weak self] in
+            guard let self, let child = try? await runner.ready(["do"] + preview(request, app)),
+                  let (output, status) = try? await Self.finish(child) else { return nil }
+            return Previewed(output: output, status: status)
+        }
     }
 
     private func run(_ plan: Plan, allowing: [String] = [], number: Int) async {
@@ -858,16 +886,19 @@ final class App: NSObject {
 
     private func invoke(_ args: [String], expected: String? = nil, _ extra: [String: String] = [:]) async throws -> (String, Int32) {
         try Task.checkCancellation()
-        let pipe = Pipe()
         let child = try await runner.ready(["do"] + args, extra.merging(expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:]) { $1 })
+        defer { if local === child { local = nil } }
+        return try await Self.finish(child) { self.local = child }
+    }
+
+    /// Starts it, and waits for what it says and its exit status.
+    private static func finish(_ child: Process, started: () -> Void = {}) async throws -> (String, Int32) {
+        let pipe = Pipe()
         child.standardOutput = pipe; child.standardError = pipe
         child.standardInput = FileHandle.nullDevice
         try child.run()
-        local = child
-        defer {
-            Self.end(child)
-            if local === child { local = nil }
-        }
+        started()
+        defer { end(child) }
         let data = await Task.detached { pipe.fileHandleForReading.readDataToEndOfFile() }.value
         let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         await Task.detached { child.waitUntilExit() }.value

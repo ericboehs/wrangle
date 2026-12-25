@@ -160,11 +160,11 @@ final class Hearing {
     }
 
     /// One sentence's words: Parakeet's when it is ready, else Apple's, with a note saying so. Empty when
-    /// neither heard anything.
-    func transcribe(_ samples: [Float]) async -> String {
-        var heard: String?
+    /// neither heard anything. `known`: Parakeet's words for them, from the pause that ended them.
+    func transcribe(_ samples: [Float], known: String? = nil) async -> String {
+        var heard = known
         var problem: String?
-        if engine == .parakeet {
+        if engine == .parakeet, known == nil {
             switch state {
             case .ready(let parakeet):
                 let names = vocabulary ? Parakeet.appNames() : nil
@@ -197,7 +197,10 @@ final class Hearing {
         return second
     }
 
-    /// What was said so far, for the live text: Parakeet only, never Apple, and nothing when it is busy.
+    /// Whether to listen ahead in a pause: Parakeet only. Apple's recognizer gets ready for one sentence at a time.
+    var hearsAhead: Bool { if engine == .parakeet, case .ready = state { true } else { false } }
+
+    /// What was said so far, for the live text and in a pause: Parakeet only, never Apple. Nothing of it is kept.
     func guess(_ samples: [Float]) async -> String? {
         guard engine == .parakeet, case .ready(let parakeet) = state else { return nil }
         let names = vocabulary ? Parakeet.appNames() : nil

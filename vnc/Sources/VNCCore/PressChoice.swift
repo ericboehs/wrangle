@@ -189,16 +189,8 @@ extension NamedTree {
         // The rest of its row, and what it is in, are no second thing; a title or text elsewhere is.
         let own = Set(within(inRow(top).last { nodes[$0].role == "AXRow" } ?? top) + ancestors(of: top))
         guard named.allSatisfy(own.contains) else { return .mouse(.several) }
+        if let why = outOfReach(top) { return .mouse(why) }
         let around = ancestors(of: top)
-        guard !([top] + around).contains(where: { nodes[$0].role == "AXWebArea" }) else { return .mouse(.web) }
-        guard (around.last ?? top) == 0 else { return .mouse(.otherWindow) }
-        // A mouse click behind a sheet only beeps; a press there may work. An app may draw a dialog as a part of its window.
-        let sheets = nodes.indices.filter {
-            nodes[$0].shown != nil && (nodes[$0].role == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(nodes[$0].subrole))
-        }
-        guard sheets.allSatisfy({ sheet in
-            around.contains(sheet) || !([sheet] + ancestors(of: sheet)).contains(0)
-        }) else { return .mouse(.behindSheet) }
 
         guard controls.isEmpty else { return press(control: top, query) }
         guard allowed else { return .mouse(.keysFollow) }
@@ -211,6 +203,46 @@ extension NamedTree {
             return .mouse(.risky)
         }
         return .target(.select(row: top, table: table))
+    }
+
+    /// On a web page, in another window than the one in front, or behind a sheet.
+    private func outOfReach(_ top: Int) -> PressDecline? {
+        let around = ancestors(of: top)
+        guard !([top] + around).contains(where: { nodes[$0].role == "AXWebArea" }) else { return .web }
+        guard (around.last ?? top) == 0 else { return .otherWindow }
+        // A mouse click behind a sheet only beeps; a press there may work. An app may draw a dialog as a part of its window.
+        let sheets = nodes.indices.filter {
+            nodes[$0].shown != nil && (nodes[$0].role == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(nodes[$0].subrole))
+        }
+        return sheets.allSatisfy { sheet in
+            around.contains(sheet) || !([sheet] + ancestors(of: sheet)).contains(0)
+        } ? nil : .behindSheet
+    }
+
+    /// A control of a kind that is pressed, with the words as a part of its own name.
+    private func hasInside(_ query: String, _ index: Int) -> Bool {
+        nodes[index].shown != nil && Self.pressed.contains(nodes[index].role) && Self.match(query, anyOf: nodes[index].names) == .inside
+    }
+
+    /// Whether a control may show just `query` though it is called more than that, and nothing is called just that.
+    func mayShow(_ query: String) -> Bool {
+        complete && !nodes.contains { Self.match(query, anyOf: $0.names) == .exact } && nodes.indices.contains { hasInside(query, $0) }
+    }
+
+    /// The control that shows `query` at `place`, the only place on the screen that does, and has it in a longer name for
+    /// accessibility. The place must be in that control and touch nothing else that takes a click: no row, no field, no
+    /// group around it.
+    func press(_ query: String, shownAt place: CGRect) -> PressChoice {
+        guard mayShow(query) else { return .mouse(complete ? .noName : .cutShort) }
+        let there = nodes.indices.filter { index in
+            let node = nodes[index]
+            return (isControl(index) || Self.rows.contains(node.role) || Self.isField(node)) && node.shown?.intersects(place) == true
+        }
+        guard let top = there.first, hasInside(query, top) else { return .mouse(.noName) }
+        guard there.count == 1 else { return .mouse(.several) }
+        guard nodes[top].shown!.insetBy(dx: -2, dy: -2).contains(place) else { return .mouse(.kind) }
+        if let why = outOfReach(top) { return .mouse(why) }
+        return press(control: top, query)
     }
 
     /// What has that whole name in the windows behind the one in front, each with its window.
@@ -311,6 +343,9 @@ public protocol PressWorld: AnyObject {
     /// Takes the picture from before the press, and waits for it. False when there is none. Asked only when something is
     /// about to be pressed or selected.
     func pictured() async -> Bool
+    /// Where the screen's text has the words, as the mouse way reads them: one look, with no wait for them to come up.
+    /// Nil when it cannot be read. Asked only when a control sounds like them or has them in its name.
+    func written(_ query: String) async -> [Written]?
     /// Whether that picture shows anything at all there.
     func shows(_ box: CGRect) -> Bool
     func checkFront() throws
@@ -331,13 +366,28 @@ public protocol PressWorld: AnyObject {
 }
 
 public enum PressOutcome: Equatable, Sendable {
-    /// `remark`: what to add to the line about the step, as nothing shows that it worked.
-    case pressed(remark: String?)
+    /// `remark`: what to add to the line about the step, as nothing shows that it worked. `sounded`: the name pressed in
+    /// place of the words heard.
+    case pressed(remark: String?, sounded: String? = nil)
     case turnedOff
     case mouse(PressDecline)
 }
 
+/// A place on the screen that reads as the words. `alone`: a line of its own.
+public struct Written: Equatable, Sendable {
+    let box: CGRect
+    let alone: Bool
+    public init(box: CGRect, alone: Bool) { self.box = box; self.alone = alone }
+}
+
 public enum DirectPress {
+    /// `--by-sound`: with nothing of that name, the one control that sounds like it may be pressed. `groups`: see
+    /// `NamedTree.bySound`.
+    public struct Sound: Sendable {
+        let groups: Bool
+        public init(groups: Bool) { self.groups = groups }
+    }
+
     /// How long the press may take to show something.
     public static let patience = 1.0
     static let interval = 0.05
@@ -385,13 +435,78 @@ public enum DirectPress {
         }
     }
 
-    /// `next`: what the next click by name names, if one is to come; then this returns only once it may be looked for.
-    /// `lap` is told each stage and its milliseconds. Whatever `checkFront` throws goes through; nothing was sent then.
+    /// The press for a name. When nothing at all has it and the click is the whole request (`alone`), the screen's text is
+    /// read once: the control that shows the words is pressed though it is called more than that, or with `sound`, and the
+    /// words nowhere on the screen, the control that sounds like them. Either is read again, checked and pressed like any
+    /// other. Whatever is in doubt about it goes the way of a name that is not there: to the mouse, which reads the screen
+    /// for longer and may still go by sound.
+    @MainActor
+    public static func run<World: PressWorld>(_ query: String, rows: Bool, alone: Bool, sound: Sound? = nil, next: String? = nil,
+                                              in world: World, lap: (String, Int) -> Void = { _, _ in })
+        async throws -> PressOutcome
+    {
+        let outcome = try await run(query, rows: rows, next: next, in: world, lap: lap)
+        guard outcome == .mouse(.noName), alone else { return outcome }
+        var began = world.clock
+        func done(_ stage: String) {
+            lap(stage, Int(((world.clock - began) * 1000).rounded()))
+            began = world.clock
+        }
+        let scene = world.scene()
+        guard let (tree, elements) = try? world.read(query) else { return outcome }
+        func sounds(_ tree: NamedTree) -> String? { sound.flatMap { tree.onlyBySound(query, groups: $0.groups) } }
+        let name = sounds(tree)
+        let shows = tree.mayShow(query)
+        done("read again")
+        guard name != nil || shows else { return outcome }
+        // What is written on the screen comes first, though accessibility knows nothing of it.
+        let written = await world.written(query)
+        done("screen text")
+        // Reading took a moment: the same control must still be the one, in the same windows.
+        guard let written, world.scene() == scene else { return outcome }
+        let pressed: PressOutcome
+        if let name {
+            guard written.isEmpty, (try? world.read(query)).flatMap({ sounds($0.tree) }) == name else { return outcome }
+            pressed = try await run(name, rows: rows, next: next, in: world, lap: lap)
+        } else {
+            guard written.count == 1, written[0].alone, case .target(.press(let control)) = tree.press(query, shownAt: written[0].box)
+            else { return outcome }
+            pressed = try await press(query, next: next, at: written[0].box, in: world, lap: lap) { now, nowElements in
+                let choice = now.press(query, shownAt: written[0].box)
+                guard case .target(.press(let index)) = choice else { return choice }
+                return world.same(nowElements[index], elements[control]) && now.part(index).nodes == tree.part(control).nodes
+                    ? choice : .mouse(.changed)
+            }
+        }
+        switch pressed {
+        case .pressed(let remark, _): return .pressed(remark: remark, sounded: name)
+        case .turnedOff: return outcome
+        case .mouse(let why):
+            lap("not pressed as \(why.rawValue)", 0)
+            return outcome
+        }
+    }
+
+    /// The press for a whole name alone.
     @MainActor
     public static func run<World: PressWorld>(_ query: String, rows: Bool, next: String? = nil, in world: World,
                                               lap: (String, Int) -> Void = { _, _ in })
         async throws -> PressOutcome
     {
+        try await press(query, next: next, in: world, lap: lap) { tree, elements in
+            hideCovered(query, in: &tree, elements, world)
+            return tree.press(query, rows: rows)
+        }
+    }
+
+    /// `next`: what the next click by name names, if one is to come; then this returns only once it may be looked for.
+    /// `written`: where the screen shows the words, which must not be covered either.
+    /// `lap` is told each stage and its milliseconds. Whatever `checkFront` throws goes through; nothing was sent then.
+    @MainActor
+    private static func press<World: PressWorld>(
+        _ query: String, next: String?, at written: CGRect? = nil, in world: World, lap: (String, Int) -> Void,
+        choose: (inout NamedTree, [World.Element]) -> PressChoice
+    ) async throws -> PressOutcome {
         var began = world.clock
         func done(_ stage: String) {
             lap(stage, Int(((world.clock - began) * 1000).rounded()))
@@ -402,10 +517,10 @@ public enum DirectPress {
             if let why = world.blocked() { throw why }
             done("look")
             var (tree, elements) = try world.read(query)
-            hideCovered(query, in: &tree, elements, world)
+            let choice = choose(&tree, elements)
             done("read")
             let target: PressTarget
-            switch tree.press(query, rows: rows) {
+            switch choice {
             case .turnedOff: return .turnedOff
             case .mouse(let why): throw why
             case .target(let found): target = found
@@ -424,7 +539,8 @@ public enum DirectPress {
             // what a cover without a name of its own reads as.
             let outer = tree.ancestors(of: index).prefix { !ClickPlace.wide.contains(tree.nodes[$0].role) }.map { elements[$0] }
 
-            func isThere() -> Bool {
+            func isThere() -> Bool { ([point] + (written.map { [CGPoint(x: $0.midX, y: $0.midY)] } ?? [])).allSatisfy(isThere) }
+            func isThere(_ point: CGPoint) -> Bool {
                 let hit = world.hit(at: point)
                 guard let under = hit.first else { return false }
                 return hit.contains { world.same($0, element) } || outer.contains { world.same($0, under) }
@@ -437,9 +553,10 @@ public enum DirectPress {
             guard isThere() else { throw PressDecline.covered }
             guard table != nil || world.takesPress(element) else { throw PressDecline.noPress }
             try checkSelection()
+            done("check")
             guard await world.pictured() else { throw PressDecline.noPicture }
             guard world.shows(shown) else { throw PressDecline.covered }
-            done("check")
+            done("picture")
 
             // All again, as the picture and the reading took a moment. Nothing waits from here to the press.
             let (now, nowElements) = world.read(again: elements[around], query)

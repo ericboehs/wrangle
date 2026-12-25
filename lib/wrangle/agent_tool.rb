@@ -80,7 +80,11 @@ module Wrangle
       # Nothing was sent when it asks, and what the user is saying may change the request.
       return paused(index) if asked && @run.held?
       return ask(guard, checked, index, (checked.asks + still_open(approved, asked) + asked).uniq) if asked
-      return 0 if status.success?
+
+      if status.success?
+        @guard.call.pin_browser if checked.step["url"]
+        return 0
+      end
 
       not_done(checked.step, err, status.exitstatus)
     end

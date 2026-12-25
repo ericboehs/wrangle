@@ -26,6 +26,8 @@ public enum Drawing {
     public static let largest = CGSize(width: 480, height: 320)
     /// How long a drawing stays.
     public static let seconds = 15
+    /// Around the screen's edge, so the whole line shows.
+    static let edge: CGFloat = 8
     /// Around the panel, where no line of a drawing goes.
     public static let margin: CGFloat = 8
     /// Around the panel, where no label goes: words beside it could read as the panel's own.
@@ -59,6 +61,12 @@ public enum Drawing {
     /// A step the agent acts in: the drawing goes first, so it is never up while the agent clicks.
     public static func clears(step: String) -> Bool { step.hasPrefix("Act: ") }
 
+    /// Whether the drawing stays when the agent has finished.
+    public static func stays(after phase: Session.Phase, failed: Bool, answer: String) -> Bool {
+        if case .stopping = phase { return false }
+        return !failed && !answer.isEmpty
+    }
+
     /// Esc stays the user's while nothing runs, even with a drawing up: the drawing goes by itself, or with the
     /// next request.
     public static func holdsEscape(_ session: Session) -> Bool { session.holdsEscape }
@@ -89,18 +97,24 @@ public enum Drawing {
         return marks.prefix(most).compactMap { mark in
             guard let screen = screens.first(where: { $0.contains(CGPoint(x: mark.target.midX, y: mark.target.midY)) })
             else { return nil }
+            // One that leaves the screen a little is about the part of it that shows.
+            let target = mark.target.intersection(screen)
             let fits = { (rect: CGRect) in screen.contains(rect) && !rect.intersects(keepOut) }
             let fitsWords = { (rect: CGRect) in
                 screen.contains(rect) && !rect.intersects(wordsOut) && !taken.contains { $0.intersects(rect) }
             }
-            let outline: CGRect
+            var outline: CGRect
             switch mark.shape {
             case .circle:
                 // An ellipse through the corners of the target, plus a little room.
-                let pad = max(10, mark.target.height * 0.35)
-                outline = mark.target.insetBy(dx: -pad - mark.target.width * 0.12, dy: -pad)
-            case .box: outline = mark.target.insetBy(dx: -6, dy: -6)
-            case .arrow, .label: outline = mark.target
+                let pad = max(10, target.height * 0.35)
+                outline = target.insetBy(dx: -pad - target.width * 0.12, dy: -pad)
+            case .box: outline = target.insetBy(dx: -6, dy: -6)
+            case .arrow, .label: outline = target
+            }
+            // At the edge of the screen (a profile picture, a corner button) the outline gives way, not the mark.
+            if mark.shape == .circle || mark.shape == .box {
+                outline = outline.intersection(screen.insetBy(dx: edge, dy: edge))
             }
             guard fits(outline) else { return nil }
             var tail: CGPoint?

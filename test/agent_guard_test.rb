@@ -16,6 +16,12 @@ class AgentGuardTest < Minitest::Test
     assert_match(/Blocked: .+Do not try to get around this.*by hand/m, error.message)
   end
 
+  # Nothing is done either, but the agent may say it another way.
+  def unknown(request, ...)
+    error = assert_raises(Wrangle::AgentGuard::Refused, request.to_s) { arguments(request, ...) }
+    assert_match(/\ANothing was done: .*not a limit/, error.message)
+  end
+
   def test_a_click_on_one_of_several_is_judged_by_its_own_words
     batch = JSON.parse(arguments('click the second "Add to cart"').last)
     assert_equal({ "action" => "click", "says" => "Add to cart", "number" => 2, "wait" => 0.2 }, batch.first)
@@ -33,6 +39,38 @@ class AgentGuardTest < Minitest::Test
     assert_match(/several places/, claude.checked('click the second "Notes"').first.asks.first)
   end
 
+  def test_an_address_in_a_named_browser_is_checked_like_any_other
+    said = Wrangle::AgentGuard.new(front: "Notes", spoken: "Open GitHub billing in Safari", run: nil, asks: true)
+    checked = ->(request) { said.checked(request).first }
+    step = checked["open https://github.com in Safari"]
+    assert_equal({ "action" => "open", "url" => "https://github.com", "app" => "Safari" }, step.step)
+    assert_empty step.asks
+    billing = checked["open https://github.com/settings/billing in Safari"]
+    assert_match(/did not say the path/, billing.asks.join)
+    question, detail = Wrangle::AgentGuard.question(billing)
+    assert_equal "Let the agent do this in Safari?", question
+    assert_match(%r{\AOpen https://github.com/settings/billing in Safari$}, detail)
+    assert_match(/did not name evil.example/, checked["open evil.example in Safari"].asks.join)
+    assert_match(/carry what is on screen/, checked["open github.com/?q=x in Safari"].asks.join)
+    assert_raises(Wrangle::AgentGuard::Refused) { checked["open https://me@github.com in Safari"] }
+  end
+
+  # The default browser may only hand addresses on (URL Router): the run goes on in the browser that came up.
+  def test_only_a_browser_that_came_to_the_front_is_added_to_the_run
+    pinned = []
+    run = Struct.new(:said, :asks) { define_method(:pin) { |*app| pinned << app } }.new("", true)
+    [["Safari", "com.apple.Safari"], ["Mail", "com.apple.mail"], ["Safari", ""]].each do |front|
+      Wrangle::AgentGuard.new(front:, run:).pin_browser
+    end
+    assert_equal [["Safari", "com.apple.Safari"]], pinned
+  end
+
+  def test_wording_nobody_understands_is_no_limit
+    error = assert_raises(Wrangle::AgentGuard::Refused) { arguments("open the billing page of GitHub") }
+    assert_match(/\ANothing was done: .*not a limit/, error.message)
+    refute_match(/Blocked|by hand/, error.message)
+  end
+
   def test_every_click_form_and_late_refusals
     labels = %w[delete send buy pay purchase remove erase empty submit post restart order checkout subscribe
                 unsubscribe transfer install allow trust authorize discard trash reset publish merge deploy]
@@ -45,7 +83,7 @@ class AgentGuardTest < Minitest::Test
         blocked(%(open Notes then type hi then #{verb} "Please #{label.upcase}…"))
       end
     end
-    blocked("open Notes then something unknown")
+    unknown("open Notes then something unknown")
     ["Clear History", "Archive message", "Quit", "Disable", "Log Out", "Sign Out", "Logout", "Sign-out"].each do |label|
       blocked(%(click "#{label}"))
       assert_match(/archive, clear, quit or sign out/, asks(%(click "#{label}")).join)
@@ -203,7 +241,7 @@ class AgentGuardTest < Minitest::Test
     blocked("type #{text}", "Notes", spoken: "type hello")
     blocked("type hello, world\nand more", "Slack", spoken: text)
     ["press cmd+q", "press return", "click Send", "double click Delete", "open Terminal", "open evil.tld",
-     "go to evil.tld", "hit cmd+space", "type a secret", "press the red button", "copy it"].each do |risky|
+     "go to evil.tld", "hit cmd+space", "type a secret", "copy it"].each do |risky|
       [" and ", ", ", ", and ", " then ", " AND ", ","].each do |gap|
         blocked("type #{text}#{gap}#{risky}", "Safari", spoken: text)
       end
@@ -212,13 +250,13 @@ class AgentGuardTest < Minitest::Test
     request = "type a, b and go to the second tab"
     assert_equal Wrangle::Instant.new(here: true).steps(request),
                  Wrangle::Instant.new(here: true, front: "Safari").steps(request)
-    blocked(request, "Mail", spoken: request)
+    unknown(request, "Mail", spoken: request)
   end
 
   # Whatever was said, the guard sees the send at the end too, and nothing is typed.
   def test_a_send_at_the_end_of_unquoted_text_is_refused
     ["type running late and send it", "type running late, submit",
-     "type running late and delete the message"].each { blocked(_1, "Notes", spoken: _1) }
+     "type running late and delete the message"].each { unknown(_1, "Notes", spoken: _1) }
     arguments("type running late", "Notes", spoken: "type running late and send it")
   end
 

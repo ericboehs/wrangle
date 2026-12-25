@@ -17,6 +17,7 @@ module Wrangle
     TABBED = ["safari", "safari technology preview", "google chrome", "chromium", "firefox", "microsoft edge",
               "brave browser", "arc", "vivaldi", "opera", "orion", "zen", "dia", "ghostty", "iterm", "iterm2",
               "warp", "wezterm", "terminal", "rex"].freeze
+    TERMINALS = %w[ghostty iterm iterm2 warp wezterm terminal rex].freeze
     # What people say for apps whose names are longer.
     SHORT = { "chrome" => "Google Chrome", "edge" => "Microsoft Edge", "brave" => "Brave Browser" }.freeze
 
@@ -46,6 +47,12 @@ module Wrangle
 
     # Elsewhere Command and a digit is something else, and Command-W closes a window.
     def tabbed?(app) = TABBED.include?(SHORT.fetch(app.downcase, app).downcase)
+
+    # The browser's own name, or nil for anything else.
+    def browser(app)
+      full = SHORT.fetch(app.downcase, app)
+      full if (TABBED - TERMINALS).include?(full.downcase)
+    end
 
     # "last tab" alone is the previous one, as it always was; "go to the last tab" is the one at the end.
     def which(found)

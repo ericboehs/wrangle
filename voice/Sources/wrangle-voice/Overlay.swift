@@ -44,13 +44,14 @@ final class Overlay {
     }
 
     /// Adds to what is drawn, for a run that shows a few steps one call at a time: at most `Drawing.most` in all.
-    func show(_ marks: [Mark], avoiding text: [CGRect] = [], panel: NSRect) {
+    /// Returns how many were drawn.
+    func show(_ marks: [Mark], avoiding text: [CGRect] = [], panel: NSRect) -> Int {
         let screens = NSScreen.screens
         let placed = Drawing.placed(Array(marks.prefix(max(0, Drawing.most - drawn.count))),
                                     screens: screens.map { Self.flipped($0.frame) }, keepOut: Self.keepOut(panel: panel),
                                     taken: drawn.flatMap { [$0.mark.outline] + [$0.mark.labelFrame].compactMap { $0 } },
                                     text: text)
-        guard !placed.isEmpty else { return }
+        guard !placed.isEmpty else { return 0 }
         var delay: CFTimeInterval = 0
         for screen in screens {
             let frame = Self.flipped(screen.frame)
@@ -70,6 +71,7 @@ final class Overlay {
             guard !Task.isCancelled, let self else { return }
             self.clear()
         }
+        return placed.count
     }
 
     func clear() {

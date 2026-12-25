@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- "Open github.com in Safari" (or Chrome, Firefox, Edge, Arc…) opens the address in that browser, and "in a new tab" or
+  "in my browser" in the default one. Every check of an address stays the same.
+- Asked for a page of a site, such as "open GitHub billing", the agent may offer its whole address. You see it, and say
+  yes, before it opens.
 - Safari's own questions, such as whether to allow downloads on a site, are seen: `observe` and `act` show the text and the
   buttons, and page actions wait until it is answered. Cancel works at once; Allow and anything else needs the user's yes to
   that very question (`act REF --approve`, or `approve: true` in the Pi extension) and is pressed once.
@@ -63,6 +67,11 @@
   takes no names.
 
 ### Fixed
+- An address opens when the default browser is an app that hands addresses on to one, such as URL Router, Choosy or Velja.
+  Wrangle waited for that app to come to the front, which it never does.
+- What the agent draws is still there when its answer tells you to look at it; it went away as soon as the agent had
+  finished. A circle or box around something at the edge of the screen, such as a profile picture, is drawn too.
+- Wording that Wrangle does not understand is reported to the agent as that, not as "Blocked", so it tries other words.
 - Cancelling a subscription, membership, trial, booking or account asks first, as deleting and buying do.
 - In Safari, a checkbox or radio button the page draws over a transparent native one is listed and can be pressed.
 

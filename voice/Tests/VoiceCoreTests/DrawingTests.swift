@@ -89,6 +89,36 @@ private let panel = CGRect(x: 520, y: 34, width: 400, height: 90)
     }
 }
 
+/// A profile picture at the right edge of a window as wide as the screen: the circle was left out without a word.
+@Test func drawAroundWhatStandsAtTheEdgeOfTheScreen() {
+    let tall = CGRect(x: 0, y: 0, width: 1440, height: 2560)
+    // The three that were asked for: the last, made bigger to be sure, leaves the screen itself.
+    for picture in [CGRect(x: 1382, y: 636, width: 48, height: 48), CGRect(x: 1378, y: 632, width: 56, height: 56),
+                    CGRect(x: 1366, y: 620, width: 80, height: 80)] {
+        for shape in [Mark.Shape.circle, .box, .arrow] {
+            let placed = Drawing.placed([Mark(shape: shape, target: picture, label: "1 Click here")], screens: [tall], keepOut: panel)
+            #expect(placed.first.map { tall.contains($0.outline) } == true, "\(shape) \(picture)")
+            // All but a sliver at the edge is inside it.
+            #expect(placed.first.map { $0.outline.contains(picture.intersection(tall.insetBy(dx: 8, dy: 8))) } == true)
+            #expect(placed.first?.labelFrame.map { tall.contains($0) } == true)
+        }
+    }
+    // Right in the corner too, but not half off the screen, and never into the panel.
+    let corner = Mark(shape: .circle, target: CGRect(x: 1410, y: 2530, width: 30, height: 30))
+    #expect(Drawing.placed([corner], screens: [tall], keepOut: panel).count == 1)
+    let off = Mark(shape: .circle, target: CGRect(x: 1420, y: 636, width: 48, height: 48))
+    #expect(Drawing.placed([off], screens: [tall], keepOut: panel).isEmpty)
+    #expect(Drawing.placed([corner], screens: [tall], keepOut: corner.target.offsetBy(dx: -40, dy: 0)).isEmpty)
+}
+
+/// The answer points to the drawing ("where I put the circle"), so it is still there to be seen.
+@Test func drawStaysWithTheAnswer() {
+    #expect(Drawing.stays(after: .working(.agent), failed: false, answer: "Click where I put the circle."))
+    #expect(!Drawing.stays(after: .stopping(.agent), failed: false, answer: "Click there."))
+    #expect(!Drawing.stays(after: .working(.agent), failed: true, answer: "It broke."))
+    #expect(!Drawing.stays(after: .working(.agent), failed: false, answer: ""))
+}
+
 @Test func drawArrowsPointFromWhereThereIsRoom() {
     let corner = Mark(shape: .arrow, target: CGRect(x: 1360, y: 840, width: 40, height: 20), label: "2")
     let placed = Drawing.placed([corner], screens: [screen], keepOut: panel)

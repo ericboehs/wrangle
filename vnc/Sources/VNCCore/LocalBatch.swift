@@ -4,7 +4,8 @@ import Foundation
 /// an app or a web address, which a Mac can do itself without a launcher.
 public enum LocalPart: Equatable, Sendable {
     case openApp(String)
-    case openURL(URL)
+    /// In the browser named, or else the default one.
+    case openURL(URL, in: String? = nil)
     case hideApp(String)
     /// `by`: how far, as a share of the front window's height; nil for a plain scroll, and to the top or bottom.
     case wheel(WheelMove, by: Double?, number: Int)
@@ -79,6 +80,14 @@ public enum LocalBatch {
         }
     }
 
+    /// The app a step opens, or opens an address in, by the name asked for.
+    public static func appToOpen(_ part: LocalPart) -> String? {
+        switch part {
+        case .openApp(let name), .openURL(_, .some(let name)): name
+        default: nil
+        }
+    }
+
     public static func parse(_ json: String) throws -> [LocalPart] {
         guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
         else { throw VNCUsageError("--batch must be a JSON list of steps") }
@@ -147,12 +156,13 @@ public enum LocalBatch {
                 continue
             }
             try flush(before: index + 1)
-            if let app = item["app"] as? String, !app.isEmpty {
+            let app = (item["app"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if let app, item["url"] == nil {
                 parts.append(.openApp(app))
             } else if let text = item["url"] as? String, let url = URL(string: text), url.host != nil,
                 ["http", "https"].contains(url.scheme)
             {
-                parts.append(.openURL(url))
+                parts.append(.openURL(url, in: app))
             } else {
                 throw VNCUsageError("step \(index + 1): open takes an app or an http(s) url")
             }

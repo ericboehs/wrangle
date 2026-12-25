@@ -164,7 +164,12 @@ enum ThisMac {
         default: break
         }
         // Everything that can be wrong is found before anything is opened or sent.
-        for case .openApp(let name) in parts {
+        for case .openURL(_, let browser?) in parts {
+            guard Browsers.isKnown(Bundle(path: try path(of: browser))?.bundleIdentifier) else {
+                throw VNCUsageError("\(browser) is not a browser")
+            }
+        }
+        for name in parts.compactMap(LocalBatch.appToOpen) {
             let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
             let fileName = bundle.deletingPathExtension().lastPathComponent
             // The agent's guard judged the name asked for, so it must ask again with the app's own.
@@ -190,7 +195,7 @@ enum ThisMac {
             if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
-            case .openURL(let url): try await open(url: url)
+            case .openURL(let url, let browser): try await open(url: url, in: browser)
             case .hideApp(let name): try await hide(app: name)
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }
@@ -506,12 +511,16 @@ enum ThisMac {
         AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
     }
 
-    private static func open(url: URL) async throws {
+    private static func open(url: URL, in browser: String?) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
+        let before = frontmost()
         let running: NSRunningApplication
-        if pinned {
+        if let browser {
+            let bundle = URL(fileURLWithPath: try path(of: browser)).resolvingSymlinksInPath()
+            running = try await NSWorkspace.shared.open([url], withApplicationAt: bundle, configuration: configuration)
+        } else if pinned {
             // The guard assumes an HTTP(S) open targets the browser, not an app claiming a universal link.
             guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.invalid")!)
             else { throw VNCTransportError("cannot identify the default browser") }
@@ -519,8 +528,34 @@ enum ThisMac {
         } else {
             running = try await NSWorkspace.shared.open(url, configuration: configuration)
         }
-        try await settle(on: running.processIdentifier, named: running.localizedName ?? "the browser")
+        if Browsers.isKnown(running.bundleIdentifier) {
+            try await settle(on: running.processIdentifier, named: running.localizedName ?? "the browser")
+        } else {
+            try await settle(behind: running, before: before)
+        }
         print("open \(url.absoluteString) ok")
+    }
+
+    /// The app that takes addresses is no browser, and may only hand them on to one (URL Router, Choosy, Velja): waits
+    /// for the app the address ended up in.
+    private static func settle(behind handler: NSRunningApplication, before: pid_t) async throws {
+        let deadline = Date().addingTimeInterval(8)
+        var front = frontmost()
+        var since = Date()
+        while true {
+            let now = frontmost()
+            if now != front { (front, since) = (now, Date()) }
+            let bundle = NSRunningApplication(processIdentifier: now)?.bundleIdentifier
+            if let wait = Browsers.settles(after: bundle, wasThere: now == before, isHandler: now == handler.processIdentifier),
+                Date().timeIntervalSince(since) >= wait
+            {
+                return try await settle(on: now, named: name(of: now))
+            }
+            guard Date() < deadline else {
+                throw VNCTransportError("\(handler.localizedName ?? "the default browser") took the address, but no browser came to the front")
+            }
+            try await pause(0.05)
+        }
     }
 
     /// Waits until the app is in front with a window to type into. An app may have none, and that is fine.

@@ -63,6 +63,10 @@ module Wrangle
     # Keys that only move or close: every other key without Command or Control types a character, which a web app
     # such as Gmail or X takes as a shortcut (e archives, # deletes, t reposts).
     NAMED_KEYS = %w[Return Tab Escape space BackSpace Delete Up Down Left Right Home End Page_Up Page_Down].freeze
+    BROWSERS = %w[com.apple.safari com.apple.safaritechnologypreview com.google.chrome org.chromium.chromium
+                  org.mozilla.firefox com.microsoft.edgemac com.brave.browser company.thebrowser.browser
+                  company.thebrowser.dia com.vivaldi.vivaldi com.operasoftware.opera com.kagi.kagimacos
+                  app.zen-browser.zen].freeze
     # A site said by name alone. Any other must be said as name plus ending, such as "example.org".
     SITES = { "github" => ["github.com"], "gitlab" => ["gitlab.com"], "google" => ["google.com"],
               "youtube" => ["youtube.com"], "wikipedia" => ["wikipedia.org"], "apple" => ["apple.com"],
@@ -144,7 +148,8 @@ module Wrangle
     rescue Instant::Describes => e # Wording, not a limit: the agent may put it another way.
       raise Refused, "Nothing was done: #{e.message}"
     rescue Instant::NotUnderstood => e
-      refuse(e.message)
+      raise Refused, "Nothing was done: #{e.message}. That is about the wording, not a limit: say it as one of the " \
+                     "plain requests you were given, such as open github.com or click \"Settings\"."
     end
 
     # Whether it is a plain click with nothing to ask about, on a name that the user's own words hold whole.
@@ -191,6 +196,12 @@ module Wrangle
     def digest(checked, index, nonce, reasons = checked.asks)
       Digest::SHA256.hexdigest(JSON.generate([nonce, @front, @bundle.to_s, @context, checked.app, index, checked.step,
                                               reasons.uniq.sort]))
+    end
+
+    # The default "browser" may be an app that only hands addresses on to one. After an address was opened, the browser
+    # that came to the front is where this run goes on; any other app is not.
+    def pin_browser
+      @run&.pin(@front, @bundle.to_s) if BROWSERS.include?(normalize(@bundle))
     end
 
     private
@@ -329,7 +340,7 @@ module Wrangle
 
     def check_open(step)
       return refuse("cannot open #{step["app"]}") if step["app"] && (blocked?(step["app"]) || store?(step["app"]))
-      return if step["app"]
+      return unless step["url"]
 
       uri = URI.parse(step["url"])
       refuse("only http and https addresses") unless %w[http https].include?(uri.scheme&.downcase)

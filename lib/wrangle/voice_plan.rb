@@ -77,7 +77,7 @@ module Wrangle
       when "close" then "Close the window"
       when "type" then "Type “#{step["text"].to_s.gsub("\n", "⏎")}”"
       when "wheel" then ScrollPhrase.words(step)
-      when "open" then "Open #{step["app"] || step["url"]}"
+      when "open" then "Open #{[step["url"], step["app"]].compact.join(" in ")}"
       else step["action"].to_s
       end
     end

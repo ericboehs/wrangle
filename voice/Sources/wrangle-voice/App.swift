@@ -848,7 +848,8 @@ final class App: NSObject {
     private func agentFinished(_ text: String, status: Int32) {
         guard let number = agentRequest?.number else { return }
         agentRequest = nil
-        overlay.clear()
+        // What it drew stays for the user to look at while they read the answer that points to it.
+        if !Drawing.stays(after: session.phase, failed: status != 0, answer: text) { overlay.clear() }
         if case .stopping = session.phase {
             if status == 0, !text.isEmpty { finishedAnyway = text }
             return
@@ -875,7 +876,8 @@ final class App: NSObject {
             // Only while the agent plainly works: never with a question or a correction up.
             if session.phase == .working(.agent) {
                 let hud = panel.isVisible ? panel.frame : .zero
-                overlay.show(marks, avoiding: avoid, panel: bubble.place.map { hud.isEmpty ? $0 : hud.union($0) } ?? hud)
+                let drawn = overlay.show(marks, avoiding: avoid, panel: bubble.place.map { hud.isEmpty ? $0 : hud.union($0) } ?? hud)
+                trace("drew \(drawn) of \(marks.count)")
             }
         case .problem: break
         case .done(let text): return (text, 0)

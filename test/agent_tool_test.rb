@@ -320,7 +320,7 @@ class AgentToolTest < Minitest::Test
   end
 
   def test_never_means_never
-    ["open Terminal", "press cmd+space", "open file:///etc/passwd", 'click "To" then open 1Password'].each do |request|
+    ["open Terminal", "press cmd+space", 'click "To" then open 1Password'].each do |request|
       status, _, err = run_tool(request)
       assert_equal 2, status, request
       assert_includes err, "Blocked"
@@ -328,6 +328,9 @@ class AgentToolTest < Minitest::Test
     status, _, err = run_tool("type x", front: %w[Terminal com.apple.Terminal])
     assert_equal 2, status
     assert_includes err, "Blocked"
+    status, _, err = run_tool("open file:///etc/passwd")
+    assert_equal 2, status
+    assert_includes err, "Nothing was done"
     assert_empty @calls
     status, _, err = run_tool("type #{"word " * 120}", spoken: "word " * 120)
     assert_equal 0, status, err

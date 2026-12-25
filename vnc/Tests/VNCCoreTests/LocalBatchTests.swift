@@ -15,6 +15,27 @@ final class LocalBatchTests: XCTestCase {
         XCTAssertEqual(parts[3], .openURL(URL(string: "https://example.com")!))
     }
 
+    /// An address in a named browser is never taken for opening that app alone.
+    func testAnAddressMayNameItsBrowser() throws {
+        let parts = try LocalBatch.parse(#"[{"action":"open","url":"https://github.com","app":"Safari"}]"#)
+        XCTAssertEqual(parts, [.openURL(URL(string: "https://github.com")!, in: "Safari")])
+        XCTAssertEqual(LocalBatch.appToOpen(parts[0]), "Safari")
+        XCTAssertNil(LocalBatch.appToFind(parts[0]))
+        XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"open","url":"file:///etc/passwd","app":"Safari"}]"#))
+    }
+
+    /// The default "browser" may only hand addresses on, and never come to the front itself.
+    func testWhereAnAddressEndsUp() {
+        let router = "com.example.router", safari = "com.apple.Safari"
+        XCTAssertEqual(Browsers.settles(after: safari, wasThere: false, isHandler: false), 0.25)
+        // It may still be about to give way to another browser.
+        XCTAssertEqual(Browsers.settles(after: safari, wasThere: true, isHandler: false), 1.5)
+        // One that asks which browser to use stays in front.
+        XCTAssertEqual(Browsers.settles(after: router, wasThere: false, isHandler: true), 1.5)
+        XCTAssertNil(Browsers.settles(after: "com.apple.mail", wasThere: true, isHandler: false))
+        XCTAssertNil(Browsers.settles(after: nil, wasThere: false, isHandler: false))
+    }
+
     func testTheWheelIsAStepOfItsOwn() throws {
         let parts = try LocalBatch.parse(#"[{"action":"key","key":"a"},{"action":"wheel","to":"top"}]"#)
         XCTAssertEqual(parts.last, .wheel(.top, by: nil, number: 2))

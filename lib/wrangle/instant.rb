@@ -64,6 +64,10 @@ module Wrangle
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})
               (?::\d+)?(?:[/?#]\S*)?\z}ix
     LOCAL = /\A(?:localhost|\d)/i
+    # "github.com in Safari", "github.com in a new tab": an address and where to open it.
+    IN_BROWSER = /\A(?<address>\S+)\s+(?:in|with|using)\s+(?:(?:my|the)\s+)?(?<browser>\S.*?)(?:\s+app)?\z/i
+    TAB_TO = /\Aa\s+new\s+tab\s+(?:to|for|with|at)\s+(?=\S+\.\S+\z)/i
+    ANY_BROWSER = /\A(?:(?:default|web)\s+)?browser\z|\A(?:an?\s+)?new\s+tab\z/i
     APP = /\A[\p{L}\p{N}][\p{L}\p{N} ._-]{0,40}\z/
     HIDE_FRONT = /\Ahide(?:\s+(?:it|this|(?:this|the) (?:app|window)))?\.?\z/i
     HIDE_APP = /\Ahide\s+(?!(?:the|this|that|my|all|others?)\b)(.+?)\.?\z/i
@@ -269,6 +273,10 @@ module Wrangle
 
     def opened(part)
       target = part[/\A(?:open|go to|launch|start)\s+(.+)\z/i, 1] || (part[FOCUS, 1] if @here) or return
+      target = target.sub(TAB_TO, "")
+      place = address(target) if @here
+      return opened_here(*place) if place
+
       name = unquote(target)
       # "the pricing page" is something on the screen, which the agent can look for.
       return if name == target && TabPhrase.not_an_app?(name)
@@ -289,11 +297,22 @@ module Wrangle
        { "action" => "key", "key" => "Return", "wait" => 1 }]
     end
 
+    # "github.com in Safari": the address, and the browser when one is named. Nil for anything else.
+    def address(target)
+      found = target.match(IN_BROWSER)
+      return unless found && found[:address].match?(HOST)
+      return [found[:address], nil] if found[:browser].match?(ANY_BROWSER)
+
+      # Linux opens addresses in the default browser only.
+      browser = TabPhrase.browser(found[:browser]) unless @linux
+      [found[:address], browser] if browser
+    end
+
     # The app's name is looked up before anything is opened, so a wrong one refuses the whole request.
-    def opened_here(target)
+    def opened_here(target, browser = nil)
       if target.match?(HOST)
         url = target.match?(%r{\Ahttps?://}i) ? target : "http#{"s" unless target.match?(LOCAL)}://#{target}"
-        return [{ "action" => "open", "url" => url }]
+        return [{ "action" => "open", "url" => url, "app" => browser }.compact]
       end
       [{ "action" => "open", "app" => target }] if target.match?(APP)
     end

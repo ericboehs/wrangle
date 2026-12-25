@@ -176,7 +176,7 @@ class AgentCommandTest < Minitest::Test
     assert_equal({ "stdout" => "", "stderr" => "", "code" => 2 }, JSON.parse(draw["value"]))
     act = JSON.parse(act["value"])
     assert_equal 2, act["code"]
-    assert_match(/Blocked/, act["stderr"])
+    assert_match(/Nothing was done/, act["stderr"])
   end
 
   # pi aborts a tool with TERM, which the Mac tool uses to let go of keys; KILL comes only after a grace.

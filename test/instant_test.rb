@@ -277,6 +277,26 @@ class InstantTest < Minitest::Test
     assert_equal [%w[open Safari], %w[key Return]], here.call("Open Safari, Then press Enter")
   end
 
+  # "Open GitHub billing in Safari": the agent asked for "open https://github.com in Safari".
+  def test_an_address_may_name_a_browser
+    here = Wrangle::Instant.new(here: true)
+    open = ->(app = nil) { [{ "action" => "open", "url" => "https://github.com", "app" => app }.compact] }
+    ["open https://github.com in Safari", "Open github.com in Safari.", "go to github.com using Safari",
+     "open github.com in the Safari app"].each { assert_equal open["Safari"], here.steps(_1), _1 }
+    assert_equal open["Google Chrome"], here.steps("open github.com in Chrome")
+    ["open github.com", "open github.com in my browser", "open github.com in a new tab", "open a new tab to github.com",
+     "open github.com in the default browser"].each { assert_equal open[], here.steps(_1), _1 }
+    ["open github.com in 5 minutes", "open github.com in Terminal", "open github.com in Notes",
+     "open GitHub billing in Safari", "open a new tab to the pricing page"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { here.steps(request) }
+    end
+    steps = here.steps("open github.com in Safari and then scroll down")
+    assert_equal(%w[open wheel], steps.map { _1["action"] })
+    linux = Wrangle::Instant.new(here: true, linux: true)
+    assert_equal open[], linux.steps("open github.com in my browser")
+    assert_raises(Wrangle::Instant::NotUnderstood) { linux.steps("open github.com in Firefox") }
+  end
+
   def test_on_this_computer_focus_and_switch_to_bring_an_app_forward
     here = Wrangle::Instant.new(here: true)
     ["focus Safari", "Focus Safari.", "switch to Safari", "bring up Safari", "focus on Safari"].each do |request|

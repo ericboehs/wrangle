@@ -8,7 +8,7 @@ module Wrangle
       when "click" then click_words(step)
       when "key" then key_words(step["key"])
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
-      when "open" then "Open #{step["app"] || step["url"]}"
+      when "open" then "Open #{[step["url"], step["app"]].compact.join(" in ")}"
       when "wheel" then ScrollPhrase.words(step)
       when "place" then WindowWords.describe(step["to"])
       when "select" then "Select #{selection(step)}"

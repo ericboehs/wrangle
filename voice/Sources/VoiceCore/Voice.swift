@@ -82,7 +82,7 @@ public struct Plan: Equatable, Sendable {
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
                 if let to { return "Select \(which)from “\(says ?? "")” to “\(to)”" }
                 return "Select " + which + [unit, says.map { "“\($0)”" }].compactMap { $0 }.joined(separator: " ")
-            case "open": return "Open \(app ?? url ?? "")"
+            case "open": return "Open " + [url, app].compactMap { $0 }.joined(separator: " in ")
             default: return action
             }
         }

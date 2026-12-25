@@ -18,12 +18,18 @@
   typed for `wrangle do` and the agent's still have to be right.
 - Wrangle Voice expects the names of your apps after “open”, “switch to” and “hide”. Apple's recognizer, which was given
   no app names, now gets 20: those with unusual words, running apps first.
+- A spoken “click” that was heard as another word still clicks: `Heard “Collect Study Bible”, clicked “Study Bible”`. The
+  first word has to sound like “click”, and the rest has to be exactly the whole name of the only control that has it,
+  with nothing risky about it. Otherwise the request goes to the agent as it was heard.
 - `wrangle voice --mouse` and `WRANGLE_DIRECT_PRESS=0` make all clicks go by the mouse, as in 0.11.1.
 - `WRANGLE_VOICE_TRACE=1` says whether a click was a press or the mouse, why, and how many milliseconds each stage took,
   and its times now have fractions of a second. Once the mouse takes over, the steps left share one line, and steps that
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- The voice agent's plain click on a name that you said yourself is a press too, after all its usual checks. It reads only
+  the screen's text level with the control instead of the whole screen twice: about half the time in a virtual Mac. Rows
+  of a list, and whatever is in doubt or asks, go by the mouse as before.
 - A plain click by name on this Mac (“click Rose” by voice, or `wrangle do`; not the agent's) presses the control through
   accessibility when it can, without moving your mouse or reading the screen's text. It has to be the only visible thing in
   the app with that whole name, a button, link, checkbox or tab of the app itself, and not covered, turned off or behind a

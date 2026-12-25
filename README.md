@@ -611,6 +611,13 @@ to say “stop” than with the mouse; risky words still ask first. An app is ta
 differently for accessibility than on the screen gets it pressed by that name. `WRANGLE_DIRECT_PRESS=0`, or
 `wrangle voice --mouse`, makes every click go by the mouse.
 
+**The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
+there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
+whole name and only one control has it. All checks of the agent's clicks are made for it too, right up to the press: the
+text on the screen level with the control is read, and must look the same just before. With anything to ask, a word such as “OK” or
+“Open” in all the control says, a row of a list, a click after a right click or after a yes, or any case above that is the
+mouse's, the mouse does it as before.
+
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app
 names and addresses; for something on the screen (“go to the pricing page”) `wrangle do` refuses and the voice app
 turns to its agent. Put quotes around an app name that reads like that. Tabs by number, and closing a tab in a named
@@ -768,6 +775,13 @@ name always wins. If two sound alike, or none is close enough, nothing opens and
 no app named "Boston"; near it: "Botsun"`. The app you meant may not
 be installed, so a short name must sound the same (“Box” never opens Books), and the names of some other apps are left out.
 A real app with an almost identical name could still be taken for one you have.
+
+**A “click” heard as another word.** “Click Study Bible” may come out as “Collect Study Bible”. When no command begins like
+that, the first word sounds like “click” (quick, lick, clique, cleric) and all the rest is exactly the whole name of the
+only control that has it, that control is pressed: `Heard “Collect Study Bible”, clicked “Study Bible”`. Only the verb may
+be wrong. Words that are requests of their own (select, open, close, check, pick, clear, look …) never count, nor does
+anything risky in the name or in all the control says, a name on the screen with all the words you said (Quick Look), or
+an answer to a question of the agent's. If it is not pressed, the request goes on as it was heard. Not with `--mouse`.
 
 Nothing else goes by sound: not typing, quitting, closing or
 selecting, no right or double click, no click that is part of a longer request, nothing that asks first, and no spoken

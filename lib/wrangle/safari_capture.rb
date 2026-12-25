@@ -12,6 +12,7 @@ module Wrangle
         raise ArgumentError, "read needs a non-negative offset and a positive limit"
       end
 
+      refuse_while_asked
       result = page_request({ "op" => "read", "offset" => offset, "limit" => [limit, 200_000].min })
       if result["status"] == "epoch_lost"
         observe # Rebinds a document this session may follow, and ends one it may not.
@@ -47,6 +48,9 @@ module Wrangle
     def screenshot(path)
       ensure_open
       raise ArgumentError, "screenshot needs a path" unless path.is_a?(String) && !path.empty?
+
+      # What is secret on a page can't be found and hidden while the page can't be read.
+      refuse_while_asked
       raise Unsupported, "This backend cannot take screenshots" unless @bridge.respond_to?(:screenshot)
 
       @bridge.screenshot(scope, File.expand_path(path))

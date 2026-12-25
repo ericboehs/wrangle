@@ -10,6 +10,7 @@ require_relative "observation"
 require_relative "safari_capture"
 require_relative "safari_gestures"
 require_relative "safari_opening"
+require_relative "safari_prompting"
 require_relative "safari_actions"
 require_relative "tab_registry"
 require_relative "safari_validation"
@@ -26,6 +27,7 @@ module Wrangle
     include SafariGestures
     include SafariValidation
     include SafariOpening
+    include SafariPrompting
     include SafariActions
 
     MAX_TEXT = 2000
@@ -121,12 +123,15 @@ module Wrangle
 
     # in_window: open a tab in that window (one another Wrangle session opened) instead of a window of
     # its own, for a lookup beside the page that session drives. The tab is this session's to close.
+    # prompts: what reads Safari's own questions (SafariPrompts); without it they go unnoticed.
     # rubocop:disable-next Metrics/ParameterLists
     def initialize(url: nil, window_id: nil, display: nil, bounds: nil, bridge: nil, in_window: nil,
-                   load_timeout: 15, restore_focus: true, allow_multiple_safari: false, timing: Timing)
+                   load_timeout: 15, restore_focus: true, allow_multiple_safari: false, timing: Timing,
+                   prompts: nil)
       @attaching = !window_id.nil?
       @timing = timing
       @bridge = bridge || JxaBridge.new
+      @prompts = prompts
       validate!(url, window_id, display, bounds)
       validate_tab!(in_window, display, bounds) unless in_window.nil?
       @mode = mode_for(in_window)
@@ -171,33 +176,8 @@ module Wrangle
     # Return one snapshot.js observation of the scoped tab.
     def observe
       ensure_open
-      deadline = now + SETTLE_SECONDS
-      result = nil
-      loop do
-        result = page_request({ "op" => "observe" })
-        if result["status"] == "epoch_lost"
-          # Our own window may navigate and be rebound. A handed-over tab may not: if the user went
-          # somewhere else, the session is over.
-          unless own_page? || @expect_navigation
-            poison(ScopeLost.new("The handed-over Safari tab replaced its document"))
-          end
-          result = install
-        end
-        break if result["status"] == "ok"
-        raise StalePage, "The scoped Safari page did not settle" if now > deadline
-
-        pause(0.05)
-      end
-
-      state = result["state"]
-      unless state.is_a?(Hash) && STATE_KEYS.all? { |key| state.key?(key) }
-        raise BridgeError, "The scoped Safari page returned an incomplete observation"
-      end
-
-      state["fingerprint"] = Observation.fingerprint(state)
-      @expected_url = state["url"]
-      @expect_navigation = false
-      state
+      prompt = asked
+      prompt ? prompt_page(prompt) : observe_page
     end
 
     # Compare an observed decision with current page state, without mutating anything.
@@ -258,10 +238,14 @@ module Wrangle
     end
 
     # Execute exactly one observed action in the scoped tab.
-    def act(action, page, text: nil, select_range: nil, direction: nil, amount: nil, files: nil)
+    def act(action, page, text: nil, select_range: nil, direction: nil, amount: nil, files: nil,
+            approve: false)
       ensure_open
       observed = Observation.require_observed(action, page)
       kind = observed["kind"]
+      return answer_prompt(observed, page, approve) if kind == "prompt"
+
+      refuse_while_asked
       validate_scroll_amount!(kind, amount) unless amount.nil?
       prepared = validate_action!(observed, kind, text, select_range, files)
 
@@ -286,6 +270,38 @@ module Wrangle
     end
 
     private
+
+    def observe_page
+      deadline = now + SETTLE_SECONDS
+      result = nil
+      loop do
+        result = look_at_page
+        return prompt_page(result["prompt"]) if result["status"] == "prompt"
+
+        if result["status"] == "epoch_lost"
+          # Our own window may navigate and be rebound. A handed-over tab may not: if the user went
+          # somewhere else, the session is over.
+          unless own_page? || @expect_navigation
+            poison(ScopeLost.new("The handed-over Safari tab replaced its document"))
+          end
+          result = install
+        end
+        break if result["status"] == "ok"
+        raise StalePage, "The scoped Safari page did not settle" if now > deadline
+
+        pause(0.05)
+      end
+
+      state = result["state"]
+      unless state.is_a?(Hash) && STATE_KEYS.all? { |key| state.key?(key) }
+        raise BridgeError, "The scoped Safari page returned an incomplete observation"
+      end
+
+      state["fingerprint"] = Observation.fingerprint(state)
+      @expected_url = state["url"]
+      @expect_navigation = false
+      state
+    end
 
     def now = @timing.now
     def pause(seconds) = @timing.sleep(seconds)
@@ -314,14 +330,14 @@ module Wrangle
       built
     end
 
-    def page_request(request, epoch: nil)
+    def page_request(request, epoch: nil, timeout: nil)
       # Binding a document or changing one is worth the extra Apple Events; a read is guarded by the epoch.
       # An action is delivered to a window the user can see: the bridge brings it forward first.
       request["allow_drag"] = true if ENV["WRANGLE_DRAG"] == "1" && %w[observe install marker].include?(request["op"])
       input = request["op"] == "act" || request["drag"]
       bound = input && Safari.raise? ? scope.merge("raise" => true) : scope
       @bridge.evaluate(bound, request.merge("epoch" => epoch || @epoch),
-                       verify: VERIFIED_OPS.include?(request["op"]))
+                       verify: VERIFIED_OPS.include?(request["op"]), **{ timeout: }.compact)
     rescue BridgeCallError => e
       poison(ScopeLost.new(e.message)) if e.scope?
       raise
@@ -376,6 +392,7 @@ module Wrangle
         end
       end
       forget_tab
+      @prompts&.close
       @bridge.close
       raise error if error && !suppress
     end

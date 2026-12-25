@@ -70,6 +70,12 @@ module Wrangle
   # A decision no longer refers to the observed page. Observe again before deciding again.
   class StalePage < Error; end
 
+  # Safari itself asks something in the window, so the page can't be used until that is answered.
+  class PromptUp < Error; end
+
+  # The user has to say yes to this first. Nothing was sent.
+  class ApprovalRequired < Error; end
+
   # The backend in use cannot do what was asked; another backend can.
   class Unsupported < Error; end
 

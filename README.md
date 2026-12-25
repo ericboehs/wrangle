@@ -152,6 +152,17 @@ The walk enters open shadow roots and same-origin frames, and maps their geometr
 viewport, so web components and embedded editors are observed like the rest of the page. A
 cross-origin frame cannot be read; the observation counts them in `frames_skipped`.
 
+**What Safari itself asks.** A question such as “Do you want to allow downloads on …?”, for your location or microphone, or
+whether to leave a page is Safari's, not the page's. On macOS a session reads it through Accessibility, which the terminal
+has to be allowed. While it is up, `observe` and `act` show its text and buttons in place of the page, and nothing else works
+in that window: page actions, `text` and screenshots are refused. *Cancel*, *Don’t Allow* and *Stay on Page* are
+pressed at once. Any other
+button is refused at first, with the exact question; `wrangle act REF --approve` then presses it, once, and only if Safari
+still asks the very same. Approve only what you were asked about. A sign-in prompt can only be cancelled, and a prompt can't be
+answered in `steps` or by `wrangle run`, which stop there. Text that comes from the page (an alert) is marked as its own words.
+Not with the `mcp` and `cdp` backends. If prompts can't be read, for example because the window is on another desktop, a note
+says so once and the rest works as before.
+
 Page dialogs never block. While a session holds a document, an alert is noted, a confirm is
 answered Cancel, and a prompt is answered with nothing; each lands in the observation's `dialogs`.
 Allowing a confirm arms one answer for one message, and the control that asked is pressed again.

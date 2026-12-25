@@ -120,6 +120,9 @@ These are ordinary numbered actions, offered only where they make sense:
 - `key  Press ArrowDown in ...` moves through an open combobox list.
 - `key  Press Escape` appears when a dialog or menu is open.
 - `hover  Hover More` opens a menu that declares a popup. The menu items then appear.
+- Safari's own questions (allow downloads, location, microphone, leave the page) show up in `observe` and `act` in place of the
+  page, which waits until they are answered. Cancel, Don’t Allow and Stay on Page work at once. Any other button is refused at first: put the
+  exact question to the user, and only after their yes run `wrangle act REF --approve`. Leave sign-in prompts to the user.
 - Page dialogs never block. An alert is dismissed and a confirm is answered **Cancel**; the output
   says so (`dialog  confirm "Delete everything?" answered Cancel`). To accept it, act on
   `Allow the next confirm: "..."` and press the same control again — only with the user's go-ahead

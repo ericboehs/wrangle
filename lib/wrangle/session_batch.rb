@@ -47,7 +47,9 @@ module Wrangle
       raise ArgumentError, "Expected shot: true, false or 'window'" unless shots.all? { [true, "window"].include?(_1) }
       raise ArgumentError, "At most 8 shots per batch" if shots.size > 8
 
-      list.map { |step| chosen(step["ref"]) }
+      list.map { |step| chosen(step["ref"]) }.each do |target|
+        raise ArgumentError, "Answer what Safari asks by itself, with act" if target["kind"] == "prompt"
+      end
     end
 
     def steps(request)
@@ -73,6 +75,8 @@ module Wrangle
 
     def batch_step(target, step, settle)
       entry = { "executed" => label(target), "kind" => target["kind"] }.merge(step.slice("select_range"))
+      raise PromptUp, @page["text"] if @page["prompt"]
+
       action = matching_action(target)
       raise ArgumentError, "#{label(target)} is no longer on the page" unless action
 

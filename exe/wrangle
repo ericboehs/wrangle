@@ -1297,7 +1297,8 @@ module Wrangle
       puts format("state   %s  scroll %d/%d  %d chars  %d actions", value["fingerprint"],
                   value["scroll"]["y"], value["scroll"]["height"], value["text_chars"],
                   value["actions"].size)
-      changes(value["changed"])
+      puts "asks    #{value["prompt"]}" if value["prompt"]
+      changes(value["changed"]) unless value["prompt"]
       notes(value)
       actions(value["actions"], options)
     end
@@ -1314,6 +1315,7 @@ module Wrangle
                  .fetch(dialog["answer"], dialog["answer"])
         puts format("dialog  %s %s %s", dialog["type"], dialog["message"].to_s[0, 80].inspect, answer)
       end
+      puts "note    #{value["prompt_note"]}" if value["prompt_note"]
       puts "note    #{value["frames_skipped"]} cross-origin frame(s) cannot be read" if value["frames_skipped"]
       puts "note    #{value["omitted_actions"]} more actions were left out (cap 250)" if value["omitted_actions"]
     end
@@ -1455,7 +1457,7 @@ module Wrangle
       warn "hint: #{reply["hint"]}" if reply["hint"]
       return TERMINAL if reply["terminal"]
 
-      %w[StalePage ArgumentError].include?(reply["class"]) ? STALE : (options && UNAVAILABLE)
+      %w[StalePage ArgumentError PromptUp ApprovalRequired].include?(reply["class"]) ? STALE : (options && UNAVAILABLE)
     end
 
     def emit(value)

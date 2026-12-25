@@ -79,6 +79,13 @@ const Parameters = Type.Object({
     direction: Type.Optional(StringEnum(["left", "right", "up", "down"])),
     shot: Type.Optional(Type.Union([Type.Boolean(), Type.Literal("window")])),
   }), { minItems: 1, maxItems: 32 })),
+  approve: Type.Optional(
+    Type.Boolean({
+      description:
+        "act: only for a button of Safari's own prompt (Allow downloads, location, microphone...), and only after the user " +
+        "explicitly said yes to exactly that prompt",
+    })
+  ),
   direction: Type.Optional(
     StringEnum(["left", "right", "up", "down"], { description: "act: drag direction (default left)" })
   ),
@@ -128,6 +135,7 @@ type Params = {
   window_id?: number;
   ref?: number;
   amount?: number;
+  approve?: boolean;
   steps?: { ref: number; amount?: number; text?: string; select_range?: string; file?: string | string[]; direction?: string; shot?: boolean | "window" }[];
   text?: string;
   file?: string | string[];
@@ -181,6 +189,7 @@ function argumentsFor(params: Params, session: string, shot: string | null, plac
       if (params.amount !== undefined) args.push("--amount", String(params.amount));
       if (params.direction !== undefined) args.push("--direction", params.direction);
       if (params.select_range !== undefined) args.push("--select-range", params.select_range);
+      if (params.approve) args.push("--approve");
       args.push(...fileArguments(params.file));
       return args;
     }
@@ -314,6 +323,7 @@ export default function safari(pi: ExtensionAPI) {
       "Use act with file on the upload ref instead of clicking a button that opens the Mac's file picker, since a picker blocks the window and the tool cannot work inside it.",
       "Use screenshot when labels are vague, icons have no text, or layout matters: every control is boxed and numbered with its ref, and the same list comes back as text.",
       "Page dialogs never block: a confirm is answered Cancel and reported. To accept one, act on its 'Allow the next confirm' ref, then press the control again, but only if the user wants that outcome.",
+      "When Safari itself asks something (allow downloads, location, microphone, leave the page), observe and act show its text and buttons in place of the page, which waits until it is answered. Cancel, Don’t Allow and Stay on Page work at once. For any other button act refuses first with the exact question: put that to the user, and act again with approve: true only after they said yes to it. Never fill in a sign-in prompt.",
       "When something needs regular upkeep (a timer, a pet or character that must be fed, a meter that drains, a fire that spreads), check it every few actions, especially during long multi-step work, not only when the page complains; tend to it before it runs out.",
       "When something on the page is time-critical (a countdown, a timer, something spreading, burning or being used up, a warning that work is about to be lost), handle it before anything else and in as few calls as you can: act straight from the latest list without reading or deliberating first. A field the page keeps rewriting still takes a fill.",
       "When you are unsure of a fact the task needs, look it up instead of guessing, in its own window beside your page: open the lookup with a separate session (e.g. \"lookup\") and side \"right\". A full-width page moves to the left half by itself while the lookup is open and takes the full width back when you close the lookup. Read what you need, then close the lookup session. Never navigate away from a page whose state the task depends on, and never open lookups in its window.",
@@ -360,6 +370,7 @@ export default function safari(pi: ExtensionAPI) {
       let text = theme.fg("toolTitle", theme.bold(`Safari ${args.action}`));
       const detail = args.url ?? (args.ref !== undefined ? `#${args.ref}` : args.window_id ?? args.match);
       if (detail !== undefined) text += ` ${theme.fg("dim", String(detail).slice(0, 100))}`;
+      if (args.approve) text += ` ${theme.fg("warning", "approved")}`;
       if (args.text) text += ` ${theme.fg("dim", JSON.stringify(args.text.slice(0, 40)))}`;
       if (args.file !== undefined) {
         const files = Array.isArray(args.file) ? args.file : [args.file];

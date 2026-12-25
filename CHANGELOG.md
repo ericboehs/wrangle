@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- Safari's own questions, such as whether to allow downloads on a site, are seen: `observe` and `act` show the text and the
+  buttons, and page actions wait until it is answered. Cancel works at once; Allow and anything else needs the user's yes to
+  that very question (`act REF --approve`, or `approve: true` in the Pi extension) and is pressed once.
 - While a session listens, both of Wrangle Voice's recognizers expect the names of the controls in the front window, read
   in the background when the app or window changes and when you start to speak (about 150 ms and 150 names at most). A
   name of ordinary words, such as Rose, counts only after “click”. With 36 synthetic names in 4 voices, Parakeet heard

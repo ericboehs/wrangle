@@ -23,6 +23,8 @@ module Wrangle
         # the reason a delete "did nothing", and the reader needs to know that to choose what is next.
         "dialogs" => presence_list(Array(after["dialogs"]) - seen),
         "frames_skipped" => (after["frames_skipped"] if after["frames_skipped"].to_i.positive?),
+        "prompt" => after["prompt"] && after["text"],
+        "prompt_note" => (@session.prompt_note if @session.respond_to?(:prompt_note)),
         "omitted_actions" => (after["omitted_actions"] if after["omitted_actions"].to_i.positive?)
       }.compact
     end

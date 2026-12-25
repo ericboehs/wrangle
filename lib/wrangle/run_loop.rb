@@ -141,6 +141,9 @@ module Wrangle
       tally[:missed] += 1
       steps << missed_step(tally[:missed], began, e)
       :stale
+    rescue PromptUp => e
+      steps << { "operation" => "HANDOFF", "confidence" => 0.0, "action" => e.message }
+      :stop
     end
 
     def advance(step, request, record, began, tally)

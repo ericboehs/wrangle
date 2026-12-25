@@ -13,6 +13,7 @@ require_relative "secret_copy"
 require_relative "secret_redacting"
 require_relative "session_batch"
 require_relative "session_client"
+require_relative "session_prompts"
 require_relative "session_report"
 require_relative "skill_run"
 require_relative "socket_watch"
@@ -29,6 +30,7 @@ module Wrangle
   # is now available, and — when something failed — whether the failure is worth retrying.
   class SessionServer
     include SessionBatch
+    include SessionPrompts
     include SessionReport
     include SessionShots
     include SecretCopy
@@ -80,6 +82,7 @@ module Wrangle
     # Proposes, and does nothing else. Acting on the proposal is a separate, explicit request.
     def decide(request)
       page = current
+      user_answers(page)
       chooser = decider(request)
       started = now
       questions = chooser.questions(page)
@@ -196,18 +199,16 @@ module Wrangle
     def start_session
       Pointer.autostart
       raise ArgumentError, "The MCP backend cannot attach to an existing window" if mcp? && @options["window_id"]
+
+      driving = { timing: @timing, bridge: Bridges.for(@options), prompts: SafariPrompts.for(@options) }
       if @options["window_id"]
-        return Safari.attach(window_id: @options["window_id"], display: @options["display"], timing: @timing,
-                             bridge: Bridges.for(@options))
+        return Safari.attach(window_id: @options["window_id"], display: @options["display"], **driving)
       end
 
-      if @options["in_window"]
-        return Safari.open(@options.fetch("url"), in_window: @options["in_window"], timing: @timing,
-                                                  bridge: Bridges.for(@options))
-      end
+      url = @options.fetch("url")
+      return Safari.open(url, in_window: @options["in_window"], **driving) if @options["in_window"]
 
-      Safari.open(@options.fetch("url"), display: @options["display"], bounds: @options["bounds"],
-                                         timing: @timing, bridge: Bridges.for(@options))
+      Safari.open(url, display: @options["display"], bounds: @options["bounds"], **driving)
     end
 
     def serve
@@ -238,6 +239,8 @@ module Wrangle
 
     def answer(request)
       { "ok" => true, "value" => handle(request) }
+    rescue ApprovalRequired => e
+      approval_refusal(e)
     rescue Wrangle::Error => e
       refusal(e.class.name.split("::").last, e.message, terminal: e.is_a?(ScopeLost) || e.is_a?(DeliveryUnknown))
     rescue ArgumentError => e
@@ -350,6 +353,8 @@ module Wrangle
     def perform_act(action, request, settle, expect = nil)
       before = @page
       range = request["select_range"]
+      return perform_answer(action, request, settle, expect) if action["kind"] == "prompt"
+
       result = { "executed" => label(action), "kind" => action["kind"] }
       outcome = deliver(action, result, text: request["text"], select_range: range,
                                         direction: request["direction"], amount: request["amount"],

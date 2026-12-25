@@ -803,11 +803,11 @@ enum ThisMac {
         var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
 
         /// The text of the small part, once nothing about it is in doubt.
-        @MainActor func read(_ strip: Framebuffer) async throws -> [OCRLine] {
+        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil) async throws -> [OCRLine] {
             let picture = strip.cropped(to: part)
             // Text that cannot be read is no refusal: the other way reads it anew.
             guard let lines = try? await WrangleVNC.recognizeText(picture) else { throw NamesDecline.unread }
-            let inside = box.offsetBy(dx: -Double(small.x), dy: -Double(small.y))
+            let inside = (resized ?? box).offsetBy(dx: -Double(small.x), dy: -Double(small.y))
             if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale, wordless: wordless) { throw why }
             return lines
         }
@@ -919,9 +919,16 @@ enum ThisMac {
 
     /// The strip looks different from the first one: it is read again, and must say the same on the control and beside it.
     private static func reread(_ strip: Framebuffer, of close: Close) async throws {
-        guard let point = NamedElements.picked?.point else { throw NamesDecline.changed }
+        guard let picked = NamedElements.picked, let target = picked.target else { throw NamesDecline.changed }
+        let point = picked.point
         let x = Int((point.x - origin.x) * scale), y = Int((point.y - origin.y) * scale) - close.strip.y
-        let lines = try await close.read(strip)
+        // A bold last word may now straddle the old edge. Read the whole word in the same crop.
+        var resized: CGRect?
+        if let box = frame(of: picked.control), ClickPlace.resized(box, target.box, at: point) {
+            resized = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
+                             width: box.width * scale, height: box.height * scale)
+        }
+        let lines = try await close.read(strip, resized: resized)
         guard ClickPlace.stillLevel(nil, alike: false, at: VNCBatchPoint(x: x - close.small.x, y: y), was: close.lines, now: lines)
         else { throw NamesDecline.changed }
         if !NamesFirst.alike(close.first, strip, beside: close.part) {
@@ -1386,7 +1393,11 @@ enum ThisMac {
     }
 
     private static func controlTexts(at point: CGPoint) -> [String] {
-        guard let hit = hitElement(at: point) else { return [] }
+        controlTexts(of: hitElement(at: point))
+    }
+
+    private static func controlTexts(of hit: AXUIElement?) -> [String] {
+        guard let hit else { return [] }
         var said = texts(of: hit)
         let controls: Set<String> = ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
                                      "AXCheckBox", "AXRadioButton", "AXMenuBarItem"]
@@ -1747,14 +1758,19 @@ enum ThisMac {
         let was = onScreen
         let named = close
         let under = hitElement(at: point)
-        let before = place(at: point, target: target)
+        let before = place(hit: under, target: target)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
-        let still = { under.flatMap { was in hitElement(at: point).map { CFEqual(was, $0) } } ?? false }
+        func sample() -> (ClickPlace, Bool) {
+            let hit = hitElement(at: point)
+            let still = under.flatMap { was in hit.map { CFEqual(was, $0) } } ?? false
+            return (place(hit: hit, target: target), still)
+        }
         if pointer.leads { mouse.hide() }
         if pointer.ready, pointer.move(to: point) { try await pause(Double(pointer.milliseconds) / 1000) }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
-        guard place(at: point, target: target).same(as: before, element: still(), alike: alike) else { throw changed }
+        let (there, same) = sample()
+        guard there.same(as: before, element: same, alike: alike) else { throw changed }
         try checkFront()
         move(to: point)
         lap("place")
@@ -1778,8 +1794,8 @@ enum ThisMac {
         }
         guard shows == (origin, scale) else { throw changed }
         if let query { alike = ClickPlace.several(query, was, onScreen) }
-        let hovered = place(at: point, target: target)
-        guard hovered.hovered(from: before, element: still(), alike: alike) else { throw changed }
+        let (hovered, still) = sample()
+        guard hovered.hovered(from: before, element: still, alike: alike, at: point) else { throw changed }
         arrived = before
         defer { arrived = nil }
         lap("place again")
@@ -1820,11 +1836,10 @@ enum ThisMac {
             }
             // Last, as it is the quickest: a row may have come while that picture was taken.
             try checkFront()
-            let now = place(at: point, target: target)
-            let element = still()
+            let (now, element) = sample()
             // Also with the first record, so that small changes do not add up.
-            guard now.hovered(from: hovered, element: element, alike: alike),
-                now.hovered(from: before, element: element, alike: alike), now.provable(element: element)
+            guard now.hovered(from: hovered, element: element, alike: alike, at: point),
+                now.hovered(from: before, element: element, alike: alike, at: point), now.provable(element: element)
             else { throw changed }
             // Another thing that says the same may be in another row that says the same: a newer picture tells.
             if alike, !element, !renewed {
@@ -1837,10 +1852,13 @@ enum ThisMac {
 
     /// What a click at a point would land on, to tell it from what is there later.
     private static func place(at point: CGPoint, target: VNCBatchPoint) -> ClickPlace {
-        let hit = hitElement(at: point)
-        let said = controlTexts(at: point)
+        place(hit: hitElement(at: point), target: target)
+    }
+
+    private static func place(hit: AXUIElement?, target: VNCBatchPoint) -> ClickPlace {
+        let said = controlTexts(of: hit)
         return ClickPlace(frame: hit.flatMap(frame(of:)), said: said, row: rowTexts(around: hit, said: said),
-                          beside: ClickPlace.beside(target, lines: onScreen), lines: linesAt(target))
+                          beside: ClickPlace.beside(target, lines: onScreen), lines: linesAt(target), role: hit.flatMap(role))
     }
 
     /// The text of the row a control is in: the nearest thing around it that says more than it does. The buttons

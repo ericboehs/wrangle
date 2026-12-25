@@ -6,6 +6,7 @@ import Foundation
 public struct ClickPlace: Equatable, Sendable {
     /// By accessibility; nil when nothing there answers.
     public var frame: CGRect?
+    public var role: String?
     /// What the control says of itself.
     public var said: [String]
     /// What the row around it says.
@@ -15,8 +16,9 @@ public struct ClickPlace: Equatable, Sendable {
     /// The screen's text at the very point.
     public var lines: [String]
 
-    public init(frame: CGRect?, said: [String], row: [String], beside: [String] = [], lines: [String]) {
+    public init(frame: CGRect?, said: [String], row: [String], beside: [String] = [], lines: [String], role: String? = nil) {
         self.frame = frame
+        self.role = role
         self.said = said
         self.row = row
         self.beside = beside
@@ -68,7 +70,7 @@ public struct ClickPlace: Equatable, Sendable {
     /// is not Invoice 102. `alike`: several places say the words, so everything in the row counts for the very same
     /// thing too, as a list may use it again for another row.
     public func same(as other: ClickPlace, element: Bool, alike: Bool = false) -> Bool {
-        guard frame == other.frame, said == other.said, Self.steady(row) == Self.steady(other.row) else { return false }
+        guard role == other.role, frame == other.frame, said == other.said, Self.steady(row) == Self.steady(other.row) else { return false }
         if alike {
             guard Self.whole(row, other.row, hover: element), Self.whole(beside, other.beside, hover: element) else { return false }
         }
@@ -81,9 +83,14 @@ public struct ClickPlace: Equatable, Sendable {
     /// Whether this, read with the mouse over it, is still what was found before the mouse came. A hover may show or
     /// hide a time, or lift a card by a few points, but only when accessibility gives the very same thing, it says the
     /// same, and so do the letters of its row: anything else may be another row.
-    public func hovered(from first: ClickPlace, element: Bool, alike: Bool = false) -> Bool {
+    public func hovered(from first: ClickPlace, element: Bool, alike: Bool = false, at point: CGPoint? = nil) -> Bool {
         if same(as: first, element: element, alike: alike) { return true }
-        guard element, said == first.said, Self.near(frame, first.frame), Self.kept(row, first.row) else { return false }
+        guard element, role == first.role, said == first.said, Self.kept(row, first.row) else { return false }
+        if !Self.near(frame, first.frame) || (point != nil && frame?.width != first.frame?.width) {
+            guard let point, let frame, let old = first.frame, role?.isEmpty == false, !FocusGuard.nonBlank(said).isEmpty,
+                Self.resized(frame, old, at: point) else { return false }
+            return lines == first.lines && row == first.row && beside == first.beside
+        }
         if alike {
             guard Self.whole(row, first.row, hover: true), Self.whole(beside, first.beside, hover: true) else { return false }
         }
@@ -97,6 +104,15 @@ public struct ClickPlace: Equatable, Sendable {
     /// is only that picture.
     public func provable(element: Bool) -> Bool {
         element || frame == nil || !Self.steady(row).isEmpty
+    }
+
+    /// Bold type can add roughly a character to a label. Bound it by one 16-point em and 15% of the
+    /// narrower width. One box must contain the other horizontally; neither vertical edge may move.
+    public static func resized(_ one: CGRect, _ other: CGRect, at point: CGPoint) -> Bool {
+        let change = abs(one.width - other.width)
+        return change > 0 && change <= min(16, min(one.width, other.width) * 0.15)
+            && one.minY == other.minY && one.maxY == other.maxY
+            && (one.contains(other) || other.contains(one)) && one.contains(point) && other.contains(point)
     }
 
     /// How far a hover may move an edge: much less than any row is high.

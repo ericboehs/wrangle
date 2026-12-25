@@ -127,6 +127,18 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertFalse(NamedTree().stands(found, "billing"))
     }
 
+    func testBoldLinkStillStandsButCannotChangeRowsOrWords() throws {
+        let name = "Billing and licensing"
+        let found = try target("billing", walk(page([link(name, shows: name)])))
+        for width in [148.0, 172.0] {
+            XCTAssertTrue(walk([link(name, shows: name, in: at(100, 100, width))]).stands(found, "billing"))
+        }
+        for box in [at(100, 100, 177), at(108, 100, 172), at(100, 92, 172), at(100, 108, 172)] {
+            XCTAssertFalse(walk([link(name, shows: name, in: box)]).stands(found, "billing"))
+        }
+        XCTAssertFalse(walk([link(name, shows: "Other", in: at(100, 100, 172))]).stands(found, "billing"))
+    }
+
     // MARK: Other windows
 
     func testOnlyWindowsBehindTheOneInFrontAreLeftOut() {

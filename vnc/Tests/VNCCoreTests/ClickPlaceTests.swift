@@ -44,6 +44,46 @@ final class ClickPlaceTests: XCTestCase {
         XCTAssertTrue(place(["Invoice for May"], frame: box.insetBy(dx: -4, dy: -4)).hovered(from: first, element: true))
     }
 
+    func testBoldHoverNeedsTheSameHitWordsAndRowAtThePoint() {
+        let label = ["Billing and licensing"]
+        let first = ClickPlace(frame: CGRect(x: 700, y: 500, width: 140, height: 24), said: label,
+                               row: ["Account 1"], beside: ["Emails"], lines: label, role: "AXStaticText")
+        var bold = first
+        bold.frame?.size.width += 12
+        XCTAssertFalse(bold.same(as: first, element: true)) // Before the mouse arrives, still exact.
+        XCTAssertTrue(bold.hovered(from: first, element: true, at: point))
+        XCTAssertTrue(first.hovered(from: bold, element: true, at: point))
+        XCTAssertTrue(bold.provable(element: true))
+        XCTAssertFalse(bold.hovered(from: first, element: false, at: point))
+        XCTAssertFalse(bold.hovered(from: first, element: true))
+        XCTAssertFalse(first.hovered(from: bold, element: true, at: CGPoint(x: 845, y: 512)))
+        func refuses(_ change: (inout ClickPlace) -> Void, line: UInt = #line) {
+            var now = bold
+            change(&now)
+            XCTAssertFalse(now.hovered(from: first, element: true, at: point), line: line)
+        }
+        refuses { $0.role = nil }
+        refuses { $0.role = "AXButton" }
+        refuses { $0.said = ["Billing plans"] }
+        refuses { $0.lines = ["Other words"] }
+        refuses { $0.row = ["Account 2"] }
+        refuses { $0.beside = ["Settings"] }
+        refuses { $0.frame = nil }
+        refuses { $0.frame?.origin.y += 8 }
+        refuses { $0.frame?.origin.y -= 8 }
+        refuses { $0.frame?.origin.x += 6 }
+        refuses { $0.frame?.size.width += 5 } // Cannot accumulate small changes before button down.
+        var silent = first
+        silent.said = []
+        bold.said = []
+        XCTAssertFalse(bold.hovered(from: silent, element: true, at: point))
+        silent.frame?.size.width = 60
+        bold.frame?.size.width = 70
+        silent.said = label
+        bold.said = label
+        XCTAssertFalse(bold.hovered(from: silent, element: true, at: point))
+    }
+
     func testAHoverNeverMakesItAnotherRow() {
         let first = place(["Invoice for May"])
         let lifted = box.offsetBy(dx: 0, dy: -2)

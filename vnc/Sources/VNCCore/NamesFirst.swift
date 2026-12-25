@@ -107,7 +107,9 @@ extension NamedTree {
     /// lift it by a few points.
     public func stands(_ target: NamedTarget, _ query: String) -> Bool {
         guard complete, let control = nodes.first else { return false }
-        return control.role == target.role && Self.near(control.frame, target.box, by: ClickPlace.lift + 1)
+        return control.role == target.role
+            && (Self.near(control.frame, target.box, by: ClickPlace.lift + 1)
+                || ClickPlace.resized(control.frame, target.box, at: target.point))
             && control.shown?.contains(target.point) == true && nodes.allSatisfy(\.enabled)
             && said(of: 0) == target.said && nodes.contains { Self.names(query, $0) }
     }

@@ -342,9 +342,11 @@ extension ThisMac {
         case .mouse(let why):
             if !why.leavesSound { NamedElements.bySound = false }
             let began = Date()
+            stages = trace
+            lapped = began
             defer {
-                trace.add("mouse", Int(Date().timeIntervalSince(began) * 1000))
-                if tracing { print(trace.line(mouse: why)) }
+                stages.add("mouse", Int(Date().timeIntervalSince(began) * 1000))
+                if tracing { print(stages.line(mouse: why)) }
             }
             return try await run(steps, first: first, previous: previous)
         case .turnedOff:

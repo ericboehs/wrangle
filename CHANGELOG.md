@@ -40,6 +40,9 @@
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- A click by the mouse on this Mac, as on every web page, reads the screen's text a second time only level with what
+  changed once the mouse was there, and all of it when much did. Every pixel is compared, and every check stays.
+  `WRANGLE_CLICK_TRACE=1` now gives the stages of such a click too.
 - The voice agent's plain click on a name that you said yourself is a press too, after all its usual checks. It reads only
   the screen's text level with the control instead of the whole screen twice: about half the time in a virtual Mac. Rows
   of a list, and whatever is in doubt or asks, go by the mouse as before.

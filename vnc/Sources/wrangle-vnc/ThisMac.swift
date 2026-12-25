@@ -634,17 +634,40 @@ enum ThisMac {
 
     // MARK: Steps
 
-    /// The last two pictures' text: telling a new match from an old one reads the previous picture again.
-    private static var seen: [(hash: String, lines: [OCRLine])] = []
+    /// The last two pictures and their text: telling a new match from an old one reads the previous picture again.
+    /// `whole`: read in one go, not joined from an earlier one.
+    private static var seen: [(frame: Framebuffer, lines: [OCRLine], whole: Bool)] = []
+
+    /// With WRANGLE_CLICK_TRACE=1: the stages of the mouse way, each from the end of the one before. Never a name.
+    static var stages = PressTrace()
+    static var lapped = Date()
+
+    private static func lap(_ stage: String) {
+        let now = Date()
+        stages.add(stage, Int((now.timeIntervalSince(lapped) * 1000).rounded()))
+        lapped = now
+    }
 
     /// The picture the step's words were looked up in last.
     private static var latest: Framebuffer?
 
-    private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
-        let hash = FrameHash.shortHash(frame)
-        if let known = seen.first(where: { $0.hash == hash }) { return known.lines }
-        let lines = try await WrangleVNC.recognizeText(frame)
-        seen = Array(([(hash, lines)] + seen).prefix(2))
+    /// Only the lines level with what changed are read again when one of the last two pictures is much like this one.
+    /// `whole`: all of it, unless that was done.
+    private static func read(_ frame: Framebuffer, whole: Bool = false) async throws -> [OCRLine] {
+        let same = { (known: Framebuffer) in
+            known.width == frame.width && known.height == frame.height && known.pixels == frame.pixels
+        }
+        if let known = seen.first(where: { (!whole || $0.whole) && same($0.frame) }) { return known.lines }
+        var joined: [OCRLine]?
+        if !whole, let plan = seen.compactMap({
+            PartialRead.plan($0.frame, lines: $0.lines, new: frame, step: Int(scale.rounded(.up)))
+        }).min(by: { $0.rows < $1.rows }) {
+            var read: [[OCRLine]] = []
+            for band in plan.bands { read.append(try await WrangleVNC.recognizeText(frame.cropped(to: band))) }
+            joined = PartialRead.join(plan, read: read)
+        }
+        let lines = if let joined { joined } else { try await WrangleVNC.recognizeText(frame) }
+        seen = Array(([(frame, lines, joined == nil)] + seen.filter { !same($0.frame) }).prefix(2))
         return lines
     }
 
@@ -711,6 +734,7 @@ enum ThisMac {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
+        lap("picture")
         var number = first - 1
         remark = nil
         latest = needsPictures ? before : nil
@@ -737,11 +761,16 @@ enum ThisMac {
                 pace: { step in try await pause(step.wait ?? 0.2) },
                 report: { print(SystemDialogs.explain($0, front: expected)) },
                 recognize: { frame in
+                    lap("look")
                     onScreen = try await read(frame)
+                    lap("read")
                     return onScreen
                 },
                 remark: { remark },
-                named: { try await findNamed($0, number: $1, places: $2) })
+                named: {
+                    defer { lap("names") }
+                    return try await findNamed($0, number: $1, places: $2)
+                })
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
             // Nor after a direct press before it: whoever takes over would do that again.
             unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty
@@ -1464,7 +1493,9 @@ enum ThisMac {
         defer { NamedElements.picked = nil }
         // Waited for here, so that nothing comes between the last check and the key.
         await overlayStarted()
+        lap("overlay")
         try askAll(try await preInput(step, to: target))
+        lap("checks")
         if strict, case .key(_, let keysyms) = step.action, OpenMenu.closes(keysyms) {
             let menu = nativeMenu()
             if menu.open { return try await closeMenu(menu.root) }
@@ -1518,13 +1549,19 @@ enum ThisMac {
             // With `expect` the step already says what must follow.
             guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count, sure: sure) }
             let shown = windowNumbers()
+            lap("submenu")
             let effect = try await ClickEffect.watch(
                 x: target.x, y: target.y, scale: max(1, Int(scale)),
                 ignoringTop: Int(NSStatusBar.system.thickness * 2 * scale),
                 look: { try await capture() },
-                click: { try await click(at: point, right: button == 4, count: count, sure: sure) },
+                click: {
+                    lap("steady")
+                    try await click(at: point, right: button == 4, count: count, sure: sure)
+                    lap("click")
+                },
                 // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
                 elsewhere: { frontmost() != expected || windowNumbers() != shown })
+            lap("effect")
             if effect == false { remark = VNCBatchReport.nothingChanged }
         default:
             throw VNCUsageError(usage)
@@ -1574,23 +1611,37 @@ enum ThisMac {
         guard place(at: point, target: target).same(as: before, element: still(), alike: alike) else { throw changed }
         try checkFront()
         move(to: point)
+        lap("place")
         try await pause(0.15)
         var picture = try await capture()
+        lap("hover")
         onScreen = try await read(picture)
+        lap("read again")
         if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) {
             // Something may only have passed by there.
             try await pause(0.1)
             picture = try await capture()
-            onScreen = try await read(picture)
+            // Whole, so that nothing is refused for how a part of the picture reads by itself.
+            onScreen = try await read(picture, whole: true)
+            lap("read whole")
             guard ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) else { throw changed }
         }
         guard shows == (origin, scale) else { throw changed }
         if let query { alike = ClickPlace.several(query, was, onScreen) }
-        let hovered = place(at: point, target: target)
-        guard hovered.hovered(from: before, element: still(), alike: alike) else { throw changed }
+        var hovered = place(at: point, target: target)
+        if !hovered.hovered(from: before, element: still(), alike: alike) {
+            // Nor here for how a part of the same picture reads by itself.
+            onScreen = try await read(picture, whole: true)
+            if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) { throw changed }
+            if let query { alike = ClickPlace.several(query, was, onScreen) }
+            hovered = place(at: point, target: target)
+            guard hovered.hovered(from: before, element: still(), alike: alike) else { throw changed }
+        }
         arrived = before
         defer { arrived = nil }
+        lap("place again")
         try await recheck()
+        lap("checks again")
         guard SystemDialogs.target == dialog else { throw changed }
         try checkFront()
         // Accessibility may give a row's button to another row, or tell nothing: a new picture of the strip level with

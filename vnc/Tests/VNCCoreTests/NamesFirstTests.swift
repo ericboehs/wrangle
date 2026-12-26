@@ -164,6 +164,30 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertNotNil(why("billing", walk(page([Item("AXCell", holds: [Item("AXStaticText", ["Billing details"])])]))))
     }
 
+    func testInvoiceRowChecksOtherCellsButAimsOnlyAtTheText() throws {
+        let query = "invoice 1042"
+        func row(_ other: Item, x: Double = 120) -> Item {
+            let leaf = Item("AXStaticText", [query], in: at(x, 100, 100))
+            return Item("AXRow", in: at(100, 100, 600), holds: [
+                Item("AXCell", holds: [leaf]), Item("AXCell", in: at(300, 100), holds: [other]),
+                Item("AXCell", in: at(500, 100), holds: [Item("AXStaticText", ["Paid"], in: at(500, 100))]),
+            ])
+        }
+        let amount = Item("AXStaticText", ["$108"], in: at(300, 100))
+        let chosen = try target(query, walk(page([row(amount)])))
+        XCTAssertEqual(chosen.point, CGPoint(x: 170, y: 115))
+        XCTAssertEqual(chosen.box.width, 600)
+        XCTAssertTrue(walk([row(amount)]).stands(chosen, query))
+        XCTAssertFalse(walk([row(amount, x: 190)]).stands(chosen, query))
+        for role in ["AXLink", "AXButton", "AXCheckBox", "AXTextField", "AXGroup"] {
+            let changed = row(Item(role, ["$108"]))
+            XCTAssertNotNil(why(query, walk(page([changed]))))
+            XCTAssertFalse(walk([changed]).stands(chosen, query))
+        }
+        XCTAssertEqual(why(query, walk(page([row(Item("AXStaticText", ["$108"], help: "Delete"))]))), .risky)
+        XCTAssertNotNil(why(query, walk(page([row(Item("AXStaticText", ["Old invoice 1042"]))]))))
+    }
+
     func testCertainNameStillReadsWholePictureOnceBeforeGivingUpOnWords() async throws {
         var reads = 0
         let picture = Framebuffer(width: 10, height: 10)
@@ -279,6 +303,15 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(check([line("Billing details")]), .unread)
         XCTAssertEqual(check([line("Billing"), line("Billing", x: 250)]), .unread)
         XCTAssertEqual(check([line("Billing"), line("Delete", x: 250, confidence: 0.3)]), .risky)
+    }
+
+    func testSolidBadgeAroundStatusIsNotAnotherWord() {
+        let lines = [line("Billing"), line("Paid", x: 290)]
+        let badge = at(280, 63, 60, 54)
+        let point = CGPoint(x: 180, y: 90)
+        XCTAssertTrue(NamesFirst.missed(lines, in: picture([badge]), box: box, scale: 1))
+        XCTAssertFalse(NamesFirst.missed(lines, in: picture([badge]), box: box, scale: 1, label: point))
+        XCTAssertTrue(NamesFirst.missed(lines, in: picture([badge, at(350, 78, 60, 20)]), box: box, scale: 1, label: point))
     }
 
     func testTheWordsMustBeDrawnOnIt() {

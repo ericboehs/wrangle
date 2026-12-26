@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- A web click can take the quick way to an exact label in a table row with other plain text cells.
 - Plain web clicks start the blue pointer while checking the drawing. A lone text label can take the same shortcut as a
   link. An unreadable icon with a unique name no longer has to wait for its name to appear as text on the screen.
 

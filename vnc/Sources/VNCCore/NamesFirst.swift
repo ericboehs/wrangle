@@ -78,6 +78,23 @@ extension NamedTree {
         return controls.filter { one in controls.contains { $0 != one && nodes[$0].role == nodes[one].role } }.sorted()
     }
 
+    /// Extra cells may say an amount or status, never offer another action. The named cell
+    /// still holds just the one leaf. Apply this to the fresh row under the pointer too.
+    private func plainLabel(_ index: Int, in control: Int, query: String) -> Bool {
+        let cell = nodes[index].parent
+        let path = ancestors(of: index)
+        return within(control).allSatisfy { i in
+            if i == index || (path.contains(i) && Self.rows.contains(nodes[i].role)) { return true }
+            let node = nodes[i]
+            guard nodes[control].role == "AXRow", let cell, nodes[cell].role == "AXCell", nodes[cell].parent == control,
+                !node.presses, node.subrole != "AXSecureTextField",
+                Self.match(query, anyOf: node.names + [node.value, node.help]) == nil else { return false }
+            if node.role == "AXCell" { return node.parent == control }
+            guard node.role == "AXStaticText", let parent = node.parent, parent != cell else { return false }
+            return nodes[parent].role == "AXCell" && nodes[parent].parent == control
+        }
+    }
+
     /// The only control `query` can mean on a page read whole. `loaded`: whether a web area says that it has loaded.
     public func certain(_ query: String, loaded: (Int) -> Bool) -> Result<NamedTarget, NamesDecline> {
         guard complete, !hollow else { return .failure(.cutShort) }
@@ -103,7 +120,7 @@ extension NamedTree {
                 !path.dropFirst().contains(where: { nodes[$0].presses && !Self.rows.contains(nodes[$0].role) })
             else { return .failure(.kind) }
             control = path.first { nodes[$0].role == "AXRow" } ?? nearest ?? index
-            guard within(control).allSatisfy({ $0 == index || path.contains($0) && Self.rows.contains(nodes[$0].role) })
+            guard plainLabel(index, in: control, query: query)
             else { return .failure(.kind) }
         } else {
             guard let nearest, Self.clicked.contains(nodes[nearest].role), nodes[nearest].subrole != "AXSecureTextField"
@@ -159,6 +176,10 @@ extension NamedTree {
     /// lift it by a few points.
     public func stands(_ target: NamedTarget, _ query: String) -> Bool {
         guard complete, let control = nodes.first else { return false }
+        if target.requiresLabel {
+            guard readEntireDocument, let leaf = nodes.firstIndex(where: { $0.role == "AXStaticText" && Self.match(query, anyOf: $0.names) == .exact }),
+                nodes[leaf].shown?.contains(target.point) == true, plainLabel(leaf, in: 0, query: query) else { return false }
+        }
         return control.role == target.role && (!target.requiresWhole || control.frame == target.box)
             && (Self.near(control.frame, target.box, by: ClickPlace.lift + 1)
                 || ClickPlace.resized(control.frame, target.box, at: target.point))
@@ -261,7 +282,7 @@ public enum NamesFirst {
         if icon, read.count == 1, drawing(read[0]) { return missed(read, in: picture, box: box, scale: scale) ? .unread : nil }
         guard read.allSatisfy({ $0.confidence >= 0.5 }) else { return .unread }
         guard !VNCSays.places(query: query, in: read).isEmpty else { return .otherWords }
-        return missed(read, in: picture, box: box, scale: scale) ? .unread : nil
+        return missed(read, in: picture, box: box, scale: scale, label: requiresWhole ? nil : labelPoint) ? .unread : nil
     }
 
     /// A drawing can read as a letter or a couple of marks. Keep confident short words (Go),
@@ -359,7 +380,7 @@ public enum NamesFirst {
 
     /// Whether something as wide as a word is drawn on the control where no text was read, above, below or beside the lines
     /// that were. An icon beside a word is about as wide as the line is high.
-    static func missed(_ read: [OCRLine], in picture: Framebuffer, box: CGRect, scale: Double) -> Bool {
+    static func missed(_ read: [OCRLine], in picture: Framebuffer, box: CGRect, scale: Double, label: CGPoint? = nil) -> Bool {
         let inside = box.insetBy(dx: min(3 * scale, box.width / 4), dy: min(3 * scale, box.height / 4))
         guard let high = read.map(\.h).min(), high > 0, let area = Framebuffer.Rect(
             x: Int(inside.minX.rounded(.up)), y: Int(inside.minY.rounded(.up)), width: Int(inside.width), height: Int(inside.height)
@@ -369,8 +390,23 @@ public enum NamesFirst {
         for y in rows { for x in columns { counts[picture.pixels[y * picture.width + x] & 0xFFFFFF, default: 0] += 1 } }
         guard let ground = counts.max(by: { ($0.value, $0.key) < ($1.value, $1.key) })?.key else { return true }
         let known = read.map { line in
-            (x: line.x - line.h / 2...line.x + max(0, line.w) + line.h / 2,
-             y: line.y - line.h * 3 / 10...line.y + max(0, line.h) + line.h * 3 / 10)
+            let x = line.x - line.h / 2...line.x + max(0, line.w) + line.h / 2
+            var top = line.y - line.h * 3 / 10, bottom = line.y + max(0, line.h) + line.h * 3 / 10
+            // A status beside the label can sit on a coloured badge. Count solid bands of
+            // padding across the word (allow rounded corners), never extend the label itself.
+            if let label, !x.contains(Int(label.x)), (line.y...line.y + line.h).contains(Int(label.y)),
+                line.w > 0, line.x >= 0, line.x + line.w <= picture.width {
+                func solid(_ y: Int) -> Bool {
+                    guard rows.contains(y) else { return false }
+                    let corner = min(line.w / 4, line.h / 4)
+                    let start = y * picture.width + line.x + corner
+                    let fill = picture.pixels[start]
+                    return differs(fill, ground) && picture.pixels[start..<start + line.w - 2 * corner].allSatisfy { $0 == fill }
+                }
+                while top > line.y - line.h * 2 / 3 && solid(top - 1) { top -= 1 }
+                while bottom < line.y + line.h * 5 / 3 && solid(bottom + 1) { bottom += 1 }
+            }
+            return (x: x, y: top...bottom)
         }
         // Rows between two edges have the same lines on them.
         let edges = Set([rows.lowerBound, rows.upperBound] + known.flatMap { [$0.y.lowerBound, $0.y.upperBound + 1] })

@@ -697,7 +697,10 @@ when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), w
 and what an agent answers, shows in a card of its own just below the panel: it stays while you go on talking, until
 the next result, a question, the next click Wrangle makes or the end of the session. “Stop” puts it away when nothing
 runs, and so does Esc for the first 6 to 45 seconds (as long as it takes to read). Your own clicks pass through it. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
-are dropped, except “copy”, “cut”, “paste”, “maximize” and “minimize”, unless the agent just asked you something. A sentence said while a local command still runs waits and
+are dropped, except “copy”, “cut”, “paste”, “maximize” and “minimize”, unless the agent just asked you something.
+When no question is up, “hmm”, “okay, thank you”, “bye” and the like count as silence. They don’t start or steer
+an agent or reset the two-minute clock. “Type thank you”, “click Okay” and “um, open Safari” still work.
+A sentence said while a local command still runs waits and
 runs next (one at a time; a later one takes its place, and the panel says what was skipped). Say **“stop”** (“stop
 now”, “I said stop”, “stop typing”: any short sentence with “stop” in it, but not “stop the music”, “the video”,
 “the timer” or “recording”), or press Esc, to stop only what is running, even in the
@@ -1276,7 +1279,8 @@ terminal or the request has more steps (below). The rest of the request does not
 ### Voice on Linux (Hyprland)
 
 `wrangle voice` on Omarchy is the Mac's push-to-talk for plain requests: tap a key, speak, tap it again to send (a
-recording left open is dropped after a minute), and Esc cancels. It understands what `wrangle do` does here, clicking
+recording left open is dropped after a minute), and Esc cancels. If all it heard was “hmm”, “thank you” or the like,
+the panel closes without an error. It understands what `wrangle do` does here, clicking
 by name included, and runs it in the window that was in front when you sent it, only if that window is still in front
 (another one that comes up while your words are transcribed stops it). A click on Send, Delete, Archive, Log Out and
 the like, Ctrl–Q, Alt–F4, Delete (which moves files to the trash in a file manager) and any Super chord (the desktop

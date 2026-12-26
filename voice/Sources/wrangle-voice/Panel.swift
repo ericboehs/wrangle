@@ -30,6 +30,10 @@ final class Panel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     private static let markSize: CGFloat = 42
+    /// Lighter than the app's words, but easy to read on a bubble that lets some of the screen through.
+    private static let quiet = NSColor(name: nil) { look in
+        look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.78) : NSColor(white: 0, alpha: 0.66)
+    }
     /// Around the icon, for the ring and the hat.
     private static let room: CGFloat = 6
 
@@ -69,10 +73,10 @@ final class Panel: NSPanel {
         hasShadow = true
 
         name.font = .systemFont(ofSize: 12, weight: .semibold)
-        name.textColor = .secondaryLabelColor
+        name.textColor = Self.quiet
         name.lineBreakMode = .byTruncatingTail
         more.font = .systemFont(ofSize: 12)
-        more.textColor = .secondaryLabelColor
+        more.textColor = Self.quiet
         sign.symbolConfiguration = .init(pointSize: 12, weight: .bold)
         words.cell?.truncatesLastVisibleLine = true
         for label in [words, more] {
@@ -90,6 +94,8 @@ final class Panel: NSPanel {
         text.spacing = 4
         text.setCustomSpacing(9, after: more)
         text.setCustomSpacing(9, after: line)
+        text.wantsLayer = true
+        text.layer?.zPosition = 2
         bubble.hold(text, in: NSEdgeInsets(top: 11, left: 15, bottom: 12, right: 16))
 
         whole.setViews([emblem(), bubble], in: .leading)
@@ -166,7 +172,7 @@ final class Panel: NSPanel {
         // The dots beside them say that it goes on.
         if now.style.works, words.stringValue.hasSuffix("…") { words.stringValue.removeLast() }
         words.font = .systemFont(ofSize: 15, weight: ask ? .semibold : .regular)
-        words.textColor = now.style.works || now.style == .paused ? .secondaryLabelColor : .labelColor
+        words.textColor = now.style.works || now.style == .paused ? Self.quiet : .labelColor
         words.isHidden = words.stringValue.isEmpty
         let extra = answer.map { [$0.agent ? "" : $0.text, now.more] } ?? [now.more]
         more.stringValue = extra.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -256,7 +262,7 @@ final class Panel: NSPanel {
 /// The bubble: round corners but the one at the icon, and a surface that lets little of what is behind it through.
 private final class Balloon: NSView {
     private let back = NSVisualEffectView()
-    private let edge = CAShapeLayer()
+    private let tint = CAShapeLayer(), edge = CAShapeLayer()
 
     init() {
         super.init(frame: .zero)
@@ -275,7 +281,9 @@ private final class Balloon: NSView {
         hold(back)
         edge.fillColor = nil
         edge.lineWidth = 0.5
-        edge.zPosition = 1
+        tint.zPosition = 1
+        edge.zPosition = 3
+        layer?.addSublayer(tint)
         layer?.addSublayer(edge)
     }
 
@@ -297,12 +305,16 @@ private final class Balloon: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edge.path = Self.outline(bounds.insetBy(dx: 0.25, dy: 0.25))
+        tint.path = edge.path
         CATransaction.commit()
         needsDisplay = true
     }
 
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { edge.strokeColor = NSColor.separatorColor.cgColor }
+    override func updateLayer() {
+        edge.strokeColor = NSColor.separatorColor.cgColor
+        tint.fillColor = NSColor.windowBackgroundColor.withAlphaComponent(0.6).cgColor
+    }
 
     private static func outline(_ rect: CGRect) -> CGPath {
         let path = CGMutablePath(), round: CGFloat = 18, tight: CGFloat = 5

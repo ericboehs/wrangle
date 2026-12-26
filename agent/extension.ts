@@ -51,20 +51,23 @@ export default function (pi: ExtensionAPI) {
       // At most 1280 on the long side, about 1 MP for 16:10, so the API does not scale it again and the pixels
       // the model gives back are the ones measured here.
       const ready = about.match(/^shot .* (\d+)x(\d+) in (-?\d+),(-?\d+),(\d+),(\d+)$/m);
-      crop = ready?.slice(3).map(Number);
+      let dimensions: number[] | undefined;
       if (ready) {
-        image = ready.slice(1, 3).map(Number);
+        dimensions = ready.slice(1, 3).map(Number);
       } else {
         // Older Mac tools send the whole display at its original size.
         await run("/usr/bin/sips", ["-Z", "1280", shot], { signal });
         const { stdout } = await run("/usr/bin/sips", ["-g", "pixelWidth", "-g", "pixelHeight", shot], { signal });
         const size = (name: string) => Number(stdout.match(new RegExp(`${name}: (\\d+)`))?.[1]);
-        image = size("pixelWidth") && size("pixelHeight") ? [size("pixelWidth"), size("pixelHeight")] : undefined;
+        dimensions = size("pixelWidth") && size("pixelHeight") ? [size("pixelWidth"), size("pixelHeight")] : undefined;
       }
+      const data = (await readFile(shot)).toString("base64");
+      image = dimensions;
+      crop = ready?.slice(3).map(Number);
       display = shown ? shown.slice(1).map(Number) : undefined;
       const names = icons(about);
       if (names) content.push({ type: "text" as const, text: names });
-      content.push({ type: "image" as const, data: (await readFile(shot)).toString("base64"), mimeType: "image/jpeg" });
+      content.push({ type: "image" as const, data, mimeType: "image/jpeg" });
     } catch {
       // No step ran, so there is no new picture.
     }

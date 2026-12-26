@@ -147,6 +147,9 @@ test("a model-sized crop needs no sips and places icons and drawings relative to
   const seen = await run(tools.get("screen"));
   assert.match(seen.content[1].text, /: "New" at 640,400$/);
   assert.equal(calls.length, 1);
+  // A step with no picture must not replace the last picture's coordinates with the whole display's.
+  (globalThis as any).respond = () => ({ stdout: "No picture" });
+  await run(tools.get("screen"));
   const marks = [{ shape: "arrow", x: 640, y: 400 }];
   await run(tools.get("draw"), { marks });
   assert.deepEqual(JSON.parse(calls.at(-1)[2]), { marks, image: [1280, 800], display: [-1440, 0, 1440, 900], crop: [-1200, 100, 640, 400] });

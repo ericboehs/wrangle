@@ -5,7 +5,9 @@ import XCTest
 final class WebReachTests: XCTestCase {
     let view = CGRect(x: 0, y: 50, width: 600, height: 500)
     func link(_ y: Double, name: String = "Billing and licensing") -> NamedNode {
-        NamedNode(role: "AXLink", names: [name], frame: CGRect(x: 80, y: y, width: 180, height: 24))
+        var node = NamedNode(role: "AXLink", names: [name], frame: CGRect(x: 80, y: y, width: 180, height: 24))
+        node.titled = true
+        return node
     }
 
     func page(_ items: [NamedNode], limit: Int = 100) -> NamedTree {
@@ -57,6 +59,56 @@ final class WebReachTests: XCTestCase {
         let button = try page([icon]).certain("billing", loaded: { _ in true }).get()
         XCTAssertFalse(button.accountsForScroll([]))
         XCTAssertFalse(now.follows(try XCTUnwrap(find(page([link(800, name: "Billing")])))))
+    }
+
+    @MainActor func testAWebClickChecksEvenOneExactLineButNotANumberedClick() async throws {
+        let frame = Framebuffer(width: 600, height: 500)
+        let lines = [OCRLine(text: "Billing", confidence: 1, x: 80, y: 100, w: 80, h: 24),
+                     OCRLine(text: "Billing and licensing", confidence: 1, x: 80, y: 200, w: 180, h: 24)]
+        func decide(_ review: Bool, number: Int? = nil) async throws -> VNCSaysDecision {
+            try await VNCBatchRunner.resolveSays(query: "billing", number: number, frame: frame, previousFrame: nil,
+                recognize: { _ in lines }, refresh: { frame }, reviewExact: review).decision
+        }
+        guard case .ambiguous(let places) = try await decide(true), places.count == 2,
+            case .found(let ordinary) = try await decide(false), ordinary.y == 100,
+            case .found(let second) = try await decide(true, number: 2), second.y == 200 else { return XCTFail() }
+    }
+
+    func testOnlyInertTextCanBeSetAside() {
+        var heading = link(100, name: "Billing")
+        heading.role = "AXHeading"
+        let places = [CGPoint(x: 120, y: 110), CGPoint(x: 120, y: 210)]
+        func pick(_ tree: NamedTree, inert: Bool = true, loaded: Bool = true, extra: [CGPoint] = []) -> NamedTarget? {
+            guard let text = tree.besideText("billing", loaded: { _ in loaded }, inert: { _ in inert }),
+                text.accounts(for: places + extra, readingControl: false) else { return nil }
+            return text.target
+        }
+        let pair = page([heading, link(200)])
+        XCTAssertEqual(pick(pair)?.control, 3)
+        let text = pair.besideText("billing", loaded: { _ in true }, inert: { _ in true })
+        XCTAssertEqual(text?.accounts(for: [places[0]], readingControl: true), true)
+        XCTAssertEqual(text?.accounts(for: [places[0]], readingControl: false), false)
+        XCTAssertEqual(text?.accounts(for: [places[0], .zero], readingControl: true), false)
+        XCTAssertNotNil(pick(page([heading, link(200, name: "Billing")])))
+        XCTAssertNil(pick(pair, inert: false))
+        XCTAssertNil(pick(pair, loaded: false))
+        XCTAssertNil(pick(pair, extra: [.zero]))
+        XCTAssertNil(pick(page([heading, link(200, name: "Delete billing")])))
+        XCTAssertNil(pick(page([heading, link(200), link(300)])))
+        XCTAssertTrue(page([link(100), link(200)]).competingOnPage("billing"))
+        XCTAssertFalse(page([link(100), link(900)]).competingOnPage("billing"))
+        var field = link(100, name: "Billing")
+        field.role = "AXTextField"
+        XCTAssertTrue(page([field, link(200)]).competingOnPage("billing"))
+        heading.role = "AXStaticText"
+        XCTAssertNotNil(pick(page([heading, link(200)])))
+        for role in ["AXButton", "AXLink", "AXRow", "AXTab", "AXCell", "AXLabel", "AXColumn", "AXTextField"] {
+            var tree = page([heading, link(200), NamedNode(role: role, frame: heading.frame)])
+            tree.nodes[2].parent = 4
+            XCTAssertNil(pick(tree), role)
+        }
+        heading.presses = true
+        XCTAssertNil(pick(page([heading, link(200)])))
     }
 
     func testNotHiddenDisabledRiskyOrBehindAMenu() {

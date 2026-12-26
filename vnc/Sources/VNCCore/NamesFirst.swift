@@ -14,6 +14,7 @@ public enum NamesDecline: String, Error, Equatable, Sendable {
     case menu = "a menu is open"
     case noName = "nothing has that name"
     case several = "more than one thing says that"
+    case competing = "the words could mean more than one control"
     case disabled = "it is turned off"
     case kind = "a kind of control this is not for"
     case notOnPage = "it is not on a web page"

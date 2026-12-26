@@ -1,0 +1,55 @@
+import CoreGraphics
+
+extension NamedTree {
+    /// OCR can miss one of two controls entirely. Do not fall back to the one exact line then.
+    public func competingOnPage(_ query: String) -> Bool {
+        let named = nodes.indices.filter { index in
+            let node = nodes[index]
+            return node.shown != nil && Self.match(query, anyOf: node.names) != nil
+                && ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
+        }
+        let controls = Set(named.compactMap(control(of:)))
+        guard let one = controls.first else { return false }
+        return controls.count > 1 || named.contains { index in
+            ["AXStaticText", "AXHeading"].contains(nodes[index].role) && index != one && !ancestors(of: index).contains(one)
+        }
+    }
+
+    /// Leave out only inert page text, then require the same certainty as if it had never been there.
+    public func besideText(_ query: String, loaded: (Int) -> Bool, inert: (Int) -> Bool) -> WebText? {
+        guard complete, !hollow else { return nil }
+        var copy = self
+        var labels: [CGRect] = []
+        let staticRoles = ["AXStaticText", "AXHeading"]
+        for (i, node) in nodes.enumerated() {
+            guard let box = node.shown, staticRoles.contains(node.role), control(of: i) == nil,
+                Self.match(query, anyOf: node.names) != nil else { continue }
+            let path = [i] + ancestors(of: i)
+            guard let web = path.firstIndex(where: { nodes[$0].role == "AXWebArea" }),
+                path.prefix(web).allSatisfy({
+                    let part = nodes[$0]
+                    return (staticRoles.contains(part.role) || part.role == "AXGroup") && !part.presses
+                        && !part.subrole.contains("Label") && !part.subrole.contains("Tab")
+                        && !part.subrole.contains("Header") && !part.subrole.contains("Dialog") && inert($0)
+                }) else { return nil }
+            labels.append(box)
+            copy.nodes[i].names = []
+            copy.nodes[i].value = ""
+        }
+        guard !labels.isEmpty, case .success(let target) = copy.certain(query, loaded: loaded), !target.wordless else { return nil }
+        return WebText(target: target, labels: labels)
+    }
+}
+
+public struct WebText {
+    public let target: NamedTarget
+    let labels: [CGRect]
+
+    /// Whole-screen OCR can miss the smaller link. Only a separate, checked reading of the control
+    /// itself can make up for it. Unknown places and two hits on the control always stop the click.
+    public func accounts(for places: [CGPoint], readingControl: Bool) -> Bool {
+        let on = places.filter(target.box.contains).count
+        return (on == 1 || (readingControl && on == 0)) && places.count > on
+            && places.allSatisfy { point in target.box.contains(point) || labels.contains { $0.contains(point) } }
+    }
+}

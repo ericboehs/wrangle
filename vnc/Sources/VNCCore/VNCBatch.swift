@@ -474,6 +474,7 @@ public enum VNCBatchRunner {
         recognize: ((Framebuffer) async throws -> [OCRLine])? = nil,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
         remark: () -> String? = { nil },
+        reviewExact: Bool = false,
         named: ((String, Int?, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
@@ -515,7 +516,7 @@ public enum VNCBatchRunner {
                 let startFrame = current ?? baseline
                 let resolution = try await resolveSays(
                     query: query, number: step.number, frame: startFrame, previousFrame: previousStepFrame,
-                    recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
+                    recognize: recognize, refresh: refresh, refreshQuick: refreshQuick, reviewExact: reviewExact)
                 var decision = resolution.decision
                 var find: NamedFind?
                 // The words are nowhere to be read, or in several places: what the app calls its controls may tell.
@@ -645,6 +646,7 @@ public enum VNCBatchRunner {
         recognize: (Framebuffer) async throws -> [OCRLine],
         refresh: () async throws -> Framebuffer,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
+        reviewExact: Bool = false,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> SaysResolution {
         var currentFrame = frame
@@ -692,6 +694,8 @@ public enum VNCBatchRunner {
         if matches.count == 1 {
             return SaysResolution(decision: .found(matches[0]), frame: currentFrame)
         }
+        // A heading can be the one exact line above a longer link. Let accessibility account for both.
+        if reviewExact { return SaysResolution(decision: .ambiguous(matches), frame: currentFrame) }
         let previousLines: [OCRLine]
         if let previousFrame {
             previousLines = try await recognize(previousFrame)

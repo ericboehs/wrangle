@@ -15,6 +15,7 @@ enum NamedElements {
         /// Set for a click that found its name first and read only the control: it must be the very same, and nothing
         /// unclear may be over it.
         var target: NamedTarget?
+        var beside: WebText?
     }
 
     static var picked: Picked?
@@ -101,17 +102,18 @@ enum NamedElements {
     /// Looks in the app's focused window and its open context menu. `places` is where the screen says the words
     /// already, when it says them more than once. `bySound`: the last look, with nothing of that name.
     static func find(_ query: String, number: Int? = nil, in app: AXUIElement, places: [VNCSaysMatch], strict: Bool, display: CGRect,
-                     scale: Double, bySound: Bool = false, reach: WebReach? = nil) -> NamedFind {
+                     scale: Double, bySound: Bool = false, reach: WebReach? = nil, reviewText: Bool = false) -> NamedFind {
         let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             .filter { copy($0, kAXRoleAttribute) as? String == kAXMenuRole }
         return find(query, number: number, window: element(copy(app, kAXFocusedWindowAttribute)), menus: menus, places: places,
                     strict: strict, display: display, scale: scale, bySound: bySound && self.bySound && !strict,
-                    reach: menus.isEmpty && !strict && places.isEmpty && number == nil ? reach : nil)
+                    reach: menus.isEmpty && !strict && places.isEmpty && number == nil ? reach : nil, reviewText: reviewText)
     }
 
     /// The same in one window, such as a system dialog. Nil when it cannot be read.
     static func find(_ query: String, number: Int? = nil, window: AXUIElement?, menus: [AXUIElement] = [], places: [VNCSaysMatch],
-                     strict: Bool, display: CGRect, scale: Double, bySound: Bool = false, reach: WebReach? = nil) -> NamedFind {
+                     strict: Bool, display: CGRect, scale: Double, bySound: Bool = false, reach: WebReach? = nil,
+                     reviewText: Bool = false) -> NamedFind {
         picked = nil
         sounded = nil
         near = []
@@ -136,6 +138,15 @@ enum NamedElements {
         guard places.isEmpty else {
             let points = places.map {
                 CGPoint(x: display.minX + Double($0.centerX) / scale, y: display.minY + Double($0.centerY) / scale)
+            }
+            if reviewText, !strict {
+                guard menus.isEmpty, ThisMac.menuWindows().isEmpty,
+                    let text = tree.besideText(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true },
+                                              inert: { inert(elements[$0]) }), text.accounts(for: points, readingControl: false)
+                else { return NamedFind(.ambiguous(places), refused: true, numbered: true) }
+                let found = pick(text.target.index, query)
+                picked?.target = text.target
+                return found
             }
             return tree.settle(query, among: points).map { pick($0, query) }
                 ?? NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
@@ -168,6 +179,18 @@ enum NamedElements {
         }
     }
 
+    private static func inert(_ element: AXUIElement) -> Bool {
+        var actions: CFArray?
+        guard AXUIElementCopyActionNames(element, &actions) == .success, let list = actions as? [String],
+            !list.contains(kAXPressAction) else { return false }
+        var labels: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(element, kAXServesAsTitleForUIElementsAttribute as CFString, &labels) {
+        case .attributeUnsupported, .noValue: return true
+        case .success: return (labels as? [AXUIElement])?.isEmpty == true
+        default: return false
+        }
+    }
+
     /// The one control on a page that the words can mean, with nothing over it. Reads all windows of the app that may show.
     static func certain(_ query: String, in app: AXUIElement, stack: [CGRect], display: CGRect) -> Result<Picked, NamesDecline> {
         picked = nil
@@ -184,11 +207,21 @@ enum NamedElements {
         let (tree, elements) = walk([window] + showing, display: display, query: query,
                                     budget: scrolled ? budget : 0.5, document: scrolled)
         if scrolled, !tree.readEntireDocument { return .failure(.cutShort) }
-        switch tree.certain(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }) {
+        let loaded = { (index: Int) in copy(elements[index], "AXLoaded") as? Bool == true }
+        var result = tree.certain(query, loaded: loaded)
+        var beside: WebText?
+        if !scrolled, case .failure(let why) = result, why == .kind || why == .several,
+            let text = tree.besideText(query, loaded: loaded, inert: { inert(elements[$0]) }) {
+            beside = text
+            result = .success(text.target)
+        } else if !scrolled, case .failure(let why) = result, why == .kind || why == .several, tree.competingOnPage(query) {
+            return .failure(.competing)
+        }
+        switch result {
         case .failure(let why): return .failure(why)
         case .success(let target):
             let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
-                               texts: tree.texts(of: target.index), target: target)
+                               texts: tree.texts(of: target.index), target: target, beside: beside)
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
             else { return .failure(.covered) }

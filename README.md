@@ -633,6 +633,9 @@ link, button, checkbox or tab on it that has the words, nothing else that says t
 also show the words, unless it is an icon. Anything else, and anything in doubt before the button goes down, is read from
 the whole screen as before. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 
+When the same words appear in a heading or plain text and on one control, a plain click in a browser picks the control,
+even if its name is longer. Every other place must be known to be plain text, not a form label or part of another control.
+
 If neither the screen nor visible names have the words, one plain click can scroll a web page to the only control
 with that name, above or below the view. This needs a complete, loaded page and the actual words, never a sound-alike.
 It scrolls once, reads the screen anew and clicks only if the same control now shows those words and passes the checks

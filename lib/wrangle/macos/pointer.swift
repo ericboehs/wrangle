@@ -30,4 +30,4 @@ guard args.count >= 2 else {
     FileHandle.standardError.write("usage: pointer X Y [MILLISECONDS]\n".data(using: .utf8)!)
     exit(2)
 }
-glide(to: CGPoint(x: args[0], y: args[1]), milliseconds: args.count > 2 ? min(max(args[2], 0), 2000) : 350)
+glide(to: CGPoint(x: args[0], y: args[1]), milliseconds: args.count > 2 ? min(max(args[2], 0), 2000) : 0)

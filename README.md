@@ -1792,10 +1792,10 @@ contact sheet without opening a browser. It needs `yt-dlp` and `ffmpeg` on PATH
 ## Watching it work
 
 Safari and local desktop sessions, and requests on this Mac (`wrangle do`, `wrangle voice` and its agent), start a
-click-through overlay by default. Its blue arrow glides to each control without moving your cursor or delaying
-actions; only `wrangle do` and voice, when a click uses your cursor, wait for the glide first. The overlay starts in the background,
-so the first few actions may not appear while Swift compiles it. Each point comes from the chosen
-ref's own frame, never from a model. For Safari scrolls the arrow moves to the viewport centre,
+click-through overlay by default. Its blue arrow jumps to each control without moving your cursor or delaying
+actions. With `WRANGLE_POINTER_MS=350` it glides there instead, which is easier to follow in a recording; then
+`wrangle do` and voice, when a click uses your cursor, wait for the glide first. The overlay starts in the background, so
+the first few actions may not appear while Swift compiles it. Each point comes from the chosen ref's own frame, never from a model. For Safari scrolls the arrow moves to the viewport centre,
 an animated mouse shows the direction and Wrangle waits for smooth scrolling to settle before
 observing again. Disabling the pointer keeps scrolling instant.
 
@@ -1812,7 +1812,7 @@ Requests on this Mac show keys as a menu writes them (`⌘T`, `⏎ Return`) and 
 Where the field with the keyboard is a password's, is named like one, or cannot be read (some web and Electron apps),
 the caption is only a character count. The overlay is never in the pictures the agent or the text reader gets.
 
-If what is under the pointer is seen to change during the glide, or the words are no longer where they were read, nothing
+If what is under the pointer is seen to change before the click, or the words are no longer where they were read, nothing
 is clicked, with the pointer off too. Where several places say the words, all text level with the button must stay the
 same, but for common punctuation and a time that the mouse shows or hides. The last look is right before the button goes
 down (the first press of a double click). It cannot see a list that moves in the few hundredths of a second after it, or
@@ -1824,7 +1824,8 @@ change of only numbers or symbols, or to text that holds the old one (Ann to Joa
 | Setting | What it shows |
 |---|---|
 | `WRANGLE_SHOW_POINTER=0` | disable the pointer, ripples and captions |
-| `WRANGLE_POINTER_WAIT=1` | wait for each glide before acting (useful for recordings; `wrangle do` and voice clicks always wait; `WRANGLE_POINTER_MS` defaults to 350) |
+| `WRANGLE_POINTER_MS=350` | glide to each control for that many milliseconds instead of jumping there (default 0) |
+| `WRANGLE_POINTER_WAIT=1` | wait for each glide before acting (useful for recordings; `wrangle do` and voice clicks always wait) |
 | `WRANGLE_POINTER_WARP=1` | move the real cursor instead of the blue arrow |
 | `WRANGLE_OVERLAY_AUTOSTART=0` | only use an already running overlay |
 | `WRANGLE_OVERLAY_IDLE` | seconds without FIFO lines before the overlay quits (default 900; 0 keeps it running) |
@@ -1834,7 +1835,7 @@ change of only numbers or symbols, or to text that holds the old one (Ann to Joa
 
 The overlay reads lines from a FIFO in the per-user temp directory (opened `O_NOFOLLOW`, written
 only when it is a FIFO owned by this user). Besides `click` and `keys`, it takes `rest` (the blue pointer goes now),
-`press X Y` (a press without the mouse: a 150 ms glide, a ripple, gone after a second),
+`press X Y` (a press without the mouse: a ripple, gone after a second),
 `scroll up|down` (an animated wheel and chevrons beside the pointer) and `hud A || B || C` (a panel in the top-right
 corner that stays until the next `hud` line), which the bench uses for its on-screen stats.
 

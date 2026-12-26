@@ -219,13 +219,13 @@ func size(_ value: CFTypeRef?) -> CGSize? {
     return AXValueGetValue(value as! AXValue, .cgSize, &result) ? result : nil
 }
 
-// A watcher's pointer glides to the control before the action unless disabled: the
+// A watcher's pointer goes to the control before the action unless disabled: the
 // overlay's own pointer, or the real cursor warped with WRANGLE_POINTER_WARP=1. Visual only: no
 // mouse event is posted, and the point is the target's own frame.
 func showPointer(at bounds: CGRect?) {
     guard ProcessInfo.processInfo.environment["WRANGLE_SHOW_POINTER"] != "0", let bounds,
           bounds.width > 0, bounds.height > 0 else { return }
-    let milliseconds = min(max(Double(ProcessInfo.processInfo.environment["WRANGLE_POINTER_MS"] ?? "") ?? 350, 0), 2000)
+    let milliseconds = min(max(Double(ProcessInfo.processInfo.environment["WRANGLE_POINTER_MS"] ?? "") ?? 0, 0), 2000)
     let target = CGPoint(x: bounds.midX, y: bounds.midY)
     // The overlay's own pointer, so the user's cursor never moves; WRANGLE_POINTER_WARP=1 warps it.
     if ProcessInfo.processInfo.environment["WRANGLE_POINTER_WARP"] != "1" {

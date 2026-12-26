@@ -5,8 +5,8 @@ require "tmpdir"
 require_relative "swift_tool"
 
 module Wrangle
-  # Shows a person watching where Wrangle is about to act by gliding a pointer there first
-  # (WRANGLE_SHOW_POINTER=0 disables it; WRANGLE_POINTER_MS sets the glide, default 350). The pointer is the
+  # Shows a person watching where Wrangle is about to act by moving a pointer there first
+  # (WRANGLE_SHOW_POINTER=0 disables it; WRANGLE_POINTER_MS makes it glide instead of jump). The pointer is the
   # overlay's own (a blue Mac arrow with a blue under-glow, hidden after 5s idle), so the user's
   # cursor never moves; WRANGLE_POINTER_WARP=1 warps the real cursor instead, as before. Either way
   # it is purely visual: no mouse event is posted, nothing hovers or clicks, and the point always
@@ -89,7 +89,7 @@ module Wrangle
       secret ? "typed #{text.to_s.grapheme_clusters.size} chars" : "⌨ #{text}"
     end
 
-    # Before a Safari action: glide to the control (located by the block, read-only), ripple for a
+    # Before a Safari action: go to the control (located by the block, read-only), ripple for a
     # click, caption typed text or a key. Best effort: the action never waits on or fails for it.
     def show_web(observed, text, env: ENV)
       return unless enabled?(env)
@@ -123,7 +123,7 @@ module Wrangle
       false
     end
 
-    def milliseconds(env = ENV) = Integer(env.fetch("WRANGLE_POINTER_MS", "350"), exception: false) || 350
+    def milliseconds(env = ENV) = Integer(env.fetch("WRANGLE_POINTER_MS", "0"), exception: false) || 0
 
     # Only recordings normally wait for the overlay animation.
     def overlay_glide(x, y, env: ENV)

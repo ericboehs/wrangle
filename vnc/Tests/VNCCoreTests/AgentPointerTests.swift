@@ -32,7 +32,7 @@ final class AgentPointerTests: XCTestCase {
         pointer().click(at: CGPoint(x: 10, y: 21))
         pointer().scroll(up: false)
         pointer().keys("a\nclick 1 1")
-        XCTAssertEqual(told(), "move 10 -21 350\nclick 10 21\nscroll down\nkeys a click 1 1\n")
+        XCTAssertEqual(told(), "move 10 -21 0\nclick 10 21\nscroll down\nkeys a click 1 1\n")
     }
 
     func testAPressWithoutTheMouseIsOneLineAndTurnedOffWithThePointer() {
@@ -44,7 +44,7 @@ final class AgentPointerTests: XCTestCase {
 
     func testTheMacCursorIsHiddenOnlyWhileABluePointerCanShow() {
         XCTAssertTrue(pointer().leads)
-        XCTAssertEqual(pointer().shown, 5.35, accuracy: 0.001)
+        XCTAssertEqual(pointer().shown, 5, accuracy: 0.001)
         pointer().rest()
         XCTAssertEqual(told(), "rest\n")
         for off in ["WRANGLE_SHOW_POINTER": "0", "WRANGLE_POINTER_WARP": "1"] {
@@ -67,8 +67,9 @@ final class AgentPointerTests: XCTestCase {
     }
 
     func testTheGlideTakesTheTimeTheUserSet() {
+        XCTAssertEqual(pointer().milliseconds, 0)
         XCTAssertEqual(pointer(["WRANGLE_POINTER_MS": "120"]).milliseconds, 120)
-        XCTAssertEqual(pointer(["WRANGLE_POINTER_MS": "fast"]).milliseconds, 350)
+        XCTAssertEqual(pointer(["WRANGLE_POINTER_MS": "fast"]).milliseconds, 0)
         XCTAssertEqual(pointer(["WRANGLE_POINTER_MS": "-5"]).milliseconds, 0)
         XCTAssertEqual(pointer(["WRANGLE_POINTER_MS": "99999"]).milliseconds, 2000)
         XCTAssertFalse(pointer(["WRANGLE_POINTER_WARP": "1"]).move(to: .zero))

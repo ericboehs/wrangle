@@ -33,7 +33,19 @@ module Wrangle
     CLAUSE = /\A(\s*)click\s+(?:on\s+)?the\s+(.+?)\s+(?:button|link|menu)(\s*)\z/im
     SEPARATOR = /"[^"]*"|“[^”]*”|,|\b(?:then|and)\b/i
 
+    # One sound or phrase. Kept in step with Session.filler in VoiceCore.
+    FILLERS = ["hm+", "mh+m+", "mm+", "u+h+", "u+m+", "e+r+", "a+h+", "o+h+", "hu+h+",
+               "thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
+               "bye", "goodbye", "good bye", "okay", "ok", "alright", "all right", "cool", "nice", "great", "wow",
+               "yeah"].freeze
+    FILLER = /#{FILLERS.join("|")}/io
+
     module_function
+
+    def filler?(text)
+      words = text.gsub(/[^\p{L}\p{Nd}]+/, " ").strip
+      words.empty? || words.match?(/\A(?:#{FILLER}(?: |\z))+\z/o)
+    end
 
     # The transcript as a request: spoken, then clean.
     def request(transcript) = clean(spoken(transcript.to_s))

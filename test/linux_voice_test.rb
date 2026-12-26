@@ -110,6 +110,26 @@ class LinuxVoiceTest < Minitest::Test
     assert_equal 4, @timers.last.first
   end
 
+  # Linux has no spoken answers or corrections: a tap sends one sentence, and a tap answers any question.
+  def test_filler_is_a_silent_tap_but_labels_and_words_to_type_reach_the_preview
+    table = JSON.parse(File.read(File.join(__dir__, "fixtures/voice_filler.json")))
+    table.fetch("drop").each do |text|
+      @ears.text = text
+      tap_key
+      tap_key
+      assert_empty @runner.calls, text
+      assert_equal [:hide, false], @hud.last, text
+      assert_equal :idle, @voice.state
+    end
+    table.values_at("keep", "type", "controls").flatten.each do |text|
+      @ears.text = text
+      @runner.replies = [["not understood", 2]]
+      tap_key
+      tap_key
+      assert_equal [[text, "--front", "--dry-run"], nil], @runner.calls.shift, text
+    end
+  end
+
   def test_a_risky_plan_asks_and_a_tap_is_yes
     @ears.text = "Click delete."
     @runner.replies = [[DELETE, 0], ["step 1 click \"Delete\" ok at 10,20", 0]]

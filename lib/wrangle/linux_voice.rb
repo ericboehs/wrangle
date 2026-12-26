@@ -125,7 +125,7 @@ module Wrangle
     def heard(front, text)
       @hearing = false
       request = Spoken.request(text)
-      return finish("") if request.empty?
+      return finish("") if Spoken.filler?(request)
 
       return finish(gone(front), :failure) unless front?(front)
 

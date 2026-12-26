@@ -220,6 +220,12 @@ class VoiceCommandTest < Minitest::Test
     assert_includes app, Wrangle::VoiceCommand::TEST_MARK
   end
 
+  def test_linux_and_the_mac_ignore_the_same_sounds_and_phrases
+    session = File.read(File.join(Wrangle::VoiceCommand::ROOT, "Sources/VoiceCore/Session.swift"))
+    words = session[/static let fillers = \[(.*?)\]\n/m, 1]
+    assert_equal Wrangle::Spoken::FILLERS, words.scan(/"([^"]+)"/).flatten
+  end
+
   # No names of controls are read in the apps the agent may never look at.
   def test_the_app_knows_the_password_managers
     names = File.read(File.join(Wrangle::VoiceCommand::ROOT, "Sources/VoiceCore/ScreenNames.swift"))

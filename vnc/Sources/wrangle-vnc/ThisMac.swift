@@ -2369,7 +2369,8 @@ enum ThisMac {
                     let why = error.message.replacingOccurrences(of: "; nothing was clicked", with: "")
                     throw VNCTransportError("clicked once, then stopped: \(why)")
                 }
-                done = number == 1 ? try await sure() : true
+                done = number == 1 ? try await ClickPlace.confirmed(
+                    owner: other, sure: sure, ownerNow: { try await owner(at: point) }, changed: changed) : true
             }
             if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
             isDown = true

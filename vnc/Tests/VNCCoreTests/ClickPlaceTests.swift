@@ -10,6 +10,16 @@ final class ClickPlaceTests: XCTestCase {
         ClickPlace(frame: frame ?? box, said: said, row: row, lines: lines)
     }
 
+    func testCoverArrivingDuringLastLookStopsThePress() async throws {
+        enum Stop: Error { case changed }
+        var owner: pid_t?
+        do {
+            _ = try await ClickPlace.confirmed(owner: owner, sure: { owner = 42; return true },
+                                               ownerNow: { owner }, changed: Stop.changed)
+            XCTFail("accepted another owner")
+        } catch Stop.changed {}
+    }
+
     func testWordsVisibleThroughAWebCoverDoNotAuthorizeTheHit() {
         var hit = ClickPlace(frame: box, said: ["Billing and licensing"], row: [], lines: ["Billing"], role: "AXLink")
         XCTAssertTrue(hit.reachesWebText("billing"))

@@ -25,6 +25,15 @@ public struct ClickPlace: Equatable, Sendable {
         self.lines = lines
     }
 
+    /// A window not in the app's picture can arrive during the last look, even over an allowed dialog.
+    public static func confirmed(owner: pid_t?, sure: () async throws -> Bool,
+                                 ownerNow: () async throws -> pid_t?, changed: Error,
+                                 isolation: isolated (any Actor)? = #isolation) async throws -> Bool {
+        guard try await sure() else { return false }
+        guard try await ownerNow() == owner else { throw changed }
+        return true
+    }
+
     /// Too much is in these to be one row.
     public static let wide: Set<String> = ["AXWindow", "AXApplication", "AXWebArea", "AXScrollArea", "AXSheet", "AXTable",
                                            "AXOutline", "AXList", "AXBrowser", "AXSplitGroup", "AXTabGroup"]

@@ -1857,7 +1857,7 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
-            let sure = try await glide(to: point, saying: query, numbered: step.number != nil) {
+            let sure = try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1) {
                 try askAll(try await preInput(step, to: target))
             }
             if button != 4, try await submenuOpened(at: point) {
@@ -1872,14 +1872,14 @@ enum ThisMac {
             // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
             let elsewhere = { frontmost() != expected || windowNumbers() != shown }
             let effect: Bool?
-            if webClick, button != 4, count == 1, hovered != nil {
+            if (strict || (webClick && button != 4)), count == 1, hovered != nil {
                 // The picture taken right before the button also tells whether the page stood still.
                 effect = try await ClickEffect.watchFromLastLook(
                     x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop,
                     look: { try await capture() },
                     click: {
                         lastLook = nil
-                        try await click(at: point, right: false, count: 1, arrived: true, sure: sure)
+                        try await click(at: point, right: button == 4, count: 1, arrived: true, sure: sure)
                         lap("click")
                         return lastLook
                     },
@@ -1923,13 +1923,13 @@ enum ThisMac {
     /// alike was for that: a hover must not make it another question.
     private static var arrived: ClickPlace?
 
-    /// The blue pointer goes there first, then the mouse. The page may change on the way, or while its picture was
+    /// For the agent the hidden mouse settles while the blue pointer travels. The page may change on the way, or while its picture was
     /// being read: then nothing is clicked. What is there is compared before the mouse comes. With the mouse there,
     /// which may light it up or lift it, it is recorded anew: the words must still be there in a new picture, it must
     /// be the same thing as at first, and every check made before is made again. Returns the check to make once more
     /// right before the button goes down: false when it took the time to read, and all others are due again.
     @discardableResult
-    private static func glide(to point: CGPoint, saying query: String? = nil, numbered: Bool = false,
+    private static func glide(to point: CGPoint, saying query: String? = nil, numbered: Bool = false, agent: Bool = false,
                               recheck: () async throws -> Void) async throws -> () async throws -> Bool {
         precondition(!checkOnly, "--check-only never sends")
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
@@ -1948,10 +1948,13 @@ enum ThisMac {
             return (current, still)
         }
         if pointer.leads { mouse.hide() }
+        var arrivalDue: ContinuousClock.Instant?
         if let leadUntil {
             try await Task.sleep(until: leadUntil, clock: .continuous)
         } else if pointer.ready, pointer.move(to: point) {
-            try await pause(Double(pointer.milliseconds) / 1000)
+            lap("glide")
+            let due = ContinuousClock.now + .milliseconds(pointer.milliseconds)
+            if agent { arrivalDue = due } else { try await Task.sleep(until: due, clock: .continuous) }
         }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
         let (there, same) = try sample()
@@ -1966,13 +1969,13 @@ enum ThisMac {
             picture = try await compare(with: named)
         } else {
             picture = try await capture()
-            if webClick { self.hovered = (picture, .now) }
+            if webClick || agent { self.hovered = (picture, .now) }
             lap("hover")
             onScreen = try await read(picture)
             lap("read again")
         }
         if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) {
-            if webClick { throw changed }
+            if webClick || strict { throw changed }
             // Something may only have passed by there.
             try await pause(0.1)
             picture = try await capture()
@@ -1989,6 +1992,7 @@ enum ThisMac {
         lap("place again")
         try await recheck()
         lap("checks again")
+        if let arrivalDue { try await Task.sleep(until: arrivalDue, clock: .continuous) }
         guard SystemDialogs.target == dialog else { throw changed }
         try checkFront()
         // Accessibility may give a row's button to another row, or tell nothing: a new picture of the strip level with
@@ -2004,9 +2008,9 @@ enum ThisMac {
         var renewed = false
         return {
             // What never stands still, such as a progress bar, is read twice and no more.
-            for last in [false, true] where reads < 2 || webClick {
+            for last in [false, true] where reads < 2 || webClick || agent {
                 var strip: Framebuffer
-                if webClick, let arrival {
+                if webClick || (agent && lastLook == nil), let arrival {
                     // The whole screen from before the click, for `ClickEffect`.
                     try await Task.sleep(for: ClickEffect.remaining(since: arrival.at))
                     let whole = try await capture(only: wholeScreen)
@@ -2036,7 +2040,7 @@ enum ThisMac {
                     reads += 1
                     return false
                 }
-                if last || webClick { throw changed }
+                if last || webClick || strict { throw changed }
                 try await pause(0.1)
             }
             // Last, as it is the quickest: a row may have come while that picture was taken.
@@ -2286,7 +2290,10 @@ enum ThisMac {
             }
             if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
             isDown = true
-            if number == 1 { pointer.click(at: point) }
+            if number == 1 {
+                lap("down")
+                pointer.click(at: point)
+            }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
                 event?.setIntegerValueField(.mouseEventClickState, value: Int64(number))

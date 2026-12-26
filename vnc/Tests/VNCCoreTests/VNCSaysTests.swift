@@ -114,6 +114,15 @@ final class VNCSaysTests: XCTestCase {
         XCTAssertNil(VNCSays.pick(-4, of: carts))
     }
 
+    func testJoinedLabelCannotDropEitherEndOfThreeBoxes() {
+        let boxes = ["Delete", "all", "forever"].enumerated().map {
+            line($0.element, x: 60 * $0.offset, y: 20, w: 48, h: 12)
+        }
+        for query in ["Delete all", "all forever"] {
+            XCTAssertTrue(VNCSays.adjacent(query, in: boxes) { _, _ in true }.isEmpty)
+        }
+    }
+
     func testAdjacentLabelsCountAlongsideOrdinaryMatchesAndMustStillBeThere() {
         let query = "2:11 PM No additional text"
         let time = line("2:11 PM", x: 10, y: 20, w: 48, h: 12)

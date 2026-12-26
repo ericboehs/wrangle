@@ -26,6 +26,8 @@ public enum Drawing {
     public static let largest = CGSize(width: 480, height: 320)
     /// How long a drawing stays.
     public static let seconds = 15
+    /// Between a box's target and the middle of its line: close, as rows of a menu or list sit tight.
+    static let boxRoom: CGFloat = 5
     /// Around the screen's edge, so the whole line shows.
     static let edge: CGFloat = 8
     /// Around the panel, where no line of a drawing goes.
@@ -109,7 +111,7 @@ public enum Drawing {
                 // An ellipse through the corners of the target, plus a little room.
                 let pad = max(10, target.height * 0.35)
                 outline = target.insetBy(dx: -pad - target.width * 0.12, dy: -pad)
-            case .box: outline = target.insetBy(dx: -6, dy: -6)
+            case .box: outline = target.insetBy(dx: -boxRoom, dy: -boxRoom)
             case .arrow, .label: outline = target
             }
             // At the edge of the screen (a profile picture, a corner button) the outline gives way, not the mark.
@@ -150,6 +152,29 @@ public enum Drawing {
             return Placed(shape: mark.shape, outline: outline, tail: tail, label: labelFrame == nil ? "" : mark.label,
                           labelFrame: labelFrame)
         }
+    }
+
+    /// A box as drawn: one even line with straight sides and round corners, clockwise from the top left. `rect` has
+    /// its origin at the bottom left, as a layer does.
+    public static func box(_ rect: CGRect) -> CGPath {
+        // On whole points, so that all four sides are equally sharp.
+        let rect = CGRect(x: rect.minX.rounded(), y: rect.minY.rounded(), width: rect.width.rounded(), height: rect.height.rounded())
+        let radius = min(8, rect.width / 2, rect.height / 2)
+        let corners = [CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.minY),
+                       CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.minX, y: rect.maxY)]
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
+        for (corner, next) in zip(corners, corners.dropFirst() + corners.prefix(1)) {
+            path.addArc(tangent1End: corner, tangent2End: next, radius: radius)
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// The user clicked at `point`: which marks go. What a mark is on may close or change with it (a menu does), so
+    /// a single one goes with any click. Of several steps only the one clicked goes; the others are still to do.
+    public static func gone(_ marks: [Placed], clicked point: CGPoint) -> [Bool] {
+        marks.count == 1 ? [true] : marks.map { $0.outline.contains(point) }
     }
 
     /// Whether a placed mark stays clear of the panel at `frame`, as `placed` requires: for when the panel grows.

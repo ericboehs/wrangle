@@ -171,3 +171,38 @@ private let panel = CGRect(x: 520, y: 34, width: 400, height: 90)
     let later = Drawing.placed([size], screens: [screen], keepOut: panel, taken: placed.compactMap(\.labelFrame))
     if let label = later.first?.labelFrame, let first = placed.first?.labelFrame { #expect(!label.intersects(first)) }
 }
+
+/// Eric's box around a menu item had four loose strokes that crossed at the corners.
+@Test func drawBoxesAreNeat() {
+    let rect = CGRect(x: 304.4, y: 752, width: 214, height: 34)
+    let path = Drawing.box(rect)
+    var starts = 0, closes = 0, corners = 0
+    path.applyWithBlock { element in
+        switch element.pointee.type {
+        case .moveToPoint: starts += 1
+        case .closeSubpath: closes += 1
+        case .addCurveToPoint, .addQuadCurveToPoint: corners += 1
+        default: break
+        }
+    }
+    // One closed line that nowhere leaves the rectangle.
+    #expect(starts == 1 && closes == 1 && corners >= 4)
+    #expect(path.boundingBoxOfPath == CGRect(x: 304, y: 752, width: 214, height: 34))
+    #expect(!Drawing.box(CGRect(x: 0, y: 0, width: 12, height: 12)).isEmpty)
+    // A row of a menu: its box reaches less than half into the rows beside it.
+    let row = CGRect(x: 310, y: 758, width: 204, height: 24)
+    let outline = Drawing.placed([Mark(shape: .box, target: row)], screens: [screen], keepOut: panel).first?.outline
+    #expect(outline == row.insetBy(dx: -5, dy: -5))
+}
+
+/// The menu closed, and the box around its item stayed behind over a note.
+@Test func drawGoesWhenTheUserClicks() {
+    let marks = [200.0, 300].map { Mark(shape: .box, target: CGRect(x: $0, y: 400, width: 40, height: 20)) }
+    let placed = Drawing.placed(marks, screens: [screen], keepOut: panel)
+    let away = CGPoint(x: 900, y: 700)
+    #expect(Drawing.gone([placed[0]], clicked: away) == [true])
+    // Several steps: the one that was done goes.
+    #expect(Drawing.gone(placed, clicked: away) == [false, false])
+    #expect(Drawing.gone(placed, clicked: CGPoint(x: 220, y: 410)) == [true, false])
+    #expect(Drawing.gone([], clicked: away).isEmpty)
+}

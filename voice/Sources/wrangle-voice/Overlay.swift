@@ -4,13 +4,15 @@ import VoiceCore
 /// The agent's drawing: circles, boxes, arrows and short labels over the screen, to show the user where something
 /// is. A see-through window on each screen that clicks pass through, never key, on every space, below the panel's
 /// level and kept out of the panel's area, and never in the agent's own pictures. It goes on the next request, when
-/// the agent acts, whenever a question is up, and `Drawing.seconds` after the last mark.
+/// the agent acts, whenever a question is up, when the user clicks or scrolls (it would stay behind over something
+/// else), and `Drawing.seconds` after the last mark.
 @MainActor
 final class Overlay {
     private var windows: [NSWindow] = []
     /// Each mark drawn, with all it covers in top-left screen points and the layers that draw it.
     private var drawn: [(mark: Drawing.Placed, layers: [CALayer])] = []
     private var timer: Task<Void, Never>?
+    private var monitor: Any?
     var showing: Bool { !windows.isEmpty }
 
     /// Ink: a warm red that reads on light and dark windows, with a pale edge.
@@ -43,6 +45,28 @@ final class Overlay {
         if drawn.isEmpty { clear() }
     }
 
+    /// Only that the user clicked, and where, or scrolled; nothing is kept.
+    private func watch() {
+        guard monitor == nil else { return }
+        let since = ProcessInfo.processInfo.systemUptime
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            // A scroll still running out as the drawing came is no answer to it.
+            let scrolled = event.type == .scrollWheel
+            guard !scrolled || (abs(event.scrollingDeltaY) >= 1 && event.momentumPhase.isEmpty && event.timestamp > since + 0.5)
+            else { return }
+            let point = NSEvent.mouseLocation
+            MainActor.assumeIsolated { self?.used(at: scrolled ? nil : point) }
+        }
+    }
+
+    private func used(at point: NSPoint?) {
+        guard let point else { return clear() }
+        let gone = Drawing.gone(drawn.map(\.mark), clicked: Self.flipped(NSRect(origin: point, size: .zero)).origin)
+        for (mark, goes) in zip(drawn, gone) where goes { mark.layers.forEach { $0.removeFromSuperlayer() } }
+        drawn = zip(drawn, gone).filter { !$1 }.map(\.0)
+        if drawn.isEmpty { clear() }
+    }
+
     /// Adds to what is drawn, for a run that shows a few steps one call at a time: at most `Drawing.most` in all.
     /// Returns how many were drawn.
     func show(_ marks: [Mark], avoiding text: [CGRect] = [], panel: NSRect) -> Int {
@@ -65,6 +89,7 @@ final class Overlay {
             window.orderFrontRegardless()
             if !windows.contains(window) { windows.append(window) }
         }
+        watch()
         timer?.cancel()
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Drawing.seconds))
@@ -77,6 +102,8 @@ final class Overlay {
     func clear() {
         timer?.cancel()
         timer = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
         for window in windows { window.orderOut(nil) }
         windows = []
         drawn = []
@@ -120,7 +147,7 @@ final class Overlay {
         var seed = UInt64(abs(Int(mark.outline.minX * 31 + mark.outline.minY * 17))) | 1
         let path: CGPath? = switch mark.shape {
         case .circle: Self.loop(around: outline, seed: &seed)
-        case .box: Self.box(around: outline, seed: &seed)
+        case .box: Drawing.box(outline)
         case .arrow: mark.tail.map { Self.arrow(from: local($0, screen), to: outline, seed: &seed) }
         case .label: nil
         }
@@ -192,21 +219,6 @@ final class Overlay {
             let grow = 1 + 0.035 * sin(3 * t + phase) + 0.06 * CGFloat(step) / CGFloat(steps)
             let point = CGPoint(x: rect.midX + rect.width / 2 * grow * cos(t), y: rect.midY + rect.height / 2 * grow * sin(t))
             step == 0 ? path.move(to: point) : path.addLine(to: point)
-        }
-        return path
-    }
-
-    /// Four strokes that overshoot their corners a little.
-    private static func box(around rect: CGRect, seed: inout UInt64) -> CGPath {
-        let path = CGMutablePath()
-        let corners = [CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY),
-                       CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.minX, y: rect.minY)]
-        for side in 0..<4 {
-            let a = corners[side], b = corners[(side + 1) % 4]
-            let dx = (b.x - a.x) * 0.04, dy = (b.y - a.y) * 0.04
-            path.move(to: CGPoint(x: a.x - dx + wobble(&seed, 2), y: a.y - dy + wobble(&seed, 2)))
-            path.addQuadCurve(to: CGPoint(x: b.x + dx + wobble(&seed, 2), y: b.y + dy + wobble(&seed, 2)),
-                              control: CGPoint(x: (a.x + b.x) / 2 + wobble(&seed, 3), y: (a.y + b.y) / 2 + wobble(&seed, 3)))
         }
         return path
     }

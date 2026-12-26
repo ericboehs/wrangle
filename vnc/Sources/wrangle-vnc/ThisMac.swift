@@ -656,6 +656,9 @@ enum ThisMac {
     /// Pinned before taking the picture, through hover and the final hit test. Never fall back to
     /// a name, the document behind a context menu or a replacement menu at the same spot.
     private static var picturedMenus: [(number: Int, box: CGRect)] = []
+    private static var agentClick = false
+    /// Origin of the picture within its display, in points. Strip captures are relative to that display.
+    private static var inset = CGPoint.zero
 
     private static func readMenu(_ frame: Framebuffer) async throws -> [OCRLine] {
         var lines: [OCRLine] = []
@@ -740,7 +743,13 @@ enum ThisMac {
     static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
-        if strict, steps.count == 1, case .click(_, _, let count) = steps[0].action, SystemDialogs.root == nil, nativeMenu().open {
+        if strict, steps.count == 1, case .click = steps[0].action {
+            agentClick = true
+            // Load Vision while ScreenCaptureKit finds the display. This reads no screen content.
+            Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) }
+        }
+        defer { agentClick = false }
+        if agentClick, case .click(_, _, let count) = steps[0].action, SystemDialogs.root == nil, nativeMenu().open {
             guard count == 1 else { throw blocked("pick a menu item with a single click") }
             picturedMenus = menuWindows()
             guard !picturedMenus.isEmpty else { throw changed }
@@ -750,6 +759,13 @@ enum ThisMac {
             if !picturedMenus.isEmpty { seen = []; picturedMenus = [] }
         }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
+        // A toolbar icon will not acquire a printed label by waiting two seconds. A page or a menu that may
+        // still be opening still gets the full wait. The ordinary name, picture and control checks follow.
+        if agentClick, !afterRightClick, picturedMenus.isEmpty, SystemDialogs.shown == nil,
+            !Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier),
+            case .click(.says(let words), 1, 1) = steps[0].action {
+            certainName = words
+        }
         lap("picture")
         var number = first - 1
         remark = nil
@@ -2562,9 +2578,18 @@ enum ThisMac {
 
     /// The app in front, a dialog on top of it and the menu bar, and nothing else: a click by text must not land in another app.
     private static func picture() async throws -> CGImage {
-        let (filter, size) = try look(at: try await Shareable.now().content)
+        let filter = try look(at: try await Shareable.now().content).filter
         looked = filter
-        return try await picture(filter, of: CGRect(origin: .zero, size: size))
+        inset = .zero
+        if agentClick, SystemDialogs.shown == nil {
+            let boxes = windows().filter { $0[kCGWindowOwnerPID as String] as? pid_t == expected }.map(bounds)
+            let area = AgentPicture.search(display: display, windows: boxes, menus: picturedMenus.map(\.box),
+                                           bar: NSStatusBar.system.thickness.rounded(.up))
+            inset = CGPoint(x: area.minX - origin.x, y: area.minY - origin.y)
+            origin = area.origin
+            displaySize = area.size
+        }
+        return try await picture(filter, of: CGRect(origin: inset, size: displaySize))
     }
 
     /// Made once and only read after.
@@ -2622,7 +2647,7 @@ enum ThisMac {
         guard let looked else { throw VNCTransportError("cannot read the screen") }
         let part = CGRect(x: Double(area.x) / scale, y: Double(area.y) / scale, width: Double(area.width) / scale,
                           height: Double(area.height) / scale)
-        return try frame(of: try await picture(looked, of: part))
+        return try frame(of: try await picture(looked, of: part.offsetBy(dx: inset.x, dy: inset.y)))
     }
 
     nonisolated static func frame(of image: CGImage) throws -> Framebuffer {

@@ -35,6 +35,34 @@ final class WebReachTests: XCTestCase {
         XCTAssertNil(find(walk(true)))
     }
 
+    /// A row named by its cell, given again by column, is one thing; the same words in two rows, or on a button there, are not.
+    func testATableRowDoesNotCompeteWithItself() {
+        func table(second: String, button: Bool = false) -> NamedTree {
+            func box(_ y: Double, _ width: Double) -> CGRect { CGRect(x: 80, y: y, width: width, height: 30) }
+            var nodes = [NamedNode(role: "AXScrollArea", frame: view), NamedNode(role: "AXWebArea", frame: view),
+                         NamedNode(role: "AXTable", frame: CGRect(x: 80, y: 100, width: 400, height: 60)),
+                         NamedNode(role: "AXColumn", frame: CGRect(x: 80, y: 100, width: 100, height: 60))]
+            var children = [[1], [2], [3], []]
+            for (y, text) in [(100.0, "Billing May"), (130.0, second)] {
+                let row = nodes.count
+                nodes += [NamedNode(role: "AXRow", names: [text], frame: box(y, 400)), NamedNode(role: "AXCell", names: [text], frame: box(y, 100)),
+                          NamedNode(role: "AXStaticText", names: [text], frame: box(y, 80))]
+                children += [[row + 1], [row + 2], []]
+                children[2].insert(row, at: children[2].count - 1)
+                children[3].append(row + 1)
+            }
+            if button {
+                nodes.append(link(300, name: "Billing May"))
+                children.append([])
+                children[1].append(nodes.count - 1)
+            }
+            return NamedTree.walk([0], display: view, limit: 100, expired: { false }) { (nodes[$0], children[$0]) }.tree
+        }
+        XCTAssertFalse(table(second: "Usage").competingOnPage("billing may"))
+        XCTAssertTrue(table(second: "Billing May").competingOnPage("billing may"))
+        XCTAssertTrue(table(second: "Usage", button: true).competingOnPage("billing may"))
+    }
+
     /// On the screen plain text may be clicked where it is; nothing moves for it, and no heading gives way to it.
     func testPlainTextNeitherMovesThePageNorWinsFromAHeading() throws {
         func text(_ y: Double) -> NamedNode {

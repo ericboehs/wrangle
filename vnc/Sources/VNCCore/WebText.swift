@@ -18,11 +18,15 @@ extension NamedTree {
 
     /// OCR can miss one of two controls entirely. Do not fall back to the one exact line then.
     public func competingOnPage(_ query: String) -> Bool {
-        let named = nodes.indices.filter { index in
+        // A table gives its cells again by column, and a row or cell is often named by the text in it.
+        let again = twice()
+        let all = nodes.indices.filter { index in
             let node = nodes[index]
-            return node.shown != nil && Self.match(query, anyOf: node.names) != nil
+            return node.shown != nil && !again.contains(index) && Self.match(query, anyOf: node.names) != nil
                 && ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
         }
+        let holding = Set(all.flatMap(ancestors)).filter { Self.rows.contains(nodes[$0].role) }
+        let named = all.filter { !holding.contains($0) }
         let controls = Set(named.compactMap(control(of:)))
         guard let one = controls.first else { return false }
         return controls.count > 1 || named.contains { index in

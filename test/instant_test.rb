@@ -55,6 +55,19 @@ class InstantTest < Minitest::Test
     assert_equal "um please hold", rules.steps("okay type um please hold")[0]["text"]
   end
 
+  def test_filler_before_a_plain_request_but_not_in_a_label_or_text
+    rules = Wrangle::Instant.new(here: true)
+    { "okay, open Safari" => "open Safari", "um click billing" => "click billing",
+      "thanks, now scroll down" => "scroll down", "hmm click okay" => "click okay",
+      "thank you open Notes" => "open Notes", "wow type thank you" => "type thank you",
+      "Hmm, okay, click Thanks" => "click Thanks", "You’re welcome. Type bye" => "Type bye" }.each do |said, plain|
+      assert_equal rules.steps(plain), rules.steps(said), said
+    end
+    %w[Um Uh Hmm OK Thanks].each do |label|
+      assert_equal label, rules.steps("click #{label}").first.fetch("says")
+    end
+  end
+
   def test_a_shortcut_uses_the_guests_own_keys
     ["next tab", "Next tab.", "go to next tab", "switch to the next tab"].each do |request|
       assert_equal [%w[key ctrl+Tab]], linux(request), request

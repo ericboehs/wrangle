@@ -7,6 +7,7 @@ require_relative "errors"
 require_relative "request_split"
 require_relative "scroll_phrase"
 require_relative "select_phrase"
+require_relative "spoken"
 require_relative "tab_phrase"
 
 module Wrangle
@@ -58,8 +59,8 @@ module Wrangle
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     # How people start a spoken request, and what they say while thinking. Never part of a name: "uh.edu", "uh-oh".
-    LEAD_IN = /\A(?:(?:alright|all\s?right|okay|ok|so|hey|yeah|oh|um+|uh+|now|please|wrangle|
-                    (?:can|could|would|will)\syou|(?:awesome|great|cool|nice|perfect|thanks)(?=[,.!]))
+    LEAD_IN = /\A(?:(?:#{Spoken::FILLER}|you['’]re\swelcome|so|hey|now|please|wrangle|
+                    (?:can|could|would|will)\syou|(?:awesome|perfect)(?=[,.!]))
                     \b(?![.-]\w)[,.!]?\s*)+/ix
     THE_APP = /\A((?:open|launch|switch\s+to)\b.*?),\s*the\s+(?:desktop\s+|mac\s+)?app[.?!]*\z/i
     HESITATION = /(?<![.-])\b(?:um+|uh+)\b(?![.-]\w),?\s*/i
@@ -141,7 +142,13 @@ module Wrangle
       return said if said.match?(/\btype\b/i)
 
       said = said.sub(THE_APP, '\1')
-      said.match?(/["“]/) ? said : said.sub(/,?\s+please[.?!]*\z/i, "").gsub(HESITATION, "")
+      return said if said.match?(/["“]/)
+
+      said = said.sub(/,?\s+please[.?!]*\z/i, "")
+      # In “click uh Billing” the uh is a pause. In “click Uh” it is the whole label.
+      return said if said.match?(/\A(?:(?:double|right) )?click\s+(?:on\s+)?(?:uh+|um+)\z/i)
+
+      said.gsub(HESITATION, "")
     end
 
     # Splits at "then", "and" and commas, but never inside quotes, and in words to type only before a command.

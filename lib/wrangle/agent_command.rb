@@ -410,7 +410,7 @@ module Wrangle
     # While the user speaks no further step runs: the tool is told, and the extension waits for this file to go.
     def hold(held)
       @held = held
-      tell_tool("hold") if held
+      tell_tool(held ? "hold" : "resume")
       held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
     end
 
@@ -424,6 +424,7 @@ module Wrangle
       @run.correct(text)
       @corrections = @corrections.to_i + 1
       File.write(path("corrections"), @corrections.to_s)
+      tell_tool("corrected")
       hold(false)
       to_pi(type: "steer", message: "The user corrects you (spoken, may be misheard): #{text}")
     end

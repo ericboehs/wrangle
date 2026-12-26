@@ -292,11 +292,13 @@ by name gets past Omarchy's dock and notifications, and long Mac lists such as M
 - `wrangle voice` no longer freezes while macOS opens the microphone: the panel says "Opening microphone…" until sound
   arrives, and the shortcut cancels. When voice processing takes more than two seconds, the session listens without it
   (spoken yes off, and the panel says so) and changes over once it is ready, between sentences.
-- `wrangle voice` now is its icon at the top of the screen with one bubble beside it. A red ring around the icon means it
+- `wrangle voice` now is its icon at the top of the screen with one bubble beside it. A red dot on the icon means it
   listens, an orange one that it asks. The bubble shows what you say, what runs, and then the answer, with room for a
   long one: it stays while you go on talking, until the next result, a question, a click by Wrangle or the end of the
-  session; "stop", or Esc while it is being read, puts it away. Only Wrangle's own questions are bold and have the keys
-  for yes and no below them. They are one sentence now: "Click “Delete” in Notes?"
+  session; "stop", or Esc while it is being read, puts it away. Only Wrangle's own questions are bold and have Yes and No
+  below them, to click or press the key of; clicks that a program sends do not count. They are one sentence now: "Click “Delete” in Notes?"
+- A noise while the agent works no longer ends its step: it waits, and goes on when nothing was said.
+- Programs that only pass sound on, such as SoundSource, no longer keep a spoken yes from counting.
 - A box the agent draws to show you something is one neat line. A drawing goes when you click or scroll.
 - Selecting text on this Mac: "select the word budget", "select the second paragraph", `select "Main Street"`,
   `select from "Dear" to "Yours"`, by accessibility in a text field, else with the mouse where the screen reads so. When

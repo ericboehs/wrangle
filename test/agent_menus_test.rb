@@ -140,7 +140,7 @@ class AgentMenusTest < Minitest::Test
       answer = asks(pick(item))
       mac = lambda { |args|
         @calls << args
-        user.puts("hold")
+        user.puts("hold", "corrected")
         answer
       }
       status = nil

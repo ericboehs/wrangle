@@ -165,7 +165,9 @@ final class SoundWatch {
             var pid: pid_t = -1
             _ = MicWatch.read(object, kAudioProcessPropertyPID, &pid)
             if pid == getpid() { continue }
-            let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? MicWatch.bundleID(object) ?? ""
+            let bundle = MicWatch.bundleID(object)
+            if Sound.passesOn(bundle) { continue }
+            let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? bundle ?? ""
             return .playing(name.isEmpty ? "Another app" : name)
         }
         return sure ? .quiet : .unknown
@@ -177,7 +179,8 @@ final class SoundWatch {
 /// one or one of its descendants, or has already exited) is not the user's.
 @MainActor
 final class InputWatch {
-    var used: () -> Void = {}
+    /// `moved`: only the pointer.
+    var used: (_ moved: Bool) -> Void = { _ in }
     private var monitor: Any?
 
     func start() {
@@ -185,10 +188,10 @@ final class InputWatch {
         let kinds: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown,
                                             .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel, .keyDown]
         monitor = NSEvent.addGlobalMonitorForEvents(matching: kinds) { [weak self] event in
-            let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+            let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0, moved = event.type == .mouseMoved
             MainActor.assumeIsolated {
                 guard let self, !InputWatch.ours(pid_t(truncatingIfNeeded: source)) else { return }
-                self.used()
+                self.used(moved)
             }
         }
     }

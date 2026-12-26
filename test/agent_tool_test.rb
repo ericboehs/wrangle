@@ -321,7 +321,7 @@ class AgentToolTest < Minitest::Test
   end
 
   def test_nothing_runs_while_the_user_speaks
-    @user.puts "hold"
+    @user.puts "hold", "corrected", "resume"
     status, out, = run_tool('click "To"')
     assert_equal Wrangle::AgentTool::PAUSED, status
     assert_includes out, "Paused before step 1"
@@ -333,9 +333,21 @@ class AgentToolTest < Minitest::Test
     assert_equal "Already done, do not do again: Click “To”.", pending["done"]
   end
 
-  # What they said may be a correction, also when they had finished before the step did.
-  def test_a_short_hold_or_the_end_of_input_pauses_too
-    @user.puts "hold", "resume"
+  # A cough while a letter was to be typed: the step was given up, and nothing followed.
+  def test_a_noise_is_waited_out
+    @answers << ["ok\n", "", Status.new(0)]
+    @user.puts "hold"
+    waiting = Thread.new { run_tool('click "To"') }
+    refute waiting.join(0.2), "it waits while they speak"
+    assert_empty @calls
+    @user.puts "resume", "hold", "resume"
+    assert_equal 0, waiting.value.first
+    assert_equal 1, @calls.size
+  end
+
+  # Also when they had finished before the step did.
+  def test_a_correction_or_the_end_of_input_pauses
+    @user.puts "hold", "resume", "hold", "corrected", "resume"
     assert_equal Wrangle::AgentTool::PAUSED, run_tool('click "To"').first
     @run = run_with
     @user.close
@@ -348,7 +360,7 @@ class AgentToolTest < Minitest::Test
     mac = tool
     mac.instance_variable_set(:@mac, lambda { |args|
       @calls << args
-      @user.puts "hold"
+      @user.puts "hold", "corrected"
       ["ok\n", "", Status.new(0)]
     })
     status = nil

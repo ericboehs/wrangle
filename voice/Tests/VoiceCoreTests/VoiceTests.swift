@@ -118,6 +118,9 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(Hint.question(spoken: false, sound: .playing("Music")).isEmpty)
     #expect(Hint.refused(.playing("Music")) == "Your yes did not count: Music was playing sound.")
     #expect(Hint.refused(.unknown).contains("may have been"))
+    // SoundSource's helper keeps an output open in silence. A player is still seen by itself.
+    #expect(Sound.passesOn("com.rogueamoeba.arkaudiod") && Sound.passesOn("com.bearisdriving.BGM.App"))
+    #expect(!Sound.passesOn("com.apple.Music") && !Sound.passesOn("com.rogueamoeba.farrago") && !Sound.passesOn(nil))
     // The key for yes is never the one that ends the session.
     #expect(yesChord(besides: "ctrl+option+space") == "ctrl+option+y")
     #expect(yesChord(besides: "option+control+y") == "ctrl+option+cmd+y")

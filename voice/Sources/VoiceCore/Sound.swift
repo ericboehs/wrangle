@@ -7,6 +7,13 @@ public enum Sound: Equatable, Sendable {
     case playing(String)
     /// Nobody looked, or not closely enough: never taken for quiet.
     case unknown
+
+    /// Whether this program only passes on what others play, and keeps an output open for it even in silence (as
+    /// SoundSource's helper does). The one that plays is seen by itself, also when it plays into such a program.
+    public static func passesOn(_ bundle: String?) -> Bool {
+        ["com.rogueamoeba.arkaudiod", "com.rogueamoeba.soundsource", "com.bitgapp.eqmac",
+         "com.bearisdriving.bgm.app"].contains(bundle?.lowercased())
+    }
 }
 
 /// What was playing, looked at again and again while a question is up. A yes counts only if every look from the

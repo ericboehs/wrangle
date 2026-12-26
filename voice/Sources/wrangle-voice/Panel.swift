@@ -2,14 +2,15 @@ import AppKit
 import VoiceCore
 
 /// The app's icon and a bubble beside it with what it says: that it listens, what runs, an answer, or a question.
-/// A ring around the icon tells which: red while it listens, orange with a question. Only the app's own question is
-/// bold and has the two keys below it; no words of an agent can bring those. Click-through, never key, and never in
-/// the agent's pictures (they hold only the app in front and the menu bar).
+/// A dot on the icon tells which: red while it listens, orange with a question. Only the app's own question is
+/// bold and has the two buttons below it; no words of an agent can bring those. Only while they are up does it take
+/// clicks, and only the user's own. Never key, and never in the agent's pictures (they hold only the app in front and
+/// the menu bar).
 final class Panel: NSPanel {
     enum Style {
         case listening, working, paused, ask, done, failure, agent
 
-        var ring: NSColor? {
+        var dot: NSColor? {
             switch self {
             case .listening: .systemRed
             case .ask: .systemOrange
@@ -34,11 +35,12 @@ final class Panel: NSPanel {
     private static let quiet = NSColor(name: nil) { look in
         look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.78) : NSColor(white: 0, alpha: 0.66)
     }
-    /// Around the icon, for the ring and the hat.
-    private static let room: CGFloat = 6
+    /// Around the icon, for the dot and the hat.
+    private static let room: CGFloat = 4
+    private static let dotSize: CGFloat = 13
 
     private let mark = NSImageView()
-    private let ring = CALayer()
+    private let dot = CALayer()
     private let hat = CALayer()
     private var lift: CGFloat = 0
     private let name = NSTextField(labelWithString: "")
@@ -59,6 +61,8 @@ final class Panel: NSPanel {
     private var said: Said?
     /// Where the panel now is, each time it is shown: the agent's drawing gives way to it.
     var placed: (NSRect) -> Void = { _ in }
+    /// The user clicked Yes or No.
+    var answered: (_ yes: Bool) -> Void = { _ in }
     /// An answer is up, for Esc to put away.
     var answers: Bool { isVisible && said != nil }
 
@@ -86,6 +90,8 @@ final class Panel: NSPanel {
         let line = NSStackView(views: [sign, words, dots, meter])
         line.spacing = 7
         line.alignment = .centerY
+        yes.pressed = { [weak self] in self?.answered(true) }
+        no.pressed = { [weak self] in self?.answered(false) }
         keys.setViews([yes, no], in: .leading)
         keys.spacing = 8
         text.setViews([name, line, more, keys], in: .leading)
@@ -115,11 +121,13 @@ final class Panel: NSPanel {
         mark.imageScaling = .scaleProportionallyUpOrDown
         mark.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(mark)
-        ring.frame = CGRect(x: 1, y: 1, width: size + 2 * room - 2, height: size + 2 * room - 2)
-        ring.cornerRadius = 14
-        ring.cornerCurve = .continuous
-        ring.borderWidth = 2.5
-        view.layer?.addSublayer(ring)
+        // At the lower right corner, a little over the edge, with a pale rim to stand out from any window.
+        dot.frame = CGRect(x: size + 2 * room - Self.dotSize, y: 0, width: Self.dotSize, height: Self.dotSize)
+        dot.cornerRadius = Self.dotSize / 2
+        dot.borderWidth = 2
+        dot.borderColor = .white
+        dot.zPosition = 2
+        view.layer?.addSublayer(dot)
         // The hat is its own picture over the window, so it can move. It turns about its brim.
         if Self.picture("HudBase") != nil, let picture = Self.picture("HudHat") {
             hat.contents = picture
@@ -185,12 +193,13 @@ final class Panel: NSPanel {
         dots.isHidden = !now.style.works
         meter.isHidden = now.style != .listening || !words.isHidden
         keys.isHidden = !ask
+        ignoresMouseEvents = !ask
         yes.write(now.yes == nil ? "Say “yes”" : "Yes", now.yes)
         no.write("No", "esc")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        ring.borderColor = now.style.ring?.cgColor
-        ring.isHidden = now.style.ring == nil
+        dot.backgroundColor = now.style.dot?.cgColor
+        dot.isHidden = now.style.dot == nil
         CATransaction.commit()
         if now.style != .listening { tip(0); meter.reset() }
         place()
@@ -244,6 +253,7 @@ final class Panel: NSPanel {
     func hide() {
         guard isVisible else { return }
         showing += 1
+        ignoresMouseEvents = true
         let current = showing
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
@@ -328,10 +338,13 @@ private final class Balloon: NSView {
     }
 }
 
-/// An answer and the key that gives it. It shows the key; the panel takes no clicks.
+/// A button for an answer, with the key that gives it too. It takes only clicks of a real mouse or trackpad: one that a
+/// program sent, such as the agent's own tool, is no answer of the user's.
 private final class Key: NSView {
+    var pressed: () -> Void = {}
     private let label = NSTextField(labelWithString: "")
     private let filled: Bool
+    private var down = false, over = false
 
     init(filled: Bool) {
         self.filled = filled
@@ -363,7 +376,32 @@ private final class Key: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         layer?.backgroundColor = (filled ? NSColor.labelColor : NSColor.quaternaryLabelColor).cgColor
+        layer?.opacity = down ? 0.6 : over ? 0.85 : 1
     }
+
+    private static func real(_ event: NSEvent) -> Bool {
+        event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) == 0
+    }
+
+    // The panel is never key, so every click is a first one.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseDown(with event: NSEvent) { down = Key.real(event); needsDisplay = true }
+    override func mouseUp(with event: NSEvent) {
+        let answers = down && Key.real(event) && bounds.contains(convert(event.locationInWindow, from: nil))
+        down = false
+        needsDisplay = true
+        if answers { pressed() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { over = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { over = false; needsDisplay = true }
+    override func viewDidHide() { super.viewDidHide(); (down, over) = (false, false); needsDisplay = true }
 }
 
 /// Three dots that breathe while something runs.

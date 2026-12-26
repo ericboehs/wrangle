@@ -11,7 +11,24 @@ public enum Talk {
               let step = lines.first, !step.isEmpty, step.count <= 90, plain(step), !app.contains(/[“”"?]/),
               let why = lines[1].wholeMatch(of: /Why ask: (.+?)(?: \(#[0-9a-f]{6}\))?/)?.output.1
         else { return (question, detail) }
-        return ("\(step) in \(app)?", why.prefix(1).uppercased() + why.dropFirst())
+        return ("\(step) in \(app)?", reason(String(why), step: step))
+    }
+
+    /// Why it asks, without what the question already says: that the text there reads “Delete” when it is “Delete” that
+    /// gets the click. One that reads anything else stays, word for word.
+    private static func reason(_ why: String, step: String) -> String {
+        var why = why
+        if let label = step.wholeMatch(of: /(?:Click|Right-click) “([^“”]+)”/)?.output.1 {
+            for known in ["the text and control there read \"\(label)\"", "the text there reads \"\(label)\"",
+                          "the control there reads \"\(label)\"", "it picks \"\(label)\" in a menu"] {
+                let code = "(?: \\(#[0-9a-f]{6}\\))?"
+                why = why.replacingOccurrences(of: "(^|; )" + NSRegularExpression.escapedPattern(for: known) + code + "(?=; |$)",
+                                               with: "", options: .regularExpression)
+            }
+        }
+        why = why.replacingOccurrences(of: "^; ", with: "", options: .regularExpression)
+        if why.isEmpty || why == "the label may send, delete or buy" { return "This may send, delete or buy something." }
+        return why.prefix(1).uppercased() + why.dropFirst()
     }
 
     /// Whether the words in quotes, which a page may have drawn, hold nothing that could end the quote or the question

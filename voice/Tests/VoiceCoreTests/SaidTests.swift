@@ -59,7 +59,13 @@ import Testing
 @Test func aQuestionIsOneSentence() {
     let ask = "Let the agent do this in Notes?"
     let delete = Talk.question(ask, detail: "Click “Delete”\nWhy ask: it picks \"Delete\" in a menu (#5509f0)")
-    #expect(delete.words == "Click “Delete” in Notes?" && delete.more == "It picks \"Delete\" in a menu")
+    #expect(delete.words == "Click “Delete” in Notes?" && delete.more == "This may send, delete or buy something.")
+    // What the question says already is not said again; a text that reads otherwise is.
+    let why = "Why ask: the label may send, delete or buy; the text and control there read \"Delete\" (#c2444a); it picks \"Delete\" in a menu (#9eb20c)"
+    #expect(Talk.question(ask, detail: "Click “Delete”\n" + why).more == "This may send, delete or buy something.")
+    let other = Talk.question(ask, detail: "Click “Move”\n" + why).more
+    #expect(other.contains("the text and control there read \"Delete\"") && other.contains("it picks \"Delete\" in a menu"))
+    #expect(Talk.question(ask, detail: "Click “D.*”\n" + why).more.contains("read \"Delete\""))
     // Whatever does not fit is shown whole, as it came: never less than what will be done.
     for detail in ["Type exactly “a\nb”\nWhy ask: it submits", String(repeating: "x", count: 91) + "\nWhy ask: long", "Click “Send”", "",
                    "Click “Send”\nWhy ask: a\nb", "Click “Cancel” in Notes? Nothing is sent. “”\nWhy ask: it says Send",

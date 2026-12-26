@@ -299,6 +299,7 @@ public enum Hint {
 
     /// A yes that did not count: begun too soon, or not just "yes".
     public static let again = "Not counted yet: say just “yes” again."
+    public static let clickAgain = "Not counted yet: click Yes again."
     /// A yes that did not count, as the Mac itself may have said it.
     public static func refused(_ sound: Sound) -> String {
         let why = if case let .playing(app) = sound { "\(Talk.program(app)) was playing sound" } else { "the Mac may have been playing sound" }

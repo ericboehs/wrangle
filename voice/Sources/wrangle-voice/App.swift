@@ -51,6 +51,8 @@ final class App: NSObject {
     private var openingSince = ContinuousClock.now
     /// The question on the panel, to show it again.
     private var questionShown = (words: "", more: "")
+    /// Until then a moving pointer is only leaving the button.
+    private var clickedUntil = ContinuousClock.now
     /// Why the last yes did not count.
     private var questionNote: String?
     /// The shortcut for yes, while this app has it.
@@ -131,6 +133,7 @@ final class App: NSObject {
             apply(session.confirm())
         }
         panel.placed = { [weak self] frame in self?.overlay.avoid(panel: frame) }
+        panel.answered = { [weak self] yes in self?.clicked(yes) }
         do { try hotKeys.install(chord) } catch { panel.show(.failure, error.localizedDescription) }
         Hearing.shared.announce = { [weak self] message, style in
             guard let self, Agents.mayAnnounce(session, asking: !deskQuestions.isEmpty) else { return }
@@ -228,8 +231,9 @@ final class App: NSObject {
             guard let self, session.question != nil, questionNote == nil else { return }
             showQuestion()
         }
-        inputWatch.used = { [weak self] in
-            guard let self else { return }
+        inputWatch.used = { [weak self] moved in
+            // The pointer on its way from Yes takes nothing over.
+            guard let self, !moved || .now >= clickedUntil else { return }
             let effects = session.userInput()
             guard !effects.isEmpty else { return }
             trace("the user used the mouse or keyboard")
@@ -418,6 +422,21 @@ final class App: NSObject {
         if !asks { soundWatch.stop() } else if heard == nil, !session.echoFree { soundWatch.start() }
         try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session)
             || Said.holdsEscape(up: panel.answers, until: answerEscape))
+    }
+
+    /// Yes or No on the panel, with the mouse. As with the key, a yes too soon after the question came up was meant for
+    /// what was there before.
+    private func clicked(_ yes: Bool) {
+        guard session.question != nil else { return }
+        trace("a click on \(yes ? "yes" : "no")")
+        guard yes else { return escape() }
+        let effects = session.confirm()
+        if effects == [.sayAgain] {
+            questionNote = Hint.clickAgain
+            return showQuestion()
+        }
+        clickedUntil = .now + .seconds(1.5)
+        apply(effects)
     }
 
     private func escape() {

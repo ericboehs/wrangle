@@ -1,13 +1,15 @@
 import CoreGraphics
 import Foundation
 
-/// What the bubble below the HUD holds: an agent's answer, or what came of a request. The app writes the title,
-/// so an agent's words always stand under the agent's name; they never reach the HUD, where the questions are.
+/// What the bubble holds once a request has ended: an agent's answer, or what came of it. The app writes the title. It
+/// never stands with a question, nor looks like one: only those are bold and have keys.
 public struct Said: Equatable, Sendable {
     public let title, text: String
     /// Whose words these are: an agent's get the agent's own look.
     public let agent, failed: Bool
 
+    /// The title of an agent without a name of its own.
+    public static let usual = "Agent says"
     /// Room for a long answer; the bubble itself cuts at the last line that fits the screen.
     public static let lines = 40
     public static let characters = 3000
@@ -18,7 +20,7 @@ public struct Said: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         (self.text, self.failed, agent) = (text, failed, true)
         let named = Agents.visible(heading).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        title = !named.isEmpty ? brief(named, characters: 60) : failed ? "Agent did not finish" : "Agent says"
+        title = !named.isEmpty ? brief(named, characters: 60) : failed ? "Agent did not finish" : Said.usual
     }
 
     /// What came of a request, in the app's words: the first line is the title.
@@ -46,16 +48,5 @@ public struct Said: Equatable, Sendable {
     /// Esc puts the card away, but is taken from other apps only while the card is up and still being read.
     public static func holdsEscape(up: Bool, until: ContinuousClock.Instant, now: ContinuousClock.Instant = .now) -> Bool {
         up && now < until
-    }
-
-    /// Just below the HUD (screen points, y up), centred under it and kept on the screen.
-    public static func place(_ size: CGSize, below hud: CGRect, in area: CGRect) -> CGRect {
-        let x = min(max(hud.midX - size.width / 2, area.minX + 8), max(area.minX + 8, area.maxX - size.width - 8))
-        return CGRect(x: x.rounded(), y: (hud.minY - 8 - size.height).rounded(), width: size.width, height: size.height)
-    }
-
-    /// How tall it may be: a little past the middle of the screen at most, the rest stays the user's.
-    public static func tallest(below hud: CGRect, in area: CGRect) -> CGFloat {
-        max(120, hud.minY - 8 - (area.minY + area.height * 0.4))
     }
 }

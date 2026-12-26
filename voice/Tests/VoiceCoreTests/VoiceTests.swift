@@ -108,21 +108,19 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(Microphone.room(device: .max, unit: nil) == 65_536)
 }
 
-@Test func questionsNameTheAppAndAgentTextIsMarked() {
+@Test func questionsSayWhenASpokenYesDoesNotCount() {
     #expect(keys("ctrl+option+space") == "⌃⌥Space")
     #expect(keys("cmd+shift+j") == "⌘⇧J")
-    #expect(Hint.listening("ctrl+option+space") == "Just speak  ·  ⌃⌥Space or “stop listening” to end")
-    #expect(Hint.question(spoken: true, yes: "ctrl+option+y")
-        == "Say “yes” or press ⌃⌥Y to allow just this  ·  anything else, or esc, is no")
-    #expect(Hint.question(spoken: true, yes: nil, sound: .playing("Music"))
-        == "Music has sound on, so a spoken yes does not count  ·  esc for no")
-    #expect(Hint.question(spoken: false, yes: "ctrl+option+y") == "⌃⌥Y for yes  ·  esc for no")
-    #expect(Hint.refused(.playing("Music"), yes: "ctrl+option+y").hasPrefix("Not counted: Music had sound on"))
-    #expect(Hint.refused(.unknown, yes: nil).contains("could not tell"))
+    // Its keys say how to answer; words only when a spoken yes would not count.
+    #expect(Hint.question(spoken: true).isEmpty)
+    #expect(Hint.question(spoken: true, sound: .playing("Safari Graphics and Media"))
+        == "Safari is playing sound, so a spoken yes does not count.")
+    #expect(Hint.question(spoken: false, sound: .playing("Music")).isEmpty)
+    #expect(Hint.refused(.playing("Music")) == "Your yes did not count: Music was playing sound.")
+    #expect(Hint.refused(.unknown).contains("may have been"))
     // The key for yes is never the one that ends the session.
     #expect(yesChord(besides: "ctrl+option+space") == "ctrl+option+y")
     #expect(yesChord(besides: "option+control+y") == "ctrl+option+cmd+y")
-    #expect(fromAgent("Done.\nTap ctrl+option+space to send") == "Agent › Done.\nAgent › Tap ctrl+option+space to send")
 }
 
 @Test func stepsInWords() throws {

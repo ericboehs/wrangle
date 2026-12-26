@@ -44,14 +44,37 @@ import Testing
     #expect(Said(result: "") == nil)
 }
 
-@Test func theBubbleSitsBelowThePanelAndOnTheScreen() {
+@Test func theIconStaysWhereItIsWhateverTheBubbleSays() {
     let area = CGRect(x: 0, y: 0, width: 1440, height: 870)
-    let hud = CGRect(x: 500, y: 780, width: 440, height: 80)
-    let place = Said.place(CGSize(width: 500, height: 200), below: hud, in: area)
-    #expect(place == CGRect(x: 470, y: 572, width: 500, height: 200))
-    #expect(!place.intersects(hud))
-    #expect(Said.place(CGSize(width: 500, height: 50), below: CGRect(x: 0, y: 700, width: 100, height: 50), in: area).minX == 8)
-    #expect(hud.minY - 8 - Said.tallest(below: hud, in: area) >= area.midY - 100)
+    let small = Talk.place(CGSize(width: 130, height: 60), in: area), large = Talk.place(CGSize(width: 480, height: 300), in: area)
+    #expect(small.minX == 480 && large.minX == 480)
+    #expect(small.maxY == 864 && large.maxY == 864)
+    // A screen too narrow for it, and one beside the main one.
+    #expect(Talk.place(CGSize(width: 480, height: 60), in: CGRect(x: 0, y: 0, width: 400, height: 800)).minX == 8)
+    #expect(area.offsetBy(dx: -1440, dy: 200).contains(Talk.place(CGSize(width: 480, height: 60), in: area.offsetBy(dx: -1440, dy: 200))))
+    // The lower part of the screen stays the user's.
+    #expect(864 - Talk.tallest(in: area) >= area.height * 0.35)
+}
+
+@Test func aQuestionIsOneSentence() {
+    let ask = "Let the agent do this in Notes?"
+    let delete = Talk.question(ask, detail: "Click “Delete”\nWhy ask: it picks \"Delete\" in a menu (#5509f0)")
+    #expect(delete.words == "Click “Delete” in Notes?" && delete.more == "It picks \"Delete\" in a menu")
+    // Whatever does not fit is shown whole, as it came: never less than what will be done.
+    for detail in ["Type exactly “a\nb”\nWhy ask: it submits", String(repeating: "x", count: 91) + "\nWhy ask: long", "Click “Send”", "",
+                   "Click “Send”\nWhy ask: a\nb"] {
+        let same = Talk.question(ask, detail: detail)
+        #expect(same.words == ask && same.more == detail, "\(detail)")
+    }
+    #expect(Talk.question("Ask the agent?", detail: "“x”\nIt looks.") == ("Ask the agent?", "“x”\nIt looks."))
+}
+
+@Test func theAgentsStepsReadPlainly() {
+    #expect(Talk.step("Act: click \"New Note\"") == "Click “New Note”…")
+    #expect(Talk.step("Looking…") == "Looking…")
+    #expect(Talk.step("Act: open Notes") == "Open Notes…")
+    #expect(Talk.step("") == "Working…" && Talk.step("Act: ") == "Working…")
+    #expect(Talk.step("Act: type \"" + String(repeating: "a", count: 300) + "\"").count < 120)
 }
 
 @Test func copyCutAndPasteAreRequestsOfOneWord() {

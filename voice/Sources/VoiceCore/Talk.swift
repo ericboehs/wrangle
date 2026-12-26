@@ -1,0 +1,43 @@
+import CoreGraphics
+import Foundation
+
+/// How the app words what stands in the bubble beside its icon.
+public enum Talk {
+    /// The guard's question in one sentence: "Click “Delete” in Notes?", and below it, small, why it asks. Nothing of
+    /// what will be done is left out: what does not fit that form stays as it came.
+    public static func question(_ question: String, detail: String) -> (words: String, more: String) {
+        let lines = detail.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let app = question.wholeMatch(of: /Let the agent do this in (.+)\?/)?.output.1, lines.count == 2,
+              let step = lines.first, !step.isEmpty, step.count <= 90,
+              let why = lines[1].wholeMatch(of: /Why ask: (.+?)(?: \(#[0-9a-f]{6}\))?/)?.output.1
+        else { return (question, detail) }
+        return ("\(step) in \(app)?", why.prefix(1).uppercased() + why.dropFirst())
+    }
+
+    /// What the agent does now, without the tool's own words: `Act: click "New Note"` is "Click “New Note”…".
+    public static func step(_ text: String) -> String {
+        var step = text.hasPrefix("Act: ") ? String(text.dropFirst(5)) : text
+        step = brief(step.replacing(/"([^"]*)"/) { "“\($0.output.1)”" }, lines: 1, characters: 110)
+        guard let first = step.first else { return "Working…" }
+        return first.uppercased() + step.dropFirst() + (step.hasSuffix("…") ? "" : "…")
+    }
+
+    /// The program that plays, without what macOS calls its helper: "Safari Graphics and Media" is Safari.
+    static func program(_ name: String) -> String {
+        name.replacing(/\ (?:Graphics and Media|Web Content|Networking|Helper(?: \(.+\))?)$/, with: "")
+    }
+
+    /// Room for the words, and how far the bubble may reach: as wide as this, the icon stays where it is.
+    public static let textWidth: CGFloat = 390
+    static let width: CGFloat = 480
+
+    /// Where the icon and the bubble go: under the menu bar, clear of the middle of the screen, where macOS asks its own
+    /// questions. The left edge is always the same, so the icon does not jump as the words change.
+    public static func place(_ size: CGSize, in area: CGRect) -> CGRect {
+        let x = max(area.minX + 8, min(area.midX - width / 2, area.maxX - size.width - 8))
+        return CGRect(x: x.rounded(), y: (area.maxY - 6 - size.height).rounded(), width: size.width, height: size.height)
+    }
+
+    /// How tall it may be: a little past the middle of the screen at most, the rest stays the user's.
+    public static func tallest(in area: CGRect) -> CGFloat { max(160, area.height * 0.6 - 6) }
+}

@@ -1,60 +1,62 @@
 import AppKit
 import VoiceCore
 
-/// The HUD: a glass card under the menu bar with a badge for what is happening, a title, and optionally a few
-/// lines of detail and the keys that answer it. The app picks the badge, never the text, so words from the model
-/// cannot pass for one of its questions.
+/// The app's icon and a bubble beside it with what it says: that it listens, what runs, an answer, or a question.
+/// A ring around the icon tells which: red while it listens, orange with a question. Only the app's own question is
+/// bold and has the two keys below it; no words of an agent can bring those. Click-through, never key, and never in
+/// the agent's pictures (they hold only the app in front and the menu bar).
 final class Panel: NSPanel {
     enum Style {
-        case listening, working, ask, done, failure, agent
+        case listening, working, paused, ask, done, failure, agent
 
-        var symbol: String {
+        var ring: NSColor? {
             switch self {
-            case .listening: "waveform"
-            case .working: "ellipsis"
-            case .ask: "hand.raised.fill"
-            case .done: "checkmark"
-            case .failure: "exclamationmark"
-            case .agent: "sparkles"
-            }
-        }
-
-        var color: NSColor {
-            switch self {
-            case .listening: .systemPink
-            case .working: .systemBlue
+            case .listening: .systemRed
             case .ask: .systemOrange
-            case .done: .systemGreen
-            case .failure: .systemRed
-            case .agent: .systemPurple
+            default: nil
             }
         }
+        var sign: (name: String, color: NSColor)? {
+            switch self {
+            case .done: ("checkmark", .systemGreen)
+            case .failure: ("exclamationmark.triangle.fill", .systemRed)
+            default: nil
+            }
+        }
+        var works: Bool { self == .working || self == .agent }
     }
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    private static let textWidth: CGFloat = 400
-    private static let markSize: CGFloat = 46
-    private static let badgeSize: CGFloat = 20
+    private static let markSize: CGFloat = 42
+    /// Around the icon, for the ring and the hat.
+    private static let room: CGFloat = 6
 
     private let mark = NSImageView()
-    private let meter = Meter()
+    private let ring = CALayer()
     private let hat = CALayer()
     private var lift: CGFloat = 0
-    private let badge = NSView()
-    private let icon = NSImageView()
-    private let heading = NSTextField(wrappingLabelWithString: "")
-    private let detail = NSTextField(wrappingLabelWithString: "")
-    private let hint = NSTextField(wrappingLabelWithString: "")
-    private let card = NSStackView()
-    private let glass = NSGlassEffectView()
-    private var style: Style?
+    private let name = NSTextField(labelWithString: "")
+    private let sign = NSImageView()
+    private let words = NSTextField(wrappingLabelWithString: "")
+    private let more = NSTextField(wrappingLabelWithString: "")
+    private let dots = Dots()
+    private let meter = Meter()
+    private let yes = Key(filled: true), no = Key(filled: false)
+    private let keys = NSStackView()
+    private let text = NSStackView()
+    private let bubble = Balloon()
+    private let whole = NSStackView()
+
     private var showing = 0
+    private var now = (style: Style.done, words: "", more: "", yes: String?.none)
+    /// What an agent said, or what came of a request. It stands in the bubble while the app has nothing else to say.
+    private var said: Said?
     /// Where the panel now is, each time it is shown: the agent's drawing gives way to it.
     var placed: (NSRect) -> Void = { _ in }
-    /// Where it last came to rest: the bubble goes below it.
-    private(set) var place = NSRect.zero
+    /// An answer is up, for Esc to put away.
+    var answers: Bool { isVisible && said != nil }
 
     init() {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
@@ -66,104 +68,137 @@ final class Panel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
 
-        badge.wantsLayer = true
-        badge.layer?.cornerRadius = Self.badgeSize / 2
-        icon.contentTintColor = .white
-        icon.symbolConfiguration = .init(pointSize: 10, weight: .bold)
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        badge.addSubview(icon)
-        mark.image = Self.picture("HudBase") ?? NSApp.applicationIconImage
+        name.font = .systemFont(ofSize: 12, weight: .semibold)
+        name.textColor = .secondaryLabelColor
+        name.lineBreakMode = .byTruncatingTail
+        more.font = .systemFont(ofSize: 12)
+        more.textColor = .secondaryLabelColor
+        sign.symbolConfiguration = .init(pointSize: 12, weight: .bold)
+        words.cell?.truncatesLastVisibleLine = true
+        for label in [words, more] {
+            label.preferredMaxLayoutWidth = Talk.textWidth
+            label.isSelectable = false
+        }
+        let line = NSStackView(views: [sign, words, dots, meter])
+        line.spacing = 7
+        line.alignment = .centerY
+        keys.setViews([yes, no], in: .leading)
+        keys.spacing = 8
+        text.setViews([name, line, more, keys], in: .leading)
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 4
+        text.setCustomSpacing(9, after: more)
+        text.setCustomSpacing(9, after: line)
+        bubble.hold(text, in: NSEdgeInsets(top: 11, left: 15, bottom: 12, right: 16))
+
+        whole.setViews([emblem(), bubble], in: .leading)
+        whole.orientation = .horizontal
+        whole.alignment = .top
+        whole.spacing = 6
+        whole.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 14, right: 14)
+        contentView = whole
+        text.widthAnchor.constraint(lessThanOrEqualToConstant: Talk.textWidth + 60).isActive = true
+    }
+
+    private func emblem() -> NSView {
+        let size = Self.markSize, room = Self.room
+        let view = NSView()
+        view.wantsLayer = true
+        mark.image = Self.picture("HudBase") ?? NSApp?.applicationIconImage
         mark.imageScaling = .scaleProportionallyUpOrDown
-        let emblem = NSView()
-        emblem.wantsLayer = true
+        mark.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(mark)
+        ring.frame = CGRect(x: 1, y: 1, width: size + 2 * room - 2, height: size + 2 * room - 2)
+        ring.cornerRadius = 14
+        ring.cornerCurve = .continuous
+        ring.borderWidth = 2.5
+        view.layer?.addSublayer(ring)
         // The hat is its own picture over the window, so it can move. It turns about its brim.
         if Self.picture("HudBase") != nil, let picture = Self.picture("HudHat") {
             hat.contents = picture
             hat.anchorPoint = CGPoint(x: 0.59, y: 0.63)
-            hat.bounds = CGRect(x: 0, y: 0, width: Self.markSize, height: Self.markSize)
-            hat.position = CGPoint(x: Self.markSize * 0.59, y: 4 + Self.markSize * 0.63)
+            hat.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+            hat.position = CGPoint(x: room + size * 0.59, y: room + size * 0.63)
             hat.zPosition = 1
-            emblem.layer?.addSublayer(hat)
+            view.layer?.addSublayer(hat)
         }
-        for view in [mark, badge] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            emblem.addSubview(view)
-        }
-
-        heading.font = .systemFont(ofSize: 16, weight: .semibold)
-        detail.font = .systemFont(ofSize: 13)
-        detail.textColor = .secondaryLabelColor
-        hint.font = .systemFont(ofSize: 11, weight: .medium)
-        hint.textColor = .secondaryLabelColor
-        for label in [heading, detail, hint] {
-            label.preferredMaxLayoutWidth = Self.textWidth
-            label.isSelectable = false
-        }
-        let text = NSStackView(views: [heading, detail, hint])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 3
-        text.setCustomSpacing(8, after: detail)
-
-        card.setViews([emblem, text, meter], in: .leading)
-        card.orientation = .horizontal
-        card.alignment = .centerY
-        card.spacing = 14
-        card.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 22)
-
-        glass.contentView = card
-        glass.cornerRadius = 24
-        contentView = glass
-
         NSLayoutConstraint.activate([
-            emblem.widthAnchor.constraint(equalToConstant: Self.markSize + 4),
-            emblem.heightAnchor.constraint(equalToConstant: Self.markSize + 4),
-            mark.widthAnchor.constraint(equalToConstant: Self.markSize),
-            mark.heightAnchor.constraint(equalToConstant: Self.markSize),
-            mark.leadingAnchor.constraint(equalTo: emblem.leadingAnchor),
-            mark.topAnchor.constraint(equalTo: emblem.topAnchor),
-            badge.trailingAnchor.constraint(equalTo: emblem.trailingAnchor),
-            badge.bottomAnchor.constraint(equalTo: emblem.bottomAnchor),
-            badge.widthAnchor.constraint(equalToConstant: Self.badgeSize),
-            badge.heightAnchor.constraint(equalToConstant: Self.badgeSize),
-            icon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
-            icon.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
-            text.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
-            text.widthAnchor.constraint(lessThanOrEqualToConstant: Self.textWidth),
+            view.widthAnchor.constraint(equalToConstant: size + 2 * room),
+            view.heightAnchor.constraint(equalToConstant: size + 2 * room),
+            mark.widthAnchor.constraint(equalToConstant: size), mark.heightAnchor.constraint(equalToConstant: size),
+            mark.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            mark.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
+        return view
     }
 
-    func show(_ style: Style, _ words: String, detail body: String = "", hint keys: String = "") {
-        showing += 1
-        heading.stringValue = brief(words)
-        detail.stringValue = brief(body)
-        hint.stringValue = keys
-        detail.isHidden = body.isEmpty
-        hint.isHidden = keys.isEmpty
-        badge.layer?.backgroundColor = style.color.cgColor
-        meter.isHidden = style != .listening
-        if style != .listening { tip(0) }
-        if self.style != style {
-            self.style = style
-            icon.removeAllSymbolEffects()
-            icon.image = NSImage(systemSymbolName: style.symbol, accessibilityDescription: nil)
-            meter.reset()
-            switch style {
-            case .working: icon.addSymbolEffect(.variableColor.iterative, options: .repeating)
-            case .agent: icon.addSymbolEffect(.pulse, options: .repeating)
-            default: break
-            }
-        }
+    /// The app's own words. Without any, an answer that is up shows, or while it listens only the sound bars.
+    /// `yes`: what answers a question.
+    func show(_ style: Style, _ words: String = "", more: String = "", yes: String? = nil) {
+        now = (style, brief(words), brief(more), yes)
+        render()
+    }
 
-        card.layoutSubtreeIfNeeded()
-        let size = card.fittingSize
+    /// An answer, or what came of a request: it takes the place of the one before.
+    func say(_ said: Said) {
+        self.said = said
+        render()
+    }
+
+    /// Takes the answer away, at once: something is about to click, or a question goes up.
+    func unsay() {
+        guard said != nil else { return }
+        said = nil
+        if isVisible, alphaValue == 1 { render() }
+    }
+
+    private func render() {
+        showing += 1
+        // Never an answer beside a question, or over what runs.
+        let answer = now.words.isEmpty || now.style == .done || now.style == .failure ? said : nil
+        let ask = now.style == .ask
+        let signed = answer.map { $0.failed ? Style.failure : $0.agent ? nil : .done } ?? (answer == nil ? now.style : nil)
+        // An agent's name, or that it failed; "Agent says" goes without saying.
+        name.stringValue = answer.map { $0.agent && $0.title != Said.usual ? $0.title : "" } ?? ""
+        name.isHidden = name.stringValue.isEmpty
+        words.stringValue = answer.map { $0.agent ? $0.text : $0.title } ?? now.words
+        // The dots beside them say that it goes on.
+        if now.style.works, words.stringValue.hasSuffix("…") { words.stringValue.removeLast() }
+        words.font = .systemFont(ofSize: 15, weight: ask ? .semibold : .regular)
+        words.textColor = now.style.works || now.style == .paused ? .secondaryLabelColor : .labelColor
+        words.isHidden = words.stringValue.isEmpty
+        let extra = answer.map { [$0.agent ? "" : $0.text, now.more] } ?? [now.more]
+        more.stringValue = extra.filter { !$0.isEmpty }.joined(separator: "\n")
+        more.isHidden = more.stringValue.isEmpty
+        sign.isHidden = signed?.sign == nil
+        if let mark = signed?.sign {
+            sign.image = NSImage(systemSymbolName: mark.name, accessibilityDescription: nil)
+            sign.contentTintColor = mark.color
+        }
+        dots.isHidden = !now.style.works
+        meter.isHidden = now.style != .listening || !words.isHidden
+        keys.isHidden = !ask
+        yes.write(now.yes == nil ? "Say “yes”" : "Yes", now.yes)
+        no.write("No", "esc")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ring.borderColor = now.style.ring?.cgColor
+        ring.isHidden = now.style.ring == nil
+        CATransaction.commit()
+        if now.style != .listening { tip(0); meter.reset() }
+        place()
+    }
+
+    private func place() {
         guard let area = NSScreen.main?.visibleFrame else { return }
-        // Under the menu bar, clear of the middle of the screen, where macOS asks its own questions.
-        let place = NSRect(x: (area.midX - size.width / 2).rounded(), y: area.maxY - size.height - 10,
-                           width: size.width, height: size.height)
-        self.place = place
-        let appearing = !isVisible || alphaValue < 1
-        if appearing {
+        for label in [words, more] {
+            let line = NSLayoutManager().defaultLineHeight(for: label.font ?? .systemFont(ofSize: 15))
+            label.maximumNumberOfLines = max(3, Int((Talk.tallest(in: area) - 90) / line))
+        }
+        whole.layoutSubtreeIfNeeded()
+        let place = Talk.place(whole.fittingSize, in: area)
+        if !isVisible || alphaValue < 1 {
             if !isVisible { alphaValue = 0 }
             setFrame(place.offsetBy(dx: 0, dy: 12), display: true)
             orderFrontRegardless()
@@ -202,6 +237,7 @@ final class Panel: NSPanel {
 
     func hide() {
         guard isVisible else { return }
+        showing += 1
         let current = showing
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
@@ -210,19 +246,162 @@ final class Panel: NSPanel {
             MainActor.assumeIsolated {
                 // Something shown meanwhile stays.
                 guard let self, self.showing == current else { return }
-                self.style = nil
+                self.said = nil
                 self.orderOut(nil)
             }
         }
     }
 }
 
+/// The bubble: round corners but the one at the icon, and a surface that lets little of what is behind it through.
+private final class Balloon: NSView {
+    private let back = NSVisualEffectView()
+    private let edge = CAShapeLayer()
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        back.material = .popover
+        back.blendingMode = .behindWindow
+        back.state = .active
+        let image = NSImage(size: NSSize(width: 44, height: 44), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(cgPath: Self.outline(rect)).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: 21, left: 21, bottom: 21, right: 21)
+        image.resizingMode = .stretch
+        back.maskImage = image
+        hold(back)
+        edge.fillColor = nil
+        edge.lineWidth = 0.5
+        edge.zPosition = 1
+        layer?.addSublayer(edge)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func hold(_ view: NSView, in room: NSEdgeInsets = NSEdgeInsetsZero) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: room.left),
+            view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -room.right),
+            view.topAnchor.constraint(equalTo: topAnchor, constant: room.top),
+            view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -room.bottom),
+        ])
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edge.path = Self.outline(bounds.insetBy(dx: 0.25, dy: 0.25))
+        CATransaction.commit()
+        needsDisplay = true
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { edge.strokeColor = NSColor.separatorColor.cgColor }
+
+    private static func outline(_ rect: CGRect) -> CGPath {
+        let path = CGMutablePath(), round: CGFloat = 18, tight: CGFloat = 5
+        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.midX, y: rect.maxY), radius: tight)
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX, y: rect.midY), radius: round)
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.midX, y: rect.minY), radius: round)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX, y: rect.midY), radius: round)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// An answer and the key that gives it. It shows the key; the panel takes no clicks.
+private final class Key: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let filled: Bool
+
+    init(filled: Bool) {
+        self.filled = filled
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9), label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 4), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func write(_ answer: String, _ key: String?) {
+        let color: NSColor = filled ? .windowBackgroundColor : .labelColor
+        let text = NSMutableAttributedString(string: answer, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+                                                                          .foregroundColor: color])
+        if let key {
+            text.append(NSAttributedString(string: "  " + key, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                                                                            .foregroundColor: filled ? color : NSColor.secondaryLabelColor]))
+        }
+        label.attributedStringValue = text
+        needsDisplay = true
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = (filled ? NSColor.labelColor : NSColor.quaternaryLabelColor).cgColor
+    }
+}
+
+/// Three dots that breathe while something runs.
+private final class Dots: NSView {
+    private let dots = (0 ..< 3).map { _ in CALayer() }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        for (number, dot) in dots.enumerated() {
+            dot.frame = CGRect(x: CGFloat(number) * 8, y: 0, width: 5, height: 5)
+            dot.cornerRadius = 2.5
+            dot.opacity = 0.35
+            layer?.addSublayer(dot)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 21, height: 5) }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { dots.forEach { $0.backgroundColor = NSColor.labelColor.cgColor } }
+
+    // Animations of a window that was away are gone when it comes back.
+    override func viewDidUnhide() { super.viewDidUnhide(); breathe() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); breathe() }
+
+    private func breathe() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        for (number, dot) in dots.enumerated() {
+            let breath = CABasicAnimation(keyPath: "opacity")
+            breath.fromValue = 0.25
+            breath.toValue = 0.9
+            breath.duration = 0.5
+            breath.autoreverses = true
+            breath.repeatCount = .infinity
+            breath.isRemovedOnCompletion = false
+            breath.beginTime = CACurrentMediaTime() + Double(number) * 0.18
+            breath.fillMode = .backwards
+            dot.add(breath, forKey: "breath")
+        }
+    }
+}
+
 /// A few bars that follow the voice: the newest in the middle, older ones spreading out.
 private final class Meter: NSView {
-    private static let bars = 9
+    private static let bars = 7
     private var heard = [CGFloat](repeating: 0, count: (bars + 1) / 2)
 
-    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.bars) * 6 - 3, height: 30) }
+    override var intrinsicContentSize: NSSize { NSSize(width: CGFloat(Self.bars) * 6 - 3, height: 18) }
 
     func add(_ value: CGFloat) {
         // Falls more slowly than it rises, so a word stays visible.
@@ -236,7 +415,7 @@ private final class Meter: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.systemPink.setFill()
+        NSColor.systemRed.setFill()
         let middle = Self.bars / 2
         for bar in 0 ..< Self.bars {
             let height = max(3, heard[abs(bar - middle)] * bounds.height)

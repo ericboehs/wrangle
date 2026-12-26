@@ -632,8 +632,8 @@ name first, and only the screen's text on that control is read. That takes a pag
 link, button, checkbox, tab or lone text label that has the words, nothing else that says them, and nothing over it. A
 label must match exactly under the point, and in a row or cell the whole row is checked. The control must also show the
 words, unless it is an icon. Anything in doubt before the mouse moves is read from the whole screen. For a unique control
-whose text was unclear, one full read without the words is enough to look up its name again. A change of target after
-the mouse moves stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
+no larger than 64 × 64 points whose text was unclear, one full read without the words is enough to look up its name
+again. A change of target after the mouse moves stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 
 **The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
 there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's

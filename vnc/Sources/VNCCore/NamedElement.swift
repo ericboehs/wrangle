@@ -50,6 +50,8 @@ public struct NamedTree: Sendable {
         "AXTab", "AXDisclosureTriangle", "AXSwitch", "AXToggle", "AXSlider", "AXIncrementor", "AXDockItem"])
     /// Roles a click picks, that may hold other controls.
     static let rows: Set<String> = ["AXRow", "AXCell"]
+    /// Whether this may say much more than the name it was found by.
+    public static func holdsMore(_ role: String) -> Bool { rows.contains(role) || role == "AXGroup" }
     static let clips: Set<String> = ["AXWindow", "AXScrollArea", "AXSheet"]
     /// These may reach past the window they belong to.
     static let floats: Set<String> = ["AXSheet", "AXPopover", "AXMenu"]
@@ -539,7 +541,7 @@ public struct NamedTree: Sendable {
 /// A name can still be refused after it was picked, including when the pointer arrives.
 public struct NamedRefusal: Error {
     let words: String
-    var note: String { "what has that in its name also says \(words); say its whole name" }
+    public var note: String { "what has that in its name also says \(words); say its whole name" }
 }
 
 /// What looking by name came to, and why when it found nothing to click.

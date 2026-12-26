@@ -833,6 +833,8 @@ enum ThisMac {
     private static var hovered: (picture: Framebuffer, at: ContinuousClock.Instant)?
     /// The button of this step went down: whatever happens then, nothing clicks again.
     private static var isDown = false
+    /// The mouse of this step went to the control, so the page may have changed for it.
+    private static var hasArrived = false
 
     /// A plain click on a web page, by the name of the control, when that is certain and what is drawn on it agrees: only
     /// the text on it is read. All checks of a click by the mouse follow. Nil when the screen is to be read as ever;
@@ -841,7 +843,7 @@ enum ThisMac {
         guard onlyClick, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
         defer { (close, hovered) = (nil, nil) }
         remark = nil
-        isDown = false
+        (isDown, hasArrived) = (false, false)
         do {
             let target = try await aim(query, step)
             try await send(step, to: target)
@@ -852,6 +854,8 @@ enum ThisMac {
         } catch let why as NamesDecline {
             // Only checks before the button give one.
             guard !isDown else { throw VNCTransportError("clicked, but what is there changed meanwhile") }
+            // Read anew, a page that changed under the mouse would only be compared with itself.
+            guard !hasArrived else { throw changed }
             NamedElements.picked = nil
             onScreen = []
             lap("not by name as \(why.rawValue)")
@@ -1775,6 +1779,7 @@ enum ThisMac {
         let (there, same) = sample()
         guard there.same(as: before, element: same, alike: alike) else { throw changed }
         try checkFront()
+        hasArrived = true
         move(to: point)
         lap("place")
         try await pause(0.15)
@@ -2056,7 +2061,14 @@ enum ThisMac {
                                                        allowed: allowedAsks)
                 if !inDialog, let other { throw Moved(to: other, covers: true) }
                 if pinned { try checkFront() }
-                try checkControl(at: point, askable: number == 1)
+                do {
+                    try checkControl(at: point, askable: number == 1)
+                } catch let refusal as NamedRefusal where number > 1 {
+                    throw VNCTransportError("clicked once, then stopped: \(refusal.note)")
+                } catch let error as VNCTransportError where number > 1 {
+                    let why = error.message.replacingOccurrences(of: "; nothing was clicked", with: "")
+                    throw VNCTransportError("clicked once, then stopped: \(why)")
+                }
                 done = number == 1 ? try await sure() : true
             }
             isDown = true

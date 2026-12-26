@@ -217,7 +217,10 @@ final class NamesFirstTests: XCTestCase {
         try check([line("Delete", y: 120)])
         var missing = line("EB Delete", x: 390)
         missing.words = []
-        for lines in [[line("Delete")], [line("Delete", x: 419)], [line("Delete", y: 119, confidence: 0.2)],
+        // A neighbour's box that only grazes it.
+        try check([line("Delete", x: 419)])
+        try check([line("Delete", y: 119)])
+        for lines in [[line("Delete")], [line("Delete", x: 370)], [line("Delete", y: 100, confidence: 0.2)],
                       [line("Delete EB", x: 90)], [missing], [line("Log"), line("Out", y: 105)]] {
             XCTAssertThrowsError(try check(lines)) { XCTAssertTrue($0 is NamedRefusal) }
         }
@@ -229,6 +232,9 @@ final class NamesFirstTests: XCTestCase {
             try NamesFirst.namedReasons("billing", texts: ["Billing"], lines: lines, on: box, refused: refused).compactMap { $0 }
         }
         XCTAssertTrue(try reasons([line("EB Archive", x: 390)]).isEmpty)
+        // The agent can ask, so for it the least bit counts.
+        XCTAssertFalse(try reasons([line("Archive", x: 419)]).isEmpty)
+        XCTAssertTrue(NamedTree.holdsMore("AXRow") && NamedTree.holdsMore("AXCell") && !NamedTree.holdsMore("AXLink"))
         XCTAssertTrue(try reasons([line("EB")]).isEmpty)
         XCTAssertTrue(try reasons([line("Archive", x: 105)]).contains { $0.contains("the text there reads \"Archive\"") })
         XCTAssertTrue(try reasons([line("Delete", x: 105)]).contains { $0.contains("also says \"Delete\"") })

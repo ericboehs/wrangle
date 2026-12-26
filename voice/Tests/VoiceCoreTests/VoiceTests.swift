@@ -17,7 +17,10 @@ import VoiceCore
 private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", batch: batch, app: "Mail") }
 
 @Test func riskAndTarget() throws {
-    for label in ["DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
+    for label in ["Move to bin", "Empty bin", "Force push", "Force-push", "Revoke", "Terminate", "Donate", "Block user",
+                  "Block sender", "Block contact", "Block caller", "Block this number", "Block and report", "Book now",
+                  "Reserve now", "Place bid", "Start trial", "Start free trial", "Roll back", "Clear History…", "Clear data",
+                  "Wipe", "Make public", "Make private", "Transfer ownership", "DELETE", "Send now", "Buy", "Pay", "Purchase", "Remove", "Erase", "Empty", "Submit", "Post",
                   "Sign Out", "log out", "Shut Down", "Restart…", "Logout", "Check out", "Checkout",
                   "Discard", "Reset", "Move to Trash", "Reply", "Reply All", "Publish", "Repost", "Place order", "Place Order",
                   "Subscribe", "Install", "Don’t Save", "Cancel Subscription", "Cancel my free trial", "End Membership",
@@ -28,7 +31,8 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
     for key in ["super+shift+Delete", "alt+super+BackSpace"] {
         #expect(try plan(#"[{"action":"key","key":"\#(key)"}]"#).risky)
     }
-    for label in ["Clear History…", "Archive", "Cancel", "Close", "Account", "Subscriptions"] {
+    for label in ["Blocked users", "Block", "Block quote", "Book", "Terms", "Trial balance", "Bin locations",
+                  "Clear", "Quit", "Disable", "Archive", "Cancel", "Close", "Account", "Subscriptions"] {
         #expect(try !plan(#"[{"action":"click","says":"\#(label)"}]"#).risky, "\(label)")
     }
     #expect(try !plan(#"[{"action":"key","key":"super+q"}]"#).risky)

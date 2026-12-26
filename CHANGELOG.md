@@ -7,6 +7,11 @@
   link. An unreadable icon with a unique name no longer has to wait for its name to appear as text on the screen.
 
 ### Added
+- “Click my avatar” and “click my profile picture” can go straight to the agent after a page search finds no such name.
+- Plain voice clicks and the agent ask before more risky actions, including Move to bin, Force push, Clear history,
+  Start free trial and Make public. Plain Archive, Clear, Quit and Disable still need no question.
+- On a web page a plain click can pick one link beside a heading that has the same words, even for part of a link name.
+- A plain click can scroll a web page once to bring a uniquely named control into view, then checks the screen again.
 - The agent can click icons and pictures. With each picture it gets the names that buttons without words have for screen
   readers (`aria-label`, `aria-labelledby`, `alt` and the like on web pages), such as “Open user navigation menu” for your
   profile picture on GitHub.

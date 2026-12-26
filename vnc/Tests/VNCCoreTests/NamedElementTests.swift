@@ -4,6 +4,21 @@ import XCTest
 @testable import VNCCore
 
 final class NamedElementTests: XCTestCase {
+    func testRiskyWebPhrasesMustBeSaidInFull() {
+        for strict in [true, false] {
+            for phrase in ["Move to bin", "Empty bin", "Force push", "Force-push", "Revoke", "Terminate", "Donate", "Block user",
+                           "Block sender", "Block contact", "Block caller", "Block this", "Block and report", "Book now",
+                           "Reserve now", "Place bid", "Start trial", "Start free trial", "Roll back", "Clear history", "Clear data",
+                           "Wipe", "Make public", "Make private", "Transfer ownership"] {
+                XCTAssertNotNil(NamedTree.unsaid("settings", in: [phrase], strict: strict), phrase)
+                XCTAssertNil(NamedTree.unsaid(phrase, in: [phrase], strict: strict), phrase)
+            }
+            XCTAssertNotNil(NamedTree.unsaid("clear", in: ["Clear history"], strict: strict))
+            XCTAssertNil(NamedTree.unsaid("settings", in: ["Blocked users", "Block", "Block quote", "Book", "Terms",
+                                                           "Trial balance", "Bin locations"], strict: strict))
+        }
+    }
+
     private let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
 
     /// A tree as an app gives it.

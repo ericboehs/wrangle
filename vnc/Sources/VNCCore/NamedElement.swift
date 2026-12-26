@@ -42,6 +42,8 @@ public struct NamedTree: Sendable {
     public var nodes: [NamedNode] = []
     /// False when the walk was cut short: a name found once may then be there twice.
     public var complete = true
+    /// Even a well-sized row may hold another name out of view.
+    var skippedRows = false
     /// A row without a size of its own was not read into; what is in it may show all the same.
     var hollow = false
 
@@ -64,7 +66,7 @@ public struct NamedTree: Sendable {
     /// Reads the tree under `roots`, breadth first, at most `limit` elements or until `expired`. `read` gives nil
     /// when the app did not answer. A row wholly out of sight is not read into, nor is anything hidden.
     public static func walk<Element>(
-        _ roots: [Element], display: CGRect, limit: Int, expired: () -> Bool,
+        _ roots: [Element], display: CGRect, limit: Int, includeOffscreenRows: Bool = false, expired: () -> Bool,
         read: (Element) -> (node: NamedNode, children: [Element])?
     ) -> (tree: NamedTree, elements: [Element]) {
         var tree = NamedTree()
@@ -88,7 +90,8 @@ public struct NamedTree: Sendable {
             let clip = floats.contains(node.role) ? display : outer
             let cut = node.frame.intersection(clip)
             node.shown = cut.isNull || cut.width < 2 || cut.height < 2 ? nil : cut
-            if rows.contains(node.role), node.shown == nil {
+            if rows.contains(node.role), node.shown == nil, !includeOffscreenRows || node.frame.width < 2 || node.frame.height < 2 {
+                tree.skippedRows = true
                 if node.frame.width < 2 || node.frame.height < 2 { tree.hollow = true }
                 continue
             }
@@ -497,6 +500,11 @@ public struct NamedTree: Sendable {
     // MARK: Words nobody said
 
     private static let risky = [
+        "move[[:space:]]+to[[:space:]]+bin", "empty[[:space:]]+bin", "force[[:space:]-]+push",
+        "revoke", "terminate", "donate", "wipe", "roll[[:space:]]+back", "clear[[:space:]]+(?:history|data)",
+        "block[[:space:]]+(?:user|sender|contact|caller|this|and[[:space:]]+report)",
+        "(?:book|reserve)[[:space:]]+now", "place[[:space:]]+bid", "start[[:space:]]+(?:free[[:space:]]+)?trial",
+        "make[[:space:]]+(?:public|private)", "transfer[[:space:]]+ownership",
         "delete", "remove", "erase", "empty", "trash", "discard", "reset", "clear", "archive", "don['’]t\\s+save", "send",
         "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order", "check\\s*out",
         "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "always", "trust", "authorize",

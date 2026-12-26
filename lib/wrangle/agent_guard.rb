@@ -75,7 +75,12 @@ module Wrangle
     RETURN_OK = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"].freeze
     # Generic buttons (OK, Yes, Continue, Confirm, Accept, Agree, Approve) are not here: the Mac tool reads the
     # dialog around one and asks only when that dialog says one of these.
-    WORDS = ["delete", "remove", "erase", "empty", "trash", "discard", "reset", "don['’]t\\s+save", "send",
+    WORDS = ["move[[:space:]]+to[[:space:]]+bin", "empty[[:space:]]+bin", "force[[:space:]-]+push",
+             "revoke", "terminate", "donate", "wipe", "roll[[:space:]]+back", "clear[[:space:]]+(?:history|data)",
+             "block[[:space:]]+(?:user|sender|contact|caller|this|and[[:space:]]+report)",
+             "(?:book|reserve)[[:space:]]+now", "place[[:space:]]+bid", "start[[:space:]]+(?:free[[:space:]]+)?trial",
+             "make[[:space:]]+(?:public|private)", "transfer[[:space:]]+ownership",
+             "delete", "remove", "erase", "empty", "trash", "discard", "reset", "don['’]t\\s+save", "send",
              "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order",
              'check\\s*out', "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "trust",
              "authorize", 'shut\\s+down', "restart", 'force\\s+quit', "merge", "deploy",

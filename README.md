@@ -635,6 +635,16 @@ words, unless it is an icon. Anything in doubt before the mouse moves is read fr
 no larger than 64 × 64 points whose text was unclear, one full read without the words is enough to look up its name
 again. A change of target after the mouse moves stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 
+When the same words appear in a heading or plain text and on one control, a plain click in a browser picks the control,
+even if its name is longer. Every other place must be known to be plain text, not a form label or part of another control.
+
+If neither the screen nor visible names have the words, one plain click can scroll a web page to the only control
+with that name, above or below the view. This needs a complete, loaded page and the actual words, never a sound-alike.
+It scrolls once, reads the screen anew and clicks only if the same control now shows those words and passes the checks
+above. If it is covered or has changed, the page stays where it scrolled. The agent does not scroll this way.
+For “click my avatar” or “click my profile picture”, if that first complete page search finds no such name, Wrangle
+Voice hands it to the agent without waiting for those words to appear.
+
 **The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
 there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
 whole name and only one control has it. All checks of the agent's clicks are made for it too, right up to the press: the
@@ -920,7 +930,9 @@ before a step and never in the middle of one, and steps already done never run a
 words in click labels, and again reads the line of text a click lands on and the control under the pointer just
 before the button goes down. The words: delete, remove, erase, empty, trash, discard, reset, don't save, send,
 submit, post, reply, publish, repost, retweet, buy, pay, purchase, order, check out, subscribe, unsubscribe,
-transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge and deploy. A generic
+transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge, deploy, move to bin,
+force push, revoke, terminate, donate, wipe, block (user, sender, contact, caller, this, or and report), book now,
+reserve now, place bid, start trial, start free trial, roll back, clear history or data, and make public or private. A generic
 button (OK, Yes, Continue, Confirm, Accept, Agree, Approve, Proceed, Sure, I understand, Got it), by its label or
 the OCR line where it is, is judged by its dialog: clicking it, pressing it with Space or Return, or Return when it
 is the default button asks only when the nearest sheet or dialog around it (on a web page, the nearest group with a

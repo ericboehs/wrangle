@@ -15,6 +15,7 @@ enum NamedElements {
         /// Set for a click that found its name first and read only the control: it must be the very same, and nothing
         /// unclear may be over it.
         var target: NamedTarget?
+        var beside: WebText?
     }
 
     static var picked: Picked?
@@ -41,12 +42,12 @@ enum NamedElements {
     /// Where the value is what the element shows.
     private static let valued: Set<String> = ["AXStaticText", "AXHeading", "AXPopUpButton", "AXButton", "AXLink"]
 
-    private static func copy(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    static func copy(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    private static func element(_ value: CFTypeRef?) -> AXUIElement? {
+    static func element(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
@@ -90,26 +91,29 @@ enum NamedElements {
         return (tree.wordless(expired: { Date() > deadline }), !tree.awaitsPage)
     }
 
-    private static func walk(_ roots: [AXUIElement], display: CGRect, query: String,
-                             budget: TimeInterval = budget) -> (tree: NamedTree, elements: [AXUIElement]) {
+    static func walk(_ roots: [AXUIElement], display: CGRect, query: String,
+                     budget: TimeInterval = budget, document: Bool = false) -> (tree: NamedTree, elements: [AXUIElement]) {
         let deadline = Date().addingTimeInterval(budget)
-        return NamedTree.walk(roots, display: display, limit: limit, expired: { Date() > deadline },
+        return NamedTree.walk(roots, display: display, limit: document ? 2 * limit : limit,
+                              includeOffscreenRows: document, expired: { Date() > deadline },
                               read: { read($0, query: query) })
     }
 
     /// Looks in the app's focused window and its open context menu. `places` is where the screen says the words
     /// already, when it says them more than once. `bySound`: the last look, with nothing of that name.
     static func find(_ query: String, number: Int? = nil, in app: AXUIElement, places: [VNCSaysMatch], strict: Bool, display: CGRect,
-                     scale: Double, bySound: Bool = false) -> NamedFind {
+                     scale: Double, bySound: Bool = false, reach: WebReach? = nil, reviewText: Bool = false) -> NamedFind {
         let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
             .filter { copy($0, kAXRoleAttribute) as? String == kAXMenuRole }
         return find(query, number: number, window: element(copy(app, kAXFocusedWindowAttribute)), menus: menus, places: places,
-                    strict: strict, display: display, scale: scale, bySound: bySound && self.bySound && !strict)
+                    strict: strict, display: display, scale: scale, bySound: bySound && self.bySound && !strict,
+                    reach: menus.isEmpty && !strict && places.isEmpty && number == nil ? reach : nil, reviewText: reviewText)
     }
 
     /// The same in one window, such as a system dialog. Nil when it cannot be read.
     static func find(_ query: String, number: Int? = nil, window: AXUIElement?, menus: [AXUIElement] = [], places: [VNCSaysMatch],
-                     strict: Bool, display: CGRect, scale: Double, bySound: Bool = false) -> NamedFind {
+                     strict: Bool, display: CGRect, scale: Double, bySound: Bool = false, reach: WebReach? = nil,
+                     reviewText: Bool = false) -> NamedFind {
         picked = nil
         sounded = nil
         near = []
@@ -135,6 +139,15 @@ enum NamedElements {
             let points = places.map {
                 CGPoint(x: display.minX + Double($0.centerX) / scale, y: display.minY + Double($0.centerY) / scale)
             }
+            if reviewText, !strict {
+                guard menus.isEmpty, ThisMac.menuWindows().isEmpty,
+                    let text = tree.besideText(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true },
+                                              inert: { inert(elements[$0]) }), text.accounts(for: points, readingControl: false)
+                else { return NamedFind(.ambiguous(places), refused: true, numbered: true) }
+                let found = pick(text.target.index, query)
+                picked?.target = text.target
+                return found
+            }
             return tree.settle(query, among: points).map { pick($0, query) }
                 ?? NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
         }
@@ -148,6 +161,12 @@ enum NamedElements {
             }
             return NamedFind(.ambiguous(found.map(match)), numbered: tree.complete)
         case .none(let note):
+            if let reach, tree.nodes.contains(where: { $0.role == "AXWebArea" && $0.shown != nil }) {
+                // A long article can exceed the ordinary search limit. Read its offscreen table rows too:
+                // finding one link in part of the document cannot justify moving the page.
+                let whole = tree.readEntireDocument ? (tree, elements) : walk([window], display: display, query: query, document: true)
+                if reach.consider(query, tree: whole.0, elements: whole.1) { return NamedFind(.none, note: note) }
+            }
             guard bySound else { return NamedFind(.none, note: note) }
             let sound = tree.bySound(query, groups: groups)
             if let (index, name) = sound.found {
@@ -157,6 +176,18 @@ enum NamedElements {
             near = sound.near.map { FocusGuard.quoteLine($0) }
             return NamedFind(.none, note: note)
         case .refused(let note): return NamedFind(.none, note: note, refused: true)
+        }
+    }
+
+    private static func inert(_ element: AXUIElement) -> Bool {
+        var actions: CFArray?
+        guard AXUIElementCopyActionNames(element, &actions) == .success, let list = actions as? [String],
+            !list.contains(kAXPressAction) else { return false }
+        var labels: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(element, kAXServesAsTitleForUIElementsAttribute as CFString, &labels) {
+        case .attributeUnsupported, .noValue: return true
+        case .success: return (labels as? [AXUIElement])?.isEmpty == true
+        default: return false
         }
     }
 
@@ -172,12 +203,28 @@ enum NamedElements {
         }
         // One whose place is not known is read too.
         let showing = NamesFirst.uncovered(others.map { ThisMac.frame(of: $0) ?? .null }, by: front, stack: stack).map { others[$0] }
-        let (tree, elements) = walk([window] + showing, display: display, query: query, budget: 0.5)
-        switch tree.certain(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }) {
+        let scrolled = WebReach.scrolled != nil
+        let (tree, elements) = walk([window] + showing, display: display, query: query,
+                                    budget: scrolled ? budget : 0.5, document: scrolled)
+        if scrolled, !tree.readEntireDocument { return .failure(.cutShort) }
+        let loaded = { (index: Int) in copy(elements[index], "AXLoaded") as? Bool == true }
+        var result = tree.certain(query, loaded: loaded)
+        var beside: WebText?
+        if !scrolled, case .failure(let why) = result, why == .kind || why == .several,
+            let text = tree.besideText(query, loaded: loaded, inert: { inert(elements[$0]) }) {
+            beside = text
+            result = .success(text.target)
+        } else if !scrolled, case .failure(let why) = result, why == .kind || why == .several, tree.competingOnPage(query) {
+            return .failure(.competing)
+        }
+        switch result {
+        case .failure(.noName) where tree.needsPortrait(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }):
+            return .failure(.portrait)
         case .failure(let why): return .failure(why)
         case .success(let target):
             let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
-                               texts: tree.texts(of: target.index), target: target)
+                               texts: tree.texts(of: target.index), target: target, beside: beside)
+            if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
             else { return .failure(.covered) }
             return .success(found)
@@ -189,7 +236,8 @@ enum NamedElements {
     static func check(_ picked: Picked, hit: AXUIElement?, display: CGRect) throws -> (texts: [String], box: CGRect) {
         let (tree, elements) = walk([picked.control], display: display, query: picked.query)
         if let target = picked.target {
-            guard tree.stands(target, picked.query), elements.contains(where: { CFEqual($0, picked.element) })
+            guard WebReach.scrolled?.matches(picked) != false,
+                tree.stands(target, picked.query), elements.contains(where: { CFEqual($0, picked.element) })
             else { throw NamesDecline.changed }
             guard let hit, isReached(picked, by: hit, display: display) else { throw NamesDecline.covered }
             return (picked.texts, target.box)
@@ -225,7 +273,7 @@ enum NamedElements {
         return AXUIElementGetPid(element, &pid) == .success ? pid : nil
     }
 
-    private static func inPage(_ control: AXUIElement) -> Bool {
+    static func inPage(_ control: AXUIElement) -> Bool {
         var node: AXUIElement? = control
         for _ in 0..<60 {
             guard let here = node else { return false }

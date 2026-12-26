@@ -220,7 +220,8 @@ enum ThisMac {
             }
         }
         if let shot {
-            try await pause(0.4)
+            // A single agent click has already watched for the app's reaction.
+            try await pause(strict && pinned && isDown && parts.count == 1 ? 0.15 : 0.4)
             try await save(to: shot)
         }
         return 0
@@ -2627,13 +2628,14 @@ enum ThisMac {
     /// What the last picture was taken of. Finding that out again takes longer than a small picture.
     private static var looked: SCContentFilter?
 
-    private static func picture(_ filter: SCContentFilter, of part: CGRect) async throws -> CGImage {
+    private static func picture(_ filter: SCContentFilter, of part: CGRect, model: Bool = false) async throws -> CGImage {
         let configuration = SCStreamConfiguration()
         // Without this macOS crops to what it draws and moves it to the corner: with no menu bar in the
         // picture, a window halfway down the display showed at the top, and every click landed above its text.
         configuration.sourceRect = part
-        configuration.width = Int(part.width * scale)
-        configuration.height = Int(part.height * scale)
+        let density = model ? min(scale, 1280 / max(part.width, part.height)) : scale
+        configuration.width = max(1, Int((part.width * density).rounded()))
+        configuration.height = max(1, Int((part.height * density).rounded()))
         configuration.showsCursor = false
         // The menu bar is see-through: grey keeps its text readable whether the wallpaper makes it black or white.
         configuration.backgroundColor = grey
@@ -2685,13 +2687,25 @@ enum ThisMac {
     private static func save(to path: String) async throws {
         if pinned { try checkFront() }
         SystemDialogs.end()
-        let image = try await picture()
+        let model = pinned && ProcessInfo.processInfo.environment["WRANGLE_AGENT_SHOT"] == path
+        let filter = try look(at: try await Shareable.now().content).filter
+        let box = model ? AgentPicture.result(display: display, front: SystemDialogs.shown?.bounds ?? frontWindow(of: expected),
+                                               menus: menuWindows().map(\.box)) : display
+        let image = try await picture(filter, of: box.offsetBy(dx: -origin.x, dy: -origin.y), model: model)
         if pinned { try checkFront() }
-        try WrangleVNC.writeImage(image: image, to: path)
-        print("shot \(path) \(image.width)x\(image.height)")
-        print(DrawLocate.displayLine(CGRect(origin: origin, size: displaySize)))
+        // Encoding and the search for icon names use the same picture, but neither needs to wait for the other.
+        async let saved: Void = WrangleVNC.writeImage(image: image, to: path)
+        let icons = await iconNames()
+        try await saved
+        let region = model ? " in " + DrawLocate.region(box) : ""
+        print("shot \(path) \(image.width)x\(image.height)\(region)")
+        print(DrawLocate.displayLine(display))
+        if let icons { print(icons) }
+    }
+
+    private static func iconNames() async -> String? {
         // Only for the agent, whose app in front has passed its guard. With a system's dialog up only that counts.
-        guard pinned, SystemDialogs.shown == nil else { return }
+        guard pinned, SystemDialogs.shown == nil else { return nil }
         limitAccessibility()
         let app = AXUIElementCreateApplication(expected)
         wake(app)
@@ -2706,6 +2720,6 @@ enum ThisMac {
             icons = NamedElements.wordless(in: app, display: display, budget: min(0.5, deadline.timeIntervalSinceNow))
         }
         // The step was done and its picture taken, so this is no reason to fail.
-        if (try? checkFront()) != nil, let line = NamedTree.wordlessLine(icons.found) { print(line) }
+        return (try? checkFront()) != nil ? NamedTree.wordlessLine(icons.found) : nil
     }
 }

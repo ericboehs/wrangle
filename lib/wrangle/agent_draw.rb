@@ -153,7 +153,7 @@ module Wrangle
 
     def no_label?(mark) = self.class.label(mark["label"]).empty?
 
-    # x and y (and w, h) in the pixels of the last picture, which shows the whole display; x and y are the middle.
+    # x and y (and w, h) in the pixels of the last picture; x and y are the middle.
     def by_point(mark, display, request)
       image = request["image"]
       return "Not drawn: give text, or x and y in the picture." unless %w[x y].all? { mark[_1].is_a?(Numeric) }
@@ -162,12 +162,23 @@ module Wrangle
         request["display"] == display
 
       # Picture pixels per screen point, across and down.
-      scale = [image[0] / display[2].to_f, image[1] / display[3].to_f]
+      area = request.fetch("crop", display)
+      return "Not drawn: that picture is outside the display." unless on_display?(area, display)
+
+      scale = [image[0] / area[2].to_f, image[1] / area[3].to_f]
       x, w = span(mark["x"], mark["w"], scale[0])
       y, h = span(mark["y"], mark["h"], scale[1])
       return "Not drawn: that point is outside the picture." unless inside?([x, y, w, h], image)
 
-      on_screen([x, y, w, h], display, scale)
+      on_screen([x, y, w, h], area, scale)
+    end
+
+    def on_display?(area, display)
+      return false unless area.is_a?(Array) && area.size == 4 && area.all?(Numeric)
+
+      [0, 1].all? do |i|
+        area[i] >= display[i] && area[i + 2].positive? && area[i] + area[i + 2] <= display[i] + display[i + 2]
+      end
     end
 
     def inside?(box, image)
@@ -177,7 +188,7 @@ module Wrangle
 
     def picture?(image) = image.is_a?(Array) && image.size == 2 && image.all? { _1.is_a?(Numeric) && _1.positive? }
 
-    # Picture pixels to screen points, from the display's top-left corner; one place reads so.
+    # Picture pixels to screen points, from the picture's top-left corner; one place reads so.
     def on_screen(box, display, scale)
       x, y, w, h = box
       [display[0] + (x / scale[0]), display[1] + (y / scale[1]), w / scale[0], h / scale[1]].map { _1.round(1) } + [1]

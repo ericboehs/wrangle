@@ -13,6 +13,11 @@ final class AgentPictureTests: XCTestCase {
         XCTAssertEqual(AgentPicture.search(display: screen, windows: [], menus: [], bar: 24), screen)
     }
 
+    func testModelSeesTheFrontWindowAndProtrudingMenu() {
+        XCTAssertEqual(AgentPicture.result(display: screen, front: front, menus: [menu]), front.union(menu))
+        XCTAssertEqual(AgentPicture.result(display: screen, front: nil, menus: []), screen)
+    }
+
     func testMenuSearchNeverIncludesDocumentInstead() {
         let area = AgentPicture.search(display: screen, windows: [front], menus: [menu], bar: 24)
         XCTAssertEqual(area, menu)

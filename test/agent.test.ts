@@ -136,6 +136,22 @@ test("draws on text or on a point of the last picture", async () => {
   await assert.rejects(run(tools.get("draw"), { marks: [{ shape: "box", text: "Nope" }] }), /not on the screen/);
 });
 
+test("a model-sized crop needs no sips and places icons and drawings relative to the window", async () => {
+  process.env.WRANGLE_AGENT_DRAWS = "1";
+  const tools = await load();
+  delete process.env.WRANGLE_AGENT_DRAWS;
+  (globalThis as any).respond = () => {
+    files.set("/run/screen.jpg", "fake");
+    return { stdout: 'Notes\nshot /run/screen.jpg 1280x800 in -1200,100,640,400\ndisplay -1440,0,1440,900\nicons [["New",-880,300],["Elsewhere",-1440,0]]\n' };
+  };
+  const seen = await run(tools.get("screen"));
+  assert.match(seen.content[1].text, /: "New" at 640,400$/);
+  assert.equal(calls.length, 1);
+  const marks = [{ shape: "arrow", x: 640, y: 400 }];
+  await run(tools.get("draw"), { marks });
+  assert.deepEqual(JSON.parse(calls.at(-1)[2]), { marks, image: [1280, 800], display: [-1440, 0, 1440, 900], crop: [-1200, 100, 640, 400] });
+});
+
 // A picture does not say what an icon is called: the names come with it, placed in the picture the model sees.
 test("tells what buttons without words are called, and where they are", async () => {
   const tools = await load();

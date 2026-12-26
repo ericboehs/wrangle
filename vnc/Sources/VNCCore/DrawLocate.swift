@@ -49,9 +49,10 @@ public enum DrawLocate {
 
     /// After each picture: the display it shows, in points, so a mark placed in the picture can be refused when the
     /// app has since moved to another display.
-    public static func displayLine(_ display: CGRect) -> String {
-        let parts = [display.minX, display.minY, display.width, display.height].map { String(Int($0.rounded())) }
-        return "display " + parts.joined(separator: ",")
+    public static func displayLine(_ display: CGRect) -> String { "display " + region(display) }
+
+    public static func region(_ box: CGRect) -> String {
+        [box.minX, box.minY, box.width, box.height].map { String(Int($0.rounded())) }.joined(separator: ",")
     }
 
     /// The queries from `--locate`: a JSON array of up to `limit` short strings.

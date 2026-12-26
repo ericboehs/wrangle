@@ -65,6 +65,14 @@ class AgentDrawTest < Minitest::Test
     assert_equal [-738.0, 432.0, 36.0, 36.0], label.values_at("x", "y", "w", "h")
   end
 
+  def test_a_cropped_window_still_maps_to_the_same_display
+    request = { image: [1280, 800], display: DISPLAY, crop: [-1200, 100, 640, 400],
+                marks: [{ shape: "box", x: 640, y: 400, w: 80, h: 40 }] }
+    assert_equal 0, draw(request).first
+    assert_equal [-900, 290, 40, 20], drawing.first.values_at("x", "y", "w", "h")
+    assert_equal 1, draw(request.merge(crop: [-500, 100, 640, 400])).first
+  end
+
   def test_what_cannot_be_drawn_is_said_and_nothing_else_is_drawn
     result, out, = draw({ image: [1400, 875], display: DISPLAY,
                           marks: [{ shape: "circle", text: "Nope" }, { shape: "fill", x: 1, y: 1 },

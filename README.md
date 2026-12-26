@@ -631,6 +631,7 @@ On a web page a click that is the whole request goes by the mouse too, but the c
 name first, and only the screen's text on that control is read. That takes a page that has loaded and was read whole, one
 link, button, checkbox, tab or lone text label that has the words, and nothing over it. If the words also occur in longer
 phrases, one control can win only when its whole name and all the text read on it match: “comments” over “47 comments”.
+In that case, unexplained marks just beside the control stop the click too.
 If two links or two buttons in sight have that name, or the drawing cannot settle the tie, Wrangle stops and numbers the
 places it can read.
 A lone label must match exactly under the point. Other cells in its row may hold plain text, like an amount or status,

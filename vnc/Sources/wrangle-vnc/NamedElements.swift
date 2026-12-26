@@ -16,6 +16,7 @@ enum NamedElements {
         /// unclear may be over it.
         var target: NamedTarget?
         var beside: WebText?
+        var neighbours: [CGRect] = []
     }
 
     static var picked: Picked?
@@ -247,7 +248,7 @@ enum NamedElements {
         case .failure(let why): return .failure(why)
         case .success(let target):
             let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
-                               texts: tree.texts(of: target.index), target: target, beside: beside)
+                               texts: tree.texts(of: target.index), target: target, beside: beside, neighbours: tree.neighbours(of: target))
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
             else { return .failure(target.requiresWhole ? .contested : .covered) }

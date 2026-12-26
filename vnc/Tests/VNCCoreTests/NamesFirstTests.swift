@@ -305,6 +305,24 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(check([line("Billing"), line("Delete", x: 250, confidence: 0.3)]), .risky)
     }
 
+    func testOnlyOtherPageElementsCanAccountForDrawingBesideTheLink() throws {
+        let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"]),
+                                                          Item("AXStaticText", ["Billing"], in: at(50, 100, 48))])
+        let separator = Item("AXStaticText", [" | "], in: at(259, 100, 11))
+        let tree = walk(page([exact, separator, link("Billing archive", in: at(270, 100))]))
+        let chosen = try target("billing", tree)
+        let known = tree.neighbours(of: chosen)
+        XCTAssertEqual(known, [separator.node.frame, at(270, 100)])
+        func extra(_ marks: [CGRect]) -> Bool {
+            NamesFirst.unexplained(beside: chosen.box, in: picture(marks), scale: 1, neighbours: known)
+        }
+        XCTAssertFalse(extra([at(262, 105, 2, 20), at(272, 108, 70, 10)]))
+        XCTAssertTrue(extra([at(44, 108, 52, 10)]))
+        XCTAssertTrue(extra([at(44, 108, 40, 10)]))
+        XCTAssertFalse(extra([at(44, 108, 35, 10)]))
+        XCTAssertTrue(NamesFirst.unexplained(beside: chosen.box, in: picture([at(263, 108, 45, 10)]), scale: 1, neighbours: []))
+    }
+
     func testSolidBadgeAroundStatusIsNotAnotherWord() {
         let lines = [line("Billing"), line("Paid", x: 290)]
         let badge = at(280, 63, 60, 54)

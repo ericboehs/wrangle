@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- When an exact web link would beat a longer phrase, Wrangle checks for stray words drawn just outside the link too.
 - A web click can skip the wait for words that the page puts out of view, and end the scroll wait once the control
   and picture stand still.
 - A web click can take the quick way to an exact label in a table row with other plain text cells.

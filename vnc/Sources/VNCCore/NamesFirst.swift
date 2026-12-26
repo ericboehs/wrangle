@@ -79,6 +79,23 @@ extension NamedTree {
         return controls.filter { one in controls.contains { $0 != one && nodes[$0].role == nodes[one].role } }.sorted()
     }
 
+    /// What can account for ink beside a link in a tight navigation bar. Neither the
+    /// container nor anything the link draws outside its own bounds is a neighbour.
+    public func neighbours(of target: NamedTarget) -> [CGRect] {
+        guard target.requiresWhole, let page = ancestors(of: target.control).first(where: { nodes[$0].role == "AXWebArea" })
+        else { return [] }
+        let band = target.box.insetBy(dx: -target.box.height, dy: 0)
+        return nodes.indices.compactMap { i in
+            let node = nodes[i]
+            // Safari rounds the two sides of a shared edge outwards by up to a point.
+            guard let box = node.shown, box.intersects(band), box.intersection(target.box).width <= 1,
+                node.role == "AXStaticText" || Self.clicked.contains(node.role),
+                !FocusGuard.nonBlank(node.names + [node.value]).isEmpty else { return nil }
+            let path = ancestors(of: i)
+            return path.contains(page) && !path.contains(target.control) ? box : nil
+        }
+    }
+
     /// Extra cells may say an amount or status, never offer another action. The named cell
     /// still holds just the one leaf. Apply this to the fresh row under the pointer too.
     private func plainLabel(_ index: Int, in control: Int, query: String) -> Bool {
@@ -219,6 +236,29 @@ public enum NamesFirst {
         let x = span(box.minX, box.maxX, margin: 24, least: 240, all: width)
         let y = span(box.minY, box.maxY, margin: 16, least: 80, all: height)
         return (.init(x: x.at, y: y.at, width: x.length, height: y.length), .init(x: 0, y: y.at, width: width, height: y.length))
+    }
+
+    /// Before blanking the neighbours, check a word space on either side for drawing
+    /// the page did not account for. Each side may have its own background colour.
+    public static func unexplained(beside box: CGRect, in picture: Framebuffer, scale: Double, neighbours: [CGRect]) -> Bool {
+        let area = box.integral
+        guard !area.isEmpty, CGRect(x: 0, y: 0, width: picture.width, height: picture.height).contains(area) else { return true }
+        let gap = Int(min(20 * scale, area.height * 2 / 3).rounded(.up))
+        let left = Int(area.minX), right = Int(area.maxX)
+        let inset = Int(area.height / 6)
+        for columns in [max(0, left - gap)..<left, right..<min(picture.width, right + gap)] {
+            var ground: UInt32?
+            for y in Int(area.minY) + inset..<Int(area.maxY) - inset {
+                for x in columns {
+                    let point = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                    if neighbours.contains(where: { $0.contains(point) }) { continue }
+                    let pixel = picture.pixels[y * picture.width + x]
+                    if let ground, differs(pixel, ground) { return true }
+                    if ground == nil { ground = pixel }
+                }
+            }
+        }
+        return false
     }
 
     /// A navigation bar is often read as a single line, with unreliable word boundaries.

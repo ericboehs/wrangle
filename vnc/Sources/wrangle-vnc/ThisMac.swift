@@ -971,7 +971,17 @@ enum ThisMac {
         if pointer.move(to: landing) { leadUntil = .now + .milliseconds(pointer.milliseconds) }
         guard let strip = try? await capture(only: areas.strip) else { throw NamesDecline.noPicture }
         lap("strip")
-        if target.requiresWhole { wholeBox = box }
+        if target.requiresWhole {
+            let neighbours = picked.neighbours.map {
+                CGRect(x: ($0.minX - origin.x) * scale, y: ($0.minY - origin.y) * scale - Double(areas.strip.y),
+                       width: $0.width * scale, height: $0.height * scale)
+            }
+            // Do not set wholeBox yet: a full reading of the same word cannot excuse ink outside it.
+            let local = box.offsetBy(dx: 0, dy: -Double(areas.strip.y))
+            guard !NamesFirst.unexplained(beside: local, in: strip, scale: scale, neighbours: neighbours)
+            else { throw NamesDecline.contested }
+            wholeBox = box
+        }
         let label = CGPoint(x: point.x - areas.small.x, y: point.y - areas.small.y)
         var now = Close(query: query, wordless: target.wordless, requiresWhole: target.requiresWhole,
                         labelPoint: target.requiresLabel || target.requiresWhole ? label : nil,

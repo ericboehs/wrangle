@@ -76,6 +76,26 @@ final class ClickEffectTests: XCTestCase {
         return (result, clicks)
     }
 
+    /// The picture taken right before the button is the one to compare with, and tells whether the screen stood still.
+    func testTheLastPictureBeforeTheButtonIsEnough() async throws {
+        let dialog = screen([.init(x: 200, y: 100, width: 80, height: 60)])
+        func watch(_ last: (Framebuffer, Framebuffer)?, after: [Framebuffer]) async throws -> Bool? {
+            var queue = after
+            return try await ClickEffect.watchFromLastLook(
+                x: 100, y: 200, look: { queue.count > 1 ? queue.removeFirst() : queue[0] },
+                click: { last.map { (picture: $0.0, previous: $0.1) } })
+        }
+        let opened = try await watch((screen(), screen()), after: [screen(), dialog])
+        XCTAssertEqual(opened, true)
+        let nothing = try await watch((screen(), screen()), after: [screen()])
+        XCTAssertEqual(nothing, false)
+        // It moved by itself, or there is no picture: nothing can be said.
+        let moving = try await watch((dialog, screen()), after: [dialog])
+        XCTAssertNil(moving)
+        let blind = try await watch(nil, after: [dialog])
+        XCTAssertNil(blind)
+    }
+
     func testWhatHappensAfterTheClickDecides() async throws {
         let dialog = screen([.init(x: 200, y: 100, width: 80, height: 60)])
         let late = try await watch(before: [screen()], after: [screen(), screen(), dialog])

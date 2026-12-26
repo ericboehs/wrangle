@@ -7,7 +7,7 @@ public enum ClickEffect {
     static let patience = Duration.seconds(1)
     static let interval = Duration.milliseconds(50)
 
-    static func remaining(since first: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Duration {
+    public static func remaining(since first: ContinuousClock.Instant?, now: ContinuousClock.Instant = .now) -> Duration {
         let wait = Duration.milliseconds(100)
         guard let first else { return wait }
         return max(.zero, wait - first.duration(to: now))
@@ -39,6 +39,30 @@ public enum ClickEffect {
         }
         try await click()
         guard steady else { return nil }
+        return try await reaction(to: before, look: look, elsewhere: elsewhere, differ: differ)
+    }
+
+    /// The same, for a click that takes its own last picture right before the button: with the one before it, that tells
+    /// whether the screen stood still. `click` gives nil when it took none.
+    public static func watchFromLastLook(
+        x: Int, y: Int, scale: Int = 1, ignoringTop: Int = 0,
+        look: () async throws -> Framebuffer,
+        click: () async throws -> (picture: Framebuffer, previous: Framebuffer)?,
+        elsewhere: () -> Bool = { false },
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Bool? {
+        func differ(_ before: Framebuffer, _ after: Framebuffer) -> Bool {
+            changed(before: before, after: after, x: x, y: y, scale: scale, ignoringTop: ignoringTop)
+        }
+        let last = try await click()
+        guard let last, !differ(last.previous, last.picture) else { return nil }
+        return try await reaction(to: last.picture, look: look, elsewhere: elsewhere, differ: differ)
+    }
+
+    private static func reaction(
+        to before: Framebuffer, look: () async throws -> Framebuffer, elsewhere: () -> Bool,
+        differ: (Framebuffer, Framebuffer) -> Bool, isolation: isolated (any Actor)? = #isolation
+    ) async throws -> Bool {
         let deadline = ContinuousClock.now + patience
         repeat {
             try await Task.sleep(for: interval)

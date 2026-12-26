@@ -832,6 +832,8 @@ enum ThisMac {
     }
     private static var close: Close?
     private static var leadUntil: ContinuousClock.Instant?
+    /// The whole screen right before the button of a web click goes down, and the picture before that one.
+    private static var lastLook: (picture: Framebuffer, previous: Framebuffer)?
     private static var certainName: String?
     private static var webClick = false
 
@@ -1737,21 +1739,34 @@ enum ThisMac {
             guard step.expect == nil else { return try await click(at: point, right: button == 4, count: count, sure: sure) }
             let shown = windowNumbers()
             lap("submenu")
-            let quick = close != nil
-            let effect = try await ClickEffect.watch(
-                x: target.x, y: target.y, scale: max(1, Int(scale)),
-                ignoringTop: Int(NSStatusBar.system.thickness * 2 * scale), first: hovered,
-                look: {
-                    if quick, !isDown { return try await capture(only: wholeScreen) }
-                    return try await capture()
-                },
-                click: {
-                    lap("steady")
-                    try await click(at: point, right: button == 4, count: count, sure: sure)
-                    lap("click")
-                },
-                // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
-                elsewhere: { frontmost() != expected || windowNumbers() != shown })
+            let ignoringTop = Int(NSStatusBar.system.thickness * 2 * scale)
+            // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
+            let elsewhere = { frontmost() != expected || windowNumbers() != shown }
+            let effect: Bool?
+            if webClick, button != 4, count == 1, hovered != nil {
+                // The picture taken right before the button also tells whether the page stood still.
+                effect = try await ClickEffect.watchFromLastLook(
+                    x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop,
+                    look: { try await capture() },
+                    click: {
+                        lastLook = nil
+                        try await click(at: point, right: false, count: 1, arrived: true, sure: sure)
+                        lap("click")
+                        return lastLook
+                    },
+                    elsewhere: elsewhere)
+                lastLook = nil
+            } else {
+                effect = try await ClickEffect.watch(
+                    x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop, first: hovered,
+                    look: { try await capture() },
+                    click: {
+                        lap("steady")
+                        try await click(at: point, right: button == 4, count: count, sure: sure)
+                        lap("click")
+                    },
+                    elsewhere: elsewhere)
+            }
             lap("effect")
             if effect == false { remark = VNCBatchReport.nothingChanged }
         default:
@@ -1851,6 +1866,7 @@ enum ThisMac {
                                                           step: Int(scale.rounded(.up))) else { throw changed }
         let level = VNCBatchPoint(x: target.x, y: target.y - area.y)
         let first = picture.cropped(to: area)
+        let arrival = self.hovered
         var known = first
         var texts: [OCRLine]?
         var reads = 0
@@ -1858,7 +1874,17 @@ enum ThisMac {
         return {
             // What never stands still, such as a progress bar, is read twice and no more.
             for last in [false, true] where reads < 2 || webClick {
-                let strip = try await capture(only: area)
+                let strip: Framebuffer
+                if webClick, let arrival {
+                    // One picture for two things: the strip, and the whole screen from before the click for `ClickEffect`.
+                    try await Task.sleep(for: ClickEffect.remaining(since: arrival.at))
+                    let whole = try await capture(only: wholeScreen)
+                    lap("last look")
+                    lastLook = (whole, lastLook?.picture ?? arrival.picture)
+                    strip = whole.cropped(to: area)
+                } else {
+                    strip = try await capture(only: area)
+                }
                 if ClickEffect.alike(strip, known) { break }
                 guard reads < 2 else { throw changed }
                 if let named {
@@ -2081,11 +2107,15 @@ enum ThisMac {
 
     /// `sure` throws when what is under the point is not what was checked, and is false when that took long enough for
     /// the other checks to be made again.
-    private static func click(at point: CGPoint, right: Bool, count: Int, sure: () async throws -> Bool) async throws {
+    /// `arrived`: the mouse is there already, and has been long enough for the page to answer.
+    private static func click(at point: CGPoint, right: Bool, count: Int, arrived: Bool = false,
+                              sure: () async throws -> Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left
-        move(to: point)
-        try await pause(0.05)
+        if !arrived {
+            move(to: point)
+            try await pause(0.05)
+        }
         for number in 1...max(1, count) {
             var done = false
             while !done {

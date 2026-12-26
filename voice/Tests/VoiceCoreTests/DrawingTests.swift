@@ -189,10 +189,12 @@ private let panel = CGRect(x: 520, y: 34, width: 400, height: 90)
     #expect(starts == 1 && closes == 1 && corners >= 4)
     #expect(path.boundingBoxOfPath == CGRect(x: 304, y: 752, width: 214, height: 34))
     #expect(!Drawing.box(CGRect(x: 0, y: 0, width: 12, height: 12)).isEmpty)
-    // A row of a menu: its box reaches less than half into the rows beside it.
-    let row = CGRect(x: 310, y: 758, width: 204, height: 24)
-    let outline = Drawing.placed([Mark(shape: .box, target: row)], screens: [screen], keepOut: panel).first?.outline
-    #expect(outline == row.insetBy(dx: -5, dy: -5))
+    // Room around words; around a whole row of a menu hardly any, or it covers the words of the next one.
+    for (height, room) in [(16.0, 5.0), (24, 1), (60, 1)] {
+        let row = CGRect(x: 310, y: 758, width: 204, height: height)
+        let outline = Drawing.placed([Mark(shape: .box, target: row)], screens: [screen], keepOut: panel).first?.outline
+        #expect(outline == row.insetBy(dx: -room, dy: -room))
+    }
 }
 
 /// The menu closed, and the box around its item stayed behind over a note.

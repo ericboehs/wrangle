@@ -26,8 +26,9 @@ public enum Drawing {
     public static let largest = CGSize(width: 480, height: 320)
     /// How long a drawing stays.
     public static let seconds = 15
-    /// Between a box's target and the middle of its line: close, as rows of a menu or list sit tight.
-    static let boxRoom: CGFloat = 5
+    /// Between a box's target and the middle of its line: some around words, hardly any around a whole row, as the
+    /// next row of a menu or list begins right there.
+    static func boxRoom(_ height: CGFloat) -> CGFloat { min(5, max(1, (26 - height) / 2)) }
     /// Around the screen's edge, so the whole line shows.
     static let edge: CGFloat = 8
     /// Around the panel, where no line of a drawing goes.
@@ -111,7 +112,9 @@ public enum Drawing {
                 // An ellipse through the corners of the target, plus a little room.
                 let pad = max(10, target.height * 0.35)
                 outline = target.insetBy(dx: -pad - target.width * 0.12, dy: -pad)
-            case .box: outline = target.insetBy(dx: -boxRoom, dy: -boxRoom)
+            case .box:
+                let room = boxRoom(target.height)
+                outline = target.insetBy(dx: -room, dy: -room)
             case .arrow, .label: outline = target
             }
             // At the edge of the screen (a profile picture, a corner button) the outline gives way, not the mark.

@@ -324,7 +324,7 @@ module Wrangle
     def unsaid_secret?(text)
       return false if said?(text)
 
-      text.match?(/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)|-----BEGIN [A-Z ]*PRIVATE KEY-----/i) || Secrets.find(text).any?
+      text.match?(/(?<!\d)(?:\d[-.\p{Zs}]?){12,18}\d(?!\d)|-----BEGIN [A-Z ]*PRIVATE KEY/i) || Secrets.find(text).any?
     end
 
     # Match whole words only, not a single character or a fragment of a longer name.
@@ -421,10 +421,11 @@ module Wrangle
         (key == "j" && held.intersect?(%w[shift alt]))
     end
 
-    # Asked: the question names the app it quits or the field it sends from, which the user can see.
+    # Asked: the question names the app it quits or the field it sends from, which the user can see. In a terminal, also
+    # one inside a page, Control with m, j or o is Return.
     def unsafe_key?(combo)
       *held, key = combo.split("+")
-      held.include?("super") && %w[q Return].include?(key)
+      (held.include?("super") && %w[q Return].include?(key)) || (held == ["ctrl"] && %w[m j o].include?(key))
     end
 
     # With someone to ask, the step waits for their yes; with nobody, it is refused as before.

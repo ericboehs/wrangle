@@ -179,7 +179,7 @@ final class App: NSObject {
         let sees = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
         let missing = Permission.missing(control: trusted, screen: sees)
         guard !missing.isEmpty else { return }
-        note("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .ask)
+        note("Allow Wrangle Voice\nSystem Settings > Privacy & Security: \(missing.joined(separator: ", "))", as: .failure)
     }
 
     @objc private func quit() { desk.stop(); endSession(); NSApp.terminate(nil) }
@@ -193,19 +193,21 @@ final class App: NSObject {
             panel.unsay()
             say(said, for: seconds)
             if said == nil || style == .ask { panel.show(style, heading, more: hint) } else {
-                panel.show(session.active ? .listening : .done, more: hint)
+                // Red only while it does listen.
+                panel.show(!session.active ? .done : session.micBusy || micOpening ? .paused : .listening, more: hint)
             }
             guard let seconds else { return }
             timer = Task { [weak self] in
                 try? await Task.sleep(for: seconds)
                 guard let self, !Task.isCancelled else { return }
-                if session.active { showListening() } else { panel.hide() }
+                // What goes on by now, which may be a question.
+                if session.active { refreshPanel() } else { panel.hide() }
             }
         }
         desk.dismiss = { [weak self] in
             guard let self else { return }
             panel.unsay()
-            if session.active { showListening() } else { panel.hide() }
+            if session.active { refreshPanel() } else { panel.hide() }
         }
         desk.state = { [weak self] in (self?.session ?? Session(), self?.local != nil || self?.agentProcess != nil) }
         desk.escapeKey = { [weak self] _ in self?.refreshEscape() }

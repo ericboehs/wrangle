@@ -64,6 +64,11 @@ public enum FocusGuard {
         return reason("what has the keyboard reads", texts: texts, refused: refused)
     }
 
+    /// A terminal inside a page or an app, by the name xterm.js gives its field: what is typed there can run.
+    public static func isTerminal(_ names: [String]) -> Bool {
+        names.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("terminal input") }
+    }
+
     /// A draft may replace text selected even before the agent started. Read the range, not its contents.
     public static func draftReasons(names: [String], selected: CFRange?) -> [String] {
         var reasons: [String] = []

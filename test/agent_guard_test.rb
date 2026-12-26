@@ -253,7 +253,8 @@ class AgentGuardTest < Minitest::Test
   end
 
   def test_secrets_still_need_the_users_words
-    ["4111 1111 1111 1111", "-----BEGIN PRIVATE KEY-----", "sk-#{"a" * 25}", "token: #{"a1" * 10}"].each do |text|
+    ["4111 1111 1111 1111", "4111.1111.1111.1111", "4111\u00A01111\u00A01111\u00A01111",
+     "-----BEGIN PRIVATE KEY-----", "sk-#{"a" * 25}", "token: #{"a1" * 10}"].each do |text|
       assert_match(/secret/, asks(%(type "#{text}"), spoken: "continue").last.join)
       arguments(%(type "#{text}"), "Notes", spoken: "type #{text}")
     end
@@ -333,6 +334,15 @@ class AgentGuardTest < Minitest::Test
     assert_equal "Select “budget”", words.call("select the word budget")
     assert_equal "Select paragraph 2", words.call("select the second paragraph")
     assert_equal "Select from “a b” to “c”", words.call('select from "a b" to "c"')
+  end
+
+  # Unsaid text needs no yes, so what would run it in a terminal inside a page does.
+  def test_control_keys_that_are_return_in_a_terminal_ask
+    %w[ctrl+m ctrl+j ctrl+o].each do |key|
+      assert_match(/may quit or send/, asks("press #{key}", "Safari").last.join, key)
+    end
+    assert_equal [[]], asks("press ctrl+e", "Safari")
+    assert_match(/approve or start/, asks('click "Run"', %w[Paseo sh.paseo.desktop]).last.join)
   end
 
   def test_a_key_that_would_replace_selected_text_asks

@@ -1399,7 +1399,10 @@ enum ThisMac {
         if typing, let focused {
             guard same else { throw blocked("the typing field changed") }
             guard !isPassword(focused) else { throw blocked("a password field has the keyboard") }
-            draft = FocusGuard.draftReasons(names: fieldNames(focused), selected: selection(in: focused))
+            let names = fieldNames(focused)
+            guard !FocusGuard.isTerminal(names) else { throw blocked("a terminal has the keyboard") }
+            // Only before the first character: a field that completes names selects its own ending as one types.
+            draft = FocusGuard.draftReasons(names: names, selected: recheck ? nil : selection(in: focused))
         }
         // A field labelled “Reply” is not a Reply button. Return still checks both it and the dialog.
         let reasons = draft + [

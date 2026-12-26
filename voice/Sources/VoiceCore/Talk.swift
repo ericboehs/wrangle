@@ -8,10 +8,16 @@ public enum Talk {
     public static func question(_ question: String, detail: String) -> (words: String, more: String) {
         let lines = detail.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         guard let app = question.wholeMatch(of: /Let the agent do this in (.+)\?/)?.output.1, lines.count == 2,
-              let step = lines.first, !step.isEmpty, step.count <= 90,
+              let step = lines.first, !step.isEmpty, step.count <= 90, plain(step), !app.contains(/[“”"?]/),
               let why = lines[1].wholeMatch(of: /Why ask: (.+?)(?: \(#[0-9a-f]{6}\))?/)?.output.1
         else { return (question, detail) }
         return ("\(step) in \(app)?", why.prefix(1).uppercased() + why.dropFirst())
+    }
+
+    /// Whether the words in quotes, which a page may have drawn, hold nothing that could end the quote or the question
+    /// early: “Cancel” in Notes? Nothing is sent. “”.
+    private static func plain(_ step: String) -> Bool {
+        step.count { "“”\"".contains($0) } == (step.contains("“") ? 2 : 0) && !step.contains("?")
     }
 
     /// What the agent does now, without the tool's own words: `Act: click "New Note"` is "Click “New Note”…".

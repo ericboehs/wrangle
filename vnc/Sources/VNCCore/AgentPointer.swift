@@ -136,7 +136,7 @@ public struct AgentPointer: Sendable {
     }
     private static let secretNames = "password|passcode|passphrase|\\b(?:pin(?: ?code)?|cvv2?|cvc2?|otp|secret|token|ssn|social security"
         + "|(?:security|verification|authentication|login|recovery|backup|one time|2 ?fa|sms) codes?"
-        + "|(?:api|private|secret|access|recovery|licen[cs]e) ?keys?|(?:credit |debit )?card ?(?:number|no)|account ?(?:number|no)|iban|digit code|enter (?:the |your )?code"
+        + "|(?:api|private|secret|access|recovery|licen[cs]e) ?keys?|(?:credit |debit )?card ?(?:number|no)|cc ?(?:number|csc|exp)|expir(?:y|ation)|mm ?yy(?:yy)?|digit \\d|account ?(?:number|no)|iban|digit code|enter (?:the |your )?code"
         + "|(?:recovery|seed|secret) phrase)\\b"
 
     /// The overlay lies over the whole screen and clicks pass through it, so it is never what is in the way.

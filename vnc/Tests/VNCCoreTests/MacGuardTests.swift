@@ -67,6 +67,12 @@ final class MacGuardTests: XCTestCase {
         XCTAssertNotEqual(selected, FocusGuard.draftReasons(names: [], selected: CFRange(location: 2, length: 2)))
     }
 
+    func testATerminalInAPageIsKnownByItsField() {
+        XCTAssertTrue(FocusGuard.isTerminal(["", "Terminal input"]))
+        XCTAssertTrue(FocusGuard.isTerminal(["Terminal input, rows 24"]))
+        XCTAssertFalse(FocusGuard.isTerminal(["Message", "About the terminal input", ""]))
+    }
+
     func testDeleteAndTextNeedATextField() {
         for input in [FocusGuard.Input.erase, .type] {
             XCTAssertNotNil(FocusGuard.refusal(input, role: "AXTable", texts: [], refused: refused))

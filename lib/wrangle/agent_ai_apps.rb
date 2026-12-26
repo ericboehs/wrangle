@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
 module Wrangle
-  # The Claude and ChatGPT apps. They can run code on this Mac and use connected accounts, so what goes into one is a
-  # request to another agent: the voice agent may move around in them, and asks before anything that could send,
-  # start or approve something. Part of AgentGuard.
+  # The Claude and ChatGPT apps, and others that run coding agents. They can run code on this Mac and use connected
+  # accounts, so what goes into one is a request to another agent: the voice agent may move around in them, and asks
+  # before anything that could send, start or approve something. Part of AgentGuard.
   module AgentAiApps
-    AI_APPS = %w[claude chatgpt codex com.anthropic.claudefordesktop com.openai.chat com.openai.codex].freeze
+    AI_APPS = %w[claude chatgpt codex com.anthropic.claudefordesktop com.openai.chat com.openai.codex
+                 com.t3tools.t3code sh.paseo.desktop].freeze
     AI_APPROVAL_WORDS = ["approve", "accept", "agree", "allow", "always", "run", "execute", "proceed", "confirm",
                          "continue", "connect", "enable", "yes", "ok", "okay", "retry", "regenerate",
                          'try\\s+again'].freeze

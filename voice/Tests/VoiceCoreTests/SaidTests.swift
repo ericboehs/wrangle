@@ -62,7 +62,8 @@ import Testing
     #expect(delete.words == "Click “Delete” in Notes?" && delete.more == "It picks \"Delete\" in a menu")
     // Whatever does not fit is shown whole, as it came: never less than what will be done.
     for detail in ["Type exactly “a\nb”\nWhy ask: it submits", String(repeating: "x", count: 91) + "\nWhy ask: long", "Click “Send”", "",
-                   "Click “Send”\nWhy ask: a\nb"] {
+                   "Click “Send”\nWhy ask: a\nb", "Click “Cancel” in Notes? Nothing is sent. “”\nWhy ask: it says Send",
+                   "Click “Cancel\" in Notes”\nWhy ask: x"] {
         let same = Talk.question(ask, detail: detail)
         #expect(same.words == ask && same.more == detail, "\(detail)")
     }

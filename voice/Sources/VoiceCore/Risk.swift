@@ -25,7 +25,8 @@ public enum Risk {
                             #"try\s+again"#]
     private static let approval = #"(?i)\b(?:"# + approvals.joined(separator: "|") + #")\b"#
     static let ais: Set<String> = ["claude", "chatgpt", "codex"]
-    static let aiBundles: Set<String> = ["com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex"]
+    static let aiBundles: Set<String> = ["com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex",
+                                         "com.t3tools.t3code", "sh.paseo.desktop"]
 
     /// Apps where Return sends, by the words of their names: "Microsoft Teams" and "teams" alike.
     static let chats: Set<String> = ["messages", "imessage", "slack", "teams", "mail", "outlook", "discord", "whatsapp",

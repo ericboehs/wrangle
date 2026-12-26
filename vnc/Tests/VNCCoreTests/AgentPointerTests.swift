@@ -124,10 +124,11 @@ final class AgentPointerTests: XCTestCase {
         XCTAssertTrue(AgentPointer.namesSecret(["", "Your Password"]))
         for name in ["PIN", "Enter PIN code", "CVV", "cvc", "Verification code", "Security code", "one-time code", "API key",
                      "apiKey", "api_key", "Card number", "card-number", "Recovery phrase", "Seed phrase", "newPassword",
-                     "pincode", "cardnumber", "Account number", "6-digit code", "Enter code"] {
+                     "pincode", "cardnumber", "Account number", "6-digit code", "Enter code",
+                     "cc-number", "cc-csc", "cc-exp", "Expiration date", "MM / YY", "Digit 1"] {
             XCTAssertTrue(AgentPointer.namesSecret([name]), name)
         }
-        for name in ["Search", "Message", "Pinned notes", "Shipping address", "Spinner", "Code review", "Keyboard", "Subject"] {
+        for name in ["Search", "Message", "Pinned notes", "Shipping address", "Spinner", "Code review", "Keyboard", "Subject", "Digital", "Access"] {
             XCTAssertFalse(AgentPointer.namesSecret([name]), name)
         }
     }

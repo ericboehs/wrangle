@@ -2082,7 +2082,9 @@ enum ThisMac {
                 } else {
                     strip = try await capture(only: area)
                 }
-                if ClickEffect.alike(strip, known) { break }
+                // A caret can blink again while its strip is being read. Either picture already checked is
+                // sufficient, but only if the strip has returned byte for byte to the original hover.
+                if ClickEffect.alike(strip, known) || (agent && reads > 0 && strip.pixels == first.pixels) { break }
                 // Re-reading a strip alone cannot prove the two fragments still belong to that row.
                 guard !joinedRow, reads < 2 else { throw changed }
                 if let named {
@@ -2091,9 +2093,13 @@ enum ThisMac {
                     reads += 1
                     return false
                 }
-                let old = if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
+                // For the agent the hover reading includes the entire line already. Read only the new strip,
+                // not the old picture again while an insertion point blinks on and off.
+                let old = if agent { onScreen } else if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
                 texts = old
-                if ClickPlace.stillLevel(query, alike: alike, at: level, was: old, now: try await WrangleVNC.recognizeText(strip)) {
+                let fresh = try await WrangleVNC.recognizeText(strip)
+                if ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
+                                         now: agent ? Close.placed(fresh, in: area) : fresh) {
                     known = strip
                     reads += 1
                     return false

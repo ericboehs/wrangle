@@ -83,8 +83,8 @@ module Wrangle
       pending
     end
 
-    # In the tool: whether the user has corrected what it was asked for, as `wrangle agent` tells it. While they speak it
-    # waits to know: a noise or a "hmm" changes nothing. A correction stays one, and it counts as one too once
+    # In the tool: whether the user has corrected what it was asked for, as `wrangle agent` tells it. While they speak
+    # it waits to know: a noise or a "hmm" changes nothing. A correction stays one, and it counts as one too once
     # `wrangle agent` can no longer tell.
     def held?
       while !@corrected && @input&.wait_readable(@held ? nil : 0)

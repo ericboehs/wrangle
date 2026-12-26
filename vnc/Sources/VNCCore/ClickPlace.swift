@@ -40,9 +40,20 @@ public struct ClickPlace: Equatable, Sendable {
 
     /// Pixels can show a link through a transparent cover. The page or a nameless container answering for
     /// the hit is not the link. This is a veto only: an agreeing name never replaces reading the pixels.
-    public func reachesWebText(_ query: String) -> Bool {
+    public func reachesWebText(_ query: String, placeholder: String? = nil, enclosing: () -> [String] = { [] }) -> Bool {
         guard let role, !Self.wide.contains(role), let frame, !frame.isEmpty else { return false }
-        return NamedTree.match(query, anyOf: said) != nil
+        func fold(_ text: String) -> String {
+            String(text.map { c in "‘’ʼ".contains(c) ? "'" : "‐‑–−".contains(c) ? "-" : c })
+        }
+        let wanted = fold(query)
+        let own = FocusGuard.nonBlank(said).map(fold)
+        if NamedTree.match(wanted, anyOf: own) != nil { return true }
+        if FocusGuard.textRoles.contains(role), let placeholder {
+            return NamedTree.match(wanted, fold(placeholder)) != nil
+        }
+        // Only an inline fragment may borrow the rest of its label, never an unrelated control.
+        guard role == "AXStaticText", own.contains(where: { NamedTree.match($0, wanted) != nil }) else { return false }
+        return NamedTree.match(wanted, fold(enclosing().joined(separator: " "))) != nil
     }
 
     /// The lines level with a point, other than the one it is on, left to right.

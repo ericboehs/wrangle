@@ -2004,19 +2004,23 @@ enum ThisMac {
         let before = place(hit: under, target: target)
         let browser = query != nil && picturedMenus.isEmpty && SystemDialogs.shown == nil
             && Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
-        func checkHit(_ place: ClickPlace) throws {
-            if browser, let query, !place.reachesWebText(query) {
-                throw VNCTransportError("cannot verify what receives the click over those words; nothing was clicked")
-            }
+        func checkHit(_ place: ClickPlace, hit: AXUIElement?) throws {
+            guard browser, let query else { return }
+            let refusal = VNCTransportError("cannot verify what receives the click over those words; nothing was clicked")
+            guard let hit else { throw refusal }
+            var direct = place
+            direct.said = Self.texts(of: hit) // controlTexts can include a different control's name.
+            let placeholder = attribute(hit, kAXPlaceholderValueAttribute) as? String
+            guard direct.reachesWebText(query, placeholder: placeholder, enclosing: { enclosingLabel(hit) }) else { throw refusal }
         }
-        try checkHit(before)
+        try checkHit(before, hit: under)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
         func sample() throws -> (ClickPlace, Bool) {
             let hit = hitElement(at: point)
             let still = under.flatMap { was in hit.map { CFEqual(was, $0) } } ?? false
             let current = place(hit: hit, target: target)
-            try checkHit(current)
+            try checkHit(current, hit: hit)
             if named?.requiresWhole == true, !still || current.frame != before.frame { throw changed }
             return (current, still)
         }
@@ -2154,6 +2158,22 @@ enum ThisMac {
         let said = controlTexts(of: hit)
         return ClickPlace(frame: hit.flatMap(frame(of:)), said: said, row: rowTexts(around: hit, said: said),
                           beside: ClickPlace.beside(target, lines: onScreen), lines: linesAt(target), role: hit.flatMap(role))
+    }
+
+    private static func enclosingLabel(_ hit: AXUIElement) -> [String] {
+        var node = hit
+        for _ in 0..<6 {
+            guard let parent = element(attribute(node, kAXParentAttribute)), let role = role(parent),
+                !ClickPlace.wide.contains(role) else { break }
+            if ["AXLink", "AXButton", "AXHeading"].contains(role) {
+                let label = walk(parent, limit: 60)
+                guard label.complete else { return [] }
+                return texts(of: parent) + label.items.filter { $0.role == "AXStaticText" }.flatMap(\.texts)
+            }
+            if FocusGuard.controlRoles.contains(role) { break }
+            node = parent
+        }
+        return []
     }
 
     /// The text of the row a control is in: the nearest thing around it that says more than it does. The buttons

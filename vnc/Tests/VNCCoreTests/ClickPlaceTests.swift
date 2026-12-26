@@ -20,6 +20,23 @@ final class ClickPlaceTests: XCTestCase {
         } catch Stop.changed {}
     }
 
+    func testWebVetoRecognizesTypographyFragmentsAndPlaceholdersButNotCovers() {
+        var hit = ClickPlace(frame: box, said: ["Sam’s non‑stop"], row: [], lines: [], role: "AXStaticText")
+        XCTAssertTrue(hit.reachesWebText("Sam's non-stop"))
+        hit.said = ["Sam's non-stop"]
+        XCTAssertTrue(hit.reachesWebText("Sam’s non‑stop"))
+        hit.said = ["Billing"]
+        XCTAssertTrue(hit.reachesWebText("Billing details") { ["Billing", "details"] })
+        hit.role = "AXTextField"
+        hit.said = []
+        XCTAssertTrue(hit.reachesWebText("Find notes", placeholder: "Find notes"))
+        hit.role = "AXGroup"
+        XCTAssertFalse(hit.reachesWebText("Billing") { ["Billing"] })
+        hit.role = "AXButton"
+        hit.said = ["Delete"]
+        XCTAssertFalse(hit.reachesWebText("Billing") { ["Billing"] })
+    }
+
     func testWordsVisibleThroughAWebCoverDoNotAuthorizeTheHit() {
         var hit = ClickPlace(frame: box, said: ["Billing and licensing"], row: [], lines: ["Billing"], role: "AXLink")
         XCTAssertTrue(hit.reachesWebText("billing"))

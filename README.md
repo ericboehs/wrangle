@@ -644,7 +644,9 @@ even if its name is longer. Every other place must be known to be plain text, no
 
 If neither the screen nor visible names have the words, one plain click can scroll a web page to the only control
 with that name, above or below the view. This needs a complete, loaded page and the actual words, never a sound-alike.
-It scrolls once, reads the screen anew and clicks only if the same control now shows those words and passes the checks
+If the first full page search already found that control out of view, Wrangle reads the screen once without waiting
+for the words to appear. It checks the name again, scrolls once and waits for the control and picture to settle.
+It reads the screen anew and clicks only if the same control now shows those words and passes the checks
 above. If it is covered or has changed, the page stays where it scrolled. The agent does not scroll this way.
 For “click my avatar” or “click my profile picture”, if that first complete page search finds no such name, Wrangle
 Voice hands it to the agent without waiting for those words to appear.

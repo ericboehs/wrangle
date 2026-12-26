@@ -644,7 +644,7 @@ enum ThisMac {
     static var stages = PressTrace()
     static var lapped = Date()
 
-    private static func lap(_ stage: String) {
+    static func lap(_ stage: String) {
         let now = Date()
         stages.add(stage, Int((now.timeIntervalSince(lapped) * 1000).rounded()))
         lapped = now
@@ -775,13 +775,13 @@ enum ThisMac {
                 print("Sounds like: \(String(decoding: near, as: UTF8.self))")
             }
             return outcome.stoppedAt == nil
-        } catch is WebReach.Restart {
+        } catch let restart as WebReach.Restart {
             defer { WebReach.scrolled = nil }
             guard let step = steps.first, case .click(.says(let query), _, _) = step.action else { throw changed }
             var done = false
             defer { if !done { print("Scrolled; left the page there.") } }
-            let fresh = try await capture()
-            WebReach.scrolled?.remember(query, lines: try await read(fresh), display: display, scale: scale)
+            WebReach.scrolled?.remember(query, lines: try await read(restart.picture), display: display, scale: scale)
+            lap("read after scroll")
             // Only the ordinary, fully checked name path, never a fallback to a replacement at the same spot.
             guard let result = try await clickByName(query, step, number: first) else { throw changed }
             done = result
@@ -894,6 +894,7 @@ enum ThisMac {
             onScreen = []
             if WebReach.scrolled != nil { throw VNCTransportError("\(why.rawValue); nothing was clicked") }
             lap("not by name as \(why.rawValue)")
+            if why == .offscreen { certainName = query }
             if why == .portrait, WebReach.scrolled == nil, menuWindows().isEmpty,
                 !SystemDialogs.passwordPrompt(front: expected) {
                 try checkFront()

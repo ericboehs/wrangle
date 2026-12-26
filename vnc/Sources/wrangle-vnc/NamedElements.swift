@@ -233,6 +233,14 @@ enum NamedElements {
         } else if !scrolled, case .failure(let why) = result, why == .kind || why == .several, tree.competingOnPage(query) {
             return .failure(.competing)
         }
+        // A hint to skip waiting for text, never permission to scroll. A second window can
+        // have skipped rows, so read the front document alone if needed. After a whole-screen
+        // miss find() must build a fresh tree and check the destination again.
+        if !scrolled, case .failure(.noName) = result, tree.mayReach(query) {
+            let page = showing.isEmpty && tree.readEntireDocument ? (tree, elements)
+                : walk([window], display: display, query: query, budget: 0.5, document: true)
+            if WebReach().consider(query, tree: page.0, elements: page.1) { return .failure(.offscreen) }
+        }
         switch result {
         case .failure(.noName) where tree.needsPortrait(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }):
             return .failure(.portrait)

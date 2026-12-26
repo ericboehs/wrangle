@@ -76,6 +76,33 @@ final class WebReachTests: XCTestCase {
         XCTAssertNil(page([heading, text(200)]).besideText("billing", loaded: { _ in true }, inert: { _ in true }))
     }
 
+    func testOnlyAnOffscreenWebNameWithNoVisibleMatchPromptsTheEarlySearch() {
+        XCTAssertTrue(page([link(900)]).mayReach("billing"))
+        XCTAssertFalse(page([link(900)]).mayReach("security"))
+        XCTAssertFalse(page([link(900), link(140)]).mayReach("billing"))
+        XCTAssertFalse(page([link(900), link(140)], limit: 3).mayReach("billing"))
+        var other = link(140, name: "Settings")
+        other.help = "View billing"
+        XCTAssertFalse(page([link(900), other]).mayReach("billing"))
+    }
+
+    func testScrollNeedsTwoMatchingFramesAndPicturesAfterMotion() throws {
+        let target = try XCTUnwrap(find(page([link(900)])))
+        let old = Framebuffer(width: 10, height: 10)
+        var new = old
+        new.putImage(x: 4, y: 2, width: 1, height: 1, pixels: [0xFFFFFF])
+        let box = link(220).frame
+        func settled(_ first: CGRect?, _ second: CGRect?, _ a: Framebuffer, _ b: Framebuffer) -> Bool {
+            target.settled(from: old, previous: (first, a), current: (second, b))
+        }
+        XCTAssertFalse(settled(nil, nil, new, new))
+        XCTAssertFalse(settled(target.box, target.box, new, new))
+        XCTAssertFalse(settled(box, box, old, old))
+        XCTAssertFalse(settled(box, box, old, new))
+        XCTAssertFalse(settled(link(221).frame, box, new, new))
+        XCTAssertTrue(settled(box, box, new, new))
+    }
+
     func testOneControlAboveOrBelowTheView() throws {
         let below = try XCTUnwrap(find(page([link(800)])))
         XCTAssertNotNil(find(page([link(-200)])))

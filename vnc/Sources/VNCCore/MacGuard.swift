@@ -64,6 +64,18 @@ public enum FocusGuard {
         return reason("what has the keyboard reads", texts: texts, refused: refused)
     }
 
+    /// A draft may replace text selected even before the agent started. Read the range, not its contents.
+    public static func draftReasons(names: [String], selected: CFRange?) -> [String] {
+        var reasons: [String] = []
+        if AgentPointer.namesSecret(names) {
+            reasons.append("this field may hold a secret (#\(tag(names)))")
+        }
+        if let selected, selected.length > 0 {
+            reasons.append("typing replaces selected text (#\(tag(names + ["\(selected.location):\(selected.length)"])))")
+        }
+        return reasons
+    }
+
     /// The most a quoted risky word may be, so screen text can never write the question.
     public static let quoteLimit = 40
 

@@ -72,7 +72,7 @@ public enum VNCBatch {
 
     /// Parses and validates the whole JSON batch without touching the connection. Any unknown
     /// field or action, missing field, bad value or bad key combo is a usage error.
-    public static func parse(_ json: String, asciiOnly: Bool) throws -> [VNCBatchStep] {
+    public static func parse(_ json: String, asciiOnly: Bool, typedTab: Bool = false) throws -> [VNCBatchStep] {
         guard let data = json.data(using: .utf8),
             let raw = try? JSONSerialization.jsonObject(with: data)
         else { throw VNCUsageError("--batch must be JSON") }
@@ -83,11 +83,11 @@ public enum VNCBatch {
             throw VNCUsageError("--batch takes 1 to \(maxSteps) steps")
         }
         return try list.enumerated().map { index, item in
-            try parseStep(item, number: index + 1, asciiOnly: asciiOnly)
+            try parseStep(item, number: index + 1, asciiOnly: asciiOnly, typedTab: typedTab)
         }
     }
 
-    private static func parseStep(_ item: Any, number: Int, asciiOnly: Bool) throws -> VNCBatchStep {
+    private static func parseStep(_ item: Any, number: Int, asciiOnly: Bool, typedTab: Bool) throws -> VNCBatchStep {
         guard let fields = item as? [String: Any] else {
             throw VNCUsageError("step \(number): must be an object")
         }
@@ -137,7 +137,7 @@ public enum VNCBatch {
             guard let text = fields["text"] as? String else {
                 throw VNCUsageError("step \(number): missing field \"text\"")
             }
-            let runs = try VNCInput.splitTypeText(text, asciiOnly: asciiOnly)
+            let runs = try VNCInput.splitTypeText(text, asciiOnly: asciiOnly, typedTab: typedTab)
             action = .type(text: text, runs: runs)
         case "key":
             guard let combo = fields["key"] as? String else {
@@ -505,7 +505,7 @@ public enum VNCBatchRunner {
                 }
             }
             func missing(_ words: String, find: NamedFind?, frame: Framebuffer?) -> VNCBatchOutcome {
-                let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(words))"
+                let reason = "STOPPED: could not read \(VNCBatchReport.quotedText(words)) on the screen"
                     + (find?.note.map { "; \($0)" } ?? "")
                 report(VNCBatchReport.stepLine(number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
                 return VNCBatchOutcome(completed: completed, stoppedAt: index, finalFrame: frame,

@@ -3,6 +3,16 @@ import XCTest
 @testable import VNCCore
 
 final class LocalBatchTests: XCTestCase {
+    func testOnlyGuardedTypingCanAskAboutTab() throws {
+        let batch = #"[{"action":"type","text":"a\t "}]"#
+        XCTAssertThrowsError(try LocalBatch.parse(batch))
+        let parts = try LocalBatch.parse(batch, guarded: true)
+        guard case .steps(let steps, _) = parts.first, case .type(_, let runs) = steps.first?.action else {
+            return XCTFail("expected typing")
+        }
+        XCTAssertEqual(runs, [.keys([97, Keysyms.tab, 32])])
+    }
+
     func testOpeningsSplitTheStepsAndTheirNumbersGoOn() throws {
         let parts = try LocalBatch.parse(
             #"[{"action":"key","key":"super+t"},{"action":"open","app":"TextEdit"},{"action":"type","text":"hi"},{"action":"click","says":"File"},{"action":"open","url":"https://example.com"}]"#)

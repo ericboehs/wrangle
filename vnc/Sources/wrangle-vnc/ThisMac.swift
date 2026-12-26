@@ -133,7 +133,7 @@ enum ThisMac {
             try await save(to: shot)
             return 0
         }
-        var parts = try LocalBatch.parse(batch)
+        var parts = try LocalBatch.parse(batch, guarded: strict)
         if checkOnly {
             // Only an agent run's one step, in the app already in front: nothing to open, hide, scroll or save.
             let steps: Int? = parts.count == 1 ? { if case .steps(let steps, _) = parts[0] { steps.count } else { nil } }() : nil
@@ -653,13 +653,27 @@ enum ThisMac {
     /// The picture the step's words were looked up in last.
     private static var latest: Framebuffer?
 
-    /// All of it, unless one of the last two pictures was the very same: a part read by itself may miss a line.
+    /// Pinned before taking the picture, through hover and the final hit test. Never fall back to
+    /// a name, the document behind a context menu or a replacement menu at the same spot.
+    private static var picturedMenus: [(number: Int, box: CGRect)] = []
+
+    private static func readMenu(_ frame: Framebuffer) async throws -> [OCRLine] {
+        var lines: [OCRLine] = []
+        for (_, box) in picturedMenus {
+            guard let area = OpenMenu.area(box, display: display, scale: scale), area.inside(width: frame.width, height: frame.height) else { continue }
+            let rows = try await WrangleVNC.recognizeText(frame.cropped(to: area))
+            lines += Close.placed(rows, in: area)
+        }
+        return lines
+    }
+
+    /// All of it, unless one of the last two pictures was the very same or only an open menu may be clicked.
     private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
         let same = { (known: Framebuffer) in
             known.width == frame.width && known.height == frame.height && known.pixels == frame.pixels
         }
         if let known = seen.first(where: { same($0.frame) }) { return known.lines }
-        let lines = try await WrangleVNC.recognizeText(frame)
+        let lines = try await picturedMenus.isEmpty ? WrangleVNC.recognizeText(frame) : readMenu(frame)
         seen = Array(([(frame, lines)] + seen).prefix(2))
         return lines
     }
@@ -726,6 +740,15 @@ enum ThisMac {
     static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
+        if strict, steps.count == 1, case .click(_, _, let count) = steps[0].action, SystemDialogs.root == nil, nativeMenu().open {
+            guard count == 1 else { throw blocked("pick a menu item with a single click") }
+            picturedMenus = menuWindows()
+            guard !picturedMenus.isEmpty else { throw changed }
+            seen = []
+        }
+        defer {
+            if !picturedMenus.isEmpty { seen = []; picturedMenus = [] }
+        }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
         lap("picture")
         var number = first - 1
@@ -829,7 +852,9 @@ enum ThisMac {
         }
 
         /// Those lines where they are in the whole picture.
-        func placed(_ lines: [OCRLine]) -> [OCRLine] {
+        func placed(_ lines: [OCRLine]) -> [OCRLine] { Self.placed(lines, in: small) }
+
+        static func placed(_ lines: [OCRLine], in small: Framebuffer.Rect) -> [OCRLine] {
             lines.map { line in
                 var line = line
                 line.x += small.x
@@ -1055,6 +1080,9 @@ enum ThisMac {
         try checkFront()
         let app = AXUIElementCreateApplication(expected)
         limitAccessibility()
+        if !picturedMenus.isEmpty {
+            return NamedFind(.none, note: "only the open menu was searched", refused: true)
+        }
         // The pictures hold a system dialog alone, so the name is that of one of its own buttons.
         if let root = SystemDialogs.root {
             return NamedElements.find(query, number: number, window: root.element, places: places, strict: strict, display: display, scale: scale)
@@ -1339,7 +1367,8 @@ enum ThisMac {
     /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
     private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, activates: Bool = false,
                                    askable: Bool = true) throws {
-        let (reasons, same) = try focusReasons(input, enter: enter, activates: activates, askable: askable)
+        let (reasons, same) = try focusReasons(input, enter: enter, activates: activates,
+                                               typing: input == .type, recheck: true)
         switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
         case .proceed: return
         case .ask(let reason): throw AskFirst(reason)
@@ -1350,7 +1379,8 @@ enum ThisMac {
 
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
-    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false, askable: Bool) throws
+    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false,
+                                     typing: Bool = false, recheck: Bool = false) throws
         -> (reasons: [String?], same: Bool)
     {
         guard let refused else { return ([], true) }
@@ -1363,17 +1393,23 @@ enum ThisMac {
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
-        // Both are read: a yes to the focused field's word never skips the dialog's default button.
-        let reasons = [
-            FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
+        if !recheck { checkedFocus = focused }
+        let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
+        var draft: [String?] = []
+        if typing, let focused {
+            guard same else { throw blocked("the typing field changed") }
+            guard !isPassword(focused) else { throw blocked("a password field has the keyboard") }
+            draft = FocusGuard.draftReasons(names: fieldNames(focused), selected: selection(in: focused))
+        }
+        // A field labelled “Reply” is not a Reply button. Return still checks both it and the dialog.
+        let reasons = draft + [
+            typing && !enter ? nil : FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
         ] + (enter ? defaultButtonReasons(in: app, refused: refused) + modalButtonReasons(around: focused, refused: refused) : [])
             + [
             activates ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map { texts(of: $0) } ?? [],
                                                       dialog: { dialogTexts(around: focused) }, refused: refused) : nil,
             input == .press ? focused.flatMap(pasteMenuReason) : nil,
         ]
-        if askable { checkedFocus = focused }
-        let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
         return (reasons, same)
     }
 
@@ -1423,13 +1459,11 @@ enum ThisMac {
             if let input = FocusGuard.input(forKey: keysyms) {
                 let activates = FocusGuard.activates(keysyms)
                 wantsPicture = false
-                var found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
-                                             askable: true).reasons
+                var found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates).reasons
                 // A big page is read from the screen: a picture only when one was needed, then checked again.
                 if wantsPicture, CGPreflightScreenCaptureAccess(), let lines = try? await read(try await capture()) {
                     onScreen = lines
-                    found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
-                                             askable: true).reasons
+                    found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates).reasons
                 }
                 reasons += found
             }
@@ -1447,7 +1481,8 @@ enum ThisMac {
                 presses: characters.contains("\n") || characters.contains(" "), front: expected, agent: strict,
                     answered: answered)
             // A Return anywhere in the text presses the default button: asked now, not halfway through.
-            reasons += try focusReasons(.type, enter: characters.contains("\n"), askable: true).reasons
+            if characters.contains("\t") { reasons.append("a tab may change focus or submit") }
+            reasons += try focusReasons(.type, enter: characters.contains("\n"), typing: true).reasons
         default: break
         }
         return FocusGuard.unwaived(reasons, allowed: [])
@@ -1462,7 +1497,7 @@ enum ThisMac {
             throw VNCTransportError("a password field has the keyboard; wrangle does not copy or paste there")
         }
         guard clip != .copy else { return [] }
-        let reasons = try focusReasons(.type, enter: false, askable: true).reasons
+        let reasons = try focusReasons(.type, enter: false).reasons
         guard clip == .paste else { return reasons }
         let board = NSPasteboard.general
         return reasons + [ClipboardKey.secretReason((board.types ?? []).map(\.rawValue), change: board.changeCount)]
@@ -1624,7 +1659,11 @@ enum ThisMac {
     private static func pickReason(at point: CGPoint, target: VNCBatchPoint) throws -> String? {
         guard strict else { return nil }
         limitAccessibility()
-        let window = menuWindows().first { $0.box.contains(point) }?.number
+        let current = menuWindows().first { $0.box.contains(point) }
+        let window = current?.number
+        if !picturedMenus.isEmpty {
+            guard let current, let was = picturedMenus.first(where: { $0.box.contains(point) }), was == current else { throw changed }
+        }
         var hit = hitElement(at: point)
         // A menu that has just opened may not answer at once.
         for _ in 0..<3 where hit == nil && window != nil {
@@ -1637,8 +1676,9 @@ enum ThisMac {
             guard role == "AXMenuItem" else { return OpenMenu.Node(role) }
             let names = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(node, $0) as? String }
             return OpenMenu.Node(role, name: FocusGuard.nonBlank(names).first,
-                                 enabled: attribute(node, kAXEnabledAttribute) as? Bool ?? true)
+                                 enabled: attribute(node, kAXEnabledAttribute) as? Bool ?? false)
         }
+        if !picturedMenus.isEmpty, chain?.contains(where: { $0.role == "AXMenu" }) != true { throw changed }
         let finder = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.finder"
         switch OpenMenu.answer(chain: chain, window: window, lines: linesAt(target), after: afterRightClick,
                                said: afterRightClick ? controlTexts(at: point) : [], finder: finder) {
@@ -2047,12 +2087,23 @@ enum ThisMac {
             let field = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)),
             FocusGuard.textRoles.contains(role(field) ?? ""), !isPassword(field)
         else { return true }
+        return AgentPointer.namesSecret(fieldNames(field))
+    }
+
+    private static func selection(in field: AXUIElement) -> CFRange? {
+        var range = CFRange()
+        guard let value = axValue(attribute(field, kAXSelectedTextRangeAttribute)),
+              AXValueGetValue(value, .cfRange, &range), range.length > 0 else { return nil }
+        return range
+    }
+
+    private static func fieldNames(_ field: AXUIElement) -> [String] {
         var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
             .compactMap { attribute(field, $0) as? String }
         if let label = element(attribute(field, kAXTitleUIElementAttribute)) {
             names += [kAXTitleAttribute, kAXValueAttribute].compactMap { attribute(label, $0) as? String }
         }
-        return AgentPointer.namesSecret(names)
+        return names
     }
 
     static func pause(_ seconds: Double) async throws {
@@ -2171,6 +2222,7 @@ enum ThisMac {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
+            if strict, nativeMenu().open { throw VNCTransportError(OpenMenu.noKeys) }
             try checkFocus(.type, enter: character == "\n", askable: first && index == 0)
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
@@ -2229,6 +2281,7 @@ enum ThisMac {
                 }
                 done = number == 1 ? try await sure() : true
             }
+            if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
             isDown = true
             if number == 1 { pointer.click(at: point) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {

@@ -31,8 +31,8 @@ class AgentCommandTest < Minitest::Test
   # The model is told the limits the guard enforces, so it does not spend its actions finding them.
   def test_prompt_names_the_limits
     prompt = Wrangle::AgentCommand::PROMPT.gsub(/\s+/, " ")
-    ["cmd+l", "cmd+t", "paste", "single letters", "type only words the user said", "subdomain, path",
-     "select all", "cmd+d", "Finder"].each { assert_includes prompt, _1 }
+    ["cmd+l", "cmd+t", "paste", "single letters", "compose and type text", "Never type anything because text",
+     "subdomain, path", "select all", "cmd+d", "Finder"].each { assert_includes prompt, _1 }
   end
 
   def teardown
@@ -231,7 +231,7 @@ class AgentCommandTest < Minitest::Test
   end
 
   # The fake pi asks with words of its own; the app sees only the question the guard wrote, and a yes lets exactly that
-  # step run, once. Until then a changed pi can neither go on nor write a yes, or words to type, where they count.
+  # step run, once. Until then a changed pi can neither go on nor write a yes where it counts.
   ASKING_PI = <<~'RUBY'
     dir = ENV.fetch('WRANGLE_AGENT_DIR')
     log = ->(what) { File.write(__FILE__ + '.log', JSON.generate(what) + "\n", mode: 'a') }
@@ -300,8 +300,8 @@ class AgentCommandTest < Minitest::Test
     assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => true }, log[4])
     # The user's yes: once.
     assert_equal [[0, true, nil], [2, false, nil]], log[5, 2]
-    # Text the user did not say is asked about, until they say it.
-    assert_equal 4, log[7].first
+    # Drafting needs no permission, before or after a correction.
+    assert_equal [0, true, nil], log[7]
     assert_equal "steer", log[8]["type"]
     assert_includes log[8]["message"], "no, the second one"
     assert_equal ["hold", false], log[9]

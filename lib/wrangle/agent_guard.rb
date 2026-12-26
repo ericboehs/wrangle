@@ -11,6 +11,7 @@ require_relative "agent_dialogs"
 require_relative "agent_menus"
 require_relative "clipboard_words"
 require_relative "scroll_phrase"
+require_relative "secrets"
 require_relative "agent_words"
 
 module Wrangle
@@ -291,7 +292,8 @@ module Wrangle
       when "key" then check_key(step["key"], app, bundle)
       when "type"
         ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
-        ask("you did not say this text") unless said?(step["text"])
+        ask("a tab may change focus or submit") if step["text"].include?("\t")
+        ask("this looks like a secret you did not say") if unsaid_secret?(step["text"])
         ask("typing may pick in the menu a right click opened") if @run&.menu
       when "open" then check_open(step)
       when "wheel", "select", "place" then nil
@@ -318,8 +320,14 @@ module Wrangle
       refuse("in Finder #{combo} opens the selected file")
     end
 
-    # Text the agent types must come from the request itself, never from the screen or the clipboard: whole words
-    # only, and never one character, so text cannot be spelled out a letter at a time across steps or calls.
+    # Include formatted card numbers and even the start of a private key, not only a complete block.
+    def unsaid_secret?(text)
+      return false if said?(text)
+
+      text.match?(/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)|-----BEGIN [A-Z ]*PRIVATE KEY-----/i) || Secrets.find(text).any?
+    end
+
+    # Match whole words only, not a single character or a fragment of a longer name.
     def said?(text)
       typed = squash(text)
       return true if typed.empty?

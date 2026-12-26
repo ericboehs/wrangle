@@ -55,6 +55,18 @@ final class MacGuardTests: XCTestCase {
                        "Mail\ncom.apple.mail\nInbox x\nAXButton\n")
     }
 
+    func testDraftsAndChangesOfFocus() {
+        XCTAssertEqual(FocusGuard.draftReasons(names: ["Send a message", "Reply"], selected: nil), [])
+        for field in ["Password", "card-number", "Verification code", "OTP"] {
+            let reasons = FocusGuard.draftReasons(names: [field], selected: nil)
+            XCTAssertEqual(reasons.count, 1)
+            XCTAssertEqual(FocusGuard.verdict(reasons, allowed: [], askable: false), .block(reasons[0]))
+        }
+        let selected = FocusGuard.draftReasons(names: [], selected: CFRange(location: 1, length: 2))
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertNotEqual(selected, FocusGuard.draftReasons(names: [], selected: CFRange(location: 2, length: 2)))
+    }
+
     func testDeleteAndTextNeedATextField() {
         for input in [FocusGuard.Input.erase, .type] {
             XCTAssertNotNil(FocusGuard.refusal(input, role: "AXTable", texts: [], refused: refused))

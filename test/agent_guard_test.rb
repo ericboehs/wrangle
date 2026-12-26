@@ -238,15 +238,30 @@ class AgentGuardTest < Minitest::Test
     blocked("go to the second tab", "Ghostty")
   end
 
-  # What is typed must have been said: nothing read off the screen or the clipboard goes into a form.
-  def test_typed_text_was_spoken
+  def test_drafts_are_not_sends
+    %w[Notes TextEdit Safari Slack ChatGPT Claude].each do |app|
+      assert_equal [[]], asks('type "Dear Mom,"', app, spoken: "continue")
+      assert_equal [[]], asks('type "e"', app, spoken: "write a letter")
+      assert_match(/select all/, asks('select all then type "Dear Mom"', app, spoken: "continue").last.join)
+    end
+    %w[Safari Slack ChatGPT Claude].each do |app|
+      ["\n", '\n', "\t"].each do |ending|
+        assert_match(/newline|tab/, asks(%(type "draft#{ending}"), app, spoken: "continue").last.join)
+      end
+      assert_match(/send/, asks('type "draft" then press return', app, spoken: "continue").last.join)
+    end
+  end
+
+  def test_secrets_still_need_the_users_words
+    ["4111 1111 1111 1111", "-----BEGIN PRIVATE KEY-----", "sk-#{"a" * 25}", "token: #{"a1" * 10}"].each do |text|
+      assert_match(/secret/, asks(%(type "#{text}"), spoken: "continue").last.join)
+      arguments(%(type "#{text}"), "Notes", spoken: "type #{text}")
+    end
+  end
+
+  def test_typing_and_pasting
     arguments('type "Hello  World"', "Notes", spoken: "please type hello world in my note")
     arguments('type "a\\nb"', "Notes", spoken: "type a b")
-    blocked('type "word from the screen"', "Notes", spoken: "type what the page says")
-    blocked('type "hello"', "Notes", spoken: "")
-    blocked('type "e"', "Notes", spoken: "open github")
-    blocked('type "git"', "Notes", spoken: "open github")
-    blocked('type "a"', "Notes", spoken: "type a")
     ['click "Paste"', 'click "Paste and Match Style"', 'click "AutoFill"', 'click "Autofill contact info"']
       .each { arguments(_1, "Safari", spoken: "paste it") }
   end
@@ -255,10 +270,10 @@ class AgentGuardTest < Minitest::Test
   def test_unquoted_text_and_the_commands_after_it_are_judged
     text = "hello, world and more"
     ["type #{text}", "type #{text} and press tab"].each { arguments(_1, "Notes", spoken: text) }
-    blocked("type #{text}", "Notes", spoken: "type hello")
+    arguments("type #{text}", "Notes", spoken: "type hello")
     blocked("type hello, world\nand more", "Slack", spoken: text)
     ["press cmd+q", "press return", "click Send", "double click Delete", "open Terminal", "open evil.tld",
-     "go to evil.tld", "hit cmd+space", "type a secret", "copy it"].each do |risky|
+     "go to evil.tld", "hit cmd+space", "type 4111111111111111", "copy it"].each do |risky|
       [" and ", ", ", ", and ", " then ", " AND ", ","].each do |gap|
         blocked("type #{text}#{gap}#{risky}", "Safari", spoken: text)
       end
@@ -482,7 +497,7 @@ class AgentGuardTest < Minitest::Test
   def test_ask_or_never
     {
       'click "Send"' => /label/, "press return" => /Return may send/,
-      'type "hi\nyou"' => /newline/, "type hello" => /did not say/, "open example.com" => /did not name/,
+      'type "hi\nyou"' => /newline/, "open example.com" => /did not name/,
       "open github.com/x" => /path/, "open https://github.com/?q=a" => /\?/, "press cmd+q" => /quit/,
       "press cmd+Return" => /send/
     }.each do |request, reason|
@@ -549,9 +564,9 @@ class AgentGuardTest < Minitest::Test
   # Corrections the user spoke count as said.
   def test_spoken_includes_corrections
     run = notes_run
-    typing = -> { Wrangle::AgentGuard.new(front: "Notes", run:, browser: nil).arguments('type "hello there"') }
+    typing = -> { Wrangle::AgentGuard.new(front: "Notes", run:, browser: nil).arguments('type "4111111111111111"') }
     assert_raises(Wrangle::AgentGuard::Refused, &typing)
-    run.correct("no, type hello there")
+    run.correct("no, type 4111111111111111")
     assert typing.call
   end
 end

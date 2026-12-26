@@ -92,7 +92,7 @@ public enum LocalBatch {
         }
     }
 
-    public static func parse(_ json: String) throws -> [LocalPart] {
+    public static func parse(_ json: String, guarded: Bool = false) throws -> [LocalPart] {
         guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)), let list = raw as? [[String: Any]]
         else { throw VNCUsageError("--batch must be a JSON list of steps") }
         guard (1...VNCBatch.maxSteps).contains(list.count) else {
@@ -103,7 +103,7 @@ public enum LocalBatch {
         func flush(before number: Int) throws {
             guard !pending.isEmpty else { return }
             let data = try JSONSerialization.data(withJSONObject: pending)
-            let steps = try VNCBatch.parse(String(decoding: data, as: UTF8.self), asciiOnly: false)
+            let steps = try VNCBatch.parse(String(decoding: data, as: UTF8.self), asciiOnly: false, typedTab: guarded)
             let first = number - pending.count
             for (offset, step) in steps.enumerated() {
                 switch step.action {

@@ -178,7 +178,7 @@ public enum VNCInput {
     /// pasted. `asciiOnly` pastes Latin-1 too: a server that turns keysyms into physical keys (QEMU)
     /// has no key for an accented letter. An unsupported control character is still a usage error.
     public static func splitTypeText(
-        _ text: String, paste: Bool = false, asciiOnly: Bool = false
+        _ text: String, paste: Bool = false, asciiOnly: Bool = false, typedTab: Bool = false
     ) throws -> [TypeRun] {
         if paste { return text.isEmpty ? [] : [.paste(text)] }
         var runs: [TypeRun] = []
@@ -206,9 +206,10 @@ public enum VNCInput {
                 index += 2
                 continue
             }
-            if character == "\n" || character == "\r" {
+            // Only the guarded Mac agent asks before a Tab and rechecks focus afterwards.
+            if character == "\n" || character == "\r" || (typedTab && character == "\t") {
                 flushPaste()
-                keys.append(Keysyms.return)
+                keys.append(character == "\t" ? Keysyms.tab : Keysyms.return)
                 index += 1
                 continue
             }

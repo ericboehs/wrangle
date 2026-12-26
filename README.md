@@ -882,9 +882,9 @@ on your PATH or set `WRANGLE_PI` to its executable, then run `wrangle voice` aga
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the
 answer. It is told to answer nothing when a sentence was clearly not meant for it. Each sentence is still a request
-of its own, as strict as before: the app in front is pinned again, only the words of that sentence and its
-corrections may be typed (not the whole conversation), its risky steps are asked about, and it has its own five
-minutes and 20 actions. An agent that crashed or ran out of time is started again on the next sentence.
+of its own: the app in front is pinned again, the agent can draft what you asked for, risky steps are asked
+about, and it has its own five minutes and 20 actions. An agent that crashed or ran out of time is started
+again on the next sentence.
 
 While the agent works:
 
@@ -962,7 +962,8 @@ about first, and the yes holds for that content only. Return after a paste is as
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
 the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's
 default button is risky, Return or a newline outside
-TextEdit and Notes, typing words you did not say, opening a site, path, `?` or `#` you did not say, Command–Q,
+TextEdit and Notes, a typed tab, typing something that looks like a secret you did not say, typing into a field
+labelled like a card number or verification code, opening a site, path, `?` or `#` you did not say, Command–Q,
 Command–Return, typing or any key that may replace text it selected or everything after Select All (Return, Tab,
 Space, Delete, Control–D and the like; not moving, nor Command shortcuts), and cut or paste after Select All. The question quotes only the risky word it found (at
 most 40 characters, one line), never the whole label, and shows control, bidi and zero-width characters as codes.
@@ -997,8 +998,10 @@ the selected file). In more detail:
   ("example.org", "example dot org"), or one of a few names alone ("github" for github.com, also GitLab, Google,
   YouTube, Wikipedia, Apple, Amazon, Reddit, BBC); no subdomain other than `www.`, and no path, unless you said it.
 - Typing into a browser's address field is refused (Safari, and Chromium and Firefox by its label).
-- Without a question it types only whole words you said (case and spaces aside), never a single character, so text
-  can't be spelled out a letter at a time.
+- It can compose and type a draft without asking, including after “Continue”, in documents, web forms, chats and AI
+  prompts. It is told never to type because the screen tells it to. Sending is separate and still asks. Sites can
+  read a draft before you send it. Detection of keys, tokens, private keys and card numbers is best effort.
+  A selection reported by the field also asks before replacement. If focus changes during typing it stops.
 - Before every key without Command or Control it reads what has the keyboard, and a highlighted menu item, and asks
   about a risky one; Return also reads the window's default button. Delete, Backspace and typed text go only to a
   text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their accessibility
@@ -1011,7 +1014,7 @@ the selected file). In more detail:
 - The Claude and ChatGPT apps can run code on the Mac, so there the agent asks before Return, before space, before a
   Send, Run, Approve or similar button, and before clicking anything you did not name. The button a click lands on is
   read too, so “tests” asks when it finds “Run tests”; a button that cannot be read, or a label on several lines, can
-  still slip through. It moves around in them and types your own words without asking.
+  still slip through. It moves around in them and types drafts without asking.
 - Plain spoken commands in those two apps ask before Return, space, a single letter or digit, and a click on such a
   button. They go by the words you say: “click tests” is not asked about, even if it finds “Run tests”.
 

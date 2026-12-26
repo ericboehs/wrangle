@@ -7,6 +7,8 @@
   Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
 
 ### Changed
+- The voice agent can compose and type a draft without asking, including after “Continue”. Sending, replacing
+  selected text and typing an unspoken secret still need approval.
 - Voice treats “hmm”, “okay, thanks”, “bye” and the like as silence unless you’re answering a question. They no
   longer start or steer the agent on Mac or show an error on Linux.
 - When an exact web link would beat a longer phrase, Wrangle checks for stray words drawn just outside the link too.

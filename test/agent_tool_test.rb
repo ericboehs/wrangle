@@ -370,7 +370,9 @@ class AgentToolTest < Minitest::Test
     assert_empty @calls
     status, _, err = run_tool("type #{"word " * 120}", spoken: "word " * 120)
     assert_equal 0, status, err
-    status, _, err = run_tool("type #{"word " * 120}")
+    status, _, err = run_tool("type #{"word " * 120}", spoken: "continue")
+    assert_equal 0, status, err
+    status, _, err = run_tool("type #{"word " * 120}4111111111111111")
     assert_equal 2, status
     assert_includes err, "too long to show"
   end

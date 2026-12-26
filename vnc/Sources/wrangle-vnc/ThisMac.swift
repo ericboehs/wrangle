@@ -133,7 +133,7 @@ enum ThisMac {
             try await save(to: shot)
             return 0
         }
-        var parts = try LocalBatch.parse(batch)
+        var parts = try LocalBatch.parse(batch, guarded: strict)
         if checkOnly {
             // Only an agent run's one step, in the app already in front: nothing to open, hide, scroll or save.
             let steps: Int? = parts.count == 1 ? { if case .steps(let steps, _) = parts[0] { steps.count } else { nil } }() : nil
@@ -1367,7 +1367,8 @@ enum ThisMac {
     /// `askable`: nothing of the step has been sent yet, so the agent may put a risky label to the user instead.
     private static func checkFocus(_ input: FocusGuard.Input, enter: Bool = false, activates: Bool = false,
                                    askable: Bool = true) throws {
-        let (reasons, same) = try focusReasons(input, enter: enter, activates: activates, askable: askable)
+        let (reasons, same) = try focusReasons(input, enter: enter, activates: activates,
+                                               typing: input == .type, recheck: true)
         switch FocusGuard.verdict(reasons, allowed: allowedAsks, askable: askable, same: same) {
         case .proceed: return
         case .ask(let reason): throw AskFirst(reason)
@@ -1378,7 +1379,8 @@ enum ThisMac {
 
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
-    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false, askable: Bool) throws
+    private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false,
+                                     typing: Bool = false, recheck: Bool = false) throws
         -> (reasons: [String?], same: Bool)
     {
         guard let refused else { return ([], true) }
@@ -1391,17 +1393,23 @@ enum ThisMac {
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
         }
-        // Both are read: a yes to the focused field's word never skips the dialog's default button.
-        let reasons = [
-            FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
+        if !recheck { checkedFocus = focused }
+        let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
+        var draft: [String?] = []
+        if typing, let focused {
+            guard same else { throw blocked("the typing field changed") }
+            guard !isPassword(focused) else { throw blocked("a password field has the keyboard") }
+            draft = FocusGuard.draftReasons(names: fieldNames(focused), selected: selection(in: focused))
+        }
+        // A field labelled “Reply” is not a Reply button. Return still checks both it and the dialog.
+        let reasons = draft + [
+            typing && !enter ? nil : FocusGuard.reason("what has the keyboard reads", texts: focused.map { texts(of: $0) } ?? [], refused: refused),
         ] + (enter ? defaultButtonReasons(in: app, refused: refused) + modalButtonReasons(around: focused, refused: refused) : [])
             + [
             activates ? FocusGuard.dialogReason("what has the keyboard reads", control: focused.map { texts(of: $0) } ?? [],
                                                       dialog: { dialogTexts(around: focused) }, refused: refused) : nil,
             input == .press ? focused.flatMap(pasteMenuReason) : nil,
         ]
-        if askable { checkedFocus = focused }
-        let same = focused.flatMap { now in checkedFocus.map { CFEqual(now, $0) } } ?? false
         return (reasons, same)
     }
 
@@ -1451,13 +1459,11 @@ enum ThisMac {
             if let input = FocusGuard.input(forKey: keysyms) {
                 let activates = FocusGuard.activates(keysyms)
                 wantsPicture = false
-                var found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
-                                             askable: true).reasons
+                var found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates).reasons
                 // A big page is read from the screen: a picture only when one was needed, then checked again.
                 if wantsPicture, CGPreflightScreenCaptureAccess(), let lines = try? await read(try await capture()) {
                     onScreen = lines
-                    found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates,
-                                             askable: true).reasons
+                    found = try focusReasons(input, enter: keysyms.last == Keysyms.return, activates: activates).reasons
                 }
                 reasons += found
             }
@@ -1475,7 +1481,8 @@ enum ThisMac {
                 presses: characters.contains("\n") || characters.contains(" "), front: expected, agent: strict,
                     answered: answered)
             // A Return anywhere in the text presses the default button: asked now, not halfway through.
-            reasons += try focusReasons(.type, enter: characters.contains("\n"), askable: true).reasons
+            if characters.contains("\t") { reasons.append("a tab may change focus or submit") }
+            reasons += try focusReasons(.type, enter: characters.contains("\n"), typing: true).reasons
         default: break
         }
         return FocusGuard.unwaived(reasons, allowed: [])
@@ -1490,7 +1497,7 @@ enum ThisMac {
             throw VNCTransportError("a password field has the keyboard; wrangle does not copy or paste there")
         }
         guard clip != .copy else { return [] }
-        let reasons = try focusReasons(.type, enter: false, askable: true).reasons
+        let reasons = try focusReasons(.type, enter: false).reasons
         guard clip == .paste else { return reasons }
         let board = NSPasteboard.general
         return reasons + [ClipboardKey.secretReason((board.types ?? []).map(\.rawValue), change: board.changeCount)]
@@ -2080,12 +2087,23 @@ enum ThisMac {
             let field = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)),
             FocusGuard.textRoles.contains(role(field) ?? ""), !isPassword(field)
         else { return true }
+        return AgentPointer.namesSecret(fieldNames(field))
+    }
+
+    private static func selection(in field: AXUIElement) -> CFRange? {
+        var range = CFRange()
+        guard let value = axValue(attribute(field, kAXSelectedTextRangeAttribute)),
+              AXValueGetValue(value, .cfRange, &range), range.length > 0 else { return nil }
+        return range
+    }
+
+    private static func fieldNames(_ field: AXUIElement) -> [String] {
         var names = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute]
             .compactMap { attribute(field, $0) as? String }
         if let label = element(attribute(field, kAXTitleUIElementAttribute)) {
             names += [kAXTitleAttribute, kAXValueAttribute].compactMap { attribute(label, $0) as? String }
         }
-        return AgentPointer.namesSecret(names)
+        return names
     }
 
     static func pause(_ seconds: Double) async throws {
@@ -2204,6 +2222,7 @@ enum ThisMac {
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
+            if strict, nativeMenu().open { throw VNCTransportError(OpenMenu.noKeys) }
             try checkFocus(.type, enter: character == "\n", askable: first && index == 0)
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")

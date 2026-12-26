@@ -108,7 +108,7 @@ class AgentSessionTest < Minitest::Test
     assert_includes prompt, "spoken conversation"
     assert_includes prompt, Wrangle::AgentSession::SILENT
     refute_includes prompt, "nothing you answer can be replied to"
-    assert_includes prompt, "type only words the user said"
+    assert_includes prompt, "compose and type text"
     assert_equal "screen,act,draw", args[args.index("--tools") + 1]
     assert_equal ["--model", "test/model"], args.last(2)
   end

@@ -7,12 +7,12 @@ require "fileutils"
 module Wrangle
   # `wrangle agent --session`: one pi for a whole voice session, so a later sentence can refer to an earlier one
   # ("no, the other one"). Each sentence is a request of its own, as strict as a `wrangle agent` run: the app in
-  # front is pinned again, only its words (and its corrections) may be typed, its risky steps are asked about,
+  # front is pinned again, it may compose text but its risky steps are asked about,
   # and it has its own time and hold limits. A request that times out ends the session's pi; the app starts a new
   # one for the next sentence.
   #
   # In (one JSON object a line): `request {id, text, app, sounds}` (`sounds`: names on the screen that sound like the
-  # words of a click that are not there; the user did not say them, so they may not be typed), and as
+  # words of a click that are not there; not part of what the user said), and as
   # for --protocol `answer`, `say`, `hold`, `resume`,
   # `stop` (only the current request). End of input ends the session. Out: as for --protocol, and `done` or
   # `failed` once per request, after everything it ran has exited; every line about a request carries its id as

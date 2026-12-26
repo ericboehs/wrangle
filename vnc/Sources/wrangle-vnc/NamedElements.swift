@@ -202,8 +202,8 @@ enum NamedElements {
         guard let hit, isReached(picked, by: hit, display: display) else {
             throw VNCTransportError("something else is over what has that name; nothing was clicked")
         }
-        // What a row or a card says beside the name, such as a message, is not the name's.
-        let box = NamedTree.holdsMore(tree.nodes[0].role) ? shown : tree.nodes[0].frame
+        // What a row or a card says beside the name, such as a message, is not the name's. The agent asks about it.
+        let box = NamedTree.holdsMore(tree.nodes[0].role) && !ThisMac.strict ? shown : tree.nodes[0].frame
         return (picked.texts + tree.texts(of: index).filter { !picked.texts.contains($0) }, box.isEmpty ? shown : box)
     }
 

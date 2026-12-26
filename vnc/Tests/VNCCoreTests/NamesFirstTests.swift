@@ -393,6 +393,23 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertTrue(try reasons([line("Delete", x: 105)]).contains { $0.contains("also says \"Delete\"") })
     }
 
+    func testOnlyFirstStepTriesNamesEarlyAndAMissStillPolls() async throws {
+        let steps = try VNCBatch.parse(#"[{"action":"click","says":"Billing"}]"#, asciiOnly: false)
+        for first in [1, 2] {
+            let frame = Framebuffer(width: 600, height: 200)
+            var sheet = frame
+            sheet.putImage(x: 0, y: 0, width: 600, height: 200, pixels: Array(repeating: 0xFFFFFFFF, count: 120000))
+            var events: [String] = []
+            let result = try await VNCBatchRunner.run(
+                steps: steps, baseline: frame, state: nil, lastPointer: nil, firstNumber: first,
+                send: { _, _ in events.append("send") }, refresh: { events.append("poll"); return sheet },
+                pace: { _ in }, report: { _ in }, recognize: { $0.pixels == frame.pixels ? [] : [self.line("Billing")] },
+                named: { _, _, _ in events.append("name"); return NamedFind(.none) }, certainName: "Billing")
+            XCTAssertEqual(result.completed, 1)
+            XCTAssertEqual(events, first == 1 ? ["name", "poll", "send"] : ["poll", "send"])
+        }
+    }
+
     func testHoverRiskStopsTheBatchWithoutHandingItOn() async throws {
         let frame = Framebuffer(width: 600, height: 200)
         let step = try VNCBatch.parse(#"[{"action":"click","says":"Billing","number":2,"button":"right"}]"#, asciiOnly: false)

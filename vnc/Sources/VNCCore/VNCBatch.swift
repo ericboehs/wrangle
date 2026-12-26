@@ -515,15 +515,27 @@ public enum VNCBatchRunner {
             if let query {
                 guard let recognize else { throw VNCUsageError("says needs text recognition") }
                 let startFrame = current ?? baseline
-                let resolution = try await resolveSays(
+                let early = firstNumber == 1 && steps.count == 1 && named != nil && certainName == query
+                    && step.number == nil && previousStepFrame == nil
+                var resolution = try await resolveSays(
                     query: query, number: step.number, frame: startFrame, previousFrame: previousStepFrame,
                     recognize: recognize, refresh: refresh, refreshQuick: refreshQuick, reviewExact: reviewExact,
-                    certainName: steps.count == 1 && named != nil && certainName == query)
-                var decision = resolution.decision
+                    certainName: early)
                 var find: NamedFind?
+                if early, resolution.decision == .none, let named, case .click = step.action {
+                    let quick = try await named(query, nil, [])
+                    if quick.decision == .none && !quick.refused {
+                        // The sheet may not have appeared yet. Resume normal polling and resolution.
+                        resolution = try await resolveSays(query: query, frame: startFrame, previousFrame: nil,
+                            recognize: recognize, refresh: refresh, refreshQuick: refreshQuick, reviewExact: reviewExact)
+                    } else {
+                        find = quick
+                    }
+                }
+                var decision = find?.decision ?? resolution.decision
                 // The words are nowhere to be read, or in several places: what the app calls its controls may tell.
                 // A number counts the places on the screen; only when there are none does it count the names.
-                if let named, step.number == nil || decision == .none, case .click = step.action {
+                if find == nil, let named, step.number == nil || decision == .none, case .click = step.action {
                     switch decision {
                     case .found: break
                     case .none:

@@ -802,7 +802,7 @@ enum ThisMac {
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
         // A toolbar icon will not acquire a printed label by waiting two seconds. A page or a menu that may
         // still be opening still gets the full wait. The ordinary name, picture and control checks follow.
-        if agentClick, !afterRightClick, picturedMenus.isEmpty, SystemDialogs.shown == nil,
+        if opening, first == 1, agentClick, !afterRightClick, picturedMenus.isEmpty, SystemDialogs.shown == nil,
             let bundle = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier,
             ["com.apple.Notes", "com.apple.finder", "com.apple.TextEdit"].contains(bundle),
             case .click(.says(let words), 1, 1) = steps[0].action {
@@ -846,7 +846,7 @@ enum ThisMac {
                     lap("waited")
                     defer { lap("names") }
                     return try await findNamed($0, number: $1, places: $2)
-                }, certainName: certainName)
+                }, certainName: opening ? certainName : nil)
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
             // Nor after a direct press before it: whoever takes over would do that again.
             unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty

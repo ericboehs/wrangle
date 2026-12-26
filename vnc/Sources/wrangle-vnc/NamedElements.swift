@@ -198,7 +198,8 @@ enum NamedElements {
     }
 
     /// The one control on a page that the words can mean, with nothing over it. Reads all windows of the app that may show.
-    static func certain(_ query: String, in app: AXUIElement, stack: [CGRect], display: CGRect) -> Result<Picked, NamesDecline> {
+    static func certain(_ query: String, in app: AXUIElement, stack: [CGRect], display: CGRect,
+                        rivals: inout [CGRect]) -> Result<Picked, NamesDecline> {
         picked = nil
         sounded = nil
         near = []
@@ -224,6 +225,9 @@ enum NamedElements {
             }
             // A second one that nothing shows, such as a folded menu's, is no rival.
             if seen.contains(where: { one in seen.contains { $0 != one && tree.nodes[$0].role == tree.nodes[one].role } }) {
+                if why == .several, seen.allSatisfy({ tree.nodes[$0].enabled && tree.nodes[$0].role == "AXLink" }) {
+                    rivals = tree.inOrder(seen).compactMap { tree.nodes[$0].shown }
+                }
                 return .failure(.contested)
             }
         }

@@ -633,7 +633,7 @@ link, button, checkbox, tab or lone text label that has the words, and nothing o
 phrases, one control can win only when its whole name and all the text read on it match: “comments” over “47 comments”.
 In that case, unexplained marks just beside the control stop the click too.
 If two links or two buttons in sight have that name, or the drawing cannot settle the tie, Wrangle stops and numbers the
-places it can read.
+places it can read. If the screen reader misses one of two short links, Wrangle can list their boxes by name instead.
 A lone label must match exactly under the point. Other cells in its row may hold plain text, like an amount or status,
 but no other control or unspoken risk. The whole row is checked again before the click. The control must also show
 the words, unless it is an icon. Other doubts before the mouse moves go to a full screen read. For a unique control

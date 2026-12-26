@@ -878,8 +878,9 @@ enum ThisMac {
         }
         remark = nil
         (isDown, hasArrived) = (false, false)
+        var rivals: [CGRect] = []
         do {
-            let target = try await aim(query, step)
+            let target = try await aim(query, step, rivals: &rivals)
             try await send(step, to: target)
             SystemDialogs.end()
             print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false, point: target)
@@ -905,7 +906,13 @@ enum ThisMac {
             if why == .contested || why == .competing || wholeBox != nil {
                 // Report the same places an ordinal counts, without letting an isolated OCR line
                 // override two controls, or a failed check of what the exact one actually draws.
-                let places = VNCSays.places(query: query, in: try await read(capture()))
+                let picture = try await capture()
+                var places = VNCSays.places(query: query, in: try await read(picture))
+                let byName = places.count < 2 && !rivals.isEmpty
+                if byName {
+                    let boxes = NamesFirst.rivalPlaces(query, boxes: rivals, display: display, scale: scale, picture: picture)
+                    if boxes.count > 1 { places = boxes }
+                }
                 // Its close picture did not read, but the whole one has just those words on it, and only there.
                 if why == .contested, let wholeBox, case .found(let one) = VNCSays.choose(matches: places, previous: []), one.exact,
                     wholeBox.contains(CGPoint(x: one.centerX, y: one.centerY)) {
@@ -915,7 +922,8 @@ enum ThisMac {
                 // Several in sight are for the user or the agent to tell apart; one that draws something else is not.
                 unfound = places.count > 1 && [.contested, .competing].contains(why)
                     && !SystemDialogs.passwordPrompt(front: expected)
-                let more = places.count > 1 ? "say which by its number" : "say more of the words"
+                // A numbered click counts screen text first, which may omit one of these boxes.
+                let more = places.count > 1 && !byName ? "say which by its number" : "say more of the words"
                 print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: true,
                     reason: "STOPPED: more than one control may mean that; \(more)"))
                 if places.count > 1 { VNCBatchReport.numberedLines(places).forEach { print($0) } }
@@ -929,7 +937,7 @@ enum ThisMac {
     }
 
     /// Finds the control, reads what is drawn on it, and returns where to click.
-    private static func aim(_ query: String, _ step: VNCBatchStep) async throws -> VNCBatchPoint {
+    private static func aim(_ query: String, _ step: VNCBatchStep, rivals: inout [CGRect]) async throws -> VNCBatchPoint {
         // What can be captured is looked up while the page is read. That takes no picture.
         let content = Task.detached { try await Shareable.now() }
         // Load Vision during the accessibility walk, without reading any screen content.
@@ -943,7 +951,7 @@ enum ThisMac {
         wake(app)
         let stack = windows().filter { $0[kCGWindowOwnerPID as String] as? pid_t == expected }.map(bounds)
         let all = MacCursor.displays.reduce(CGRect.null) { $0.union($1) }
-        let found = NamedElements.certain(query, in: app, stack: stack, display: all)
+        let found = NamedElements.certain(query, in: app, stack: stack, display: all, rivals: &rivals)
         limitAccessibility(to: nil)
         lap("by name")
         let picked = try found.get()

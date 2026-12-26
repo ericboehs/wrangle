@@ -305,6 +305,16 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(check([line("Billing"), line("Delete", x: 250, confidence: 0.3)]), .risky)
     }
 
+    func testTwoShortLinksCanBeListedFromTheirOwnBoxesButNotABlankTwin() {
+        let view = at(-300, 0, 300, 100)
+        let boxes = [at(-280, 10, 50, 20), at(-200, 10, 50, 20), at(-100, 10, 50, 20), at(0, 10, 50, 20)]
+        let screen = picture([at(50, 30, 70, 16), at(210, 30, 70, 16)])
+        let places = NamesFirst.rivalPlaces("Billing", boxes: boxes, display: view, scale: 2, picture: screen)
+        XCTAssertEqual(places.map(\.x), [40, 200])
+        XCTAssertEqual(places.map(\.w), [100, 100])
+        XCTAssertEqual(places.map(\.text), ["Billing", "Billing"])
+    }
+
     func testOnlyOtherPageElementsCanAccountForDrawingBesideTheLink() throws {
         let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"]),
                                                           Item("AXStaticText", ["Billing"], in: at(50, 100, 48))])

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- Two visible links with the same name can now both be listed even if only one was read on the screen.
 - When an exact web link would beat a longer phrase, Wrangle checks for stray words drawn just outside the link too.
 - A web click can skip the wait for words that the page puts out of view, and end the scroll wait once the control
   and picture stand still.

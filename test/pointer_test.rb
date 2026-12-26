@@ -10,9 +10,9 @@ class PointerTest < Minitest::Test
   end
 
   def test_glide_duration_defaults_and_reads_the_env
-    assert_equal 350, Wrangle::Pointer.milliseconds({})
+    assert_equal 0, Wrangle::Pointer.milliseconds({})
     assert_equal 120, Wrangle::Pointer.milliseconds({ "WRANGLE_POINTER_MS" => "120" })
-    assert_equal 350, Wrangle::Pointer.milliseconds({ "WRANGLE_POINTER_MS" => "fast" })
+    assert_equal 0, Wrangle::Pointer.milliseconds({ "WRANGLE_POINTER_MS" => "fast" })
   end
 
   def test_a_point_that_is_not_a_number_is_never_glided_to

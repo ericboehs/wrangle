@@ -1,14 +1,14 @@
 import Foundation
 
 /// What the watcher's overlay (lib/wrangle/macos/overlay.swift) is told while `this-mac` works: its blue pointer
-/// glides to a click, and a caption shows keys and typed text. The overlay is a program of its own, whose windows
+/// jumps to a click, and a caption shows keys and typed text. The overlay is a program of its own, whose windows
 /// take no clicks and no focus. Purely visual: nothing here posts input, and with no overlay every line is dropped.
 public struct AgentPointer: Sendable {
     let path: String
     let enabled: Bool
     /// With WRANGLE_POINTER_WARP=1 there is no blue pointer: the real one goes to the click by itself.
     let glides: Bool
-    /// How long a glide takes, and so how long a click waits for it.
+    /// How long a glide takes, and so how long a click waits for it. By default it jumps there, and nothing waits.
     public let milliseconds: Int
     /// The overlay was started for this very request, so its first line may wait a moment for it.
     let starting: Bool
@@ -18,7 +18,7 @@ public struct AgentPointer: Sendable {
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("wrangle-overlay.fifo").path
         enabled = environment["WRANGLE_SHOW_POINTER"] != "0"
         glides = environment["WRANGLE_POINTER_WARP"] != "1"
-        milliseconds = min(max(environment["WRANGLE_POINTER_MS"].flatMap { Int($0) } ?? 350, 0), 2000)
+        milliseconds = min(max(environment["WRANGLE_POINTER_MS"].flatMap { Int($0) } ?? 0, 0), 2000)
         starting = environment["WRANGLE_OVERLAY_STARTING"] == "1"
     }
 
@@ -47,7 +47,7 @@ public struct AgentPointer: Sendable {
     public func rest() { if glides { send("rest") } }
 
     public func click(at point: CGPoint) { send("click \(Int(point.x.rounded())) \(Int(point.y.rounded()))") }
-    /// A press by accessibility: the pointer glides there, ripples and is gone after a second, and nobody waits for it.
+    /// A press by accessibility: the pointer goes there, ripples and is gone after a second, and nobody waits for it.
     public func press(at point: CGPoint) {
         send("\(glides ? "press" : "click") \(Int(point.x.rounded())) \(Int(point.y.rounded()))")
     }

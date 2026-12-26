@@ -83,19 +83,22 @@ module Wrangle
       pending
     end
 
-    # Whether the user has corrected the request, as `wrangle agent` tells the tool. While they speak it
-    # waits to know: a noise or a "hmm" changes nothing. A correction stays one, and it counts as one too once
+    # In the tool: whether the user has corrected what it was asked for, as `wrangle agent` tells it. While they speak
+    # it waits to know: a noise or a "hmm" changes nothing. A correction stays one, and it counts as one too once
     # `wrangle agent` can no longer tell.
     def held?
       while !@corrected && @input&.wait_readable(@held ? nil : 0)
         case @input.gets&.strip
-        when "hold" then @held = true
+        when "hold" then @held = @waited = true
         when "resume" then @held = false
         when "corrected", nil then @corrected = true
         end
       end
       @corrected || @held
     end
+
+    # In the tool, once: whether it waited since the last call of this.
+    def take_waited = @waited.tap { @waited = false }
 
     def pin(name, bundle)
       @pins += [[name, bundle]]

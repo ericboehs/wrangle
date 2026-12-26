@@ -215,7 +215,8 @@ module Wrangle
     def finish
       return unless @request
 
-      end_tool if @request[:halted]
+      # Also one still waiting: nothing of a request runs once it is over.
+      end_tool
       release_pointer
       hold(false)
       @failure ? failed(@failure) : reply

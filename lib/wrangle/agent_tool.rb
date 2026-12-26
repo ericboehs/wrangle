@@ -71,6 +71,7 @@ module Wrangle
     # a question it asks with exactly one of those reasons, never what it always refuses.
     def step(guard, checked, index, approved)
       return paused(index) if @run.held?
+      return changed(index) if changed?(guard, checked, index)
       return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
       err, status, asked = answered(guard, checked, approved)
@@ -214,6 +215,17 @@ module Wrangle
       @run.ask(from: index, nonce:, digest: guard.digest(step, index, nonce, reasons), reasons:,
                selected: step.selected, question:, detail:, done: done(index))
       ASK
+    end
+
+    # While it waited the user may have gone to another window: a yes was for the one before.
+    def changed?(guard, checked, index)
+      @run.take_waited && guard.digest(checked, index, "") != @guard.call.digest(checked, index, "")
+    end
+
+    def changed(index)
+      puts "Paused before step #{index + 1}: the window changed while the user spoke. That step and the rest were " \
+           "not done; look again before going on. #{done(index)}".strip
+      PAUSED
     end
 
     def paused(index)

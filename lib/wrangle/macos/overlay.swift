@@ -3,10 +3,10 @@
 // never posts input. Events arrive one per line on a FIFO:
 //
 //   click X Y          ripple at a screen point (top-left origin, like CGEvent/AX)
-//   move X Y [MS]      the agent's own pointer glides there over MS (default 350); it fades out
+//   move X Y [MS]      the agent's own pointer jumps there, or glides over MS; it fades out
 //                      after 5s without a move, and your real cursor never moves
-//   press X Y          a press by accessibility, with no mouse: the agent's pointer glides there in
-//                      150 ms, ripples on arrival and fades after 1s
+//   press X Y          a press by accessibility, with no mouse: the agent's pointer jumps there,
+//                      ripples and fades after 1s
 //   rest               the agent's pointer fades out now, or once its last ripple has gone
 //   keys TEXT          caption at the bottom of the screen, e.g. "⏎ Return" or "final.txt"
 //   scroll up|down     an animated mouse beside the pointer while the page scrolls
@@ -16,7 +16,7 @@
 //
 // With WRANGLE_OVERLAY_CURSOR=1 it also draws an arrow wherever the cursor is. A VM's window
 // (Tart) shows the host's cursor, not the guest's, so a watcher would otherwise see the click
-// ripples land but never the pointer that glides to them. Off by default: on a Mac whose real
+// ripples land but never the pointer that goes to them. Off by default: on a Mac whose real
 // cursor is visible it would draw a second one.
 //
 //   overlay FIFO_PATH
@@ -52,7 +52,7 @@ final class OverlayView: NSView {
     var cursorTimer: Timer?
 
     // The agent's own pointer: a blue Mac arrow with a blue light beneath it, drawn here so the
-    // user's cursor is never taken. It glides from where it was to each target and fades away
+    // user's cursor is never taken. It goes from where it was to each target and fades away
     // after agentIdleSeconds without a move.
     var agentFrom = CGPoint.zero
     var agentTo: CGPoint?
@@ -108,9 +108,9 @@ final class OverlayView: NSView {
     func moveAgent(to target: CGPoint, milliseconds: Double, idle: TimeInterval = OverlayView.agentIdleSeconds) {
         let now = ProcessInfo.processInfo.systemUptime
         let visible = agentOpacity(now) > 0.01
-        // A hidden pointer reappears a short way up and left of the target rather than flying in
+        // A hidden pointer that glides reappears a short way up and left of the target rather than flying in
         // from wherever it last vanished.
-        agentFrom = visible ? agentPosition(now) : CGPoint(x: target.x - 40, y: target.y - 28)
+        agentFrom = milliseconds <= 0 ? target : visible ? agentPosition(now) : CGPoint(x: target.x - 40, y: target.y - 28)
         agentTo = target
         agentIdle = idle
         agentStart = now
@@ -360,7 +360,7 @@ final class OverlayView: NSView {
             let numbers = rest.split(separator: " ").compactMap { Double($0) }
             if numbers.count >= 2 {
                 Self.focus = CGPoint(x: numbers[0], y: numbers[1])
-                moveAgent(to: local(CGPoint(x: numbers[0], y: numbers[1])), milliseconds: numbers.count > 2 ? numbers[2] : 350)
+                moveAgent(to: local(CGPoint(x: numbers[0], y: numbers[1])), milliseconds: numbers.count > 2 ? numbers[2] : 0)
                 needsDisplay = true // the caption and panel may move to this screen
             }
         case "press":
@@ -368,7 +368,7 @@ final class OverlayView: NSView {
             if numbers.count >= 2 {
                 let point = CGPoint(x: numbers[0], y: numbers[1])
                 Self.focus = point
-                moveAgent(to: local(point), milliseconds: 150, idle: 1)
+                moveAgent(to: local(point), milliseconds: 0, idle: 1)
                 click(local(point))
                 needsDisplay = true
             }

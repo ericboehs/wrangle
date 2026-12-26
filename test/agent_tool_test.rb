@@ -345,6 +345,25 @@ class AgentToolTest < Minitest::Test
     assert_equal 1, @calls.size
   end
 
+  # Yes to "Send" in one window, then another one came to the front while they spoke.
+  def test_a_yes_is_not_for_another_window
+    @answers << ["", "Ask: the text there reads \"Send\"\n", Status.new(4)]
+    front = ["Mail", "com.apple.mail", "Draft to Bob"]
+    run_tool('click "Send"', front:)
+    say_yes
+    @user.puts "hold"
+    mac = tool(front:)
+    @calls.clear
+    status = nil
+    waiting = Thread.new { capture_io { status = mac.run('click "Send"', 0) }.first }
+    refute waiting.join(0.2)
+    front[2] = "Letter to the boss"
+    @user.puts "resume"
+    assert_includes waiting.value, "the window changed"
+    assert_equal Wrangle::AgentTool::PAUSED, status
+    assert_empty @calls
+  end
+
   # Also when they had finished before the step did.
   def test_a_correction_or_the_end_of_input_pauses
     @user.puts "hold", "resume", "hold", "corrected", "resume"

@@ -376,6 +376,11 @@ final class App: NSObject {
         if case let .question(_, shown, _, _) = before {
             sound = desk.spoke(since: shown) ? .playing("Wrangle Voice") : soundWatch.during(shown, heard.ended)
         }
+        // Words the speech model could not read may have been a correction: the agent waits for the next ones.
+        if heard.words.isEmpty, before == .working(.agent), let note = Hearing.shared.take() {
+            appNote = note
+            apply(session.userInput())
+        }
         let effects = session.heard(heard, sound: sound)
         var timing = ""
         if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question, sound: \(sound))" }

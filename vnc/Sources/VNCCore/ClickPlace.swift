@@ -40,6 +40,7 @@ public struct ClickPlace: Equatable, Sendable {
 
     /// Pixels can show a link through a transparent cover. The page or a nameless container answering for
     /// the hit is not the link. This is a veto only: an agreeing name never replaces reading the pixels.
+    /// `enclosing`: each whole label of the link, button or heading around a fragment of text.
     public func reachesWebText(_ query: String, placeholder: String? = nil, enclosing: () -> [String] = { [] }) -> Bool {
         guard let role, !Self.wide.contains(role), let frame, !frame.isEmpty else { return false }
         func fold(_ text: String) -> String {
@@ -53,7 +54,7 @@ public struct ClickPlace: Equatable, Sendable {
         }
         // Only an inline fragment may borrow the rest of its label, never an unrelated control.
         guard role == "AXStaticText", own.contains(where: { NamedTree.match($0, wanted) != nil }) else { return false }
-        return NamedTree.match(wanted, fold(enclosing().joined(separator: " "))) != nil
+        return NamedTree.match(wanted, anyOf: enclosing().map(fold)) != nil
     }
 
     /// The lines level with a point, other than the one it is on, left to right.

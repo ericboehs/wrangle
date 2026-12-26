@@ -121,6 +121,18 @@ final class VNCSaysTests: XCTestCase {
         for query in ["Delete all", "all forever"] {
             XCTAssertTrue(VNCSays.adjacent(query, in: boxes) { _, _ in true }.isEmpty)
         }
+        let pair = Array(boxes.prefix(2))
+        XCTAssertEqual(VNCSays.adjacent("Delete all", in: pair) { _, _ in true }.count, 1)
+        // The third overlaps by a pixel, stands off a little, or sits a little lower.
+        for (x, y) in [(107, 20), (130, 20), (120, 26)] {
+            let third = line("forever", x: x, y: y, w: 48, h: 12)
+            XCTAssertTrue(VNCSays.adjacent("Delete all", in: pair + [third]) { _, _ in true }.isEmpty)
+        }
+        // A title above, or a text far along the row, is another one.
+        for (x, y) in [(0, 6), (200, 20)] {
+            let other = line("Title", x: x, y: y, w: 48, h: 14)
+            XCTAssertEqual(VNCSays.adjacent("Delete all", in: pair + [other]) { _, _ in true }.count, 1)
+        }
     }
 
     func testAdjacentLabelsCountAlongsideOrdinaryMatchesAndMustStillBeThere() {

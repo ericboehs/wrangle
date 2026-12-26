@@ -147,21 +147,49 @@ public enum ClickEffect {
         }
     }
 
-    /// Give a fading caret time to return to an already read picture. Never ignore a thin change.
-    /// Nil means verified; otherwise the latest strip still needs the ordinary text checks.
-    public static func unreadStrip(_ strip: Framebuffer, known: Framebuffer, first: Framebuffer,
-                                   patience: Duration = .milliseconds(600), capture: () async throws -> Framebuffer,
-                                   isolation: isolated (any Actor)? = #isolation) async throws -> Framebuffer? {
+    public enum Strip: Sendable {
+        /// As it was read, at the first look.
+        case same
+        /// As it was read, but only after a wait: every other check has to be made again.
+        case returned
+        /// The latest picture, which still needs the ordinary text checks.
+        case unread(Framebuffer)
+
+        public var isSame: Bool { if case .same = self { true } else { false } }
+        public var hasReturned: Bool { if case .returned = self { true } else { false } }
+        public var toRead: Framebuffer? { if case .unread(let picture) = self { picture } else { nil } }
+    }
+
+    /// Give a fading caret time to return to an already read picture. Never ignore a thin change, and wait for
+    /// nothing wider than a caret (`width` pixels): words that swap back and forth are no caret.
+    public static func strip(_ strip: Framebuffer, known: Framebuffer, first: Framebuffer, width: Int,
+                             patience: Duration = .milliseconds(600), capture: () async throws -> Framebuffer,
+                             isolation: isolated (any Actor)? = #isolation) async throws -> Strip {
         let deadline = ContinuousClock.now + patience
         var current = strip
+        var waited = false
         while !alike(current, known) {
-            if current.width == first.width, current.height == first.height, current.pixels == first.pixels { return nil }
+            if current.width == first.width, current.height == first.height, current.pixels == first.pixels { break }
             let next = ContinuousClock.now + .milliseconds(40)
-            guard next <= deadline else { return current }
+            guard next <= deadline, changedWidth(current, known) <= width || changedWidth(current, first) <= width
+            else { return .unread(current) }
             try await Task.sleep(until: next, clock: .continuous)
+            waited = true
             current = try await capture()
         }
-        return nil
+        return waited ? .returned : .same
+    }
+
+    /// From the leftmost to the rightmost changed pixel.
+    static func changedWidth(_ one: Framebuffer, _ other: Framebuffer) -> Int {
+        guard one.width == other.width, one.height == other.height, one.width > 0 else { return .max }
+        var (left, right) = (Int.max, -1)
+        for index in one.pixels.indices where one.pixels[index] != other.pixels[index]
+            && differs(one.pixels[index], other.pixels[index]) {
+            left = min(left, index % one.width)
+            right = max(right, index % one.width)
+        }
+        return right < 0 ? 0 : right - left + 1
     }
 
     /// Whether two pictures of the same place look the same.

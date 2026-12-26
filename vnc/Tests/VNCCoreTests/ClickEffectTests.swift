@@ -30,17 +30,32 @@ final class ClickEffectTests: XCTestCase {
         let thin = screen([.init(x: 41, y: 40, width: 1, height: 18)])
         for returned in [first, known] {
             var captures = 0
-            let unread = try await ClickEffect.unreadStrip(thin, known: known, first: first) {
+            let strip = try await ClickEffect.strip(thin, known: known, first: first, width: 4) {
                 captures += 1
                 return returned
             }
-            XCTAssertNil(unread)
+            // Never "same": the wait was long enough for anything else to change.
+            XCTAssertTrue(strip.hasReturned)
             XCTAssertEqual(captures, 1)
         }
-        let unread = try await ClickEffect.unreadStrip(thin, known: known, first: first, patience: .zero) {
+        let same = try await ClickEffect.strip(known, known: known, first: first, width: 4) {
+            XCTFail("nothing to wait for"); return first
+        }
+        XCTAssertTrue(same.isSame)
+        let late = try await ClickEffect.strip(thin, known: known, first: first, width: 4, patience: .zero) {
             XCTFail("past deadline"); return first
         }
-        XCTAssertEqual(unread?.pixels, thin.pixels)
+        XCTAssertEqual(late.toRead?.pixels, thin.pixels)
+    }
+
+    func testWordsThatSwapBackAreNoCaret() async throws {
+        let first = screen()
+        for box in [Framebuffer.Rect(x: 40, y: 40, width: 5, height: 18), .init(x: 40, y: 40, width: 60, height: 18)] {
+            let strip = try await ClickEffect.strip(screen([box]), known: first, first: first, width: 4) {
+                XCTFail("waited for it"); return first
+            }
+            XCTAssertEqual(strip.toRead?.pixels, screen([box]).pixels)
+        }
     }
 
     func testTheSamePictureIsNoChange() {

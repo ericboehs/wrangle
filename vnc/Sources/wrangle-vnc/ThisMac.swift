@@ -1650,7 +1650,9 @@ enum ThisMac {
     {
         limitAccessibility()
         let hit = hitElement(at: point)
-        let said = controlTexts(at: point)
+        var said = controlTexts(at: point)
+        // A word inside a link or button that says more: the press is for all of "Delete Billing details".
+        if let hit, role(hit) == "AXStaticText" { said += enclosing(hit, in: ["AXLink", "AXButton"]).labels }
         let control = FocusGuard.controlWords(said: said, lines: linesAt(target))
         let menuItem = hit.flatMap { hit in
             [hit] + [element(attribute(hit, kAXParentAttribute))].compactMap { $0 }
@@ -2011,7 +2013,7 @@ enum ThisMac {
             var direct = place
             direct.said = Self.texts(of: hit) // controlTexts can include a different control's name.
             let placeholder = attribute(hit, kAXPlaceholderValueAttribute) as? String
-            guard direct.reachesWebText(query, placeholder: placeholder, enclosing: { enclosingLabel(hit) }) else { throw refusal }
+            guard direct.reachesWebText(query, placeholder: placeholder, enclosing: { enclosingLabels(hit) }) else { throw refusal }
         }
         try checkHit(before, hit: under)
         let dialog = SystemDialogs.target
@@ -2104,10 +2106,18 @@ enum ThisMac {
                     strip = try await capture(only: area)
                 }
                 if agent {
-                    guard let unread = try await ClickEffect.unreadStrip(strip, known: known, first: first, capture: {
+                    let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: {
                         try await capture(only: area)
-                    }) else { break }
-                    strip = unread
+                    })
+                    if now.isSame { break }
+                    if let unread = now.toRead { strip = unread }
+                    if now.hasReturned {
+                        guard reads < 2 else { throw changed }
+                        reads += 1
+                        // From before the wait: what happened since is not the click's doing.
+                        lastLook = nil
+                        return false
+                    }
                 } else if ClickEffect.alike(strip, known) { break }
                 lap("strip changed")
                 // Re-reading a strip alone cannot prove the two fragments still belong to that row.
@@ -2160,20 +2170,30 @@ enum ThisMac {
                           beside: ClickPlace.beside(target, lines: onScreen), lines: linesAt(target), role: hit.flatMap(role))
     }
 
-    private static func enclosingLabel(_ hit: AXUIElement) -> [String] {
+    /// Each label of the nearest link, button or heading around a hit: its own texts, and what it shows as one.
+    private static func enclosingLabels(_ hit: AXUIElement) -> [String] {
+        let (label, complete) = enclosing(hit, in: ["AXLink", "AXButton", "AXHeading"])
+        return complete ? label : []
+    }
+
+    /// Quick, as it is also asked right before a press.
+    private static func enclosing(_ hit: AXUIElement, in roles: Set<String>) -> (labels: [String], complete: Bool) {
+        let budget = readDeadline
+        readDeadline = min(budget, Date().addingTimeInterval(0.3))
+        defer { readDeadline = budget }
         var node = hit
         for _ in 0..<6 {
-            guard let parent = element(attribute(node, kAXParentAttribute)), let role = role(parent),
+            guard !expired, let parent = element(attribute(node, kAXParentAttribute)), let role = role(parent),
                 !ClickPlace.wide.contains(role) else { break }
-            if ["AXLink", "AXButton", "AXHeading"].contains(role) {
+            if roles.contains(role) {
                 let label = walk(parent, limit: 60)
-                guard label.complete else { return [] }
-                return texts(of: parent) + label.items.filter { $0.role == "AXStaticText" }.flatMap(\.texts)
+                let shown = label.items.filter { $0.role == "AXStaticText" }.flatMap(\.texts).joined(separator: " ")
+                return (texts(of: parent) + [shown], label.complete)
             }
             if FocusGuard.controlRoles.contains(role) { break }
             node = parent
         }
-        return []
+        return ([], !expired)
     }
 
     /// The text of the row a control is in: the nearest thing around it that says more than it does. The buttons

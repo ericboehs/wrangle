@@ -26,7 +26,9 @@ final class ClickPlaceTests: XCTestCase {
         hit.said = ["Sam's non-stop"]
         XCTAssertTrue(hit.reachesWebText("Sam’s non‑stop"))
         hit.said = ["Billing"]
-        XCTAssertTrue(hit.reachesWebText("Billing details") { ["Billing", "details"] })
+        XCTAssertTrue(hit.reachesWebText("Billing details") { ["Billing details"] })
+        // Words of two labels are no label.
+        XCTAssertFalse(hit.reachesWebText("Billing details") { ["Billing", "details"] })
         hit.role = "AXTextField"
         hit.said = []
         XCTAssertTrue(hit.reachesWebText("Find notes", placeholder: "Find notes"))

@@ -151,12 +151,20 @@ public enum VNCSays {
             return gap >= 0 && gap <= left.h && right.h > 0 && right.w > 0 && left.h > 0 && left.w > 0
                 && abs(left.y * 2 + left.h - right.y * 2 - right.h) <= min(left.h, right.h) / 2
         }
+        // Another box on the row close to the pair may be the rest of the label: "Delete", "all", "forever".
+        func more(_ box: OCRLine, _ left: OCRLine, _ right: OCRLine) -> Bool {
+            guard box != left, box != right else { return false }
+            let level = [left, right].contains { side in
+                (min(box.y + box.h, side.y + side.h) - max(box.y, side.y)) * 4 >= min(box.h, side.h)
+            }
+            return level && max(box.x - right.x - right.w, left.x - box.x - box.w) <= 2 * max(left.h, right.h)
+        }
         return lines.compactMap { left in
             let prefix = normalize(left.text) + " "
             guard wanted.hasPrefix(prefix), left.h > 0, left.w > 0 else { return nil }
             let neighbours = lines.filter { follows($0, left) }
             guard neighbours.count == 1, let right = neighbours.first, prefix + normalize(right.text) == wanted,
-                !lines.contains(where: { follows(left, $0) || follows($0, right) }),
+                !lines.contains(where: { more($0, left, right) }),
                 sameRow(left, right) else { return nil }
             return OCRLine(text: left.text + " " + right.text, confidence: min(left.confidence, right.confidence),
                            x: left.x, y: left.y, w: left.w, h: left.h)

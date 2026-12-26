@@ -774,7 +774,8 @@ enum ThisMac {
         // A toolbar icon will not acquire a printed label by waiting two seconds. A page or a menu that may
         // still be opening still gets the full wait. The ordinary name, picture and control checks follow.
         if agentClick, !afterRightClick, picturedMenus.isEmpty, SystemDialogs.shown == nil,
-            !Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier),
+            let bundle = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier,
+            ["com.apple.Notes", "com.apple.finder", "com.apple.TextEdit"].contains(bundle),
             case .click(.says(let words), 1, 1) = steps[0].action {
             certainName = words
         }

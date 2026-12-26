@@ -315,9 +315,15 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(places.map(\.text), ["Billing", "Billing"])
     }
 
+    func testOverflowingTextInTheLinkItselfStopsEvenTheWholeScreenFallback() {
+        let cancel = Item("AXStaticText", ["Cancel"], in: at(30, 100, 60))
+        let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"]), Item("AXGroup", holds: [cancel])])
+        let tree = walk(page([exact, link("Billing archive", in: at(100, 200))]))
+        XCTAssertEqual(why("billing", tree), .contested)
+    }
+
     func testOnlyOtherPageElementsCanAccountForDrawingBesideTheLink() throws {
-        let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"]),
-                                                          Item("AXStaticText", ["Billing"], in: at(50, 100, 48))])
+        let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"])])
         let separator = Item("AXStaticText", [" | "], in: at(259, 100, 11))
         let tree = walk(page([exact, separator, link("Billing archive", in: at(270, 100))]))
         let chosen = try target("billing", tree)

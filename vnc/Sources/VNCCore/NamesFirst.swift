@@ -164,6 +164,14 @@ extension NamedTree {
             requiresWhole = true
         }
         if requiresWhole {
+            // WebKit can expose words in an overflowing SVG as text *inside* the link.
+            // Do not let a full reading that misses them overrule this evidence.
+            let frame = nodes[control].frame
+            let band = frame.insetBy(dx: -min(20, frame.height * 2 / 3), dy: 0)
+            if inside.contains(where: { i in
+                guard nodes[i].role == "AXStaticText", let text = nodes[i].shown else { return false }
+                return text.intersects(band) && text.intersection(frame).isEmpty
+            }) { return .failure(.contested) }
             // Safari can give a link's title only on its text leaf. Never promote one exact part
             // of a longer title, a help string, or an icon whose name can't be checked in pixels.
             let names = FocusGuard.nonBlank(inside.flatMap { nodes[$0].names + [nodes[$0].value] })

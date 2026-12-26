@@ -174,12 +174,14 @@ enum NamedElements {
         let showing = NamesFirst.uncovered(others.map { ThisMac.frame(of: $0) ?? .null }, by: front, stack: stack).map { others[$0] }
         let (tree, elements) = walk([window] + showing, display: display, query: query, budget: 0.5)
         switch tree.certain(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }) {
-        case .failure(let why): return .failure(why)
+        case .failure(let why):
+            if [.several, .risky, .disabled, .kind].contains(why), tree.contested(query) { return .failure(.contested) }
+            return .failure(why)
         case .success(let target):
             let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
                                texts: tree.texts(of: target.index), target: target)
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
-            else { return .failure(.covered) }
+            else { return .failure(target.requiresWhole ? .contested : .covered) }
             return .success(found)
         }
     }

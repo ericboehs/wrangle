@@ -792,6 +792,7 @@ enum ThisMac {
     private struct Close {
         let query: String
         let wordless: Bool
+        let requiresWhole: Bool
         let labelPoint: CGPoint?
         /// In pixels of the whole picture.
         let box: CGRect
@@ -807,10 +808,11 @@ enum ThisMac {
         @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil) async throws -> [OCRLine] {
             let picture = strip.cropped(to: part)
             // Text that cannot be read is no refusal: the other way reads it anew.
-            guard let lines = try? await WrangleVNC.recognizeText(picture) else { throw NamesDecline.unread }
             let inside = (resized ?? box).offsetBy(dx: -Double(small.x), dy: -Double(small.y))
+            guard let crop = requiresWhole ? NamesFirst.isolated(inside, in: picture) : picture,
+                let lines = try? await WrangleVNC.recognizeText(crop) else { throw NamesDecline.unread }
             if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale,
-                                           wordless: wordless, labelPoint: labelPoint) { throw why }
+                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole) { throw why }
             return lines
         }
 
@@ -851,7 +853,7 @@ enum ThisMac {
     /// the text on it is read. All checks of a click by the mouse follow. Nil when the screen is to be read as ever;
     /// nothing was clicked then.
     static func clickByName(_ query: String, _ step: VNCBatchStep, number: Int) async throws -> Bool? {
-        guard onlyClick, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
+        guard onlyClick, step.number == nil, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
         webClick = true
         defer {
             if leadUntil != nil, !isDown { pointer.rest() }
@@ -875,6 +877,16 @@ enum ThisMac {
             NamedElements.picked = nil
             onScreen = []
             lap("not by name as \(why.rawValue)")
+            if why == .contested || close?.requiresWhole == true {
+                // Report the same places an ordinal counts, without letting an isolated OCR line
+                // override two controls, or a failed check of what the exact one actually draws.
+                let places = VNCSays.places(query: query, in: try await read(capture()))
+                let more = places.count > 1 ? "say which by its number" : "say more of the words"
+                print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: true,
+                    reason: "STOPPED: more than one control may mean that; \(more)"))
+                if places.count > 1 { VNCBatchReport.numberedLines(places).forEach { print($0) } }
+                return false
+            }
             return nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)
@@ -919,10 +931,13 @@ enum ThisMac {
         guard let strip = try? await capture(only: areas.strip) else { throw NamesDecline.noPicture }
         lap("strip")
         let label = CGPoint(x: point.x - areas.small.x, y: point.y - areas.small.y)
-        var now = Close(query: query, wordless: target.wordless, labelPoint: target.requiresLabel ? label : nil,
+        var now = Close(query: query, wordless: target.wordless, requiresWhole: target.requiresWhole,
+                        labelPoint: target.requiresLabel || target.requiresWhole ? label : nil,
                         box: box, small: areas.small, strip: areas.strip, first: strip)
         let lines: [OCRLine]
-        do { lines = try await now.read(strip) } catch NamesDecline.unread {
+        do { lines = try await now.read(strip) } catch where target.requiresWhole {
+            throw NamesDecline.contested
+        } catch NamesDecline.unread {
             if !target.requiresLabel, max(target.box.width, target.box.height) <= 64 { certainName = query }
             throw NamesDecline.unread
         }
@@ -959,6 +974,10 @@ enum ThisMac {
         if let box = frame(of: picked.control), ClickPlace.resized(box, target.box, at: point) {
             resized = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
                              width: box.width * scale, height: box.height * scale)
+        }
+        if close.requiresWhole {
+            let box = close.box.offsetBy(dx: 0, dy: -Double(close.strip.y))
+            guard resized == nil, NamesFirst.unchangedBeside(box, before: close.first, after: strip) else { throw NamesDecline.changed }
         }
         let lines = try await close.read(strip, resized: resized)
         guard ClickPlace.stillLevel(nil, alike: false, at: VNCBatchPoint(x: x - close.small.x, y: y), was: close.lines, now: lines)
@@ -1796,10 +1815,12 @@ enum ThisMac {
         let before = place(hit: under, target: target)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
-        func sample() -> (ClickPlace, Bool) {
+        func sample() throws -> (ClickPlace, Bool) {
             let hit = hitElement(at: point)
             let still = under.flatMap { was in hit.map { CFEqual(was, $0) } } ?? false
-            return (place(hit: hit, target: target), still)
+            let current = place(hit: hit, target: target)
+            if named?.requiresWhole == true, !still || current.frame != before.frame { throw changed }
+            return (current, still)
         }
         if pointer.leads { mouse.hide() }
         if let leadUntil {
@@ -1808,7 +1829,7 @@ enum ThisMac {
             try await pause(Double(pointer.milliseconds) / 1000)
         }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
-        let (there, same) = sample()
+        let (there, same) = try sample()
         guard there.same(as: before, element: same, alike: alike) else { throw changed }
         try checkFront()
         hasArrived = true
@@ -1836,7 +1857,7 @@ enum ThisMac {
         }
         guard shows == (origin, scale) else { throw changed }
         if let query { alike = ClickPlace.several(query, was, onScreen) }
-        let (hovered, still) = sample()
+        let (hovered, still) = try sample()
         guard hovered.hovered(from: before, element: still, alike: alike, at: point) else { throw changed }
         arrived = before
         defer { arrived = nil }
@@ -1879,7 +1900,7 @@ enum ThisMac {
             }
             // Last, as it is the quickest: a row may have come while that picture was taken.
             try checkFront()
-            let (now, element) = sample()
+            let (now, element) = try sample()
             // Also with the first record, so that small changes do not add up.
             guard now.hovered(from: hovered, element: element, alike: alike, at: point),
                 now.hovered(from: before, element: element, alike: alike, at: point), now.provable(element: element)

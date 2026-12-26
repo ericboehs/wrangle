@@ -631,9 +631,11 @@ On a web page a click that is the whole request goes by the mouse too, but the c
 name first, and only the screen's text on that control is read. That takes a page that has loaded and was read whole, one
 link, button, checkbox, tab or lone text label that has the words, and nothing over it. If the words also occur in longer
 phrases, one control can win only when its whole name and all the text read on it match: “comments” over “47 comments”.
+In that case, unexplained marks just beside the control stop the click too.
 If two links or two buttons in sight have that name, or the drawing cannot settle the tie, Wrangle stops and numbers the
-places it can read.
-A lone label must match exactly under the point, and in a row or cell the whole row is checked. The control must also show
+places it can read. If the screen reader misses one of two short links, Wrangle can list their boxes by name instead.
+A lone label must match exactly under the point. Other cells in its row may hold plain text, like an amount or status,
+but no other control or unspoken risk. The whole row is checked again before the click. The control must also show
 the words, unless it is an icon. Other doubts before the mouse moves go to a full screen read. For a unique control
 no larger than 64 × 64 points whose text was unclear, one full read without the words is enough to look up its name
 again. A change of target after the mouse moves stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
@@ -643,7 +645,9 @@ even if its name is longer. Every other place must be known to be plain text, no
 
 If neither the screen nor visible names have the words, one plain click can scroll a web page to the only control
 with that name, above or below the view. This needs a complete, loaded page and the actual words, never a sound-alike.
-It scrolls once, reads the screen anew and clicks only if the same control now shows those words and passes the checks
+If the first full page search already found that control out of view, Wrangle reads the screen once without waiting
+for the words to appear. It checks the name again, scrolls once and waits for the control and picture to settle.
+It reads the screen anew and clicks only if the same control now shows those words and passes the checks
 above. If it is covered or has changed, the page stays where it scrolled. The agent does not scroll this way.
 For “click my avatar” or “click my profile picture”, if that first complete page search finds no such name, Wrangle
 Voice hands it to the agent without waiting for those words to appear.

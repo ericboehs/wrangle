@@ -16,6 +16,7 @@ enum NamedElements {
         /// unclear may be over it.
         var target: NamedTarget?
         var beside: WebText?
+        var neighbours: [CGRect] = []
     }
 
     static var picked: Picked?
@@ -197,7 +198,8 @@ enum NamedElements {
     }
 
     /// The one control on a page that the words can mean, with nothing over it. Reads all windows of the app that may show.
-    static func certain(_ query: String, in app: AXUIElement, stack: [CGRect], display: CGRect) -> Result<Picked, NamesDecline> {
+    static func certain(_ query: String, in app: AXUIElement, stack: [CGRect], display: CGRect,
+                        rivals: inout [CGRect]) -> Result<Picked, NamesDecline> {
         picked = nil
         sounded = nil
         near = []
@@ -223,6 +225,9 @@ enum NamedElements {
             }
             // A second one that nothing shows, such as a folded menu's, is no rival.
             if seen.contains(where: { one in seen.contains { $0 != one && tree.nodes[$0].role == tree.nodes[one].role } }) {
+                if why == .several, seen.allSatisfy({ tree.nodes[$0].enabled && tree.nodes[$0].role == "AXLink" }) {
+                    rivals = tree.inOrder(seen).compactMap { tree.nodes[$0].shown }
+                }
                 return .failure(.contested)
             }
         }
@@ -233,13 +238,21 @@ enum NamedElements {
         } else if !scrolled, case .failure(let why) = result, why == .kind || why == .several, tree.competingOnPage(query) {
             return .failure(.competing)
         }
+        // A hint to skip waiting for text, never permission to scroll. A second window can
+        // have skipped rows, so read the front document alone if needed. After a whole-screen
+        // miss find() must build a fresh tree and check the destination again.
+        if !scrolled, case .failure(.noName) = result, tree.mayReach(query) {
+            let page = showing.isEmpty && tree.readEntireDocument ? (tree, elements)
+                : walk([window], display: display, query: query, budget: 0.5, document: true)
+            if WebReach().consider(query, tree: page.0, elements: page.1) { return .failure(.offscreen) }
+        }
         switch result {
         case .failure(.noName) where tree.needsPortrait(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }):
             return .failure(.portrait)
         case .failure(let why): return .failure(why)
         case .success(let target):
             let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
-                               texts: tree.texts(of: target.index), target: target, beside: beside)
+                               texts: tree.texts(of: target.index), target: target, beside: beside, neighbours: tree.neighbours(of: target))
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
             else { return .failure(target.requiresWhole ? .contested : .covered) }

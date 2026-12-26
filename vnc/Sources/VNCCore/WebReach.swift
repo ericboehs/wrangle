@@ -1,6 +1,13 @@
 import CoreGraphics
 
 extension NamedTarget {
+    /// AX may report the destination before the picture moves. Require both to have
+    /// moved and then stood still before ending the usual wait early.
+    public func settled(from old: Framebuffer, previous: (CGRect?, Framebuffer), current: (CGRect?, Framebuffer)) -> Bool {
+        guard let frame = current.0, frame.minY != box.minY, frame.size == box.size, previous.0 == frame else { return false }
+        return ClickEffect.alike(previous.1, current.1) && !ClickEffect.alike(old, current.1)
+    }
+
     /// The checked crop must still read the words. The whole picture rules out a second place.
     public func accountsForScroll(_ places: [CGPoint]) -> Bool {
         !wordless && places.count <= 1 && places.allSatisfy(box.contains)
@@ -14,6 +21,18 @@ extension NamedTarget {
 
 extension NamedTree {
     public var readEntireDocument: Bool { complete && !skippedRows && !hollow }
+
+    /// Is it worth completing the document search now? Check visible names in *all*
+    /// the windows first. Only beyond() on the full document can justify skipping a wait.
+    public func mayReach(_ query: String) -> Bool {
+        guard complete, !hollow, !awaitsPage else { return false }
+        var candidate = false
+        for (i, node) in nodes.enumerated() where Self.match(query, anyOf: node.names + [node.value, node.help]) != nil {
+            if node.shown != nil { return false }
+            if ancestors(of: i).contains(where: { nodes[$0].role == "AXWebArea" }) { candidate = true }
+        }
+        return candidate
+    }
 
     /// A hypothetical view of the entire document, for deciding whether to scroll, never where to click.
     public func beyond(_ query: String, loaded: (Int) -> Bool, collapsed: (Int) -> Bool) -> NamedTarget? {

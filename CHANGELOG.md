@@ -5,6 +5,11 @@
 ### Changed
 - Voice treats “hmm”, “okay, thanks”, “bye” and the like as silence unless you’re answering a question. They no
   longer start or steer the agent on Mac or show an error on Linux.
+- Two visible links with the same name can now both be listed even if only one was read on the screen.
+- When an exact web link would beat a longer phrase, Wrangle checks for stray words drawn just outside the link too.
+- A web click can skip the wait for words that the page puts out of view, and end the scroll wait once the control
+  and picture stand still.
+- A web click can take the quick way to an exact label in a table row with other plain text cells.
 - Plain web clicks start the blue pointer while checking the drawing. A lone text label can take the same shortcut as a
   link. An unreadable icon with a unique name no longer has to wait for its name to appear as text on the screen.
 

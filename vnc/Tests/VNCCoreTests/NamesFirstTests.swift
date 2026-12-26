@@ -164,6 +164,30 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertNotNil(why("billing", walk(page([Item("AXCell", holds: [Item("AXStaticText", ["Billing details"])])]))))
     }
 
+    func testInvoiceRowChecksOtherCellsButAimsOnlyAtTheText() throws {
+        let query = "invoice 1042"
+        func row(_ other: Item, x: Double = 120) -> Item {
+            let leaf = Item("AXStaticText", [query], in: at(x, 100, 100))
+            return Item("AXRow", in: at(100, 100, 600), holds: [
+                Item("AXCell", holds: [leaf]), Item("AXCell", in: at(300, 100), holds: [other]),
+                Item("AXCell", in: at(500, 100), holds: [Item("AXStaticText", ["Paid"], in: at(500, 100))]),
+            ])
+        }
+        let amount = Item("AXStaticText", ["$108"], in: at(300, 100))
+        let chosen = try target(query, walk(page([row(amount)])))
+        XCTAssertEqual(chosen.point, CGPoint(x: 170, y: 115))
+        XCTAssertEqual(chosen.box.width, 600)
+        XCTAssertTrue(walk([row(amount)]).stands(chosen, query))
+        XCTAssertFalse(walk([row(amount, x: 190)]).stands(chosen, query))
+        for role in ["AXLink", "AXButton", "AXCheckBox", "AXTextField", "AXGroup"] {
+            let changed = row(Item(role, ["$108"]))
+            XCTAssertNotNil(why(query, walk(page([changed]))))
+            XCTAssertFalse(walk([changed]).stands(chosen, query))
+        }
+        XCTAssertEqual(why(query, walk(page([row(Item("AXStaticText", ["$108"], help: "Delete"))]))), .risky)
+        XCTAssertNotNil(why(query, walk(page([row(Item("AXStaticText", ["Old invoice 1042"]))]))))
+    }
+
     func testCertainNameStillReadsWholePictureOnceBeforeGivingUpOnWords() async throws {
         var reads = 0
         let picture = Framebuffer(width: 10, height: 10)
@@ -279,6 +303,49 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(check([line("Billing details")]), .unread)
         XCTAssertEqual(check([line("Billing"), line("Billing", x: 250)]), .unread)
         XCTAssertEqual(check([line("Billing"), line("Delete", x: 250, confidence: 0.3)]), .risky)
+    }
+
+    func testTwoShortLinksCanBeListedFromTheirOwnBoxesButNotABlankTwin() {
+        let view = at(-300, 0, 300, 100)
+        let boxes = [at(-280, 10, 50, 20), at(-200, 10, 50, 20), at(-100, 10, 50, 20), at(0, 10, 50, 20)]
+        let screen = picture([at(50, 30, 70, 16), at(210, 30, 70, 16)])
+        let places = NamesFirst.rivalPlaces("Billing", boxes: boxes, display: view, scale: 2, picture: screen)
+        XCTAssertEqual(places.map(\.x), [40, 200])
+        XCTAssertEqual(places.map(\.w), [100, 100])
+        XCTAssertEqual(places.map(\.text), ["Billing", "Billing"])
+    }
+
+    func testOverflowingTextInTheLinkItselfStopsEvenTheWholeScreenFallback() {
+        let cancel = Item("AXStaticText", ["Cancel"], in: at(30, 100, 60))
+        let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"]), Item("AXGroup", holds: [cancel])])
+        let tree = walk(page([exact, link("Billing archive", in: at(100, 200))]))
+        XCTAssertEqual(why("billing", tree), .contested)
+    }
+
+    func testOnlyOtherPageElementsCanAccountForDrawingBesideTheLink() throws {
+        let exact = Item("AXLink", ["Billing"], holds: [Item("AXStaticText", ["Billing"])])
+        let separator = Item("AXStaticText", [" | "], in: at(259, 100, 11))
+        let tree = walk(page([exact, separator, link("Billing archive", in: at(270, 100))]))
+        let chosen = try target("billing", tree)
+        let known = tree.neighbours(of: chosen)
+        XCTAssertEqual(known, [separator.node.frame, at(270, 100)])
+        func extra(_ marks: [CGRect]) -> Bool {
+            NamesFirst.unexplained(beside: chosen.box, in: picture(marks), scale: 1, neighbours: known)
+        }
+        XCTAssertFalse(extra([at(262, 105, 2, 20), at(272, 108, 70, 10)]))
+        XCTAssertTrue(extra([at(44, 108, 52, 10)]))
+        XCTAssertTrue(extra([at(44, 108, 40, 10)]))
+        XCTAssertFalse(extra([at(44, 108, 35, 10)]))
+        XCTAssertTrue(NamesFirst.unexplained(beside: chosen.box, in: picture([at(263, 108, 45, 10)]), scale: 1, neighbours: []))
+    }
+
+    func testSolidBadgeAroundStatusIsNotAnotherWord() {
+        let lines = [line("Billing"), line("Paid", x: 290)]
+        let badge = at(280, 63, 60, 54)
+        let point = CGPoint(x: 180, y: 90)
+        XCTAssertTrue(NamesFirst.missed(lines, in: picture([badge]), box: box, scale: 1))
+        XCTAssertFalse(NamesFirst.missed(lines, in: picture([badge]), box: box, scale: 1, label: point))
+        XCTAssertTrue(NamesFirst.missed(lines, in: picture([badge, at(350, 78, 60, 20)]), box: box, scale: 1, label: point))
     }
 
     func testTheWordsMustBeDrawnOnIt() {

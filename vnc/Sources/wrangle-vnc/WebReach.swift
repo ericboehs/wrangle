@@ -5,7 +5,7 @@ import VNCCore
 /// scroll: a page can substitute another link with identical text in its scroll handler.
 @MainActor
 final class WebReach {
-    struct Restart: Error {}
+    struct Restart: Error { let picture: Framebuffer }
     static var scrolled: WebReach?
     private var before: (target: NamedTarget, control: AXUIElement, element: AXUIElement, window: AXUIElement, url: URL?)?
     private var places: [VNCSaysMatch] = []
@@ -38,10 +38,22 @@ final class WebReach {
         guard AXUIElementPerformAction(before.control, "AXScrollToVisible" as CFString) == .success else { return }
         // Safari may animate across several screens. AX can already report the destination while
         // the first captured picture still shows a frame in transit.
-        try await ThisMac.pause(0.65)
-        if let box = ThisMac.frame(of: before.control), box.minY == before.target.box.minY { return }
-        Self.scrolled = self
-        throw Restart()
+        ThisMac.lap("scroll started")
+        let deadline = ContinuousClock.now + .milliseconds(650)
+        var previous: (CGRect?, Framebuffer)?
+        while true {
+            try await ThisMac.pause(0.05)
+            let waited = ContinuousClock.now >= deadline
+            let picture = try await ThisMac.capture()
+            let current = (ThisMac.frame(of: before.control), picture)
+            if !waited, previous.map({ before.target.settled(from: last, previous: $0, current: current) }) != true {
+                previous = current
+                continue
+            }
+            if current.0?.minY == before.target.box.minY { return }
+            Self.scrolled = self
+            throw Restart(picture: picture)
+        }
     }
 
     /// No input yet. A clock or animation may have changed a pixel while the document was read.

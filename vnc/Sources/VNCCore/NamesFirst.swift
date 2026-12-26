@@ -219,20 +219,6 @@ extension NamedTree {
 }
 
 public enum NamesFirst {
-    /// Reporting only: Vision sometimes drops one short link. Use the hit-tested boxes
-    /// in the same order as a numbered name, but never infer a click from these boxes.
-    public static func rivalPlaces(_ query: String, boxes: [CGRect], display: CGRect, scale: Double,
-                                   picture: Framebuffer) -> [VNCSaysMatch] {
-        boxes.compactMap { box in
-            guard display.contains(box) else { return nil }
-            let x = Int((box.minX - display.minX) * scale), y = Int((box.minY - display.minY) * scale)
-            let w = Int(box.width * scale), h = Int(box.height * scale)
-            guard !ClickEffect.isBlank(CGRect(x: x, y: y, width: w, height: h), in: picture) else { return nil }
-            return VNCSaysMatch(text: FocusGuard.quoteLine(query), exact: true, x: x, y: y, w: w, h: h,
-                                lineX: x, lineY: y, lineW: w, lineH: h)
-        }
-    }
-
     /// Which of the app's other windows may show anything beside the one in front. `stack`: all of the app's windows on
     /// the screen, from the front. One that is not in it is read all the same.
     public static func uncovered(_ others: [CGRect], by front: CGRect, stack: [CGRect]) -> [Int] {

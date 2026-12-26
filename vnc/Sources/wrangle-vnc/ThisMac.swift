@@ -849,6 +849,8 @@ enum ThisMac {
     /// The whole screen right before the button of a web click goes down, and the picture before that one.
     private static var lastLook: (picture: Framebuffer, previous: Framebuffer)?
     private static var certainName: String?
+    /// The control, in pixels, whose whole name beat longer phrases.
+    private static var wholeBox: CGRect?
     private static var webClick = false
 
     static func endWebClick() {
@@ -872,7 +874,7 @@ enum ThisMac {
         defer {
             if leadUntil != nil, !isDown { pointer.rest() }
             leadUntil = nil
-            (close, hovered) = (nil, nil)
+            (close, hovered, wholeBox) = (nil, nil, nil)
         }
         remark = nil
         (isDown, hasArrived) = (false, false)
@@ -890,7 +892,7 @@ enum ThisMac {
             guard !hasArrived else { throw changed }
             NamedElements.picked = nil
             onScreen = []
-            if WebReach.scrolled != nil || why == .competing { throw VNCTransportError("\(why.rawValue); nothing was clicked") }
+            if WebReach.scrolled != nil { throw VNCTransportError("\(why.rawValue); nothing was clicked") }
             lap("not by name as \(why.rawValue)")
             if why == .portrait, WebReach.scrolled == nil, menuWindows().isEmpty,
                 !SystemDialogs.passwordPrompt(front: expected) {
@@ -899,10 +901,19 @@ enum ThisMac {
                 print("step \(number) STOPPED: no control has that name")
                 return false
             }
-            if why == .contested || close?.requiresWhole == true {
+            if why == .contested || why == .competing || wholeBox != nil {
                 // Report the same places an ordinal counts, without letting an isolated OCR line
                 // override two controls, or a failed check of what the exact one actually draws.
                 let places = VNCSays.places(query: query, in: try await read(capture()))
+                // Its close picture did not read, but the whole one has just those words on it, and only there.
+                if why == .contested, let wholeBox, case .found(let one) = VNCSays.choose(matches: places, previous: []), one.exact,
+                    wholeBox.contains(CGPoint(x: one.centerX, y: one.centerY)) {
+                    onScreen = []
+                    return nil
+                }
+                // Several in sight are for the user or the agent to tell apart; one that draws something else is not.
+                unfound = places.count > 1 && [.contested, .competing].contains(why)
+                    && !SystemDialogs.passwordPrompt(front: expected)
                 let more = places.count > 1 ? "say which by its number" : "say more of the words"
                 print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: true,
                     reason: "STOPPED: more than one control may mean that; \(more)"))
@@ -959,6 +970,7 @@ enum ThisMac {
         if pointer.move(to: landing) { leadUntil = .now + .milliseconds(pointer.milliseconds) }
         guard let strip = try? await capture(only: areas.strip) else { throw NamesDecline.noPicture }
         lap("strip")
+        if target.requiresWhole { wholeBox = box }
         let label = CGPoint(x: point.x - areas.small.x, y: point.y - areas.small.y)
         var now = Close(query: query, wordless: target.wordless, requiresWhole: target.requiresWhole,
                         labelPoint: target.requiresLabel || target.requiresWhole ? label : nil,
@@ -966,7 +978,7 @@ enum ThisMac {
         let lines: [OCRLine]
         do { lines = try await now.read(strip) } catch where picked.beside != nil {
             throw NamesDecline.competing
-        } catch where target.requiresWhole {
+        } catch NamesDecline.unread where target.requiresWhole {
             throw NamesDecline.contested
         } catch NamesDecline.unread {
             if !target.requiresLabel, max(target.box.width, target.box.height) <= 64 { certainName = query }
@@ -1939,14 +1951,19 @@ enum ThisMac {
         return {
             // What never stands still, such as a progress bar, is read twice and no more.
             for last in [false, true] where reads < 2 || webClick {
-                let strip: Framebuffer
+                var strip: Framebuffer
                 if webClick, let arrival {
-                    // One picture for two things: the strip, and the whole screen from before the click for `ClickEffect`.
+                    // The whole screen from before the click, for `ClickEffect`.
                     try await Task.sleep(for: ClickEffect.remaining(since: arrival.at))
                     let whole = try await capture(only: wholeScreen)
                     lap("last look")
                     lastLook = (whole, lastLook?.picture ?? arrival.picture)
                     strip = whole.cropped(to: area)
+                    // That takes a while, and a drawing may change unseen by accessibility: the strip once more, last.
+                    if ClickEffect.alike(strip, known) {
+                        strip = try await capture(only: area)
+                        lap("last strip")
+                    }
                 } else {
                     strip = try await capture(only: area)
                 }

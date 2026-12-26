@@ -147,7 +147,9 @@ enum NamedElements {
                     picked?.target = text.target
                     return found
                 }
-                if tree.competingOnPage(query) { return NamedFind(.ambiguous(places), refused: true, numbered: true) }
+                if tree.competingOnPage(query) {
+                    return NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
+                }
                 // Nothing speaks against the one line that says just this.
                 if case .found(let line) = VNCSays.choose(matches: places, previous: []) { return NamedFind(.found(line)) }
             }

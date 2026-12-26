@@ -59,10 +59,11 @@ import Testing
 @Test func aQuestionIsOneSentence() {
     let ask = "Let the agent do this in Notes?"
     let delete = Talk.question(ask, detail: "Click “Delete”\nWhy ask: it picks \"Delete\" in a menu (#5509f0)")
-    #expect(delete.words == "Click “Delete” in Notes?" && delete.more == "This may send, delete or buy something.")
+    #expect(delete.words == "Click “Delete” in Notes?" && delete.more == "It picks \"Delete\" in a menu")
     // What the question says already is not said again; a text that reads otherwise is.
     let why = "Why ask: the label may send, delete or buy; the text and control there read \"Delete\" (#c2444a); it picks \"Delete\" in a menu (#9eb20c)"
     #expect(Talk.question(ask, detail: "Click “Delete”\n" + why).more == "This may send, delete or buy something.")
+    #expect(Talk.question(ask, detail: "Click “Pin”\nWhy ask: it picks \"Pin\" in a menu (#9eb20c)").more == "It picks \"Pin\" in a menu")
     let other = Talk.question(ask, detail: "Click “Move”\n" + why).more
     #expect(other.contains("the text and control there read \"Delete\"") && other.contains("it picks \"Delete\" in a menu"))
     #expect(Talk.question(ask, detail: "Click “D.*”\n" + why).more.contains("read \"Delete\""))

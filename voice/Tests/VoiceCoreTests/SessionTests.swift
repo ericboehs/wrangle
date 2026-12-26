@@ -534,10 +534,10 @@ private func log(_ looks: [(Sound, Double, Double)]) -> SoundLog {
     do { let r = session.speechStarted(); #expect(r.isEmpty) }
     do { let r = session.microphone(busy: false); #expect(r == [.resume]) }
     #expect(session.phase == .working(.agent) && session.holding == nil)
-    // A sentence cut off by the call does not keep the agent held afterwards.
+    // A sentence cut off by the call may have been a "stop": the agent waits for the next one.
     do { let r = session.speechStarted(); #expect(r == [.hold]) }
     do { let r = session.microphone(busy: true); #expect(r.isEmpty) }
-    do { let r = session.microphone(busy: false); #expect(r == [.resume]) }
+    do { let r = session.microphone(busy: false); #expect(r.isEmpty && session.holding == .user) }
     // Keys still work during a call.
     _ = session.microphone(busy: true)
     do { let r = session.escape(); #expect(r == [.stopAction]) }
@@ -583,8 +583,15 @@ private func log(_ looks: [(Sound, Double, Double)]) -> SoundLog {
     var session = working()
     _ = session.ask(.agent(1), now: at(1))
     do { let r = session.soundLost(); #expect(r == [.answer(.agent(1), yes: false)]) }
+    // Nobody heard whether that was a "stop": the agent stays held until the next words.
+    do { let r = session.speechStarted(); #expect(r == [.hold]) }
+    do { let r = session.soundLost(); #expect(r.isEmpty && session.holding == .user) }
+    do { let r = session.heard(Heard("continue", started: .now, ended: .now)); #expect(r.last != .hold && session.holding == nil) }
+    // The same when a call takes the microphone in the middle of a word.
     _ = session.speechStarted()
-    do { let r = session.soundLost(); #expect(r == [.resume]) }
+    _ = session.microphone(busy: true)
+    _ = session.microphone(busy: false)
+    #expect(session.holding == .user)
     var idle = Session()
     do { let r = idle.soundLost(); #expect(r.isEmpty) }
 }

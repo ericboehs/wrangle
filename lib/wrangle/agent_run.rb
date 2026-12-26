@@ -89,13 +89,16 @@ module Wrangle
     def held?
       while !@corrected && @input&.wait_readable(@held ? nil : 0)
         case @input.gets&.strip
-        when "hold" then @held = true
+        when "hold" then @held = @waited = true
         when "resume" then @held = false
         when "corrected", nil then @corrected = true
         end
       end
       @corrected || @held
     end
+
+    # In the tool, once: whether it waited since the last call of this.
+    def take_waited = @waited.tap { @waited = false }
 
     def pin(name, bundle)
       @pins += [[name, bundle]]

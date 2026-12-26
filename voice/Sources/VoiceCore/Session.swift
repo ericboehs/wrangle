@@ -385,7 +385,7 @@ public struct Session: Equatable, Sendable {
         lastHeard = now
         guard busy else { return sync() }
         // What was being said is dropped with the sound.
-        speaking.removeAll()
+        dropSpeech()
         return sync() + dropQueue()
     }
 
@@ -393,9 +393,15 @@ public struct Session: Equatable, Sendable {
     /// since nobody knows what its answer would have come through.
     public mutating func soundLost() -> [Effect] {
         guard active else { return [] }
-        speaking.removeAll()
+        dropSpeech()
         if case let .question(ask, _, _, work) = phase { return resolve(ask, yes: false, work: work) }
         return sync()
+    }
+
+    /// Words nobody heard may have been "stop" or a correction: the agent waits until the user says something.
+    private mutating func dropSpeech() {
+        if !speaking.isEmpty { userPaused = true }
+        speaking.removeAll()
     }
 
     /// Only whole phrases, in any combination. Input is Heard.words, so “you're” is “you re”. See Spoken in Ruby.

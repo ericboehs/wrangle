@@ -218,6 +218,8 @@ enum NamedElements {
             return .failure(.competing)
         }
         switch result {
+        case .failure(.noName) where tree.needsPortrait(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true }):
+            return .failure(.portrait)
         case .failure(let why): return .failure(why)
         case .success(let target):
             let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,

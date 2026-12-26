@@ -111,6 +111,18 @@ final class WebReachTests: XCTestCase {
         XCTAssertNil(pick(page([heading, link(200)])))
     }
 
+    func testPortraitOnlyWithoutTheLiteralNameOnACompletePage() {
+        for query in ["My Avatar", "my profile picture"] {
+            XCTAssertTrue(page([link(100)]).needsPortrait(query, loaded: { _ in true }))
+            XCTAssertFalse(page([link(100)]).needsPortrait(query, loaded: { _ in false }))
+            XCTAssertFalse(page([link(100)], limit: 2).needsPortrait(query, loaded: { _ in true }))
+            for y in [100.0, 900.0] {
+                XCTAssertFalse(page([link(y, name: query)]).needsPortrait(query, loaded: { _ in true }))
+            }
+        }
+        XCTAssertFalse(page([link(100)]).needsPortrait("profile", loaded: { _ in true }))
+    }
+
     func testNotHiddenDisabledRiskyOrBehindAMenu() {
         var item = link(900)
         item.frame.origin.x = -9999

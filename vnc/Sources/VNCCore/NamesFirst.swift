@@ -13,6 +13,7 @@ public enum NamesDecline: String, Error, Equatable, Sendable {
     case dialog = "a dialog or sheet is up"
     case menu = "a menu is open"
     case noName = "nothing has that name"
+    case portrait = "only a picture can identify the profile photo"
     case several = "more than one thing says that"
     case competing = "the words could mean more than one control"
     case disabled = "it is turned off"

@@ -640,6 +640,8 @@ If neither the screen nor visible names have the words, one plain click can scro
 with that name, above or below the view. This needs a complete, loaded page and the actual words, never a sound-alike.
 It scrolls once, reads the screen anew and clicks only if the same control now shows those words and passes the checks
 above. If it is covered or has changed, the page stays where it scrolled. The agent does not scroll this way.
+For “click my avatar” or “click my profile picture”, if that first complete page search finds no such name, Wrangle
+Voice hands it to the agent without waiting for those words to appear.
 
 **The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
 there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's

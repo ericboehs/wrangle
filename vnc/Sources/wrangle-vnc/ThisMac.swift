@@ -872,6 +872,13 @@ enum ThisMac {
             onScreen = []
             if WebReach.scrolled != nil || why == .competing { throw VNCTransportError("\(why.rawValue); nothing was clicked") }
             lap("not by name as \(why.rawValue)")
+            if why == .portrait, WebReach.scrolled == nil, menuWindows().isEmpty,
+                !SystemDialogs.passwordPrompt(front: expected) {
+                try checkFront()
+                unfound = true
+                print("step \(number) STOPPED: no control has that name")
+                return false
+            }
             return nil
         } catch let moved as Moved {
             stopped(at: number, by: moved)

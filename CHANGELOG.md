@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- “Click my avatar” and “click my profile picture” can go straight to the agent after a page search finds no such name.
 - Plain voice clicks and the agent ask before more risky actions, including Move to bin, Force push, Clear history,
   Start free trial and Make public. Plain Archive, Clear, Quit and Disable still need no question.
 - On a web page a plain click can pick one link beside a heading that has the same words, even for part of a link name.

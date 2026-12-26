@@ -1,6 +1,21 @@
 import CoreGraphics
 
 extension NamedTree {
+    public static func portrait(_ query: String) -> Bool {
+        ["my avatar", "my profile picture"].contains(VNCSays.normalize(query))
+    }
+
+    /// Only a picture can identify this. Leave even offscreen names for the ordinary search.
+    public func needsPortrait(_ query: String, loaded: (Int) -> Bool) -> Bool {
+        guard Self.portrait(query), complete, !hollow, !skippedRows, !awaitsPage,
+            nodes.contains(where: { $0.role == "AXWebArea" && $0.shown != nil }) else { return false }
+        return nodes.indices.allSatisfy { index in
+            let node = nodes[index]
+            return !Self.names(query, node) && node.role != "AXMenu" && node.role != "AXSheet"
+                && !node.subrole.contains("Dialog") && (node.role != "AXWebArea" || loaded(index))
+        }
+    }
+
     /// OCR can miss one of two controls entirely. Do not fall back to the one exact line then.
     public func competingOnPage(_ query: String) -> Bool {
         let named = nodes.indices.filter { index in

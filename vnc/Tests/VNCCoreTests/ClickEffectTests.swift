@@ -18,6 +18,12 @@ final class ClickEffectTests: XCTestCase {
         ClickEffect.changed(before: screen(), after: after, x: x, y: y, ignoringTop: 24)
     }
 
+    func testOnlyAnObservedReactionShortensTheResultWait() {
+        XCTAssertEqual(ClickEffect.resultDelay(effect: true), 0.15)
+        XCTAssertEqual(ClickEffect.resultDelay(effect: false), 0.4)
+        XCTAssertEqual(ClickEffect.resultDelay(effect: nil), 0.4)
+    }
+
     func testTheSamePictureIsNoChange() {
         XCTAssertFalse(changed(screen()))
         XCTAssertFalse(changed(screen([.init(x: 90, y: 190, width: 30, height: 20)], colour: 0xFFFA_FAFA)))

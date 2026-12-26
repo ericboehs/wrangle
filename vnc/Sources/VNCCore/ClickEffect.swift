@@ -3,6 +3,10 @@ import Foundation
 /// Whether a click did anything that can be seen. `wrangle do` says so when it did not: a click that was
 /// sent to the wrong place, or to something that does nothing, looks the same as a good one otherwise.
 public enum ClickEffect {
+    public static func resultDelay(effect: Bool?) -> Double {
+        effect == true ? 0.15 : 0.4
+    }
+
     /// How long a click may take to show something, and how often to look.
     static let patience = Duration.seconds(1)
     static let interval = Duration.milliseconds(50)

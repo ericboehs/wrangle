@@ -220,8 +220,7 @@ enum ThisMac {
             }
         }
         if let shot {
-            // A single agent click has already watched for the app's reaction.
-            try await pause(strict && pinned && isDown && parts.count == 1 ? 0.15 : 0.4)
+            try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             try await save(to: shot)
         }
         return 0
@@ -946,6 +945,7 @@ enum ThisMac {
     private static var hovered: (picture: Framebuffer, at: ContinuousClock.Instant)?
     /// The button of this step went down: whatever happens then, nothing clicks again.
     private static var isDown = false
+    private static var singleClickEffect: Bool?
     /// The mouse of this step went to the control, so the page may have changed for it.
     private static var hasArrived = false
 
@@ -1959,6 +1959,7 @@ enum ThisMac {
                     },
                     elsewhere: elsewhere)
             }
+            if agentClick && count == 1 { singleClickEffect = effect }
             lap("effect")
             if effect == false { remark = VNCBatchReport.nothingChanged }
         default:

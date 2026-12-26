@@ -677,7 +677,18 @@ enum ThisMac {
             known.width == frame.width && known.height == frame.height && known.pixels == frame.pixels
         }
         if let known = seen.first(where: { same($0.frame) }) { return known.lines }
-        let lines = try await picturedMenus.isEmpty ? WrangleVNC.recognizeText(frame) : readMenu(frame)
+        let lines: [OCRLine]
+        if !picturedMenus.isEmpty {
+            lines = try await readMenu(frame)
+        } else if agentClick, SystemDialogs.shown == nil, let old = seen.first,
+                  let band = AgentPicture.changedBand(old.frame, frame, lines: old.lines, margin: Int(40 * scale)) {
+            let same = old.lines.filter { $0.y + $0.h <= band.y || $0.y >= band.y + band.height }
+            let fresh = try await WrangleVNC.recognizeText(frame.cropped(to: band))
+            lines = same + Close.placed(fresh, in: band)
+            lap("read strip")
+        } else {
+            lines = try await WrangleVNC.recognizeText(frame)
+        }
         seen = Array(([(frame, lines)] + seen).prefix(2))
         return lines
     }

@@ -696,9 +696,10 @@ prompts are also known by the process that shows them.
 
 **Voice sessions (macOS 26+, Swift 6.2+).** On an older Mac `wrangle voice` says so and builds nothing. Start `wrangle voice --dry-run` to see steps without sending them.
 Quit from the menu bar icon, then start `wrangle voice` to act. Tap **Control–Option–Space** once: a session
-starts, the microphone stays open and a “Listening” panel stays up at the top of the screen. Each sentence is acted on
+starts, the microphone stays open and Wrangle’s icon stays up at the top of the screen, with a red ring while it
+listens and a bubble beside it for its words. Each sentence is acted on
 when you stop talking (about 0.8 s of quiet; one sentence is cut at a minute), with nothing to send. What happened,
-and what an agent answers, shows in a card of its own just below the panel: it stays while you go on talking, until
+and what an agent answers, shows in that bubble: it stays while you go on talking, until
 the next result, a question, the next click Wrangle makes or the end of the session. “Stop” puts it away when nothing
 runs, and so does Esc for the first 6 to 45 seconds (as long as it takes to read). Your own clicks pass through it. Try “new tab”, “hide Slack”, then “open Calculator, then type 12 plus 7”. Stray single words
 are dropped, except “copy”, “cut”, “paste”, “maximize” and “minimize”, unless the agent just asked you something.
@@ -870,9 +871,9 @@ is `WRANGLE_AGENT_LINK`, else `pi-agent-link-relay` on PATH; without it the pane
 `wrangle agents list|parse|ask` is the same from a terminal.
 
 **Optional pi fallback.** `wrangle voice --agent` offers to ask pi only when `wrangle do` cannot parse the
-request. Read the transcript and the app it names, then say “yes” (or press Control–Option–Y) to approve; anything else, Esc or 30 s is no. What the agent answers shows only
-in the card below the panel, violet and titled “Agent says” (a named agent's with its name, “Builder says”), and its steps on the panel are marked `Agent ›`, so
-neither can pass for one of these questions; the card is gone while a question is up. `--dry-run` never starts pi.
+request. Read the transcript and the app it names, then say “yes” (or press Control–Option–Y) to approve; anything else, Esc or 30 s is no. A question is bold,
+has its two keys below it and an orange ring around the icon. What the agent answers (under its name when it has one, “Builder says”) and its steps, grey with three dots, never have those,
+and are gone while a question is up. `--dry-run` never starts pi.
 `--agent-direct` skips that offer: a sentence of two words or more that `wrangle do` cannot parse goes to pi at once,
 with what was heard on the panel and Esc to stop it. So does a request whose first click finds its words nowhere on
 the screen, or in several places, before anything was sent; with `--agent` alone that still shows as not done. Risky steps are still asked about, but pi does get a picture of

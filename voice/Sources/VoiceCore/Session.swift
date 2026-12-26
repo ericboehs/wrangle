@@ -90,11 +90,15 @@ public struct Session: Equatable, Sendable {
     public static let longestYes = Duration.seconds(3)
     /// Nothing said and nothing running for this long ends the session.
     public static let idleEnd = Duration.seconds(120)
+    /// Words begun this soon after it still count.
+    static let lateStart = Duration.seconds(2)
     public static let yeses: Set<String> = ["yes", "yes do it"]
 
     public private(set) var phase = Phase.idle
     /// The agent's last reply asked the user something.
     public private(set) var asked = false
+    /// When it did: a “yeah” begun before that is no answer to it.
+    private var askedAt = ContinuousClock.Instant.now
     /// Another process has the microphone (a call): nothing is heard meanwhile.
     public private(set) var micBusy = false
     /// Said while a local command ran: runs next.
@@ -173,7 +177,7 @@ public struct Session: Equatable, Sendable {
         let words = sentence.words
         if Session.isStopListening(words) { end(); return [.end] }
         // Leave both kinds of answer alone. Otherwise release only the hold for speech, not a user's pause.
-        if question == nil, !asked, Session.filler(words) { return sync() }
+        if question == nil, !asked || sentence.speech < askedAt, Session.filler(words) { return sync() }
         lastHeard = now
         let text = clean(sentence.text)
         switch phase {
@@ -280,7 +284,7 @@ public struct Session: Equatable, Sendable {
 
     /// One sentence waits for the local command to end; a later one takes its place.
     private mutating func queue(_ text: String, _ words: String) -> [Effect] {
-        guard Session.request(words) else { return [] }
+        guard Session.request(words), !Session.filler(words) else { return [] }
         defer { queued = text }
         return queued.map { [.skipped($0)] } ?? []
     }
@@ -346,8 +350,10 @@ public struct Session: Equatable, Sendable {
             // Half a minute old by now: what waited is not run out of the blue.
             return dropQueue() + resolve(ask, yes: false, work: work)
         case .listening where now - lastHeard >= Session.idleEnd:
-            // Wait for words begun before the deadline, not for more noise after it. Even a lost result times out.
-            if let first = speaking.first, first - lastHeard < Session.idleEnd, now - first < Session.idleEnd { return [] }
+            // Wait for words begun by the deadline or just after it, not for more noise later. Even a lost result
+            // times out.
+            if let first = speaking.first, first - lastHeard < Session.idleEnd + Session.lateStart,
+               now - first < Session.idleEnd { return [] }
             end()
             return [.end]
         default: return []
@@ -363,6 +369,7 @@ public struct Session: Equatable, Sendable {
     public mutating func finished(reply: String? = nil, now: ContinuousClock.Instant = .now) {
         guard active else { return }
         if let reply { asked = reply.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") }
+        if reply != nil { askedAt = now }
         if case .question(.desk, _, _, _) = phase { return }
         phase = .listening
         userPaused = false
@@ -393,8 +400,9 @@ public struct Session: Equatable, Sendable {
 
     /// Only whole phrases, in any combination. Input is Heard.words, so “you're” is “you re”. See Spoken in Ruby.
     static let fillers = ["hm+", "mh+m+", "mm+", "u+h+", "u+m+", "e+r+", "a+h+", "o+h+", "hu+h+",
+                          "okay", "ok", "alright", "all right", "yeah",
                           "thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
-                          "bye", "goodbye", "good bye", "okay", "ok", "alright", "all right", "cool", "nice", "great", "wow", "yeah"]
+                          "bye", "goodbye", "good bye", "cool", "nice", "great", "wow"]
     private static let onlyFiller = "^(?:(?:" + fillers.joined(separator: "|") + ")(?: |$))+$"
 
     static func filler(_ words: String) -> Bool {

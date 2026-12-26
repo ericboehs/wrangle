@@ -887,7 +887,7 @@ While the agent works:
 - **Correct it by talking.** As soon as you start speaking it holds at its next step; what you said reaches it before
   its next move and counts as said (it may type it and open sites it names). If nothing was heard after all, it goes
   on. “Wait” or “hold on” keeps it held until your next sentence. “Stop” stops it; the session stays.
-- **Using the mouse or keyboard pauses it** until you say something (a cough does not count; input this app's own tools send does not count;
+- **Using the mouse or keyboard pauses it** until you say “continue” or a request (“hmm” or “okay” does not count; input this app's own tools send does not count;
   only that you used them is noticed, never what you typed, and nothing is kept).
 - **Answer its questions.** Before a risky step the panel asks, naming the app and what exactly will happen: the
   whole text it will type or the whole address it will open. A spoken yes allows **exactly that one step, once**;

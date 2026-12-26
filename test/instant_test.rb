@@ -59,9 +59,12 @@ class InstantTest < Minitest::Test
     rules = Wrangle::Instant.new(here: true)
     { "okay, open Safari" => "open Safari", "um click billing" => "click billing",
       "thanks, now scroll down" => "scroll down", "hmm click okay" => "click okay",
-      "thank you open Notes" => "open Notes", "wow type thank you" => "type thank you",
+      "Thank you, open Notes" => "open Notes", "wow, type thank you" => "type thank you",
       "Hmm, okay, click Thanks" => "click Thanks", "You’re welcome. Type bye" => "Type bye" }.each do |said, plain|
       assert_equal rules.steps(plain), rules.steps(said), said
+    end
+    ["nice cut", "nice save", "nice paste", "great back", "thank you and close tab", "cool undo"].each do |praise|
+      assert_raises(Wrangle::Error, praise) { rules.steps(praise) }
     end
     %w[Um Uh Hmm OK Thanks].each do |label|
       assert_equal label, rules.steps("click #{label}").first.fetch("says")

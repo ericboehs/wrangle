@@ -130,10 +130,29 @@ private func risky() throws -> Plan {
 @Test func moreNoiseDuringTranscriptionCannotKeepTheSessionOpen() {
     var session = started()
     _ = session.speechStarted(now: at(119))
-    _ = session.speechStarted(now: at(121))
-    _ = session.heard(said("um", from: 119), now: at(122))
-    let result = session.tick(now: at(122))
+    _ = session.speechStarted(now: at(123))
+    _ = session.heard(said("um", from: 119), now: at(123))
+    let result = session.tick(now: at(123))
     #expect(result == [.end])
+}
+
+@Test func aSentenceBegunJustAfterTheDeadlineIsHeardOut() {
+    var session = started()
+    _ = session.speechStarted(now: at(120.2))
+    let early = session.tick(now: at(120.9))
+    #expect(early.isEmpty)
+    let effects = session.heard(said("open Notes", from: 120.2), now: at(122))
+    #expect(effects == [.act("open Notes", answering: false)])
+}
+
+@Test func fillerBegunBeforeTheAgentAskedIsNoAnswer() {
+    for (start, answers) in [(9.0, false), (11.0, true)] {
+        var session = started()
+        _ = session.heard(said("find the invoice", from: 1), now: at(2))
+        session.finished(reply: "Shall I delete it?", now: at(10))
+        let effects = session.heard(said("yeah", from: start), now: at(12))
+        #expect(effects == (answers ? [.act("yeah", answering: true)] : []))
+    }
 }
 
 @Test func theIdleClockWaitsForWordsButFillerBuysNoMoreTime() {

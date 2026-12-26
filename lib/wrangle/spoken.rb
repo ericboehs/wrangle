@@ -34,10 +34,11 @@ module Wrangle
     SEPARATOR = /"[^"]*"|“[^”]*”|,|\b(?:then|and)\b/i
 
     # One sound or phrase. Kept in step with Session.filler in VoiceCore.
-    FILLERS = ["hm+", "mh+m+", "mm+", "u+h+", "u+m+", "e+r+", "a+h+", "o+h+", "hu+h+",
-               "thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
-               "bye", "goodbye", "good bye", "okay", "ok", "alright", "all right", "cool", "nice", "great", "wow",
-               "yeah"].freeze
+    SOUNDS = ["hm+", "mh+m+", "mm+", "u+h+", "u+m+", "e+r+", "a+h+", "o+h+", "hu+h+",
+              "okay", "ok", "alright", "all right", "yeah"].freeze
+    POLITE = ["thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
+              "bye", "goodbye", "good bye", "cool", "nice", "great", "wow"].freeze
+    FILLERS = (SOUNDS + POLITE).freeze
     FILLER = /#{FILLERS.join("|")}/io
 
     module_function

@@ -604,7 +604,7 @@ final class App: NSObject {
         guard session.phase == .working(.agent) else { return }
         let why: String? = switch session.holding {
         case .call: callHeading
-        case .user: "Paused: say something to go on"
+        case .user: "Paused: say “continue” to go on"
         case .speech: "Holding while you speak…"
         case nil: nil
         }

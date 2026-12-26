@@ -348,6 +348,7 @@ extension ThisMac {
                 stages.add("mouse", Int(Date().timeIntervalSince(began) * 1000))
                 if tracing { print(stages.line(mouse: why)) }
             }
+            defer { endWebClick() }
             // An app that draws web pages, with nothing against a press but that.
             if why == .drawsPages, rest.isEmpty, later.isEmpty, previous == nil,
                 let done = try await clickByName(query, step, number: first) { return done }

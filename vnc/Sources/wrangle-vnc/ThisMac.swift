@@ -764,7 +764,7 @@ enum ThisMac {
                     lap("waited")
                     defer { lap("names") }
                     return try await findNamed($0, number: $1, places: $2)
-                })
+                }, certainName: certainName)
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
             // Nor after a direct press before it: whoever takes over would do that again.
             unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty
@@ -792,6 +792,7 @@ enum ThisMac {
     private struct Close {
         let query: String
         let wordless: Bool
+        let labelPoint: CGPoint?
         /// In pixels of the whole picture.
         let box: CGRect
         let small: Framebuffer.Rect
@@ -808,7 +809,8 @@ enum ThisMac {
             // Text that cannot be read is no refusal: the other way reads it anew.
             guard let lines = try? await WrangleVNC.recognizeText(picture) else { throw NamesDecline.unread }
             let inside = (resized ?? box).offsetBy(dx: -Double(small.x), dy: -Double(small.y))
-            if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale, wordless: wordless) { throw why }
+            if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale,
+                                           wordless: wordless, labelPoint: labelPoint) { throw why }
             return lines
         }
 
@@ -829,6 +831,15 @@ enum ThisMac {
         }
     }
     private static var close: Close?
+    private static var leadUntil: ContinuousClock.Instant?
+    private static var certainName: String?
+    private static var webClick = false
+
+    static func endWebClick() {
+        webClick = false
+        certainName = nil
+        hovered = nil
+    }
     /// The whole screen with the mouse there already, for `ClickEffect`.
     private static var hovered: (picture: Framebuffer, at: ContinuousClock.Instant)?
     /// The button of this step went down: whatever happens then, nothing clicks again.
@@ -841,7 +852,12 @@ enum ThisMac {
     /// nothing was clicked then.
     static func clickByName(_ query: String, _ step: VNCBatchStep, number: Int) async throws -> Bool? {
         guard onlyClick, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
-        defer { (close, hovered) = (nil, nil) }
+        webClick = true
+        defer {
+            if leadUntil != nil, !isDown { pointer.rest() }
+            leadUntil = nil
+            (close, hovered) = (nil, nil)
+        }
         remark = nil
         (isDown, hasArrived) = (false, false)
         do {
@@ -870,6 +886,8 @@ enum ThisMac {
     private static func aim(_ query: String, _ step: VNCBatchStep) async throws -> VNCBatchPoint {
         // What can be captured is looked up while the page is read. That takes no picture.
         let content = Task.detached { try await Shareable.now() }
+        // Load Vision during the accessibility walk, without reading any screen content.
+        Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) }
         SystemDialogs.begin([step], front: expected)
         guard SystemDialogs.find(front: expected) == nil else { throw NamesDecline.dialog }
         try checkFront()
@@ -894,16 +912,26 @@ enum ThisMac {
         guard display.contains(target.box),
             let areas = NamesFirst.areas(of: box, scale: scale, width: wholeScreen.width, height: wholeScreen.height)
         else { throw NamesDecline.partShown }
+        let point = VNCBatchPoint(x: Int((target.point.x - origin.x) * scale), y: Int((target.point.y - origin.y) * scale))
+        let landing = CGPoint(x: origin.x + Double(point.x) / scale, y: origin.y + Double(point.y) / scale)
+        // Only the overlay moves. Keep the real mouse where it is until every check passes.
+        if pointer.move(to: landing) { leadUntil = .now + .milliseconds(pointer.milliseconds) }
         guard let strip = try? await capture(only: areas.strip) else { throw NamesDecline.noPicture }
         lap("strip")
-        var now = Close(query: query, wordless: target.wordless, box: box, small: areas.small, strip: areas.strip, first: strip)
-        let lines = try await now.read(strip)
+        let label = CGPoint(x: point.x - areas.small.x, y: point.y - areas.small.y)
+        var now = Close(query: query, wordless: target.wordless, labelPoint: target.requiresLabel ? label : nil,
+                        box: box, small: areas.small, strip: areas.strip, first: strip)
+        let lines: [OCRLine]
+        do { lines = try await now.read(strip) } catch NamesDecline.unread {
+            if !target.requiresLabel, max(target.box.width, target.box.height) <= 64 { certainName = query }
+            throw NamesDecline.unread
+        }
         now.lines = lines
         onScreen = now.placed(lines)
         lap("strip read")
         close = now
         NamedElements.picked = picked
-        return VNCBatchPoint(x: Int((target.point.x - origin.x) * scale), y: Int((target.point.y - origin.y) * scale))
+        return point
     }
 
     /// With the mouse there: a new picture of the whole screen.
@@ -1774,7 +1802,11 @@ enum ThisMac {
             return (place(hit: hit, target: target), still)
         }
         if pointer.leads { mouse.hide() }
-        if pointer.ready, pointer.move(to: point) { try await pause(Double(pointer.milliseconds) / 1000) }
+        if let leadUntil {
+            try await Task.sleep(until: leadUntil, clock: .continuous)
+        } else if pointer.ready, pointer.move(to: point) {
+            try await pause(Double(pointer.milliseconds) / 1000)
+        }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
         let (there, same) = sample()
         guard there.same(as: before, element: same, alike: alike) else { throw changed }
@@ -1788,11 +1820,13 @@ enum ThisMac {
             picture = try await compare(with: named)
         } else {
             picture = try await capture()
+            if webClick { self.hovered = (picture, .now) }
             lap("hover")
             onScreen = try await read(picture)
             lap("read again")
         }
         if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) {
+            if webClick { throw changed }
             // Something may only have passed by there.
             try await pause(0.1)
             picture = try await capture()
@@ -1823,9 +1857,10 @@ enum ThisMac {
         var renewed = false
         return {
             // What never stands still, such as a progress bar, is read twice and no more.
-            for last in [false, true] where reads < 2 {
+            for last in [false, true] where reads < 2 || webClick {
                 let strip = try await capture(only: area)
                 if ClickEffect.alike(strip, known) { break }
+                guard reads < 2 else { throw changed }
                 if let named {
                     try await reread(strip, of: named)
                     known = strip
@@ -1839,7 +1874,7 @@ enum ThisMac {
                     reads += 1
                     return false
                 }
-                if last { throw changed }
+                if last || webClick { throw changed }
                 try await pause(0.1)
             }
             // Last, as it is the quickest: a row may have come while that picture was taken.

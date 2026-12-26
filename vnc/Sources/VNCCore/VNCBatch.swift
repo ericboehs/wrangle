@@ -475,6 +475,7 @@ public enum VNCBatchRunner {
         refreshQuick: (() async throws -> Framebuffer)? = nil,
         remark: () -> String? = { nil },
         named: ((String, Int?, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
+        certainName: String? = nil,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
         var completed = 0
@@ -515,7 +516,8 @@ public enum VNCBatchRunner {
                 let startFrame = current ?? baseline
                 let resolution = try await resolveSays(
                     query: query, number: step.number, frame: startFrame, previousFrame: previousStepFrame,
-                    recognize: recognize, refresh: refresh, refreshQuick: refreshQuick)
+                    recognize: recognize, refresh: refresh, refreshQuick: refreshQuick,
+                    certainName: steps.count == 1 && named != nil && certainName == query)
                 var decision = resolution.decision
                 var find: NamedFind?
                 // The words are nowhere to be read, or in several places: what the app calls its controls may tell.
@@ -645,6 +647,7 @@ public enum VNCBatchRunner {
         recognize: (Framebuffer) async throws -> [OCRLine],
         refresh: () async throws -> Framebuffer,
         refreshQuick: (() async throws -> Framebuffer)? = nil,
+        certainName: Bool = false,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> SaysResolution {
         var currentFrame = frame
@@ -658,7 +661,9 @@ public enum VNCBatchRunner {
                 x: matches[0].x, y: matches[0].y, w: matches[0].w, h: matches[0].h)
             return !ScreenChange.materiallyChanged(before: previousFrame, after: currentFrame, box: box)
         }
-        if missing() || onlyAnOldMatch() {
+        // One complete read is enough to try a fresh name lookup for a lone, already located web control.
+        let tryName = certainName && number == nil && previousFrame == nil && matches.isEmpty
+        if !tryName && (missing() || onlyAnOldMatch()) {
             let patience = missing() ? VNCSays.retrySeconds : VNCSays.staleSeconds
             let deadline = Date().addingTimeInterval(patience)
             var lastHash = FrameHash.shortHash(currentFrame)

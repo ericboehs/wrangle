@@ -90,8 +90,38 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertNil(why("delete billing", walk(page([link("Delete billing")]))))
     }
 
-    func testFieldsRowsMenusAndWhatIsNotOnAPageAreLeft() {
-        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXRow", "AXCell", "AXGroup", "AXStaticText", "AXMenuItem", "AXSlider"] {
+    func testOnlyALoneExactLabelCanStandForARow() throws {
+        let text = Item("AXStaticText", ["Billing"])
+        let cell = Item("AXCell", holds: [text])
+        let row = Item("AXRow", in: at(100, 100, 500), holds: [cell])
+        for item in [text, cell, row] {
+            let found = try target("billing", walk(page([item])))
+            XCTAssertTrue(found.requiresLabel)
+            XCTAssertFalse(found.wordless)
+            XCTAssertEqual(found.point.x, 180)
+            XCTAssertEqual(found.box, item.node.frame)
+        }
+        let risky = Item("AXRow", help: "Delete", holds: [cell])
+        XCTAssertEqual(why("billing", walk(page([risky]))), .risky)
+        for other in [Item("AXStaticText", ["Delete"]), Item("AXCell", ["Billing"]), link("Edit")] {
+            XCTAssertNotNil(why("billing", walk(page([Item("AXRow", holds: [cell, other])]))))
+        }
+        XCTAssertNotNil(why("billing", walk(page([Item("AXHeading", holds: [text])]))))
+        XCTAssertNotNil(why("billing", walk(page([Item("AXCell", holds: [Item("AXStaticText", ["Billing details"])])]))))
+    }
+
+    func testCertainNameStillReadsWholePictureOnceBeforeGivingUpOnWords() async throws {
+        var reads = 0
+        let picture = Framebuffer(width: 10, height: 10)
+        let result = try await VNCBatchRunner.resolveSays(
+            query: "billing", frame: picture, previousFrame: nil,
+            recognize: { _ in reads += 1; return [] }, refresh: { XCTFail("should check names now"); return picture }, certainName: true)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(result.decision, .none)
+    }
+
+    func testFieldsBareRowsMenusAndWhatIsNotOnAPageAreLeft() {
+        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXRow", "AXCell", "AXGroup", "AXMenuItem", "AXSlider"] {
             XCTAssertNotNil(why("billing", walk(page([Item(role, ["Billing"])]))), role)
         }
         XCTAssertNotNil(why("billing", walk(page([Item("AXButton", ["Billing"], subrole: "AXSecureTextField")]))))
@@ -183,6 +213,18 @@ final class NamesFirstTests: XCTestCase {
     private func doubts(_ lines: [OCRLine], marks: [CGRect] = [], on box: CGRect? = nil, wordless: Bool = false) -> NamesDecline? {
         let ink = lines.map { CGRect(x: $0.x, y: $0.y + 4, width: $0.w, height: 20) }
         return NamesFirst.doubts("billing", lines: lines, picture: picture(ink + marks), box: box ?? self.box, scale: 2, wordless: wordless)
+    }
+
+    func testRowLabelMustBeDrawnExactlyOnceAtThePointWithoutOtherRisks() {
+        func check(_ lines: [OCRLine]) -> NamesDecline? {
+            NamesFirst.doubts("billing", lines: lines, picture: picture([at(150, 80, 70, 20)]), box: box,
+                              scale: 2, wordless: false, labelPoint: CGPoint(x: 180, y: 90))
+        }
+        XCTAssertNil(check([line("Billing")]))
+        XCTAssertEqual(check([line("Billing", x: 250)]), .unread)
+        XCTAssertEqual(check([line("Billing details")]), .unread)
+        XCTAssertEqual(check([line("Billing"), line("Billing", x: 250)]), .unread)
+        XCTAssertEqual(check([line("Billing"), line("Delete", x: 250, confidence: 0.3)]), .risky)
     }
 
     func testTheWordsMustBeDrawnOnIt() {

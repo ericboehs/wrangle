@@ -37,6 +37,7 @@ public struct NamedTarget: Equatable, Sendable {
     /// The middle of what has the name.
     public let point: CGPoint
     let role: String
+    public var requiresLabel: Bool { role == "AXStaticText" || NamedTree.rows.contains(role) }
     /// All that the control and what is in it say of themselves.
     let said: [String]
     /// The tree knows of no text in it, only of a name.
@@ -44,7 +45,7 @@ public struct NamedTarget: Equatable, Sendable {
 }
 
 extension NamedTree {
-    /// What this clicks. No row, field or menu item.
+    /// Ordinary controls. A lone text label has a narrower rule below.
     static let clicked = pressed.union(["AXPopUpButton", "AXMenuButton"])
 
     private func isOther(_ index: Int) -> Bool {
@@ -71,13 +72,29 @@ extension NamedTree {
         case .none: return .failure(.noName)
         case .refused: return .failure(candidates(query).off ? .disabled : .risky)
         }
-        guard let control = ([index] + ancestors(of: index)).first(where: isOther), Self.clicked.contains(nodes[control].role),
-            nodes[control].subrole != "AXSecureTextField"
-        else { return .failure(.kind) }
+        let path = [index] + ancestors(of: index)
+        let nearest = path.first(where: isOther)
+        let control: Int
+        let label = nearest.map { Self.rows.contains(nodes[$0].role) } ?? true
+        if label {
+            // Only one exact text leaf, never a row's accessible name or the middle of a wide cell.
+            // Inspect and subsequently recheck the entire row, including siblings of the cell.
+            guard nodes[index].role == "AXStaticText", Self.match(query, anyOf: nodes[index].names) == .exact,
+                !path.contains(where: { nodes[$0].role == "AXHeading" || nodes[$0].subrole == "AXSecureTextField" }),
+                !path.dropFirst().contains(where: { nodes[$0].presses && !Self.rows.contains(nodes[$0].role) })
+            else { return .failure(.kind) }
+            control = path.first { nodes[$0].role == "AXRow" } ?? nearest ?? index
+            guard within(control).allSatisfy({ $0 == index || path.contains($0) && Self.rows.contains(nodes[$0].role) })
+            else { return .failure(.kind) }
+        } else {
+            guard let nearest, Self.clicked.contains(nodes[nearest].role), nodes[nearest].subrole != "AXSecureTextField"
+            else { return .failure(.kind) }
+            control = nearest
+        }
         let around = ancestors(of: control), inside = within(control)
         guard around.contains(where: { nodes[$0].role == "AXWebArea" }) else { return .failure(.notOnPage) }
         guard !around.contains(where: { Self.controls.contains(nodes[$0].role) }),
-            !inside.contains(where: { $0 != control && isOther($0) })
+            label || !inside.contains(where: { $0 != control && isOther($0) })
         else { return .failure(.kind) }
         guard inside.allSatisfy({ nodes[$0].enabled }) else { return .failure(.disabled) }
         // Also a heading or plain text, and a tab or window of that name: a person may mean any of them.
@@ -159,8 +176,15 @@ public enum NamesFirst {
     /// Why what is drawn on the control does not settle it, or nil. The name does not prove what it shows: a link called
     /// "Next" may read "Delete account". `lines`: the text of `picture`; `box`: the control in it, in pixels.
     public static func doubts(_ query: String, lines: [OCRLine], picture: Framebuffer, box: CGRect, scale: Double,
-                              wordless: Bool) -> NamesDecline? {
+                              wordless: Bool, labelPoint: CGPoint? = nil) -> NamesDecline? {
         guard !ClickEffect.isBlank(box, in: picture) else { return .covered }
+        if let point = labelPoint {
+            guard NamedTree.unsaid(query, in: visible(lines, on: box), strict: false) == nil else { return .risky }
+            let places = VNCSays.places(query: query, in: lines)
+            guard places.count == 1, let match = places.first, match.exact,
+                CGRect(x: match.x, y: match.y, width: match.w, height: match.h).contains(point)
+            else { return .unread }
+        }
         let icon = wordless && max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
         guard let read = text(of: lines, on: box, slack: 3 * scale, icon: icon) else { return .unread }
         guard !read.isEmpty else { return icon ? nil : .unread }

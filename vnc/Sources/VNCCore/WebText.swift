@@ -25,6 +25,11 @@ extension NamedTree {
             return node.shown != nil && !again.contains(index) && Self.match(query, anyOf: node.names) != nil
                 && ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
         }
+        // One with just that name is what a full reading prefers too; a longer one never is.
+        if all.contains(where: { index in
+            Self.match(query, anyOf: nodes[index].names) == .exact
+                && control(of: index).map { Self.clicked.contains(nodes[$0].role) || Self.rows.contains(nodes[$0].role) } == true
+        }) { return false }
         let holding = Set(all.flatMap(ancestors)).filter { Self.rows.contains(nodes[$0].role) }
         let named = all.filter { !holding.contains($0) }
         let controls = Set(named.compactMap(control(of:)))
@@ -56,7 +61,7 @@ extension NamedTree {
             copy.nodes[i].value = ""
         }
         guard !labels.isEmpty, case .success(let target) = copy.certain(query, loaded: loaded),
-            !target.wordless, !target.requiresLabel else { return nil }
+            !target.wordless, !target.requiresLabel, !target.requiresWhole else { return nil }
         return WebText(target: target, labels: labels)
     }
 }

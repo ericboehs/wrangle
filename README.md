@@ -629,9 +629,12 @@ differently for accessibility than on the screen gets it pressed by that name. `
 
 On a web page a click that is the whole request goes by the mouse too, but the control is looked for by its accessibility
 name first, and only the screen's text on that control is read. That takes a page that has loaded and was read whole, one
-link, button, checkbox, tab or lone text label that has the words, nothing else that says them, and nothing over it. A
-label must match exactly under the point, and in a row or cell the whole row is checked. The control must also show the
-words, unless it is an icon. Anything in doubt before the mouse moves is read from the whole screen. For a unique control
+link, button, checkbox, tab or lone text label that has the words, and nothing over it. If the words also occur in longer
+phrases, one control can win only when its whole name and all the text read on it match: “comments” over “47 comments”.
+If two links or two buttons in sight have that name, or the drawing cannot settle the tie, Wrangle stops and numbers the
+places it can read.
+A lone label must match exactly under the point, and in a row or cell the whole row is checked. The control must also show
+the words, unless it is an icon. Other doubts before the mouse moves go to a full screen read. For a unique control
 no larger than 64 × 64 points whose text was unclear, one full read without the words is enough to look up its name
 again. A change of target after the mouse moves stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 

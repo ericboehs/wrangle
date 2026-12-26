@@ -60,7 +60,7 @@ final class NamesFirstTests: XCTestCase {
             Item("AXStaticText", ["See billing below"], in: at(100, 200)), Item("AXButton", ["Edit"], help: "Billing", in: at(100, 200)),
             Item("AXImage", ["Billing"], in: at(100, 200)), link("Billing", in: at(100, 200), enabled: false),
         ]
-        // The whole name of one is no reason to leave out the other, which a person may have meant.
+        // No text leaf or title to confirm the link's name.
         for other in others { XCTAssertNotNil(why("billing", walk(page([one, other]))), other.node.role) }
         XCTAssertEqual(why("billing", walk(page([one, link("Billing plans", in: at(100, 200))]))), .several)
         XCTAssertEqual(why("billing", walk(page([one], beside: [Item("AXRadioButton", ["Billing tab"], in: at(100, 20))]))), .several)
@@ -69,6 +69,60 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertEqual(why("billing", walk(page([one]) + page([link("Billing plans", in: at(100, 200))]))), .several)
         // Nobody sees it there.
         XCTAssertNil(why("billing", walk(page([one, link("Billing", in: at(100, 2000))]))))
+    }
+
+    func testOnlyWholeVisibleControlBeatsLongerPhrasesOnItsPage() throws {
+        let exact = link("Comments", shows: "comments")
+        let longer = link("47 comments", shows: "47 comments", in: at(100, 200))
+        let tree = walk(page([exact, longer, Item("AXStaticText", ["some comments here"])]))
+        XCTAssertEqual(tree.rivals("comments"), [])
+        XCTAssertEqual(walk(page([exact, Item("AXHeading", ["comments"])])).rivals("comments"), [])
+        XCTAssertEqual(walk(page([exact, exact])).rivals("comments").count, 2)
+        // A menu and a link of one name: the screen tells, as ever.
+        XCTAssertEqual(walk(page([exact, Item("AXButton", ["Comments"], in: at(100, 300))])).rivals("comments"), [])
+        let chosen = try target("comments", tree)
+        XCTAssertTrue(chosen.requiresWhole)
+        XCTAssertTrue(walk([exact]).stands(chosen, "comments"))
+        XCTAssertFalse(walk([link("Comments", shows: "comments", in: at(101, 100))]).stands(chosen, "comments"))
+        XCTAssertFalse(walk([link("Comments", shows: "account")]).stands(chosen, "comments"))
+        let hidden = link("Comments", shows: "comments", in: at(100, 2000))
+        XCTAssertEqual(try target("comments", walk(page([hidden, exact, longer]))).box, chosen.box)
+        let chrome = Item("AXButton", ["New Tab"], in: at(100, 20))
+        XCTAssertTrue(try target("new", walk(page([link("new", shows: "new")], beside: [chrome]))).requiresWhole)
+        XCTAssertFalse(try target("47 comments", tree).requiresWhole)
+        for other in [exact, Item("AXHeading", ["comments"]), Item("AXStaticText", ["comments"]),
+                      link("comments", enabled: false)] {
+            XCTAssertEqual(why("comments", walk(page([exact, longer, other]))), .several)
+        }
+        for bad in [link("comments", shows: "other"), link("comments archive", shows: "comments"),
+                    link("comments"), link("", help: "comments")] {
+            XCTAssertNotNil(why("comments", walk(page([bad, longer]))))
+        }
+        XCTAssertEqual(why("comments", walk(page([exact]) + page([longer]))), .several)
+    }
+
+    func testIsolatingTheLabelKeepsItsEdgesButCannotHideChangeBesideIt() throws {
+        let mark = at(419, 119, 1, 1), beside = at(421, 119, 1, 1)
+        let first = picture([mark, beside])
+        let isolated = try XCTUnwrap(NamesFirst.isolated(box, in: first))
+        XCTAssertEqual(isolated.pixels, picture([mark]).pixels)
+        XCTAssertNil(NamesFirst.isolated(at(-1, 0), in: first))
+        XCTAssertTrue(NamesFirst.unchangedBeside(box, before: first, after: picture([beside])))
+        XCTAssertTrue(NamesFirst.unchangedBeside(box, before: first, after: picture([mark, beside, at(10, 20)])))
+        XCTAssertFalse(NamesFirst.unchangedBeside(box, before: first, after: isolated))
+        XCTAssertFalse(NamesFirst.unchangedBeside(box, before: first, after: Framebuffer()))
+    }
+
+    func testWholeNameRequiresWholeDrawing() {
+        func check(_ lines: [OCRLine]) -> NamesDecline? {
+            NamesFirst.doubts("comments", lines: lines, picture: picture([at(150, 80, 80, 20)]), box: box,
+                              scale: 2, wordless: true, requiresWhole: true)
+        }
+        XCTAssertNil(check([line("Comments")]))
+        XCTAssertEqual(check([line("47 comments")]), .otherWords)
+        XCTAssertEqual(check([line("comments"), line("details", x: 245)]), .otherWords)
+        XCTAssertEqual(check([line("Delete comments")]), .risky)
+        XCTAssertEqual(check([]), .unread)
     }
 
     func testOnlyATreeThatIsWholeAndLoadedCounts() {

@@ -58,9 +58,11 @@ final class WebReachTests: XCTestCase {
             }
             return NamedTree.walk([0], display: view, limit: 100, expired: { false }) { (nodes[$0], children[$0]) }.tree
         }
-        XCTAssertFalse(table(second: "Usage").competingOnPage("billing may"))
-        XCTAssertTrue(table(second: "Billing May").competingOnPage("billing may"))
-        XCTAssertTrue(table(second: "Usage", button: true).competingOnPage("billing may"))
+        XCTAssertFalse(table(second: "Usage").competingOnPage("billing"))
+        XCTAssertTrue(table(second: "Billing May").competingOnPage("billing"))
+        XCTAssertTrue(table(second: "Usage", button: true).competingOnPage("billing"))
+        // One of them says just that: a reading of the screen prefers it too.
+        XCTAssertFalse(table(second: "Billing").competingOnPage("billing"))
     }
 
     /// On the screen plain text may be clicked where it is; nothing moves for it, and no heading gives way to it.

@@ -3,7 +3,7 @@ import Foundation
 
 /// A plain click on a web page that finds its control by the name accessibility gives it and reads only the screen's text
 /// on that control, not the whole screen. It is for what is certain alone: whatever is in doubt before the button goes
-/// down is a `NamesDecline`, and then the screen is read as for any other click, as if nobody had looked.
+/// down is a `NamesDecline`. A contested name stops at numbered choices; otherwise the screen is read as usual.
 ///
 /// For the trace, so none ever holds a name.
 public enum NamesDecline: String, Error, Equatable, Sendable {
@@ -16,6 +16,7 @@ public enum NamesDecline: String, Error, Equatable, Sendable {
     case portrait = "only a picture can identify the profile photo"
     case several = "more than one thing says that"
     case competing = "the words could mean more than one control"
+    case contested = "more than one web control says that"
     case disabled = "it is turned off"
     case kind = "a kind of control this is not for"
     case notOnPage = "it is not on a web page"
@@ -38,6 +39,8 @@ public struct NamedTarget: Equatable, Sendable {
     public let box: CGRect
     /// The middle of what has the name.
     public let point: CGPoint
+    /// Other places contain the query. Neither an icon nor a partial reading can break that tie.
+    public let requiresWhole: Bool
     let role: String
     public var requiresLabel: Bool { role == "AXStaticText" || NamedTree.rows.contains(role) }
     /// All that the control and what is in it say of themselves.
@@ -60,8 +63,22 @@ extension NamedTree {
         FocusGuard.nonBlank(within(control).flatMap { nodes[$0].names + [nodes[$0].value, nodes[$0].help] })
     }
 
-    /// The only control `query` can mean, by the rules of any click by name, on a page that was read whole, with the words
-    /// nowhere else in the tree. `loaded`: whether a web area says that it has loaded.
+    /// Controls of one kind on a page with exactly this name: two links or two buttons. A lone *line* in the full picture is
+    /// not a tie-breaker, as the other may share a line with its neighbours. A menu and a link of one name are not here.
+    public func rivals(_ query: String) -> [Int] {
+        let again = twice()
+        var controls = Set<Int>()
+        for (index, node) in nodes.enumerated() where node.shown != nil && !again.contains(index) {
+            guard Self.match(query, anyOf: node.names) == .exact,
+                let control = ([index] + ancestors(of: index)).first(where: isOther),
+                Self.clicked.contains(nodes[control].role), ancestors(of: control).contains(where: { nodes[$0].role == "AXWebArea" })
+            else { continue }
+            controls.insert(control)
+        }
+        return controls.filter { one in controls.contains { $0 != one && nodes[$0].role == nodes[one].role } }.sorted()
+    }
+
+    /// The only control `query` can mean on a page read whole. `loaded`: whether a web area says that it has loaded.
     public func certain(_ query: String, loaded: (Int) -> Bool) -> Result<NamedTarget, NamesDecline> {
         guard complete, !hollow else { return .failure(.cutShort) }
         let shown = nodes.indices.filter { nodes[$0].shown != nil }
@@ -101,8 +118,24 @@ extension NamedTree {
         guard inside.allSatisfy({ nodes[$0].enabled }) else { return .failure(.disabled) }
         // Also a heading or plain text, and a tab or window of that name: a person may mean any of them.
         let own = Set(inside).union(twice())
-        guard shown.allSatisfy({ own.contains($0) || Self.match(query, anyOf: nodes[$0].names + [nodes[$0].value, nodes[$0].help]) == nil })
-        else { return .failure(.several) }
+        var requiresWhole = false
+        for other in shown where !own.contains(other) {
+            let node = nodes[other]
+            guard let match = Self.match(query, anyOf: node.names + [node.value, node.help]) else { continue }
+            // Browser chrome (for instance New Tab) can contain the phrase too, but never
+            // prefer this page over a second page showing the same words.
+            let otherPage = ancestors(of: other).first { nodes[$0].role == "AXWebArea" }
+            guard match == .inside, !label, otherPage.map(around.contains) ?? true else { return .failure(.several) }
+            requiresWhole = true
+        }
+        if requiresWhole {
+            // Safari can give a link's title only on its text leaf. Never promote one exact part
+            // of a longer title, a help string, or an icon whose name can't be checked in pixels.
+            let names = FocusGuard.nonBlank(inside.flatMap { nodes[$0].names + [nodes[$0].value] })
+            guard !names.isEmpty, names.allSatisfy({ VNCSays.normalize($0) == VNCSays.normalize(query) }),
+                inside.contains(where: { nodes[$0].role == "AXStaticText" && nodes[$0].shown != nil }) || nodes[control].titled
+            else { return .failure(.several) }
+        }
         guard shown.allSatisfy({
             around.contains($0) || !(nodes[$0].role == "AXSheet" || ["AXDialog", "AXSystemDialog"].contains(nodes[$0].subrole))
         }) else { return .failure(.dialog) }
@@ -119,14 +152,14 @@ extension NamedTree {
                 || (node.titled && box.width >= Double(node.names.first?.count ?? 0) * 5)
         }
         return .success(NamedTarget(index: index, control: control, box: box, point: CGPoint(x: place.midX, y: place.midY),
-                                    role: nodes[control].role, said: said, wordless: !text))
+                                    requiresWhole: requiresWhole, role: nodes[control].role, said: said, wordless: !text))
     }
 
     /// Whether this, which is `target`'s control read again by itself, is still the same in the same place. A hover may
     /// lift it by a few points.
     public func stands(_ target: NamedTarget, _ query: String) -> Bool {
         guard complete, let control = nodes.first else { return false }
-        return control.role == target.role
+        return control.role == target.role && (!target.requiresWhole || control.frame == target.box)
             && (Self.near(control.frame, target.box, by: ClickPlace.lift + 1)
                 || ClickPlace.resized(control.frame, target.box, at: target.point))
             && control.shown?.contains(target.point) == true && nodes.allSatisfy(\.enabled)
@@ -166,6 +199,37 @@ public enum NamesFirst {
         return (.init(x: x.at, y: y.at, width: x.length, height: y.length), .init(x: 0, y: y.at, width: width, height: y.length))
     }
 
+    /// A navigation bar is often read as a single line, with unreliable word boundaries.
+    /// Keep every pixel of the control but replace its neighbours with a uniform margin.
+    /// Leave coordinates alone so all checks still use the original screen and control.
+    public static func isolated(_ box: CGRect, in picture: Framebuffer) -> Framebuffer? {
+        let area = box.integral
+        guard !area.isEmpty, CGRect(x: 0, y: 0, width: picture.width, height: picture.height).contains(area) else { return nil }
+        let x = Int(area.minX), y = Int(area.minY), w = Int(area.width), h = Int(area.height)
+        let pixels = picture.cropped(to: .init(x: x, y: y, width: w, height: h)).pixels
+        var result = Framebuffer(width: picture.width, height: picture.height)
+        result.putImage(x: 0, y: 0, width: picture.width, height: picture.height,
+                        pixels: Array(repeating: pixels[0], count: picture.pixels.count))
+        result.putImage(x: x, y: y, width: w, height: h, pixels: pixels)
+        return result
+    }
+
+    /// Isolation must not hide changes beside the control. Compare its entire row, not the
+    /// vertical padding for OCR (which can include the browser toolbar above the page).
+    public static func unchangedBeside(_ box: CGRect, before: Framebuffer, after: Framebuffer) -> Bool {
+        let area = box.integral
+        guard before.width == after.width, before.height == after.height, !area.isEmpty,
+            CGRect(x: 0, y: 0, width: before.width, height: before.height).contains(area) else { return false }
+        let left = Int(area.minX), right = Int(area.maxX)
+        for y in Int(area.minY)..<Int(area.maxY) {
+            let start = y * before.width
+            for x in 0..<before.width where x < left || x >= right {
+                if before.pixels[start + x] != after.pixels[start + x] { return false }
+            }
+        }
+        return true
+    }
+
     /// Whether two pictures of the strip look the same to the left and right of the small part.
     public static func alike(_ one: Framebuffer, _ other: Framebuffer, beside small: Framebuffer.Rect) -> Bool {
         let right = small.x + small.width
@@ -178,7 +242,7 @@ public enum NamesFirst {
     /// Why what is drawn on the control does not settle it, or nil. The name does not prove what it shows: a link called
     /// "Next" may read "Delete account". `lines`: the text of `picture`; `box`: the control in it, in pixels.
     public static func doubts(_ query: String, lines: [OCRLine], picture: Framebuffer, box: CGRect, scale: Double,
-                              wordless: Bool, labelPoint: CGPoint? = nil) -> NamesDecline? {
+                              wordless: Bool, labelPoint: CGPoint? = nil, requiresWhole: Bool = false) -> NamesDecline? {
         guard !ClickEffect.isBlank(box, in: picture) else { return .covered }
         if let point = labelPoint {
             guard NamedTree.unsaid(query, in: visible(lines, on: box), strict: false) == nil else { return .risky }
@@ -187,11 +251,12 @@ public enum NamesFirst {
                 CGRect(x: match.x, y: match.y, width: match.w, height: match.h).contains(point)
             else { return .unread }
         }
-        let icon = wordless && max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
+        let icon = !requiresWhole && wordless && max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
         guard let read = text(of: lines, on: box, slack: 3 * scale, icon: icon) else { return .unread }
         guard !read.isEmpty else { return icon ? nil : .unread }
         let texts = read.map(\.text)
         guard NamedTree.unsaid(query, in: texts + [texts.joined(separator: " ")], strict: false) == nil else { return .risky }
+        if requiresWhole, VNCSays.normalize(texts.joined(separator: " ")) != VNCSays.normalize(query) { return .otherWords }
         // A letter in a drawing is no word, but small words may stand beside it.
         if icon, read.count == 1, drawing(read[0]) { return missed(read, in: picture, box: box, scale: scale) ? .unread : nil }
         guard read.allSatisfy({ $0.confidence >= 0.5 }) else { return .unread }

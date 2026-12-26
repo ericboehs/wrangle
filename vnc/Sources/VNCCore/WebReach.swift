@@ -28,7 +28,7 @@ extension NamedTree {
             }
         }
         // Plain text is no reason to move the page.
-        guard case .success(let target) = page.certain(query, loaded: loaded), !target.requiresLabel else { return nil }
+        guard case .success(let target) = page.certain(query, loaded: loaded), !target.requiresLabel, !target.requiresWhole else { return nil }
         let path = ancestors(of: target.control)
         guard let web = path.first(where: { nodes[$0].role == "AXWebArea" }), nodes[web].shown != nil,
             let scroll = path.first(where: { nodes[$0].role == "AXScrollArea" }), let viewport = nodes[scroll].shown,

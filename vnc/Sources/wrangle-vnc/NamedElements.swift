@@ -140,13 +140,16 @@ enum NamedElements {
                 CGPoint(x: display.minX + Double($0.centerX) / scale, y: display.minY + Double($0.centerY) / scale)
             }
             if reviewText, !strict {
-                guard menus.isEmpty, ThisMac.menuWindows().isEmpty,
+                if menus.isEmpty, ThisMac.menuWindows().isEmpty,
                     let text = tree.besideText(query, loaded: { copy(elements[$0], "AXLoaded") as? Bool == true },
-                                              inert: { inert(elements[$0]) }), text.accounts(for: points, readingControl: false)
-                else { return NamedFind(.ambiguous(places), refused: true, numbered: true) }
-                let found = pick(text.target.index, query)
-                picked?.target = text.target
-                return found
+                                              inert: { inert(elements[$0]) }), text.accounts(for: points, readingControl: false) {
+                    let found = pick(text.target.index, query)
+                    picked?.target = text.target
+                    return found
+                }
+                if tree.competingOnPage(query) { return NamedFind(.ambiguous(places), refused: true, numbered: true) }
+                // Nothing speaks against the one line that says just this.
+                if case .found(let line) = VNCSays.choose(matches: places, previous: []) { return NamedFind(.found(line)) }
             }
             return tree.settle(query, among: points).map { pick($0, query) }
                 ?? NamedFind(.ambiguous(places), refused: tree.warning(query) != nil, numbered: true)
@@ -210,6 +213,17 @@ enum NamedElements {
         let loaded = { (index: Int) in copy(elements[index], "AXLoaded") as? Bool == true }
         var result = tree.certain(query, loaded: loaded)
         var beside: WebText?
+        if case .failure(let why) = result, [.several, .risky, .disabled, .kind].contains(why) {
+            let seen = tree.rivals(query).filter { index in
+                guard let box = tree.nodes[index].shown, let hit = ThisMac.hitElement(at: CGPoint(x: box.midX, y: box.midY))
+                else { return false }
+                return climbs(from: hit, to: elements[index])
+            }
+            // A second one that nothing shows, such as a folded menu's, is no rival.
+            if seen.contains(where: { one in seen.contains { $0 != one && tree.nodes[$0].role == tree.nodes[one].role } }) {
+                return .failure(.contested)
+            }
+        }
         if !scrolled, case .failure(let why) = result, why == .kind || why == .several,
             let text = tree.besideText(query, loaded: loaded, inert: { inert(elements[$0]) }) {
             beside = text
@@ -226,7 +240,7 @@ enum NamedElements {
                                texts: tree.texts(of: target.index), target: target, beside: beside)
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
-            else { return .failure(.covered) }
+            else { return .failure(target.requiresWhole ? .contested : .covered) }
             return .success(found)
         }
     }

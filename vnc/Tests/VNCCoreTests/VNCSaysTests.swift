@@ -114,6 +114,27 @@ final class VNCSaysTests: XCTestCase {
         XCTAssertNil(VNCSays.pick(-4, of: carts))
     }
 
+    func testAdjacentLabelsCountAlongsideOrdinaryMatchesAndMustStillBeThere() {
+        let query = "2:11 PM No additional text"
+        let time = line("2:11 PM", x: 10, y: 20, w: 48, h: 12)
+        let preview = line("No additional text", x: 66, y: 21, w: 105, h: 12)
+        let split = [preview, time]
+        let pairs = VNCSays.adjacent(query, in: split) { _, _ in true }
+        let all = split + pairs + [line(query, x: 10, y: 70, w: 150, h: 12)]
+        let places = VNCSays.places(query: query, in: all)
+        XCTAssertEqual(places.count, 2)
+        XCTAssertEqual(VNCSays.choose(matches: places, previous: []), .ambiguous(places))
+        XCTAssertEqual(VNCSays.pick(1, of: places)?.centerX, 34)
+        XCTAssertFalse(ClickPlace.stillSays(query, numbered: true, at: .init(x: 34, y: 26), was: all, now: split))
+        XCTAssertTrue(VNCSays.adjacent(query, in: split) { _, _ in false }.isEmpty)
+        let blocker = line("!", x: 60, y: 20, w: 4, h: 12)
+        XCTAssertTrue(VNCSays.adjacent(query, in: split + [blocker]) { _, _ in true }.isEmpty)
+        for (x, y) in [(66, 32), (100, 20), (40, 20)] {
+            let other = line(preview.text, x: x, y: y, w: 105, h: 12)
+            XCTAssertTrue(VNCSays.adjacent(query, in: [time, other]) { _, _ in true }.isEmpty)
+        }
+    }
+
     func testATitleWrappedOverLinesIsFoundOnItsFirstLine() {
         let whole = VNCSays.places(
             query: "2026 Mac mini desktop computer M6 chip, with 10-core CPU and 16GB memory", in: results)

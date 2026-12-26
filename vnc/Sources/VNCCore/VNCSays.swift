@@ -140,6 +140,27 @@ public enum VNCSays {
         return ordered(matches(query: plain, in: bare) + wrapped(query: plain, in: bare))
     }
 
+    /// A list can draw a timestamp and a preview in separate boxes. Count the pair alongside all ordinary
+    /// matches, but only for two whole boxes, immediate neighbours confirmed to belong to a single row. Anchor
+    /// the click on the first, not on the gap. Keep both original lines for the risk and row checks.
+    public static func adjacent(_ query: String, in lines: [OCRLine], sameRow: (OCRLine, OCRLine) -> Bool) -> [OCRLine] {
+        let wanted = normalize(query)
+        guard wanted.contains(" ") else { return [] }
+        return lines.compactMap { left in
+            let prefix = normalize(left.text) + " "
+            guard wanted.hasPrefix(prefix), left.h > 0, left.w > 0 else { return nil }
+            let end = left.x + left.w
+            let neighbours = lines.filter { other in
+                other.x >= end && other.x - end <= left.h && other.h > 0 && other.w > 0
+                    && abs(left.y * 2 + left.h - other.y * 2 - other.h) <= min(left.h, other.h) / 2
+            }
+            guard let right = neighbours.min(by: { $0.x < $1.x }), prefix + normalize(right.text) == wanted,
+                sameRow(left, right) else { return nil }
+            return OCRLine(text: left.text + " " + right.text, confidence: min(left.confidence, right.confidence),
+                           x: left.x, y: left.y, w: left.w, h: left.h)
+        }
+    }
+
     /// `number`: 1 is the first, -1 the last. Nil when there are not that many.
     public static func pick(_ number: Int, of places: [VNCSaysMatch]) -> VNCSaysMatch? {
         let index = number < 0 ? places.count + number : number - 1

@@ -671,8 +671,35 @@ enum ThisMac {
         return lines
     }
 
-    /// All of it, unless one of the last two pictures was the very same or only an open menu may be clicked.
+    private static var rowQuery: String?
+    private static var joinedRow = false
+
+    /// Two boxes on the same baseline could be separate controls. Only join static text in the very same row.
+    private static func row(of line: OCRLine) -> AXUIElement? {
+        let point = CGPoint(x: origin.x + Double(line.x + line.w / 2) / scale, y: origin.y + Double(line.y + line.h / 2) / scale)
+        var node = hitElement(at: point)
+        for _ in 0..<6 {
+            guard let current = node, let kind = role(current) else { return nil }
+            if kind == "AXRow" || kind == "AXCell" { return current }
+            guard kind == "AXStaticText" || kind == "AXGroup" else { return nil }
+            node = element(attribute(current, kAXParentAttribute))
+        }
+        return nil
+    }
+
     private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
+        let lines = try await readLines(frame)
+        guard let rowQuery, picturedMenus.isEmpty, SystemDialogs.shown == nil else { return lines }
+        let pairs = VNCSays.adjacent(rowQuery, in: lines) { left, right in
+            guard let a = row(of: left), let b = row(of: right) else { return false }
+            return CFEqual(a, b)
+        }
+        if !pairs.isEmpty { joinedRow = true }
+        return lines + pairs
+    }
+
+    /// All of it, unless one of the last two pictures was the very same or only an open menu may be clicked.
+    private static func readLines(_ frame: Framebuffer) async throws -> [OCRLine] {
         let same = { (known: Framebuffer) in
             known.width == frame.width && known.height == frame.height && known.pixels == frame.pixels
         }
@@ -760,7 +787,8 @@ enum ThisMac {
             // Load Vision while ScreenCaptureKit finds the display. This reads no screen content.
             Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) }
         }
-        defer { agentClick = false }
+        if agentClick, case .click(.says(let query), _, _) = steps[0].action { rowQuery = query }
+        defer { agentClick = false; rowQuery = nil; joinedRow = false }
         if agentClick, case .click(_, _, let count) = steps[0].action, SystemDialogs.root == nil, nativeMenu().open {
             guard count == 1 else { throw blocked("pick a menu item with a single click") }
             picturedMenus = menuWindows()
@@ -2055,7 +2083,8 @@ enum ThisMac {
                     strip = try await capture(only: area)
                 }
                 if ClickEffect.alike(strip, known) { break }
-                guard reads < 2 else { throw changed }
+                // Re-reading a strip alone cannot prove the two fragments still belong to that row.
+                guard !joinedRow, reads < 2 else { throw changed }
                 if let named {
                     try await reread(strip, of: named)
                     known = strip

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- A plain click can scroll a web page once to bring a uniquely named control into view, then checks the screen again.
 - The agent can click icons and pictures. With each picture it gets the names that buttons without words have for screen
   readers (`aria-label`, `aria-labelledby`, `alt` and the like on web pages), such as “Open user navigation menu” for your
   profile picture on GitHub.

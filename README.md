@@ -633,6 +633,11 @@ link, button, checkbox or tab on it that has the words, nothing else that says t
 also show the words, unless it is an icon. Anything else, and anything in doubt before the button goes down, is read from
 the whole screen as before. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 
+If neither the screen nor visible names have the words, one plain click can scroll a web page to the only control
+with that name, above or below the view. This needs a complete, loaded page and the actual words, never a sound-alike.
+It scrolls once, reads the screen anew and clicks only if the same control now shows those words and passes the checks
+above. If it is covered or has changed, the page stays where it scrolled. The agent does not scroll this way.
+
 **The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
 there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
 whole name and only one control has it. All checks of the agent's clicks are made for it too, right up to the press: the

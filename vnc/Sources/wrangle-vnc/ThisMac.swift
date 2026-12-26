@@ -774,6 +774,17 @@ enum ThisMac {
                 print("Sounds like: \(String(decoding: near, as: UTF8.self))")
             }
             return outcome.stoppedAt == nil
+        } catch is WebReach.Restart {
+            defer { WebReach.scrolled = nil }
+            guard let step = steps.first, case .click(.says(let query), _, _) = step.action else { throw changed }
+            var done = false
+            defer { if !done { print("Scrolled; left the page there.") } }
+            let fresh = try await capture()
+            WebReach.scrolled?.remember(query, lines: try await read(fresh), display: display, scale: scale)
+            // Only the ordinary, fully checked name path, never a fallback to a replacement at the same spot.
+            guard let result = try await clickByName(query, step, number: first) else { throw changed }
+            done = result
+            return result
         } catch let moved as Moved {
             stopped(at: number, by: moved)
             return false
@@ -849,7 +860,7 @@ enum ThisMac {
             try await send(step, to: target)
             SystemDialogs.end()
             print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false, point: target)
-                + (remark.map { ", \($0)" } ?? ""))
+                + (WebReach.scrolled == nil ? "" : ", scrolled") + (remark.map { ", \($0)" } ?? ""))
             return true
         } catch let why as NamesDecline {
             // Only checks before the button give one.
@@ -858,6 +869,7 @@ enum ThisMac {
             guard !hasArrived else { throw changed }
             NamedElements.picked = nil
             onScreen = []
+            if WebReach.scrolled != nil { throw VNCTransportError("\(why.rawValue); nothing was clicked") }
             lap("not by name as \(why.rawValue)")
             return nil
         } catch let moved as Moved {
@@ -955,9 +967,10 @@ enum ThisMac {
         }
         let asleep = !woken.contains(expected)
         wake(app)
+        let reach = onlyClick && !strict && !checkOnly && allowedAsks.isEmpty && misheard == nil && places.isEmpty ? WebReach() : nil
         let look = { last in
             NamedElements.find(query, number: number, in: app, places: places, strict: strict, display: display, scale: scale,
-                               bySound: last)
+                               bySound: last, reach: last ? reach : nil)
         }
         var found = look(!asleep)
         // A Chromium app asked for the first time builds its tree now.
@@ -966,6 +979,7 @@ enum ThisMac {
             found = look(true)
         }
         try checkFront()
+        try await reach?.scroll(query, in: app, last: latest)
         return found
     }
 
@@ -985,6 +999,10 @@ enum ThisMac {
         guard picked.target == nil else { return [] }
         let pixels = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
                             width: box.width * scale, height: box.height * scale)
+        // WebKit can give even a zero-size link the frame of its containing paragraph.
+        if onlyClick, !strict, let latest, ClickEffect.isBlank(pixels, in: latest), NamedElements.inPage(picked.control) {
+            throw VNCTransportError("what has that name is not visible; nothing was clicked")
+        }
         let reasons = try NamesFirst.namedReasons(picked.query, texts: texts, lines: onScreen, on: pixels, refused: refused)
         guard let refused else { return [] }
         return reasons + [

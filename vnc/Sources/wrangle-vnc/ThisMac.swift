@@ -658,6 +658,8 @@ enum ThisMac {
     /// a name, the document behind a context menu or a replacement menu at the same spot.
     private static var picturedMenus: [(number: Int, box: CGRect)] = []
     private static var agentClick = false
+    /// The keeper normally leaves the pointer up between steps. Don't leave it pointing at a refused click.
+    private static var showingTarget = false
     /// Origin of the picture within its display, in points. Strip captures are relative to that display.
     private static var inset = CGPoint.zero
 
@@ -1914,10 +1916,14 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
+            showingTarget = false
+            if strict { isDown = false }
+            defer { if showingTarget && !isDown { pointer.rest() } }
             let sure = try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1) {
                 try askAll(try await preInput(step, to: target))
             }
             if button != 4, try await submenuOpened(at: point) {
+                showingTarget = false
                 remark = "its submenu is open"
                 return
             }
@@ -2009,6 +2015,7 @@ enum ThisMac {
         if let leadUntil {
             try await Task.sleep(until: leadUntil, clock: .continuous)
         } else if pointer.ready, pointer.move(to: point) {
+            showingTarget = agent
             lap("glide")
             let due = ContinuousClock.now + .milliseconds(pointer.milliseconds)
             if agent { arrivalDue = due } else { try await Task.sleep(until: due, clock: .continuous) }
@@ -2085,6 +2092,7 @@ enum ThisMac {
                 // A caret can blink again while its strip is being read. Either picture already checked is
                 // sufficient, but only if the strip has returned byte for byte to the original hover.
                 if ClickEffect.alike(strip, known) || (agent && reads > 0 && strip.pixels == first.pixels) { break }
+                lap("strip changed")
                 // Re-reading a strip alone cannot prove the two fragments still belong to that row.
                 guard !joinedRow, reads < 2 else { throw changed }
                 if let named {
@@ -2098,6 +2106,7 @@ enum ThisMac {
                 let old = if agent { onScreen } else if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
                 texts = old
                 let fresh = try await WrangleVNC.recognizeText(strip)
+                lap("strip checked")
                 if ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
                                          now: agent ? Close.placed(fresh, in: area) : fresh) {
                     known = strip

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- The Mac agent reads an open menu separately from the document behind it, so it can find short items like
+  Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
+
 ### Changed
 - Voice treats “hmm”, “okay, thanks”, “bye” and the like as silence unless you’re answering a question. They no
   longer start or steer the agent on Mac or show an error on Linux.

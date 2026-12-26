@@ -236,7 +236,7 @@ enum SystemDialogs {
 
     /// A password prompt is often left out of pictures: a name not found says why.
     static func explain(_ line: String, front: pid_t) -> String {
-        guard line.contains("STOPPED: nothing on the screen says"), passwordPrompt(front: front) else { return line }
+        guard line.contains("STOPPED: could not read"), passwordPrompt(front: front) else { return line }
         return line + "; if you mean the dialog, that's a system password prompt; click it yourself"
     }
 }

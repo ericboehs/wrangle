@@ -653,13 +653,27 @@ enum ThisMac {
     /// The picture the step's words were looked up in last.
     private static var latest: Framebuffer?
 
-    /// All of it, unless one of the last two pictures was the very same: a part read by itself may miss a line.
+    /// Pinned before taking the picture, through hover and the final hit test. Never fall back to
+    /// a name, the document behind a context menu or a replacement menu at the same spot.
+    private static var picturedMenus: [(number: Int, box: CGRect)] = []
+
+    private static func readMenu(_ frame: Framebuffer) async throws -> [OCRLine] {
+        var lines: [OCRLine] = []
+        for (_, box) in picturedMenus {
+            guard let area = OpenMenu.area(box, display: display, scale: scale), area.inside(width: frame.width, height: frame.height) else { continue }
+            let rows = try await WrangleVNC.recognizeText(frame.cropped(to: area))
+            lines += Close.placed(rows, in: area)
+        }
+        return lines
+    }
+
+    /// All of it, unless one of the last two pictures was the very same or only an open menu may be clicked.
     private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
         let same = { (known: Framebuffer) in
             known.width == frame.width && known.height == frame.height && known.pixels == frame.pixels
         }
         if let known = seen.first(where: { same($0.frame) }) { return known.lines }
-        let lines = try await WrangleVNC.recognizeText(frame)
+        let lines = try await picturedMenus.isEmpty ? WrangleVNC.recognizeText(frame) : readMenu(frame)
         seen = Array(([(frame, lines)] + seen).prefix(2))
         return lines
     }
@@ -726,6 +740,15 @@ enum ThisMac {
     static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
+        if strict, steps.count == 1, case .click(_, _, let count) = steps[0].action, SystemDialogs.root == nil, nativeMenu().open {
+            guard count == 1 else { throw blocked("pick a menu item with a single click") }
+            picturedMenus = menuWindows()
+            guard !picturedMenus.isEmpty else { throw changed }
+            seen = []
+        }
+        defer {
+            if !picturedMenus.isEmpty { seen = []; picturedMenus = [] }
+        }
         let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
         lap("picture")
         var number = first - 1
@@ -829,7 +852,9 @@ enum ThisMac {
         }
 
         /// Those lines where they are in the whole picture.
-        func placed(_ lines: [OCRLine]) -> [OCRLine] {
+        func placed(_ lines: [OCRLine]) -> [OCRLine] { Self.placed(lines, in: small) }
+
+        static func placed(_ lines: [OCRLine], in small: Framebuffer.Rect) -> [OCRLine] {
             lines.map { line in
                 var line = line
                 line.x += small.x
@@ -1055,6 +1080,9 @@ enum ThisMac {
         try checkFront()
         let app = AXUIElementCreateApplication(expected)
         limitAccessibility()
+        if !picturedMenus.isEmpty {
+            return NamedFind(.none, note: "only the open menu was searched", refused: true)
+        }
         // The pictures hold a system dialog alone, so the name is that of one of its own buttons.
         if let root = SystemDialogs.root {
             return NamedElements.find(query, number: number, window: root.element, places: places, strict: strict, display: display, scale: scale)
@@ -1624,7 +1652,11 @@ enum ThisMac {
     private static func pickReason(at point: CGPoint, target: VNCBatchPoint) throws -> String? {
         guard strict else { return nil }
         limitAccessibility()
-        let window = menuWindows().first { $0.box.contains(point) }?.number
+        let current = menuWindows().first { $0.box.contains(point) }
+        let window = current?.number
+        if !picturedMenus.isEmpty {
+            guard let current, let was = picturedMenus.first(where: { $0.box.contains(point) }), was == current else { throw changed }
+        }
         var hit = hitElement(at: point)
         // A menu that has just opened may not answer at once.
         for _ in 0..<3 where hit == nil && window != nil {
@@ -1637,8 +1669,9 @@ enum ThisMac {
             guard role == "AXMenuItem" else { return OpenMenu.Node(role) }
             let names = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(node, $0) as? String }
             return OpenMenu.Node(role, name: FocusGuard.nonBlank(names).first,
-                                 enabled: attribute(node, kAXEnabledAttribute) as? Bool ?? true)
+                                 enabled: attribute(node, kAXEnabledAttribute) as? Bool ?? false)
         }
+        if !picturedMenus.isEmpty, chain?.contains(where: { $0.role == "AXMenu" }) != true { throw changed }
         let finder = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.finder"
         switch OpenMenu.answer(chain: chain, window: window, lines: linesAt(target), after: afterRightClick,
                                said: afterRightClick ? controlTexts(at: point) : [], finder: finder) {
@@ -2229,6 +2262,7 @@ enum ThisMac {
                 }
                 done = number == 1 ? try await sure() : true
             }
+            if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
             isDown = true
             if number == 1 { pointer.click(at: point) }
             for type: CGEventType in right ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp] {

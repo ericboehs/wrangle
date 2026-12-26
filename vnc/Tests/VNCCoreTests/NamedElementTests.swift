@@ -422,7 +422,7 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(numbers, [2])
         let none = try await run(click, find: NamedFind(.none, note: "what has that name is turned off"))
         XCTAssertTrue(none.sent.isEmpty)
-        XCTAssertTrue(none.said[0].hasSuffix("nothing on the screen says \"Update\"; what has that name is turned off"), none.said[0])
+        XCTAssertTrue(none.said[0].hasSuffix("could not read \"Update\" on the screen; what has that name is turned off"), none.said[0])
     }
 
     func testTextOnTheScreenIsClickedWithoutLookingAtTheTree() async throws {

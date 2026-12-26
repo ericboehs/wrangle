@@ -10,9 +10,10 @@ final class OpenMenuTests: XCTestCase {
     private let app = Node("AXApplication")
     private let page = Node("AXWebArea")
 
-    private func answer(_ chain: [Node]?, window: Bool = true, number: Int = 7, lines: [String] = [],
+    private func answer(_ chain: [Node]?, window: Bool = true, number: Int = 7, lines: [String]? = nil,
                         after: Bool = false, said: [String] = [], finder: Bool = false) -> OpenMenu.Answer {
-        OpenMenu.answer(chain: chain, window: window ? number : nil, lines: lines, after: after, said: said, finder: finder)
+        let shown = lines ?? (window ? [chain?.first?.name].compactMap { $0 } : [])
+        return OpenMenu.answer(chain: chain, window: window ? number : nil, lines: shown, after: after, said: said, finder: finder)
     }
     private func asked(_ answer: OpenMenu.Answer) -> String {
         if case .ask(let reason) = answer { return reason }
@@ -59,11 +60,21 @@ final class OpenMenuTests: XCTestCase {
         XCTAssertTrue(refuses(answer([menu, app], lines: ["Close"])))
         XCTAssertTrue(refuses(answer([item("Archive"), menu, item(nil), menu, app])))
         XCTAssertTrue(refuses(answer([item("Close", enabled: false), menu, app])))
+        XCTAssertTrue(refuses(answer([item("Close", enabled: false), menu, Node("AXMenuBarItem"), app])))
         // Accessibility still tells of a menu that has gone.
         XCTAssertTrue(refuses(answer([item("Close"), menu, app], window: false)))
     }
 
+    func testMenuCropUsesTheDisplayNotTheAppWindow() {
+        let display = CGRect(x: -1000, y: 100, width: 1000, height: 700)
+        let menu = CGRect(x: -690, y: 620, width: 204, height: 190)
+        XCTAssertEqual(OpenMenu.area(menu, display: display, scale: 2), .init(x: 620, y: 1040, width: 408, height: 360))
+        XCTAssertNil(OpenMenu.area(menu, display: .zero, scale: 2))
+    }
+
     func testTheScreenAndAccessibilityMustAgree() {
+        XCTAssertTrue(refuses(answer([item("Delete"), menu, app], lines: [])))
+        XCTAssertTrue(refuses(answer([item("Delete"), menu, app], lines: ["Delete", "Duplicate"])))
         XCTAssertTrue(refuses(answer([item("Close Session"), menu, app], lines: ["Delete Session"])))
         for (name, line) in [("Close Session", "Close Session"), ("Get Info", "Get lnfo ⌘I"), ("Copy", "Copy XC"),
                              ("Show Toolbar", "✓ Show Toolbar"), ("Move To", "Move To >"), ("Rename…", "Rename..."),

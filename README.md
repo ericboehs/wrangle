@@ -517,7 +517,7 @@ Only if nothing reads exactly so does punctuation around words stop counting ("M
 If the only match was there before the previous step, it waits up to 1 s for a new one, in case a menu is
 still opening.
 If nothing matches it retries for about 2 s, re-reading only after the screen changed, then stops
-with "nothing on the screen says ...". `click --says TEXT` and `scroll --says TEXT` work the same
+with "could not read ... on the screen". `click --says TEXT` and `scroll --says TEXT` work the same
 way as single commands and exit 1 when they find several or none, printing what was found.
 Steps with x/y, keys and text are sent as asked. Between steps it waits briefly (0.2 s, longer for
 typed text and on a macOS guest) unless the step's `wait` says otherwise; after the last step it

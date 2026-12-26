@@ -74,6 +74,8 @@ class AgentMenusTest < Minitest::Test
     refute named?(["Move to", "Bin"], "right click it and move it to the bin")
     finder = %w[Finder com.apple.finder]
     refute named?("Get Info", "right click it and get info", front: finder)
+    refute named?("Move to Bin", "right click it and move to bin", front: finder)
+    refute named?("Delete", "delete that note", front: %w[Notes com.apple.Notes])
     assert named?("Rename", "right click it and rename it", front: finder)
   end
 

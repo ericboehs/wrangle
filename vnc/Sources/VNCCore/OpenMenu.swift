@@ -40,7 +40,12 @@ public enum OpenMenu {
             // Lists that complete what is typed float as high as menus do.
             // One that a right click did not open and that says whose it is: the menu bar's, a pop-up button's. The
             // agent's other checks judge those, as before.
-            if menu != nil, !after, chain.contains(where: { owners.contains($0.role ?? "") }) { return .none }
+            if let menu, !after, chain.contains(where: { owners.contains($0.role ?? "") }) {
+                guard chain[..<menu].first(where: { $0.role == "AXMenuItem" })?.enabled == true else {
+                    return .refuse("that menu item is turned off or unreadable")
+                }
+                return .none
+            }
             if let menu { return native(chain, menu: menu, window: window, lines: lines, finder: finder) }
         } else if menu != nil, chain?.contains(where: { $0.role == "AXWebArea" }) == false {
             return .refuse("accessibility tells of a menu that is not on the screen")
@@ -58,7 +63,8 @@ public enum OpenMenu {
         let path = (Array(above) + [item]).map { $0.name ?? "" }
         guard path.allSatisfy({ !letters($0).isEmpty }) else { return unreadable }
         let lines = FocusGuard.nonBlank(lines)
-        guard lines.isEmpty || lines.contains(where: { agrees(path.last!, $0) }) else {
+        guard !lines.isEmpty else { return .refuse("the menu item cannot be read on the screen") }
+        guard lines.allSatisfy({ agrees(path.last!, $0) }) else {
             return .refuse("the screen and accessibility name that menu item differently")
         }
         guard item.enabled else { return .refuse("that menu item is turned off") }
@@ -104,6 +110,16 @@ public enum OpenMenu {
     public static func isPick(_ reason: String) -> Bool { reason.hasPrefix("it picks ") && reason.contains(" in a menu ") }
 
     // MARK: What the screen says
+
+    /// A menu has its own window, often outside the focused window. Read its pixels in isolation;
+    /// at display size Vision can lose a short item or join it to the document behind the menu.
+    public static func area(_ box: CGRect, display: CGRect, scale: Double) -> Framebuffer.Rect? {
+        let shown = box.intersection(display)
+        guard !shown.isEmpty else { return nil }
+        let pixels = shown.offsetBy(dx: -display.minX, dy: -display.minY)
+            .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        return .init(x: Int(pixels.minX), y: Int(pixels.minY), width: Int(pixels.width), height: Int(pixels.height))
+    }
 
     /// Whether a line of the screen is an item of that name, read with its shortcut, check mark or arrow. A letter in
     /// ten may be misread, but no digit.

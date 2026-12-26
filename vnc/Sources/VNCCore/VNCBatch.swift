@@ -505,7 +505,7 @@ public enum VNCBatchRunner {
                 }
             }
             func missing(_ words: String, find: NamedFind?, frame: Framebuffer?) -> VNCBatchOutcome {
-                let reason = "STOPPED: nothing on the screen says \(VNCBatchReport.quotedText(words))"
+                let reason = "STOPPED: could not read \(VNCBatchReport.quotedText(words)) on the screen"
                     + (find?.note.map { "; \($0)" } ?? "")
                 report(VNCBatchReport.stepLine(number: index + firstNumber, step: step, state: state, stopped: true, reason: reason))
                 return VNCBatchOutcome(completed: completed, stoppedAt: index, finalFrame: frame,

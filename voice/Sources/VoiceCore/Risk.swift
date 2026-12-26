@@ -4,7 +4,12 @@ import Foundation
 public enum Risk {
     /// Click labels. The agent guard's WORDS (lib/wrangle/agent_guard.rb; test/voice_command_test.rb checks that
     /// none is missing here), and signing out, which plain commands have always asked about.
-    static let words = ["delete", "remove", "erase", "empty", "trash", "discard", "reset", #"don['’]t\s+save"#, "send",
+    static let words = ["move[[:space:]]+to[[:space:]]+bin", "empty[[:space:]]+bin", "force[[:space:]-]+push",
+                        "revoke", "terminate", "donate", "wipe", "roll[[:space:]]+back", "clear[[:space:]]+(?:history|data)",
+                        "block[[:space:]]+(?:user|sender|contact|caller|this|and[[:space:]]+report)",
+                        "(?:book|reserve)[[:space:]]+now", "place[[:space:]]+bid", "start[[:space:]]+(?:free[[:space:]]+)?trial",
+                        "make[[:space:]]+(?:public|private)", "transfer[[:space:]]+ownership",
+                        "delete", "remove", "erase", "empty", "trash", "discard", "reset", #"don['’]t\s+save"#, "send",
                         "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order",
                         #"check\s*out"#, "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow",
                         "trust", "authorize", #"shut\s+down"#, "restart", #"force\s+quit"#, "merge", "deploy",

@@ -84,6 +84,13 @@ class AgentGuardTest < Minitest::Test
   def test_every_click_form_and_late_refusals
     labels = %w[delete send buy pay purchase remove erase empty submit post restart order checkout subscribe
                 unsubscribe transfer install allow trust authorize discard trash reset publish merge deploy]
+    labels += ["Move to bin", "Empty bin", "Force push", "Force-push", "Revoke", "Terminate", "Donate", "Block user",
+               "Block sender", "Block contact", "Block caller", "Block this number", "Block and report", "Book now",
+               "Reserve now", "Place bid", "Start trial", "Start free trial", "Roll back", "Clear History",
+               "Clear data", "Wipe", "Make public", "Make private", "Transfer ownership"]
+    ["Blocked users", "Block", "Block quote", "Book", "Terms", "Trial balance", "Bin locations"].each do |label|
+      arguments(%(click "#{label}"))
+    end
     labels += ["Shut Down", "don't save", "Don’t Save", "Check out", "Checkout", "Repost", "Retweet", "Reply",
                "Force Quit", "Uninstall", "Cancel Subscription", "Cancel your free trial", "Close account",
                "Cancel Disney+ subscription", "Cancel 30-day trial", "Cancel my Apple Music family subscription",

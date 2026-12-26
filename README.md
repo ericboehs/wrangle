@@ -926,7 +926,9 @@ before a step and never in the middle of one, and steps already done never run a
 words in click labels, and again reads the line of text a click lands on and the control under the pointer just
 before the button goes down. The words: delete, remove, erase, empty, trash, discard, reset, don't save, send,
 submit, post, reply, publish, repost, retweet, buy, pay, purchase, order, check out, subscribe, unsubscribe,
-transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge and deploy. A generic
+transfer, install, uninstall, allow, trust, authorize, shut down, restart, force quit, merge, deploy, move to bin,
+force push, revoke, terminate, donate, wipe, block (user, sender, contact, caller, this, or and report), book now,
+reserve now, place bid, start trial, start free trial, roll back, clear history or data, and make public or private. A generic
 button (OK, Yes, Continue, Confirm, Accept, Agree, Approve, Proceed, Sure, I understand, Got it), by its label or
 the OCR line where it is, is judged by its dialog: clicking it, pressing it with Space or Return, or Return when it
 is the default button asks only when the nearest sheet or dialog around it (on a web page, the nearest group with a

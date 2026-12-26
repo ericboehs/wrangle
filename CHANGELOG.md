@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- Plain voice clicks and the agent ask before more risky actions, including Move to bin, Force push, Clear history,
+  Start free trial and Make public. Plain Archive, Clear, Quit and Disable still need no question.
 - On a web page a plain click can pick one link beside a heading that has the same words, even for part of a link name.
 - A plain click can scroll a web page once to bring a uniquely named control into view, then checks the screen again.
 - The agent can click icons and pictures. With each picture it gets the names that buttons without words have for screen

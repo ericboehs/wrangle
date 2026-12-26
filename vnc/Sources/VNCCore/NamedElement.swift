@@ -500,6 +500,11 @@ public struct NamedTree: Sendable {
     // MARK: Words nobody said
 
     private static let risky = [
+        "move[[:space:]]+to[[:space:]]+bin", "empty[[:space:]]+bin", "force[[:space:]-]+push",
+        "revoke", "terminate", "donate", "wipe", "roll[[:space:]]+back", "clear[[:space:]]+(?:history|data)",
+        "block[[:space:]]+(?:user|sender|contact|caller|this|and[[:space:]]+report)",
+        "(?:book|reserve)[[:space:]]+now", "place[[:space:]]+bid", "start[[:space:]]+(?:free[[:space:]]+)?trial",
+        "make[[:space:]]+(?:public|private)", "transfer[[:space:]]+ownership",
         "delete", "remove", "erase", "empty", "trash", "discard", "reset", "clear", "archive", "don['’]t\\s+save", "send",
         "submit", "post", "reply", "publish", "repost", "retweet", "buy", "pay", "purchase", "order", "check\\s*out",
         "subscribe", "unsubscribe", "transfer", "install", "uninstall", "allow", "always", "trust", "authorize",

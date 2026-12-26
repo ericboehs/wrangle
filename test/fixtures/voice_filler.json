@@ -1,0 +1,25 @@
+{
+  "drop": [
+    "", "…", "Hm", "hmm", "HMMMM!", "mhm", "mhmm", "mm", "uh", "uhhh", "um", "ummm",
+    "er", "err", "ah", "ahh", "oh", "ohh", "huh", "uh-huh", "thank you", "Thanks!",
+    "THANK YOU VERY MUCH.", "you're welcome", "You’re welcome!", "you are welcome", "bye",
+    "goodbye", "good-bye", "okay", "OK", "alright", "all right", "cool", "nice", "great",
+    "wow", "yeah", "okay thank you", "hmm okay", "Thanks, bye!", "Oh… wow, nice.",
+    "Uh, um, er", "Hmm. Okay! Thank you very much, goodbye.", "yeah yeah", "OK, cool, thanks",
+    "Oh, you're welcome. Bye bye!", "hm   hm   hm"
+  ],
+  "keep": [
+    "okay, open Safari", "um click billing", "thanks, now scroll down", "hmm click Save",
+    "thank you open Notes", "click okay", "click thanks", "click Um", "click Uh", "click Goodbye", "click great",
+    "click Thank You Very Much", "press OK", "open Nice", "thanks for the help", "thank me",
+    "you know", "you are", "very much", "not okay", "okay 2", "okay café", "yeah but no",
+    "okay go on", "bye for now", "thank you kindly", "cool down", "nice work", "wow factor",
+    "greatgreat thanks", "uh.edu", "never mind", "go on", "that's all", "open Safari please"
+  ],
+  "type": [
+    "type thank you", "type hmm", "type okay", "type you're welcome", "type thank you very much",
+    "type bye", "type \"Oh, wow!\"", "type uh um er", "type thanks, bye", "okay type thank you"
+  ],
+  "controls": ["stop", "cancel", "wait", "hold on", "stop listening", "please stop listening now", "continue"],
+  "answers": ["yes", "yeah", "okay", "sure", "no", "nope", "thanks", "thank you", "great", "mhm"]
+}

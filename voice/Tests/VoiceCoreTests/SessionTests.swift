@@ -59,6 +59,101 @@ private func risky() throws -> Plan {
     #expect(session.phase == .listening)
 }
 
+@Test func onlyFillerCountsAsSilence() throws {
+    let root = (0..<4).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+    let data = try Data(contentsOf: root.appending(path: "test/fixtures/voice_filler.json"))
+    let table = try JSONDecoder().decode([String: [String]].self, from: data)
+    for text in table["drop"]! {
+        let sentence = said(text, from: 5)
+        var listening = started()
+        #expect(listening.request(in: text) == nil, "\(text)")
+        _ = listening.speechStarted(now: at(5))
+        let effects = listening.heard(sentence, now: at(6))
+        #expect(effects.isEmpty && listening.phase == .listening && listening.lastHeard == t0, "\(text)")
+        var agent = working()
+        _ = agent.speechStarted()
+        let resumed = agent.heard(sentence)
+        #expect(resumed == [.resume], "\(text)")
+        _ = agent.userInput()
+        _ = agent.speechStarted()
+        let held = agent.heard(sentence)
+        #expect(held.isEmpty && agent.holding == .user, "\(text)")
+    }
+    for text in table["keep"]! + table["type"]! {
+        var listening = started()
+        let action = listening.heard(said(text, from: 1))
+        #expect(action == [.act(text, answering: false)], "\(text)")
+        var agent = working()
+        let correction = agent.heard(said(text, from: 1))
+        #expect(correction == [.say(text)], "\(text)")
+    }
+    for text in table["controls"]! {
+        var agent = working()
+        let effects = agent.heard(said(text, from: 1))
+        switch text {
+        case "stop", "cancel": #expect(effects == [.stopAction])
+        case "wait", "hold on": #expect(effects == [.hold])
+        case "continue": #expect(effects == [.say(text)])
+        default: #expect(effects == [.end])
+        }
+    }
+    for text in table["answers"]! {
+        var agent = working()
+        agent.finished(reply: "Which words should I type?")
+        let answer = agent.heard(said(text, from: 3))
+        #expect(answer == [.act(text, answering: true)], "\(text)")
+        var guardQuestion = working()
+        _ = guardQuestion.ask(.agent(1), now: t0)
+        let result = guardQuestion.heard(said(text, from: 3))
+        switch text {
+        case "yes": #expect(result == [.answer(.agent(1), yes: true)])
+        case "yeah", "okay", "sure": #expect(result == [.sayAgain])
+        case "no", "nope": #expect(result == [.answer(.agent(1), yes: false)])
+        default: #expect(result == [.answer(.agent(1), yes: false), .say(text)])
+        }
+    }
+}
+
+@Test func fillerDoesNotReplaceAWaitingRequestOrReleaseWait() {
+    var session = started()
+    _ = session.heard(said("open Safari", from: 1))
+    _ = session.heard(said("new tab", from: 2))
+    _ = session.heard(said("thank you", from: 3))
+    #expect(session.queued == "new tab")
+    var agent = working()
+    _ = agent.heard(said("wait", from: 1))
+    _ = agent.speechStarted()
+    _ = agent.heard(said("okay", from: 2))
+    #expect(agent.holding == .user)
+}
+
+@Test func moreNoiseDuringTranscriptionCannotKeepTheSessionOpen() {
+    var session = started()
+    _ = session.speechStarted(now: at(119))
+    _ = session.speechStarted(now: at(121))
+    _ = session.heard(said("um", from: 119), now: at(122))
+    let result = session.tick(now: at(122))
+    #expect(result == [.end])
+}
+
+@Test func theIdleClockWaitsForWordsButFillerBuysNoMoreTime() {
+    for text in ["hmm", "open Notes"] {
+        var session = started()
+        for second in [30.0, 60, 90] {
+            _ = session.speechStarted(now: at(second))
+            _ = session.heard(said("thank you", from: second), now: at(second + 1))
+        }
+        let early = session.tick(now: at(119))
+        #expect(early.isEmpty)
+        _ = session.speechStarted(now: at(119))
+        let pending = session.tick(now: at(120))
+        #expect(pending.isEmpty)
+        _ = session.heard(said(text, from: 119), now: at(121))
+        let result = session.tick(now: at(121))
+        #expect(result == (text == "hmm" ? [.end] : []))
+    }
+}
+
 @Test func aRightClickAndWhatToPickAfterItStayOneRequest() {
     for sentence in ["Right-click on Rose and close the session.", "Right click on Rose, and close the session."] {
         var session = started()

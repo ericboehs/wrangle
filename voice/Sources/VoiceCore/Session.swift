@@ -102,8 +102,8 @@ public struct Session: Equatable, Sendable {
     /// The audio comes from files (test build), which cannot hear the Mac. Otherwise a spoken yes counts only
     /// while the Mac plays nothing.
     public var echoFree = false
-    /// Sentences begun and not yet known.
-    private var speaking = 0
+    /// Sentences begun and not yet known. The ear returns them in order.
+    private var speaking = [ContinuousClock.Instant]()
     private var userPaused = false
     /// The agent has this request, so it can be held; and what it was last told.
     private var agentReady = false
@@ -128,7 +128,7 @@ public struct Session: Equatable, Sendable {
     }
     /// Why the working agent waits, if it does.
     public var holding: Hold? { phase == .working(.agent) ? reason : nil }
-    private var reason: Hold? { micBusy ? .call : userPaused ? .user : speaking > 0 ? .speech : nil }
+    private var reason: Hold? { micBusy ? .call : userPaused ? .user : speaking.isEmpty ? nil : .speech }
 
     /// Tells the agent to hold or go on, whenever the reasons and what it was told differ. Every change ends here.
     private mutating func sync() -> [Effect] {
@@ -152,8 +152,8 @@ public struct Session: Equatable, Sendable {
     /// The user started speaking. While the agent works it holds at its next step.
     public mutating func speechStarted(now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
-        lastHeard = now
-        speaking += 1
+        // Don't reset the idle clock until we know what was said.
+        speaking.append(now)
         return sync()
     }
 
@@ -169,19 +169,19 @@ public struct Session: Equatable, Sendable {
     public mutating func heard(_ sentence: Heard, sound: Sound = .unknown,
                                now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
-        speaking = max(0, speaking - 1)
-        lastHeard = now
+        if !speaking.isEmpty { speaking.removeFirst() }
         let words = sentence.words
-        let text = clean(sentence.text)
         if Session.isStopListening(words) { end(); return [.end] }
+        // Leave both kinds of answer alone. Otherwise release only the hold for speech, not a user's pause.
+        if question == nil, !asked, Session.filler(words) { return sync() }
+        lastHeard = now
+        let text = clean(sentence.text)
         switch phase {
         case .idle: return []
         case let .question(ask, shown, until, work):
             return answered(sentence, text: text, ask: ask, shown: shown, until: until, work: work, sound: sound, now: now)
         case .working(.agent):
             if Session.stops(words) { return stop(.agent) }
-            // A cough changes nothing the user did with the mouse or keyboard.
-            guard !words.isEmpty else { return sync() }
             // "Wait" keeps the agent held until the next sentence.
             userPaused = Session.isWait(words)
             if userPaused { return sync() }
@@ -346,6 +346,8 @@ public struct Session: Equatable, Sendable {
             // Half a minute old by now: what waited is not run out of the blue.
             return dropQueue() + resolve(ask, yes: false, work: work)
         case .listening where now - lastHeard >= Session.idleEnd:
+            // Wait for words begun before the deadline, not for more noise after it. Even a lost result times out.
+            if let first = speaking.first, first - lastHeard < Session.idleEnd, now - first < Session.idleEnd { return [] }
             end()
             return [.end]
         default: return []
@@ -376,7 +378,7 @@ public struct Session: Equatable, Sendable {
         lastHeard = now
         guard busy else { return sync() }
         // What was being said is dropped with the sound.
-        speaking = 0
+        speaking.removeAll()
         return sync() + dropQueue()
     }
 
@@ -384,9 +386,19 @@ public struct Session: Equatable, Sendable {
     /// since nobody knows what its answer would have come through.
     public mutating func soundLost() -> [Effect] {
         guard active else { return [] }
-        speaking = 0
+        speaking.removeAll()
         if case let .question(ask, _, _, work) = phase { return resolve(ask, yes: false, work: work) }
         return sync()
+    }
+
+    /// Only whole phrases, in any combination. Input is Heard.words, so “you're” is “you re”. See Spoken in Ruby.
+    static let fillers = ["hm+", "mh+m+", "mm+", "u+h+", "u+m+", "e+r+", "a+h+", "o+h+", "hu+h+",
+                          "thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
+                          "bye", "goodbye", "good bye", "okay", "ok", "alright", "all right", "cool", "nice", "great", "wow", "yeah"]
+    private static let onlyFiller = "^(?:(?:" + fillers.joined(separator: "|") + ")(?: |$))+$"
+
+    static func filler(_ words: String) -> Bool {
+        words.isEmpty || words.range(of: onlyFiller, options: .regularExpression) != nil
     }
 
     /// Whole requests of one word; any other single word is more likely noise.

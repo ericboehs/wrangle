@@ -2099,9 +2099,12 @@ enum ThisMac {
                 } else {
                     strip = try await capture(only: area)
                 }
-                // A caret can blink again while its strip is being read. Either picture already checked is
-                // sufficient, but only if the strip has returned byte for byte to the original hover.
-                if ClickEffect.alike(strip, known) || (agent && reads > 0 && strip.pixels == first.pixels) { break }
+                if agent {
+                    guard let unread = try await ClickEffect.unreadStrip(strip, known: known, first: first, capture: {
+                        try await capture(only: area)
+                    }) else { break }
+                    strip = unread
+                } else if ClickEffect.alike(strip, known) { break }
                 lap("strip changed")
                 // Re-reading a strip alone cannot prove the two fragments still belong to that row.
                 guard !joinedRow, reads < 2 else { throw changed }

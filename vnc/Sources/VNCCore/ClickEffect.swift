@@ -147,6 +147,23 @@ public enum ClickEffect {
         }
     }
 
+    /// Give a fading caret time to return to an already read picture. Never ignore a thin change.
+    /// Nil means verified; otherwise the latest strip still needs the ordinary text checks.
+    public static func unreadStrip(_ strip: Framebuffer, known: Framebuffer, first: Framebuffer,
+                                   patience: Duration = .milliseconds(600), capture: () async throws -> Framebuffer,
+                                   isolation: isolated (any Actor)? = #isolation) async throws -> Framebuffer? {
+        let deadline = ContinuousClock.now + patience
+        var current = strip
+        while !alike(current, known) {
+            if current.width == first.width, current.height == first.height, current.pixels == first.pixels { return nil }
+            let next = ContinuousClock.now + .milliseconds(40)
+            guard next <= deadline else { return current }
+            try await Task.sleep(until: next, clock: .continuous)
+            current = try await capture()
+        }
+        return nil
+    }
+
     /// Whether two pictures of the same place look the same.
     public static func alike(_ one: Framebuffer, _ other: Framebuffer) -> Bool {
         guard one.width == other.width, one.height == other.height else { return false }

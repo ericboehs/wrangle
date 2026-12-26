@@ -24,6 +24,25 @@ final class ClickEffectTests: XCTestCase {
         XCTAssertEqual(ClickEffect.resultDelay(effect: nil), 0.4)
     }
 
+    func testCaretMustReturnToAReadPictureOrBeReadAgain() async throws {
+        let first = screen()
+        let known = screen([.init(x: 40, y: 40, width: 1, height: 18)])
+        let thin = screen([.init(x: 41, y: 40, width: 1, height: 18)])
+        for returned in [first, known] {
+            var captures = 0
+            let unread = try await ClickEffect.unreadStrip(thin, known: known, first: first) {
+                captures += 1
+                return returned
+            }
+            XCTAssertNil(unread)
+            XCTAssertEqual(captures, 1)
+        }
+        let unread = try await ClickEffect.unreadStrip(thin, known: known, first: first, patience: .zero) {
+            XCTFail("past deadline"); return first
+        }
+        XCTAssertEqual(unread?.pixels, thin.pixels)
+    }
+
     func testTheSamePictureIsNoChange() {
         XCTAssertFalse(changed(screen()))
         XCTAssertFalse(changed(screen([.init(x: 90, y: 190, width: 30, height: 20)], colour: 0xFFFA_FAFA)))

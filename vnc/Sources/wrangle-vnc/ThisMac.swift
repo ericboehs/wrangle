@@ -2001,12 +2001,21 @@ enum ThisMac {
         let named = close
         let under = hitElement(at: point)
         let before = place(hit: under, target: target)
+        let browser = query != nil && picturedMenus.isEmpty && SystemDialogs.shown == nil
+            && Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
+        func checkHit(_ place: ClickPlace) throws {
+            if browser, let query, !place.reachesWebText(query) {
+                throw VNCTransportError("cannot verify what receives the click over those words; nothing was clicked")
+            }
+        }
+        try checkHit(before)
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
         func sample() throws -> (ClickPlace, Bool) {
             let hit = hitElement(at: point)
             let still = under.flatMap { was in hit.map { CFEqual(was, $0) } } ?? false
             let current = place(hit: hit, target: target)
+            try checkHit(current)
             if named?.requiresWhole == true, !still || current.frame != before.frame { throw changed }
             return (current, still)
         }

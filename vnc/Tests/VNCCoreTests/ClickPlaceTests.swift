@@ -10,6 +10,20 @@ final class ClickPlaceTests: XCTestCase {
         ClickPlace(frame: frame ?? box, said: said, row: row, lines: lines)
     }
 
+    func testWordsVisibleThroughAWebCoverDoNotAuthorizeTheHit() {
+        var hit = ClickPlace(frame: box, said: ["Billing and licensing"], row: [], lines: ["Billing"], role: "AXLink")
+        XCTAssertTrue(hit.reachesWebText("billing"))
+        hit.role = "AXWebArea"
+        XCTAssertFalse(hit.reachesWebText("billing"))
+        hit.role = "AXGroup"
+        hit.said = []
+        XCTAssertFalse(hit.reachesWebText("billing"))
+        hit.said = ["Delete"]
+        XCTAssertFalse(hit.reachesWebText("billing"))
+        hit.frame = nil
+        XCTAssertFalse(hit.reachesWebText("Delete"))
+    }
+
     /// A row that came in while the question was up puts another Delete at the very same place.
     func testAYesIsForTheRowAndNotTheSpot() {
         let asked = place(["Invoice for May"]).reason(at: point)

@@ -29,6 +29,13 @@ public struct ClickPlace: Equatable, Sendable {
     public static let wide: Set<String> = ["AXWindow", "AXApplication", "AXWebArea", "AXScrollArea", "AXSheet", "AXTable",
                                            "AXOutline", "AXList", "AXBrowser", "AXSplitGroup", "AXTabGroup"]
 
+    /// Pixels can show a link through a transparent cover. The page or a nameless container answering for
+    /// the hit is not the link. This is a veto only: an agreeing name never replaces reading the pixels.
+    public func reachesWebText(_ query: String) -> Bool {
+        guard let role, !Self.wide.contains(role), let frame, !frame.isEmpty else { return false }
+        return NamedTree.match(query, anyOf: said) != nil
+    }
+
     /// The lines level with a point, other than the one it is on, left to right.
     public static func beside(_ target: VNCBatchPoint, lines: [OCRLine]) -> [String] {
         level(target, lines: lines).filter { !on(target, $0) }.map(\.text)

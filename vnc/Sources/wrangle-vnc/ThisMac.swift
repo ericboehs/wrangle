@@ -1652,13 +1652,19 @@ enum ThisMac {
         let hit = hitElement(at: point)
         var said = controlTexts(at: point)
         // A word inside a link or button that says more: the press is for all of "Delete Billing details".
-        if let hit, role(hit) == "AXStaticText" { said += enclosing(hit, in: ["AXLink", "AXButton"]).labels }
+        var whole = true
+        if let hit, !FocusGuard.controlRoles.contains(role(hit) ?? "") {
+            let around = enclosing(hit, in: ["AXLink", "AXButton"], levels: 12, limit: 200)
+            said += around.labels
+            whole = around.complete
+        }
         let control = FocusGuard.controlWords(said: said, lines: linesAt(target))
         let menuItem = hit.flatMap { hit in
             [hit] + [element(attribute(hit, kAXParentAttribute))].compactMap { $0 }
         }?.first { role($0) == "AXMenuItem" }
         return [
             FocusGuard.reason("the control there reads", texts: said, refused: refused),
+            whole ? nil : "the control there cannot be read whole",
             FocusGuard.dialogReason("the control there reads", control: control,
                                     dialog: { dialogTexts(around: hit) }, refused: refused),
             menuItem.flatMap(pasteMenuReason),
@@ -2007,7 +2013,8 @@ enum ThisMac {
         let browser = query != nil && picturedMenus.isEmpty && SystemDialogs.shown == nil
             && Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
         func checkHit(_ place: ClickPlace, hit: AXUIElement?) throws {
-            guard browser, let query else { return }
+            // Only an agent's run: the user's own words for a link whose name differs from what it shows still click it.
+            guard strict, browser, let query else { return }
             let refusal = VNCTransportError("cannot verify what receives the click over those words; nothing was clicked")
             guard let hit else { throw refusal }
             var direct = place
@@ -2177,16 +2184,18 @@ enum ThisMac {
     }
 
     /// Quick, as it is also asked right before a press.
-    private static func enclosing(_ hit: AXUIElement, in roles: Set<String>) -> (labels: [String], complete: Bool) {
+    private static func enclosing(_ hit: AXUIElement, in roles: Set<String>, levels: Int = 6, limit: Int = 60)
+        -> (labels: [String], complete: Bool)
+    {
         let budget = readDeadline
         readDeadline = min(budget, Date().addingTimeInterval(0.3))
         defer { readDeadline = budget }
         var node = hit
-        for _ in 0..<6 {
+        for _ in 0..<levels {
             guard !expired, let parent = element(attribute(node, kAXParentAttribute)), let role = role(parent),
                 !ClickPlace.wide.contains(role) else { break }
             if roles.contains(role) {
-                let label = walk(parent, limit: 60)
+                let label = walk(parent, limit: limit)
                 let shown = label.items.filter { $0.role == "AXStaticText" }.flatMap(\.texts).joined(separator: " ")
                 return (texts(of: parent) + [shown], label.complete)
             }

@@ -383,7 +383,7 @@ class AgentSessionTest < Minitest::Test
     refute fields.key?(:end)
   end
 
-  def test_a_replay_stop_sets_the_wedged_timer
+  def test_a_replay_stop_with_no_tool_finishes_without_a_wedged_timer
     session = Wrangle::AgentSession.new(binary: @fake, settle: 0.05, front: nil)
     session.instance_variable_set(:@dir, @dir)
     request = { id: 1 }
@@ -391,6 +391,25 @@ class AgentSessionTest < Minitest::Test
     session.instance_variable_set(:@replay, Object.new)
     session.define_singleton_method(:hold) { |_| nil }
     session.define_singleton_method(:tool_group) { nil }
+    finished = false
+    session.define_singleton_method(:finish) do
+      finished = true
+      instance_variable_set(:@request, nil)
+    end
+    session.send(:halt, "Stopped")
+    assert finished
+    assert_raises(Timeout::Error) { Timeout.timeout(0.2) { session.instance_variable_get(:@queue).pop } }
+  end
+
+  def test_a_replay_stop_while_a_tool_runs_sets_the_wedged_timer
+    session = Wrangle::AgentSession.new(binary: @fake, settle: 0.05, front: nil)
+    session.instance_variable_set(:@dir, @dir)
+    request = { id: 1 }
+    session.instance_variable_set(:@request, request)
+    session.instance_variable_set(:@replay, Object.new)
+    session.define_singleton_method(:hold) { |_| nil }
+    session.define_singleton_method(:group) { |_, _| nil }
+    session.define_singleton_method(:tool_group) { 999_999 }
     session.define_singleton_method(:finish) { nil }
     session.send(:halt, "Stopped")
     kind, value = Timeout.timeout(2) { session.instance_variable_get(:@queue).pop }

@@ -182,6 +182,20 @@ class AgentMenusTest < Minitest::Test
     assert @run.menu
   end
 
+  def test_pointer_change_before_right_mouse_down_does_not_invent_a_menu
+    refusal = ["", "what is under the pointer changed; nothing was clicked\n", Status.new(5)]
+    @answers = [refusal, ["", "", Status.new(0)], ["", "lost connection", Status.new(5)], refusal]
+    assert_equal 5, act("right click Rose", ROSE)
+    refute @run.menu
+    act("right click Lily", ROSE)
+    refute_includes @calls.last, "--after-right-click"
+    @run.menu = false
+    act("right click Rose", ROSE)
+    assert @run.menu
+    act("right click Lily", ROSE)
+    assert @run.menu
+  end
+
   def test_the_state_goes_over_the_pipes_and_back
     report = StringIO.new
     run = Wrangle::AgentRun.new(report:)

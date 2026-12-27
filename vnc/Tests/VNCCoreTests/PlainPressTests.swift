@@ -139,6 +139,18 @@ final class PlainPressTests: XCTestCase {
         XCTAssertNotNil(plain([Item("AXButton", ["Study Bible"], holds: [Item("AXStaticText", ["Delete"])])]))
     }
 
+    func testOnlyOneExactNativeToolbarButtonCanBePressedWithoutHover() throws {
+        let note = Item("AXButton", ["New Note"], help: "Create a note")
+        let bar = Item("AXToolbar", holds: [note])
+        XCTAssertEqual(try tree([bar]).toolbarButton("new note").get(), 2)
+        for items in [[note], [bar, bar], [bar, list([row(["New Note"])])], [Item("AXWebArea", holds: [bar])],
+                      [Item("AXToolbar", holds: [Item("AXButton", ["New Note"], enabled: false)])],
+                      [Item("AXToolbar", holds: [Item("AXButton", ["New Note"], help: "Delete note")])]] {
+            XCTAssertThrowsError(try tree(items).toolbarButton("New Note").get())
+        }
+        XCTAssertThrowsError(try tree([bar]).toolbarButton("Note").get())
+    }
+
     func testTheTextReadIsLevelWithTheControlAndWhole() throws {
         let area = try XCTUnwrap(PressRules.surroundings(of: CGRect(x: 50, y: 100, width: 80, height: 30), scale: 2, width: 800, height: 600))
         XCTAssertEqual(area, Framebuffer.Rect(x: 0, y: 152, width: 800, height: 156))

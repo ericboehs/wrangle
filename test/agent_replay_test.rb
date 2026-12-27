@@ -148,8 +148,7 @@ class AgentReplayTest < Minitest::Test
     @replay.tool_finished("", "nothing was clicked", 8)
     assert_nil @session.failed
     assert_match(/did not fit/, @session.handover)
-    ["what is under the pointer changed; nothing was clicked",
-     "a menu or prompt is open; nothing was chosen",
+    ["a menu or prompt is open; nothing was chosen",
      "No single player to play; nothing pressed",
      "Bring one YouTube video to the front; nothing pressed.",
      "the system dialog you said yes to is gone; nothing was sent",
@@ -161,6 +160,22 @@ class AgentReplayTest < Minitest::Test
       assert_nil @session.failed, line
       assert_match(/did not fit/, @session.handover, line)
     end
+  end
+
+  def test_a_page_that_still_moves_is_tried_again_only_within_its_time
+    moving = "what is under the pointer changed; nothing was clicked"
+    replay([entry(click("Save"))])
+    @replay.tool_finished("", moving, 5)
+    assert_nil @session.handover
+    @clock.advance(0.2)
+    @replay.tick(@session.last_tick)
+    assert_equal 2, @session.tool_runs.size
+    @clock.advance(9)
+    @replay.tool_finished("", moving, 5)
+    assert_match(/did not fit/, @session.handover)
+    replay([entry(click("Save"))])
+    @replay.tool_finished("", "clicked once, then stopped: #{moving}", 5)
+    assert_match(/Stopped/, @session.failed)
   end
 
   def test_exit_5_stops_unless_the_last_stderr_line_plainly_says_nothing_was_done

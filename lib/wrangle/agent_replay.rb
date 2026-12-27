@@ -11,6 +11,8 @@ module Wrangle
     WAIT = 8
     POLL = 0.2
     TAKEOVER_CODES = [6, 8].freeze
+    # Refused before the button goes down: a page that still settles is given its time.
+    MOVING = "what is under the pointer changed; nothing was clicked"
     # "Nothing more was clicked" is not among them: something may have been.
     NOTHING_DONE = /(?:\A|;\s*)nothing\s+(?:was\s+(?:clicked|chosen|sent|selected|copied|pressed)|pressed)\b/i
 
@@ -76,7 +78,9 @@ module Wrangle
       when 4 then ask_pending(stdout, stderr)
       when 7 then retry_or_takeover(stdout, stderr)
       when 5
-        if nothing_done?(stderr)
+        if last_line(stderr) == MOVING
+          retry_or_takeover(stdout, stderr)
+        elsif nothing_done?(stderr)
           takeover("step #{@index + 1} did not fit: #{summary(stderr, stdout)}")
         else
           fail_step(code, stdout, stderr)
@@ -333,10 +337,14 @@ module Wrangle
     end
 
     def nothing_done?(stderr)
-      line = stderr.to_s.dup.force_encoding(Encoding::UTF_8).scrub.lines.map(&:strip).reject(&:empty?).last.to_s
+      line = last_line(stderr)
       return false if line.match?(/\Aclicked once\b/i)
 
       NOTHING_DONE.match?(line)
+    end
+
+    def last_line(stderr)
+      stderr.to_s.dup.force_encoding(Encoding::UTF_8).scrub.lines.map(&:strip).reject(&:empty?).last.to_s
     end
 
     def schedule

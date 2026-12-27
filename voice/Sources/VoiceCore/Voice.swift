@@ -44,7 +44,7 @@ public func answer(_ lines: [String]) -> String {
 public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String
-        let says, key, text, app, url, to, button, unit: String?
+        let says, key, text, app, url, to, button, unit, menu: String?
         let count, number: Int?
         let by: Double?
 
@@ -55,6 +55,7 @@ public struct Plan: Equatable, Sendable {
                 let verb = button == "right" ? "Right-click" : count == 2 ? "Double-click" : "Click"
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
                 return "\(verb) \(which)“\(says ?? "")”"
+            case "choose": return "Choose “\(menu ?? "")” > “\(says ?? "")”"
             case "play", "pause": return "\(action.capitalized) the video"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
@@ -95,7 +96,7 @@ public struct Plan: Equatable, Sendable {
 
         var pastes: Bool {
             switch action {
-            case "click": (says ?? "").lowercased().hasPrefix("paste")
+            case "click", "choose": (says ?? "").lowercased().hasPrefix("paste")
             case "key":
                 (key ?? "").lowercased().hasSuffix("+v") && (key ?? "").lowercased().split(separator: "+").contains("super")
             default: false
@@ -114,6 +115,7 @@ public struct Plan: Equatable, Sendable {
         func risky(in app: Risk.App) -> Bool {
             switch action {
             case "click": Risk.click(says ?? "", in: app)
+            case "choose": app.terminal || Risk.click(menu ?? "", in: app) || Risk.click(says ?? "", in: app)
             case "key": Risk.key(key ?? "", in: app)
             case "type": Risk.typing(text ?? "", in: app)
             default: false
@@ -280,7 +282,7 @@ public struct Plan: Equatable, Sendable {
             && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle))
         pastes = pasting
         returnsUnpasted = unpasted
-        leaves = steps.contains { ["open", "click", "hide"].contains($0.action) || $0.returns }
+        leaves = steps.contains { ["open", "click", "choose", "hide"].contains($0.action) || $0.returns }
     }
 }
 /// The shortcut that says yes, held only while a question is up: two modifiers and a letter, so no typing hits it,

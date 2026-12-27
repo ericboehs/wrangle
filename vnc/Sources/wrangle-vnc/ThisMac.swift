@@ -134,11 +134,12 @@ enum ThisMac {
             return 0
         }
         var parts = try LocalBatch.parse(batch, guarded: strict)
+        let choosing = if case .choose = parts[0] { true } else { false }
         if checkOnly {
             // Only an agent run's one step, in the app already in front: nothing to open, hide, scroll or save.
             let steps: Int? = parts.count == 1 ? { if case .steps(let steps, _) = parts[0] { steps.count } else { nil } }() : nil
             guard FocusGuard.checkOnlyUsable(strict: strict, pinned: pinned, app: app != nil, waivers: allowedAsks.count,
-                                             shot: shot != nil, steps: steps)
+                                             shot: shot != nil, steps: choosing ? 1 : steps)
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
         }
         guard !NamedElements.bySound || (!strict && allowedAsks.isEmpty && LocalBatch.mayGoBySound(parts)) else {
@@ -160,7 +161,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place, .playback:
+        case .steps, .wheel, .select, .place, .playback, .choose:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -186,7 +187,7 @@ enum ThisMac {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
-        if let app, pinned {
+        if let app, pinned || choosing {
             expected = frontmost()
             guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
                 throw VNCTransportError("\(app) is no longer in front")
@@ -206,6 +207,10 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
+            case .choose(let choice):
+                if expected == 0 { expected = frontmost() }
+                let result = try choose(choice)
+                if result != 0 || checkOnly { return result }
             case .playback(let action):
                 if expected == 0 { expected = frontmost() }
                 switch nativeMenu().open ? .nothingPressed : try await YouTube.perform(action) {
@@ -234,7 +239,7 @@ enum ThisMac {
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
-                guard case .playback = parts.last else { throw error }
+                if !choosing { guard case .playback = parts.last else { throw error } }
                 WrangleVNC.output.err("no picture: \(error)")
             }
         }
@@ -1574,7 +1579,7 @@ enum ThisMac {
 
     /// The agent's copy, cut or paste: never in a password field, a cut or a paste only in a text field that is not
     /// the address field, and a paste of a clipboard marked secret only after a yes to just that.
-    private static func clipboardReasons(_ clip: ClipboardKey) throws -> [String?] {
+    static func clipboardReasons(_ clip: ClipboardKey) throws -> [String?] {
         try checkNoPassword()
         let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
         if focused.map(isPassword) == true {
@@ -1613,7 +1618,7 @@ enum ThisMac {
     }
 
     /// Asks once about every reason not already said yes to.
-    private static func askAll(_ reasons: [String]) throws {
+    static func askAll(_ reasons: [String]) throws {
         let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
         guard !open.isEmpty else { return }
         if let sounded = NamedElements.sounded {
@@ -1788,7 +1793,7 @@ enum ThisMac {
 
     /// Whether a native menu of the app in front is open, and the outermost one. One that cannot be read counts as
     /// open; a window that floats as high and holds something else, such as a list that completes what is typed, does not.
-    private static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
+    static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
         var open = false
         limitAccessibility()
         for (_, box) in menuWindows() {
@@ -1836,7 +1841,7 @@ enum ThisMac {
     }
 
     /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks.
-    private static func pasteMenuReason(_ item: AXUIElement) -> String? {
+    static func pasteMenuReason(_ item: AXUIElement) -> String? {
         FocusGuard.pasteMenuReason(role: role(item), title: attribute(item, kAXTitleAttribute) as? String,
                                    commandChar: attribute(item, kAXMenuItemCmdCharAttribute) as? String,
                                    modifiers: (attribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue)

@@ -215,6 +215,7 @@ module Wrangle
       return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
       return Wrangle::HereCommand.new.steps(steps, argv) if linux
 
+      Wrangle::MenuPhrase.pin(argv) if steps.first["action"] == "choose"
       exec(Wrangle::VncTool.binary, *instant_tool(here), "--batch", batch, *argv)
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE

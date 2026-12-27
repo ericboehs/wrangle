@@ -7,6 +7,10 @@ module Wrangle
   module AgentMenus
     # For the agent's instructions.
     HOW = <<~TEXT.chomp
+      If a button can't be clicked, the menu bar is hidden, or only a menu has the command, use choose File > New Note
+      (or choose New Note from the File menu) with exact names in a call by itself. Look at the window afterwards.
+      After “what is under the pointer changed” twice on the same control, use its menu command or the app's usual
+      shortcut instead (cmd+n in Notes). Never claim an action succeeded unless you verified it.
       To use the menu of something, right click "words" on it in an act call of its own, look, then click the item
       by its exact words. Pick only what the user asked for: they are asked about an item they did not name. In a menu
       of the Mac the only key is escape, which closes it; a page's own menu gets no keys.
@@ -33,7 +37,32 @@ module Wrangle
         clipboard_item(item, checked) { whole || MenuWords.name?(item, @spoken) }
     end
 
+    # A plain voice command uses the same exclusions, even though it isn't an agent run.
+    def menu_app? = !@front.empty? && !blocked?(@front, @bundle)
+
     private
+
+    def forbidden_shortcut?(combo, app, bundle)
+      notes = bundle.to_s.empty? ? normalize(app) == "notes" : normalize(bundle) == "com.apple.notes"
+      never_key?(combo) && !(combo == "super+n" && notes)
+    end
+
+    def check_target(step, app, bundle)
+      check_click(step, finder?(app, bundle))
+      check_ai_click(step, app, bundle)
+      return unless step["action"] == "choose"
+
+      refuse("close the right-click menu first") if @run&.menu
+      label = step["says"]
+      refuse("no address bar, new tabs or windows in browsers") if browser_command?(label, app, bundle)
+      ask("this menu command needs your yes") if [step["menu"], label].any? { _1.match?(ALWAYS) }
+    end
+
+    def browser_command?(label, app, bundle)
+      browser = self.class::BROWSERS.include?(normalize(bundle)) ||
+                app.match?(/safari|chrome|firefox|browser|chromium/i)
+      browser && label.match?(/\b(?:new .*?(?:tab|window)|open location|address bar|reopen .*tab)\b/i)
+    end
 
     def risky_item?(name, checked)
       name.match?(/#{self.class::RISK}/i) || name.match?(self.class::LABELS) || name.match?(ALWAYS) ||

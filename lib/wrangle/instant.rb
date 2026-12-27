@@ -166,7 +166,8 @@ module Wrangle
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
       playback(phrase.sub(/[.?!]+\z/, "")) || tab(phrase) || named_key(phrase) || placed(phrase) ||
-        pressed(phrase) || typed(part) || clicked(part) || selected(part) || hidden(part) ||
+        pressed(phrase) || typed(part) || clicked(part) || (@here && @mac && MenuPhrase.steps(part, alone: @alone)) ||
+        selected(part) || hidden(part) ||
         opened(part.delete_suffix(".")) || unknown(part)
     end
 

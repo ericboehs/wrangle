@@ -13,7 +13,7 @@ module Wrangle
     # How the Mac tool ends the line of a step that showed nothing (VNCBatchReport.nothingChanged).
     NOTHING_CHANGED = ", but nothing on the screen changed"
     ASK = 4
-    CHECKABLE = %w[click key type].freeze
+    CHECKABLE = %w[click choose key type].freeze
     # Not a failure: the user is speaking. Told apart from 0 so no later step runs.
     PAUSED = 6
     # From this-mac: the words are nowhere on the screen, or in several places. Nothing was clicked.

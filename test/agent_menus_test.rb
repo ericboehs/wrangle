@@ -154,6 +154,26 @@ class AgentMenusTest < Minitest::Test
     [input, user].each(&:close)
   end
 
+  def test_closed_menu_uses_exact_words_and_reads_the_window
+    ["choose File > New Note", "choose New Note from the File menu", 'choose "File" > "New Note"'].each do |words|
+      assert_equal 0, act(words, words)
+      args = @calls.last
+      assert_includes args, "--require-front"
+      assert_includes args, "--shot"
+      refute_includes args, "--said"
+      assert_equal [{ "action" => "choose", "menu" => "File", "says" => "New Note" }],
+                   JSON.parse(args.fetch(args.index("--batch") + 1))
+    end
+  end
+
+  def test_risky_menu_item_is_first_checked_without_pressing
+    @answers = [asks(pick("Edit", "Delete"))]
+    assert_equal 4, act("choose Edit > Delete", "choose Edit > Delete")
+    assert_includes @calls.first, "--check-only"
+    assert_includes @run.pending["detail"], "Choose “Edit” > “Delete”"
+    assert_includes @run.pending["reasons"], pick("Edit", "Delete")
+  end
+
   def test_escape_that_closed_the_menu_ends_the_state
     @run.menu = true
     act("press escape", "press escape")

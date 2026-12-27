@@ -49,6 +49,7 @@ extension ThisMac {
         }
         if clip == .paste { try checkPasteTarget() }
         if checkOnly { return 0 }
+        try checkSiteBeforeInput()
         guard let last = try command(choice), CFEqual(first.head, last.head), CFEqual(first.item, last.item),
               choice.unchanged(first.heads, last.heads, bar: true), choice.unchanged(first.items, last.items, bar: false),
               attribute(last.item, kAXEnabledAttribute) as? Bool == true,
@@ -57,10 +58,10 @@ extension ThisMac {
         }
         if clip == .paste { try checkPasteTarget() }
         try checkFront()
-        try checkSiteBeforeInput()
-        markInputSent()
         // A timeout may mean that the command ran. Never press again or suggest a retry.
-        guard AXUIElementPerformAction(last.item, kAXPressAction as CFString) == .success else {
+        let pressed = AXUIElementPerformAction(last.item, kAXPressAction as CFString)
+        markInputSent()
+        guard pressed == .success else {
             WrangleVNC.output.err("the menu press could not be confirmed; do not try again")
             return LocalBatch.unconfirmed
         }

@@ -26,6 +26,14 @@ final class FrontSiteTests: XCTestCase {
                        "the page is not on github.com any more")
     }
 
+    func testTypingReadsTheSiteBeforeTheFirstCharacterReturnOrTabAndOtherwiseEveryQuarterSecond() {
+        XCTAssertTrue(SiteCheck.typingDue(sent: false, character: "a", sinceLast: 0))
+        XCTAssertFalse(SiteCheck.typingDue(sent: true, character: "a", sinceLast: 0.24))
+        XCTAssertTrue(SiteCheck.typingDue(sent: true, character: "a", sinceLast: 0.25))
+        XCTAssertTrue(SiteCheck.typingDue(sent: true, character: "\n", sinceLast: 0))
+        XCTAssertTrue(SiteCheck.typingDue(sent: true, character: "\t", sinceLast: 0))
+    }
+
     func testOtherSchemesAndEmptyHaveNoHost() {
         for address in ["", "file:///tmp/a", "about:blank", "data:text/html,hi", "blob:https://github.com/id", "https://"] {
             XCTAssertEqual(FrontSite.host(of: address), "", address)

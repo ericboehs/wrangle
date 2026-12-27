@@ -238,20 +238,22 @@ private final class FrontApp: PressWorld {
     }
 
     func checkFront() throws {
+        try ThisMac.checkSiteBeforeInput()
         try ThisMac.checkFront()
         try sure?()
-        try ThisMac.checkSiteBeforeInput()
     }
     func show(at point: CGPoint) { ThisMac.pointer.press(at: point) }
 
     func press(_ element: AXUIElement) -> PressAnswer {
+        let answer = PressAnswer(AXUIElementPerformAction(element, kAXPressAction as CFString))
         ThisMac.markInputSent()
-        return PressAnswer(AXUIElementPerformAction(element, kAXPressAction as CFString))
+        return answer
     }
 
     func select(_ row: AXUIElement, in table: AXUIElement) -> PressAnswer {
+        let answer = PressAnswer(AXUIElementSetAttributeValue(table, kAXSelectedRowsAttribute as CFString, [row] as CFArray))
         ThisMac.markInputSent()
-        return PressAnswer(AXUIElementSetAttributeValue(table, kAXSelectedRowsAttribute as CFString, [row] as CFArray))
+        return answer
     }
 
     func state(of element: AXUIElement, _ query: String) -> State {

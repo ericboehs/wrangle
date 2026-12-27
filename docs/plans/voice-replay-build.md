@@ -59,12 +59,13 @@ Prints the host of the page in the front browser window, lower case, "" when the
 app cannot be told. Only the host: never the path, query or title. Only for known browsers. The outermost web area of the
 focused window, never a frame's.
 
-- `--require-site HOST`: compares the front page's host right before the press or key (mouse, Accessibility press, key,
-  choose, wheel, select). If it differs or cannot be read, exits 5 with "the page is not on HOST any more; nothing was
-  clicked"; if input was already sent in that step, without the "; nothing was clicked". Replay steps with a site and
-  saved button names pass it.
-- `--tell-site`: prints one line `site HOST` (empty when unknown) as the first line, read before the press; AgentRecord
-  takes only that first line and removes it from what pi sees.
+- `--require-site HOST`: compares the front page's host before the final checks of a press or key (mouse, Accessibility
+  press, key, choose, wheel, select, player press); typing checks before the first character, before Return or Tab, and
+  otherwise at most every 0.25 s, ahead of the front and focus checks. If it differs or cannot be read, exits 5 with "the
+  page is not on HOST any more; nothing was clicked"; if input was already sent in that step, without the "; nothing was
+  clicked". Replay steps with a site and saved button names pass it.
+- `--tell-site`: prints one line `site HOST` (empty when unknown) as the first line, read once at the start of the step
+  before anything is looked at or pressed; AgentRecord takes only that first line and removes it from what pi sees.
 
 ## What may be saved (Ruby, `ReplaySteps`)
 

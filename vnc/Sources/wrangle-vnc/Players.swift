@@ -74,6 +74,7 @@ enum Players {
         }
         guard ContinuousClock.now < deadline else { return .explain("Player check timed out; nothing pressed") }
         _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        ThisMac.markInputSent()
         while ContinuousClock.now < deadline {
             if let (_, next) = current(), next != action {
                 print("\(name) is \(state)")

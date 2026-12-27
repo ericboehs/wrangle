@@ -29,3 +29,13 @@ public enum FrontSite {
             : "the page is not on \(required) any more; nothing was clicked"
     }
 }
+
+/// With --require-site: how often typing may read the page again.
+public enum SiteCheck {
+    public static let typingInterval: TimeInterval = 0.25
+
+    /// Before the first character, before Return or Tab, else at most every interval.
+    public static func typingDue(sent: Bool, character: String, sinceLast: TimeInterval) -> Bool {
+        !sent || character == "\n" || character == "\t" || sinceLast >= typingInterval
+    }
+}

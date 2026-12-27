@@ -44,6 +44,7 @@ enum ThisMac {
     /// With --tell-site: print the host as the first line, before anything from the page.
     private static var tellSite = false
     private static var siteTold = false
+    private static var lastSiteCheck = Date.distantPast
     /// Whether input was already sent in this step.
     private static var inputSent = false
     /// The whole request is one plain click by its words.
@@ -220,9 +221,11 @@ enum ThisMac {
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
+        tellSiteAtStart()
         var playerClick = false
         for (index, part) in parts.enumerated() {
             opening = index == 0
+            inputSent = false
             if pinned { try checkFront() }
             switch part {
             case .openApp(let name): try await open(app: name, announced: name != app)
@@ -252,6 +255,7 @@ enum ThisMac {
                 if status != 0 { return status == LocalBatch.unfound && index > 0 ? 1 : status }
             case .playback(let action, let target):
                 if expected == 0 { expected = frontmost() }
+                try checkSiteBeforeInput()
                 switch try await Players.perform(action, target: target) {
                 case .done: break
                 case .explain(let message):
@@ -272,6 +276,7 @@ enum ThisMac {
                 if !checkOnly, !afterRightClick, misheard == nil, allowedAsks.isEmpty,
                     let action = Playback.frontClick(lone),
                     Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
+                    try checkSiteBeforeInput()
                     switch try await Players.perform(action, target: .youtube, focusedClick: true) {
                     case .nothingPressed: break // Ordinary named click, including on non-watch pages.
                     case .done:
@@ -1392,13 +1397,16 @@ enum ThisMac {
     /// A slow or hung app must not stall a check: each accessibility call gives up after a moment, and a
     /// dialog read gives up after a wall-clock budget. Either reads as unreadable, which asks.
     private static var timeoutSet = false
+    private static var accessibilityLimit: Float?
     static func limitAccessibility() {
         guard !timeoutSet else { return }
         timeoutSet = true
+        accessibilityLimit = nil
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
     }
     /// Shorter for a while; nil: as it was before. 0 is what macOS starts with.
     static func limitAccessibility(to seconds: Float?) {
+        accessibilityLimit = seconds
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds ?? (timeoutSet ? 1.0 : 0))
     }
 
@@ -1909,9 +1917,9 @@ enum ThisMac {
         precondition(!checkOnly, "--check-only never sends")
         guard let root else { throw VNCTransportError("the open menu cannot be read, so it is not closed; tell the user") }
         try checkSiteBeforeInput()
-        markInputSent()
         // An app busy with its menu may answer late or not at all: whether the menu goes is what counts.
         AXUIElementPerformAction(root, kAXCancelAction as CFString)
+        markInputSent()
         let deadline = Date().addingTimeInterval(1)
         while nativeMenu().open {
             guard Date() < deadline else { throw VNCTransportError("the open menu did not close; tell the user") }
@@ -1980,8 +1988,9 @@ enum ThisMac {
     /// The host of the page in the front browser window, with the same time limits as --front-site.
     static func readFrontSite(pid: pid_t) -> String {
         guard pid != 0, Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return "" }
+        let previous = accessibilityLimit
         limitAccessibility(to: 0.2)
-        defer { limitAccessibility(to: nil) }
+        defer { limitAccessibility(to: previous) }
         let app = AXUIElementCreateApplication(pid)
         guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return "" }
         let deadline = Date().addingTimeInterval(0.4)
@@ -2007,16 +2016,20 @@ enum ThisMac {
     static func markInputSent() { inputSent = true }
     static func startStep() { inputSent = false }
 
-    /// Right before the press or key: tell the site if asked, and refuse a page that moved to another host.
-    static func checkSiteBeforeInput() throws {
-        guard tellSite || requireSite != nil else { return }
+    /// Tell the site once, at the start of the step, before anything is looked at or pressed.
+    private static func tellSiteAtStart() {
+        guard tellSite, !siteTold else { return }
         let host = readFrontSite(pid: frontmost())
-        if tellSite, !siteTold {
-            print("site \(host)")
-            fflush(stdout)
-            siteTold = true
-        }
-        if let required = requireSite, let why = FrontSite.refusal(required: required, host: host, sent: inputSent) {
+        print("site \(host)")
+        fflush(stdout)
+        siteTold = true
+    }
+
+    /// With --require-site, before the final checks of a press or key: refuse a page that moved to another host.
+    static func checkSiteBeforeInput() throws {
+        guard let required = requireSite else { return }
+        let host = readFrontSite(pid: frontmost())
+        if let why = FrontSite.refusal(required: required, host: host, sent: inputSent) {
             throw VNCTransportError(why)
         }
     }
@@ -2056,6 +2069,7 @@ enum ThisMac {
             pointer.keys(AgentPointer.caption(typed: typed.joined(), secret: secretFocus()))
         default: break
         }
+        if case .key(_, _) = step.action { try checkSiteBeforeInput() }
         try checkFront()
         switch step.action {
         case .key(let combo, let keysyms):
@@ -2571,8 +2585,6 @@ enum ThisMac {
     private static func press(_ keysyms: [UInt32], combo: String) throws {
         precondition(!checkOnly, "--check-only never sends")
         let (code, held) = try key(for: keysyms, combo: combo)
-        try checkSiteBeforeInput()
-        markInputSent()
         // Modifiers are pressed and let go as keys of their own. Setting only the flags on the key, up and
         // down, leaves macOS believing Command is still held, for the user's own typing too.
         let modifiers = modifierKeys.filter { held.contains($0.flag) }
@@ -2592,6 +2604,7 @@ enum ThisMac {
             now.remove(modifier.flag)
             post(modifier.code, down: false, flags: now)
         }
+        markInputSent()
     }
 
     private static let modifierKeys: [(flag: CGEventFlags, code: Int)] = [
@@ -2620,13 +2633,17 @@ enum ThisMac {
     private static func type(_ characters: [String], first: Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         for (index, character) in characters.enumerated() {
+            if requireSite != nil,
+               SiteCheck.typingDue(sent: inputSent, character: character,
+                                   sinceLast: Date().timeIntervalSince(lastSiteCheck)) {
+                try checkSiteBeforeInput()
+                lastSiteCheck = Date()
+            }
             // Every time, so that text does not run on into an app or a password field that has just appeared.
             try checkFront()
             try checkNoPassword()
             if strict, nativeMenu().open { throw VNCTransportError(OpenMenu.noKeys) }
             try checkFocus(.type, enter: character == "\n", askable: first && index == 0)
-            try checkSiteBeforeInput()
-            markInputSent()
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {
@@ -2637,6 +2654,7 @@ enum ThisMac {
                     event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
                     event?.post(tap: .cghidEventTap)
                 }
+                markInputSent()
             }
             try await pause(0.008)
         }
@@ -2672,6 +2690,7 @@ enum ThisMac {
         for number in 1...max(1, count) {
             var done = false
             while !done {
+                if number == 1 { try checkSiteBeforeInput() }
                 try checkFront()
                 let other = try await owner(at: point)
                 let lines = linesAt(VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale)))
@@ -2691,8 +2710,6 @@ enum ThisMac {
                     owner: other, sure: sure, ownerNow: { try await owner(at: point) }, changed: changed) : true
             }
             if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
-            try checkSiteBeforeInput()
-            markInputSent()
             isDown = true
             if number == 1 {
                 lap("down")
@@ -2706,6 +2723,7 @@ enum ThisMac {
                 held.mouse(right ? 1 : 0, down: type == .rightMouseDown || type == .leftMouseDown)
                 try await pause(0.02)
             }
+            markInputSent()
         }
     }
 
@@ -2767,12 +2785,12 @@ enum ThisMac {
     {
         var wanted = CFRange(location: range.location, length: range.length)
         guard let value = AXValueCreate(.cfRange, &wanted) else { return false }
-        try checkFront()
         try checkSiteBeforeInput()
-        markInputSent()
+        try checkFront()
         let has = { element(attribute(app, kAXFocusedUIElementAttribute)).map { CFEqual($0, field) } ?? false }
         if !has() { AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
         guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success else { return false }
+        markInputSent()
         for _ in 0..<20 {
             // A copy goes to what has the keyboard, so the field must have it too.
             if has(), attribute(field, kAXSelectedTextAttribute) as? String == text { return true }
@@ -2831,12 +2849,11 @@ enum ThisMac {
         precondition(!checkOnly, "--check-only never sends")
         move(to: point)
         try await pause(0.05)
+        try checkSiteBeforeInput()
         try checkFront()
         try checkNoPassword()
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         try checkText(at: point)
-        try checkSiteBeforeInput()
-        markInputSent()
         for type: CGEventType in [.leftMouseDown, .leftMouseUp] {
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.flags = extending ? .maskShift : []
@@ -2846,6 +2863,7 @@ enum ThisMac {
             held.mouse(0, down: type == .leftMouseDown)
             try await pause(0.03)
         }
+        markInputSent()
     }
 
     /// The text selected around a point: what the element there, or what it is in, says of its selection. A web
@@ -2866,6 +2884,7 @@ enum ThisMac {
     /// this terminal may not look.
     private static func wheel(_ to: WheelMove, by share: Double?) async throws -> Bool? {
         precondition(!checkOnly, "--check-only never sends")
+        try checkSiteBeforeInput()
         try checkFront()
         guard let window = frontWindow(of: expected) else {
             throw VNCTransportError("\(name(of: expected)) shows no window to scroll")
@@ -2882,8 +2901,6 @@ enum ThisMac {
         try await pause(0.05)
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         _ = pointer.move(to: point)
-        try checkSiteBeforeInput()
-        markInputSent()
         pointer.scroll(up: to == .up || to == .top)
         for turn in to.turns(by: share, height: window.height) {
             try checkFront()
@@ -2893,6 +2910,7 @@ enum ThisMac {
             )?.post(tap: .cghidEventTap)
             try await pause(0.012)
         }
+        markInputSent()
         back()
         home = nil
         guard let before else { return nil }

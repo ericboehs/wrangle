@@ -487,6 +487,19 @@ class AgentToolTest < Minitest::Test
     assert_empty @run.ran
   end
 
+  def test_a_replay_step_runs_without_a_picture_while_an_act_step_takes_one
+    @run.pin(*%w[Safari com.apple.Safari])
+    @run.replay!
+    mac = tool(front: %w[Safari com.apple.Safari], spoken: "go to billing")
+    status = nil
+    capture_io { status = mac.run_step({ "action" => "click", "says" => "Save", "wait" => 0.2 }) }
+    assert_equal 0, status
+    refute_includes @calls.last, "--shot"
+    @calls.clear
+    assert_equal 0, run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save").first
+    assert_includes @calls.last, "--shot"
+  end
+
   def test_a_replay_click_may_take_the_said_way
     @run.pin(*%w[Notes com.apple.Notes])
     @run.replay!

@@ -190,7 +190,8 @@ module Wrangle
 
     def send_step(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
-      batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
+      batch = ["--batch", JSON.generate([checked.step])]
+      batch += ["--shot", @shot] if @shot && !@shot.empty?
       said = said(guard, checked, waive)
       args = guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch
       out, err, status = dispatch(checked, args)

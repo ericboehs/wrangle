@@ -5,6 +5,7 @@ module Wrangle
   module AgentToolReplay
     def run_step(step)
       Pointer.show_here
+      @shot = nil
       refuse("the last press was not confirmed; report it and stop") if @run.playback_pending
       pending = @run.take_pending
       guard = @guard.call

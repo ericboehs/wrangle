@@ -33,6 +33,12 @@ public struct MenuChoice: Equatable, Sendable {
         return at
     }
 
+    /// It is there and alone, but grey.
+    public func isOff(in entries: [Entry]) -> Bool {
+        let matches = entries.filter { Self.key($0.title) == Self.key(item) }
+        return matches.count == 1 && !matches[0].enabled
+    }
+
     /// Even a change only to the ellipsis between looks can mean another command.
     public func unchanged(_ before: [Entry], _ after: [Entry], bar: Bool) -> Bool {
         guard let index = index(in: before, bar: bar), self.index(in: after, bar: bar) == index else { return false }

@@ -26,6 +26,7 @@ extension ThisMac {
         let menus = children(heads[h])
         guard menus.count == 1, role(menus[0]) == kAXMenuRole else { return nil }
         let items = children(menus[0]), labels = entries(items)
+        if choice.isOff(in: labels) { throw VNCTransportError("“\(choice.item)” is grey in the \(choice.menu) menu right now; nothing was chosen") }
         guard let i = choice.index(in: labels, bar: false), role(items[i]) == kAXMenuItemRole,
               children(items[i]).isEmpty, attribute(items[i], kAXHiddenAttribute) as? Bool != true else { return nil }
         return Command(heads: titles, items: labels, head: heads[h], item: items[i], path: [titles[h].title, labels[i].title])

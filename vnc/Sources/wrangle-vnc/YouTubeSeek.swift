@@ -112,7 +112,7 @@ extension YouTube {
             return LocalBatch.unconfirmed
         }
         var home: CGPoint?
-        if plan.steps >= 6, let (point, landing) = timeline.jumpPoint(plan.target), abs(landing - checked) > 5 {
+        if plan.jumps, let (point, landing) = timeline.jumpPoint(plan.target), abs(landing - checked) > 5 {
             home = CGEvent(source: nil)?.location
             var verified = false
             do {
@@ -127,20 +127,29 @@ extension YouTube {
                 }
             } catch {
                 if verified { return uncertain() }
-                WrangleVNC.output.err("Cannot verify YouTube’s seek slider at that point; nothing pressed.")
-                return LocalBatch.unavailable
+                // Nothing was pressed: up to five minutes the small steps do it as well.
+                guard plan.steps <= 60 else {
+                    WrangleVNC.output.err("Cannot verify YouTube’s seek slider at that point; nothing pressed.")
+                    return LocalBatch.unavailable
+                }
+                ThisMac.leavePreview(home)
+                home = nil
+                guard let now = timeline.position(), (checked...checked + (playing ? 3 : 0)).contains(now) else { return uncertain() }
+                position = now
             }
-            repeat {
-                try? await ThisMac.pause(0.04)
-                guard let value = timeline.position(), ContinuousClock.now < deadline else { return uncertain() }
-                position = value
-                if abs(value - landing) <= 3 { break }
-                guard (checked...checked + (playing ? 2 : 0)).contains(value) else { return uncertain() }
-            } while true
-            try? await ThisMac.pause(0.09)
-            guard let settled = timeline.position(), (position...position + (playing ? 1 : 0)).contains(settled)
-            else { return uncertain() }
-            position = settled
+            if verified {
+                repeat {
+                    try? await ThisMac.pause(0.04)
+                    guard let value = timeline.position(), ContinuousClock.now < deadline else { return uncertain() }
+                    position = value
+                    if abs(value - landing) <= 3 { break }
+                    guard (checked...checked + (playing ? 2 : 0)).contains(value) else { return uncertain() }
+                } while true
+                try? await ThisMac.pause(0.09)
+                guard let settled = timeline.position(), (position...position + (playing ? 1 : 0)).contains(settled)
+                else { return uncertain() }
+                position = settled
+            }
         }
         // Read back each five-second step. Never steer back after an unexplained jump.
         var corrected = false

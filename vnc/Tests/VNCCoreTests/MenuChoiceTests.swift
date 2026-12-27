@@ -16,6 +16,11 @@ final class MenuChoiceTests: XCTestCase {
         XCTAssertEqual(choice.index(in: [entry("Apple"), entry("File")], bar: true), 1)
     }
 
+    func testAGreyCommandIsNamedAsSuch() {
+        XCTAssertTrue(choice.isOff(in: [entry("Open"), entry("New Note…", false)]))
+        for entries in [[], [entry("New Note")], [entry("New Note", false), entry("New Note")]] { XCTAssertFalse(choice.isOff(in: entries)) }
+    }
+
     func testRenamedReorderedDisabledOrDuplicatedBetweenLooks() {
         let before = [entry("New Note")]
         XCTAssertTrue(choice.unchanged(before, before, bar: false))

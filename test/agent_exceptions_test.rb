@@ -52,6 +52,48 @@ class AgentExceptionsTest < Minitest::Test
     assert_equal %w[BackSpace Delete], [keys.call(true), keys.call(false)]
   end
 
+  def test_a_lookup_taken_back_or_of_his_own_things_asks
+    ["look up peas\ndon't look it up", "look up peas\nno, don't google peas", "no need to google peas",
+     "look up peas\nactually write a poem instead", "search my notes for peas", "search this page for peas",
+     "find out if peas are in my mail", "write about peas without searching on the web"].each do |said|
+      refute_empty guard(said).checked("open #{SEARCH}peas").first.asks, said
+    end
+    ["look up peas\nmake it short", "search online for peas and type it in my notes",
+     "look up flowers\nactually look up peas"].each do |said|
+      assert_empty guard(said).checked("open #{SEARCH}peas").first.asks, said
+    end
+  end
+
+  def test_no_code_or_password_goes_along
+    %w[123+456 123-456 1+2+3+4+5+6 48213 passwords].each do |code|
+      refute_empty guard("look up peas").checked("open #{SEARCH}peas+#{code}").first.asks, code
+    end
+    assert_empty guard("look up peas in 73301").checked("open #{SEARCH}peas+73301").first.asks
+    assert_empty guard("look up peas").checked("open #{SEARCH}peas+2026").first.asks
+  end
+
+  def test_one_clear_for_each_time_he_says_it
+    twice = "press cmd+a then press delete then press cmd+a then press delete"
+    assert_equal [false, false, false, true], guard("select all delete").checked(twice).map { _1.asks.any? }
+    after_click = 'press cmd+a then click "Will" then press cmd+a then press delete'
+    refute_empty guard("select all delete").checked(after_click).last.asks
+
+    run = Wrangle::AgentRun.new(pins: [["Notes", ""]], said: "select all delete", asks: true)
+    act = lambda do |request|
+      mac = ->(_) { ["", "", Struct.new(:exitstatus, :success?).new(0, true)] }
+      result = nil
+      capture_io do
+        result = Wrangle::AgentTool.new(run:, shot: "unused", guard: -> { guard(run.said, run:) }, mac:).run(request)
+      end
+      result
+    end
+    assert_equal [0, 0], [act.call("select all"), act.call("press delete")]
+    assert_equal [0, 4], [act.call("select all"), act.call("press delete")]
+    assert_equal 1, JSON.parse(run.hand_over(held: false))["cleared"]
+    run.correct("select all delete")
+    assert_equal [0, 0], [act.call("select all"), act.call("press delete")]
+  end
+
   def test_search_budget_survives_calls_and_corrections
     run = Wrangle::AgentRun.new(pins: [["Notes", ""]], said: "write a note", asks: true)
     run.correct("find out about peas")

@@ -260,9 +260,8 @@ module Wrangle
 
     def check_all(steps, selected)
       app = [@front, @bundle]
-      @last_all = @run&.last_all
       @searches = @run&.searches.to_i
-      @selected = selected.nil? ? @run&.selected : selected
+      start_selection(selected)
       steps.map do |step|
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         before = @selected

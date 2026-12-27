@@ -200,6 +200,7 @@ module Wrangle
     # A plan is checked several times. Spend a search only on dispatch, and remember only a successful Command-A.
     def dispatch(checked, args)
       @run.last_all = nil
+      @run.use_up_clear if checked.clear_text || %w[click choose open].include?(checked.step["action"])
       @run.count_search if checked.asks.empty? && checked.step["url"]&.include?("?")
       tool(args).tap do |_, _, status|
         @run.last_all = [checked.app, checked.bundle] if status.success? && checked.step["key"] == "super+a"

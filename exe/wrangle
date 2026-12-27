@@ -129,7 +129,7 @@ module Wrangle
 
       wrangle --version | wrangle --help
 
-      Exit codes: 0 ok, 2 usage, 3 stale (observe and retry), 4 session over, 5 unavailable, 9 device request.
+      Exit codes: 0 ok, 2 usage, 3 stale (observe and retry), 4 session over, 5 unavailable, 12 another device meant.
     TEXT
 
     module_function

@@ -247,6 +247,7 @@ final class App: NSObject {
     private func connectEar() {
         ear.started = { [weak self] in
             guard let self else { return }
+            nameWatch.refresh()
             trace("speech starts")
             spokenIn = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
             desk.hush()
@@ -387,8 +388,6 @@ final class App: NSObject {
     private func hear(_ heard: Heard) async {
         let reply = await device(heard)
         guard !Task.isCancelled, session.active else { return }
-        // No request-triggered Mac name lookup before the device decision.
-        if reply == nil, session.device.label == nil, !session.device.waiting { nameWatch.refresh() }
         let before = session.phase
         var sound = Sound.unknown
         if case let .question(_, shown, _, _) = before {

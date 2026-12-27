@@ -48,29 +48,29 @@ class DeviceRequestTest < Minitest::Test
   end
 
   def test_before_any_preview_or_fallback
-    assert_equal [MINI, 9], cli("do", "On my iPhone mini, open example.org", "--here", "--dry-run")
-    assert_equal ['Say "on my iPhone mini".', 9], cli("do", "Open Settings on my phone", "--dry-run")
-    assert_equal ["Only the iPhone mini can be used.", 9], cli("do", "On my iPad, click Save", "--dry-run")
-    assert_equal [MINI, 9], cli("do", "Use my iPhone mini", "--dry-run")
+    assert_equal [MINI, 12], cli("do", "On my iPhone mini, open example.org", "--here", "--dry-run")
+    assert_equal ['Say "on my iPhone mini".', 12], cli("do", "Open Settings on my phone", "--dry-run")
+    assert_equal ["Only the iPhone mini can be used.", 12], cli("do", "On my iPad, click Save", "--dry-run")
+    assert_equal [MINI, 12], cli("do", "Use my iPhone mini", "--dry-run")
   end
 
   def test_voice_checks_without_planning_and_can_supply_the_first_half
     assert_equal ["", 0], cli("__device", "Click iPhone mini")
     prefix = "On my iPhone mini,"
     output, status = cli("__device", prefix)
-    assert_equal 9, status
+    assert_equal 12, status
     assert_equal({ "message" => MINI, "waiting" => true, "mac" => false }, JSON.parse(output))
     output, status = cli("__device", "open Settings", prefix)
-    assert_equal 9, status
+    assert_equal 12, status
     assert_equal({ "message" => MINI, "waiting" => false, "mac" => false }, JSON.parse(output))
   end
 
   def test_agent_refuses_before_pinning_or_starting_pi
     command = Wrangle::AgentCommand.new(front: -> { flunk "pinned a Mac app" })
-    out, err = capture_io { assert_equal 9, command.run(["On my iPhone mini, tap Save", "--protocol"]) }
+    out, err = capture_io { assert_equal 12, command.run(["On my iPhone mini, tap Save", "--protocol"]) }
     assert_empty err
     assert_equal({ "type" => "failed", "text" => MINI }, JSON.parse(out))
-    _, err = capture_io { assert_equal 9, command.run(["Go home on my iPhone mini"]) }
+    _, err = capture_io { assert_equal 12, command.run(["Go home on my iPhone mini"]) }
     assert_equal MINI, err.strip
   end
 end

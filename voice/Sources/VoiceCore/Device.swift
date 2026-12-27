@@ -7,7 +7,7 @@ public struct DeviceReply: Decodable, Equatable, Sendable {
 
     public static func read(_ output: String, status: Int32, expecting: Bool) -> Self? {
         if status == 0, output.isEmpty, !expecting { return nil }
-        if status == 9, let result = try? JSONDecoder().decode(Self.self, from: Data(output.utf8)) { return result }
+        if status == 12, let result = try? JSONDecoder().decode(Self.self, from: Data(output.utf8)) { return result }
         return Self(message: "Couldn’t check the device; nothing was sent.", waiting: false, mac: false)
     }
 }

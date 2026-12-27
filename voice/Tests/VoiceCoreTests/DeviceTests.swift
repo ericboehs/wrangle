@@ -35,12 +35,12 @@ private let prefix = "On my iPhone mini,"
     }
     #expect(session.request(in: "open Notes") == "open Notes")
     #expect(DeviceReply.read("", status: 0, expecting: false) == nil)
-    for status: Int32 in [0, 2, 7, 8, 9] {
+    for status: Int32 in [0, 2, 7, 8, 9, 12] {
         #expect(DeviceReply.read("", status: status, expecting: true) != nil)
     }
-    #expect(!Plan.handsOver(9, direct: true))
+    #expect(!Plan.handsOver(12, direct: true))
     let json = #"{"message":"Unavailable.","waiting":false,"mac":false}"#
-    #expect(DeviceReply.read(json, status: 9, expecting: false) == refused)
+    #expect(DeviceReply.read(json, status: 12, expecting: false) == refused)
 }
 
 @Test func prefixWaitsForOneRequestBySpeechTimeEvenIfRecognitionIsSlow() {

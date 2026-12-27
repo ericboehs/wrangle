@@ -5,7 +5,8 @@ require "json"
 module Wrangle
   # Only nil belongs to the usual planner. Match the edges, not mentions in searches, labels or dictation.
   class DeviceRequest < Data.define(:device, :request, :action)
-    EXIT = 9
+    # Its own number: 7, 9 and 10 of the Mac tool say that a step was not found, not confirmed or not clear.
+    EXIT = 12
     GAP = /(?:\s*,\s*|\s+)/
     IPHONE = /i[\s‐‑-]*phone/i
     MINI = /#{IPHONE}#{GAP}(?:13#{GAP})?mini(?!['’]s)/i

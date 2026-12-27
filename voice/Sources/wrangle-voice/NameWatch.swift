@@ -3,7 +3,7 @@ import ApplicationServices
 import VoiceCore
 
 /// While a session listens: the names of the controls in the front window (ScreenNames), read in the background when
-/// the front app or window changes and after a Mac sentence. Nothing waits for it. They are kept in memory until the next
+/// the front app or window changes and when speech starts. Nothing waits for it. They are kept in memory until the next
 /// reading or the end of the session, and are never written or traced.
 @MainActor
 final class NameWatch {

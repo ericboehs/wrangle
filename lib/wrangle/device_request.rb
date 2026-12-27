@@ -17,6 +17,7 @@ module Wrangle
              icon|link|button|label|manual|reviews?|mirroring|player|section|website|menu|list|field|
              number|settings|cart)\b/ix
     PREFIX = /\A(?:on\s+|(?=i))#{NAME}/i
+    AGREED = /\Aon\s+my\s+#{MINI}/i
     POLITE = /(?:#{GAP}(?:please|(?:right\s+)?now|for\s+me))*/i
     ENDING = /#{GAP}(?<preposition>on|in|to)\s+#{NAME}#{POLITE}\z/i
     SWITCH = /\A(?:use|switch\s+to|go\s+to)\s+#{NAME}(?:#{POLITE}\z|#{GAP}(?:and(?:\s+then)?|to|then)\s+)/i
@@ -28,6 +29,7 @@ module Wrangle
     MAC = /\A(?:use|back\s+to|switch\s+to)\s+(?:my|the)\s+mac(?:,?\s+please)?\z/i
     SCREEN = /what(?:['’]s|\s+is)/i
     DICTATION = /\A(?:type|write|say)\b/i
+    MESSAGE = /\A(?:tell|reply|email|message|draft|enter|dictate)\b/i
     DESTINATION = /\Atype\s+.+?\s+into\s+\S/i
     NAMED_ITEM = /\A(?:(?:double|right)[-\s])?(?:open|close|click|tap|press|find|show|rename)
                   (?:\s+(?:(?:the|a|my)\s+#{ITEM}|(?:(?:the|a|my)\s+)?#{ITEM}\s+(?:called|named|titled)))?\z/ix
@@ -60,21 +62,32 @@ module Wrangle
       return new(:mac, "", :switch) if words.match?(MAC)
 
       found = words.match(SWITCH)
-      return named(found, found.post_match, found.post_match.empty? ? :switch : :prefix) if found
+      if found && (named?(found) || !words.match?(/\Ago\b/i))
+        return named(found, found.post_match, found.post_match.empty? ? :switch : :prefix)
+      end
 
       found = words.match(PREFIX)
-      if found && !found.post_match.match?(/\A\s+#{ITEM}/)
+      if found && (words.match?(AGREED) || !found.post_match.match?(/\A\s+#{ITEM}/))
         return named(found, found.post_match.sub(/\A[\s,.:;!?]+/, ""), :prefix)
       end
 
-      found = words.match(ENDING) or return
+      ending(words)
+    end
+
+    def self.ending(words)
+      found = words.match(ENDING)
+      return unless found && named?(found)
+
       before = found.pre_match.strip
       phrase = last_clause(before)
-      return if mention?(phrase, found[:preposition])
+      return if mention?(phrase, found[:preposition]) || (!found[:mini] && phrase.match?(MESSAGE))
 
       action = phrase.match?(SEARCH) ? :clarify : :suffix
       named(found, before.sub(/(\A|#{RequestSplit::SEPARATOR})#{SCREEN}\z/i, '\1read the screen'), action)
     end
+
+    # "Click Send to iPhone" and "go to iPhone" are about labels and pages, not "my iPhone" or the mini.
+    def self.named?(found) = found[:mini] || found[0].match?(/\b(?:my|the)\b/i)
 
     def self.named(found, request, action)
       device = if found[:mini] then :mini

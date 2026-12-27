@@ -18,7 +18,7 @@ class DeviceRequestTest < Minitest::Test
       rows[text] = expected
       assert_equal expected, Target.read(text)&.device || :ordinary, text
     end
-    assert_equal({ mini: 154, ambiguous: 16, other: 12, ordinary: 138 }, rows.values.tally)
+    assert_equal({ mini: 164, ambiguous: 16, other: 12, ordinary: 145 }, rows.values.tally)
   end
 
   def test_names_and_quoted_text_arent_addresses

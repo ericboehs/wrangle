@@ -23,7 +23,7 @@ private let prefix = "On my iPhone mini,"
         #expect(session.request(in: text) == nil, "\(text)")
         checked += 1
     }
-    #expect(checked == 182)
+    #expect(checked == 192)
 }
 
 @Test func preflightDoesNotPlanOrHandOverOnFailure() {
@@ -144,6 +144,25 @@ private func afterPhone(agent: Bool, asking: Bool = false, waiting: Bool = true)
     #expect(s.device.query(said("pause", at: 2), in: s) == .refuse(continued)) // Otherwise a Mac playback action.
     for words in ["wait", "hold on", "stop", "yes", "no", "nope"] {
         #expect(s.device.query(said(words, at: 2), in: s) == nil)
+    }
+}
+
+@Test func correctionsReachTheAgentRatherThanTheHeldAddress() {
+    for waiting in [true, false] {
+        for asking in [true, false] {
+            let s = afterPhone(agent: true, asking: asking, waiting: waiting)
+            for words in ["wait, don't do that", "oh no, don't", "um, don't do that", "please don't", "do not do that",
+                          "actually no", "never mind", "nevermind", "not that one", "and don't do that", "wait, no, the other one"] {
+                let next = said(words, at: 2)
+                #expect(s.device.query(next, in: s) == nil, "\(words)")
+                var working = s
+                #expect(!working.heard(next).contains { if case .device = $0 { true } else { false } }, "\(words)")
+            }
+            for words in ["and note the time", "actually, and open Settings", "then notify Bob"] {
+                let next = said(words, at: 2)
+                if waiting || !words.hasPrefix("actually") { #expect(s.device.query(next, in: s) == .refuse(continued), "\(words)") }
+            }
+        }
     }
 }
 

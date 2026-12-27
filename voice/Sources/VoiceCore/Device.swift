@@ -89,6 +89,14 @@ public struct Device: Equatable, Sendable {
         return rest.hasPrefix("and ") || rest.hasPrefix("then ") || rest.hasPrefix("also ")
     }
 
+    /// "Wait, don't do that" and "actually, no" are for whatever works now, never the rest of a phone request.
+    private func corrects(_ words: String) -> Bool {
+        let softeners = #"^(?:(?:um|uh|oh|and|then|but|wait|please|actually|sorry|okay|ok) )+"#
+        let rest = words.replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
+            .replacingOccurrences(of: softeners, with: "", options: .regularExpression)
+        return rest.range(of: #"^(?:no|not|don t|dont|do not|never ?mind)\b"#, options: .regularExpression) != nil
+    }
+
     func might(_ text: String) -> Bool {
         waiting || label != nil || mentionsDevice(text) || (last != nil && continues(Heard.words(text)))
     }
@@ -104,8 +112,7 @@ public struct Device: Equatable, Sendable {
         else { return nil }
 
         let answering = session.question != nil || session.asked || agent
-        let correction = words.hasPrefix("no ") || words.hasPrefix("don t ") || words.hasPrefix("dont ")
-        let held = sentence.speech < until && (continues(words) || (waiting && !correction))
+        let held = sentence.speech < until && !corrects(words) && (continues(words) || waiting)
         let fallback = held ? last.map { DeviceReply(message: $0.message, waiting: false, mac: false, continuation: true) } : nil
         if let miniUntil, sentence.speech < miniUntil, !answering {
             return .check([clean(sentence.text), "On my iPhone mini"])

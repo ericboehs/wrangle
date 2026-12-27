@@ -109,6 +109,50 @@ Take a screenshot on my iPhone mini
 Put this on my iPhone mini
 Put this photo on my iPhone mini
 Open Music and play it on my iPhone mini
+Double click Save on my iPhone mini
+Hide Mail on my iPhone mini
+Delete the photo on my iPhone mini
+Close Mail on my iPhone mini
+Search for cats on my iPhone mini
+Wait, on my iPhone mini, tap General
+But on my iPhone mini, tap General
+I mean, on my iPhone mini, tap General
+Sorry, on my iPhone mini, tap General
+No wait, on my iPhone mini, tap General
+Okay so, on my iPhone mini, tap General
+Go to my iPhone mini and open Mail
+Go to my iPhone mini, and then tap Settings
+Open Mail in my iPhone mini
+Open Settings on my iPhone mini now
+Send the picture to my iPhone mini
+Move the document to my iPhone mini, please
+Start a timer on my iPhone mini for me
+Save it on my iPhone mini right now
+Turn up the volume on my iPhone mini, right now please
+Launch Calendar in my iPhone mini now
+Check the weather on my iPhone mini
+Dismiss that alert on my iPhone mini
+On my iPhone mini, search for cats
+Make a new album on my iPhone mini
+Rearrange the icons on my iPhone mini
+Uninstall the app on my iPhone mini
+Mark all as read on my iPhone mini
+Select everything on my iPhone mini
+Play the next track on my iPhone mini
+Search for play it on my iPhone mini
+Go to Settings on my iPhone mini
+Go to the next tab on my iPhone mini
+Go back one page on my iPhone mini
+Go forward on my iPhone mini
+Scroll on my iPhone mini
+Scroll left on my iPhone mini
+Scroll down two pages on my iPhone mini
+Read a book on my iPhone mini
+Search for flights then go home on my iPhone mini
+Open Notes, then undo on my iPhone mini
+Close Mail and tap Home on my iPhone mini
+Find text on my iPhone mini
+Remind me to install this on my iPhone mini
 [ambiguous]
 On my phone, open Notes.
 On the phone, scroll up
@@ -140,6 +184,36 @@ Scroll up on the iPhone 16 Pro
 Use my iPad to open Mail
 Open Mail. On my iPad, open Notes
 [ordinary]
+On the mini player, click Pause
+On the iPhone section, click More
+On the iPhone website, click Buy
+On the iPad menu, select Air
+On the phone number field, click Edit
+iPhone settings
+Type hi. iPhone mini is great
+On the phone list, select Bob
+On the phone field, click Paste
+On the iPhone cart, click Checkout
+On the iPhone mini settings page, click Help
+On the Mac App Store page, click Get
+On my Mac Studio, open Mail
+On my MacBook, open Mail
+And, on my Mac, open Mail
+Um, on my Mac, open Mail
+Write hello on my iPhone mini
+Say hello on my iPhone mini
+Look up how to turn on my iPhone mini
+Google how to update apps on my iPhone mini
+Find a case for use on my iPhone mini
+How do I check mail on my iPhone mini?
+Tell me about updates on my iPhone mini
+Buy a case to put on my iPhone mini
+Compare prices on my iPhone mini
+Open the tab on my iPhone mini
+Close the window on my iPhone mini
+It's on my iPhone mini
+The picture is on my iPhone mini
+Search for how to enable Wi-Fi on my iPhone mini
 On the iPhone page, click Buy
 On the phone tab, click Save
 On my phone bill, click Pay
@@ -156,7 +230,6 @@ Mac mini, open Calendar
 On my Mac, open Mail
 On the Mac, open Settings
 Type pause it on my iPhone mini
-Search for play it on my iPhone mini
 Click “take a screenshot on my iPhone mini”
 Open the file named on my iPhone mini
 Open Notes and type play it on my iPhone mini
@@ -210,18 +283,10 @@ Switch to the iPhone mini window
 Switch to the phone tab
 Go to the iPhone mini page
 Go to my iPhone mini document
-Go to Settings on my iPhone mini
-Go to the next tab on my iPhone mini
 Go back to iPhone mini
-Go back one page on my iPhone mini
-Go forward on my iPhone mini
-Scroll on my iPhone mini
-Scroll left on my iPhone mini
-Scroll down two pages on my iPhone mini
 Scroll to on my iPhone mini
 Scroll to iPhone mini
 Scroll up on my Mac mini
-Read a book on my iPhone mini
 Read the screen on my Mac
 What's on my Mac mini?
 What is new on my iPhone mini?
@@ -244,20 +309,15 @@ Type I love my iPhone mini
 Open Notes and type hello on my iPhone mini
 Open Mail then type I'm on my iPhone mini
 Open Settings and close the tab on my iPhone mini
-Search for flights then go home on my iPhone mini
-Open Notes, then undo on my iPhone mini
-Close Mail and tap Home on my iPhone mini
 Find the file called on my iPhone mini
 Show the tab called On my iPhone mini
 Rename the folder On my iPhone mini
 Search for "on my iPhone mini"
 Look up repair shops on my phone
-Find text on my iPhone mini
 Find a case for my iPad
 Turn on my iPhone mini
 Turn on my phone
 An article on my iPhone mini
-Remind me to install this on my iPhone mini
 No, the other one
 Stop
 yes

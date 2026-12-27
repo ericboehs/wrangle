@@ -381,10 +381,9 @@ final class App: NSObject {
         switch query {
         case let .refuse(reply): return reply
         case let .check(args, fallback):
-            do {
-                let child = try await runner.ready(["__device"] + args)
-                return await DeviceReply.check(child, expecting: args.count > 1) ?? fallback
-            } catch { return DeviceReply.read("", status: -1, expecting: true) }
+            return await DeviceReply.check(expecting: args.count > 1) { [runner] in
+                try await runner.ready(["__device"] + args)
+            } ?? fallback
         }
     }
 

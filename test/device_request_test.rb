@@ -18,7 +18,7 @@ class DeviceRequestTest < Minitest::Test
       rows[text] = expected
       assert_equal expected, Target.read(text)&.device || :ordinary, text
     end
-    assert_equal({ mini: 110, ambiguous: 16, other: 12, ordinary: 122 }, rows.values.tally)
+    assert_equal({ mini: 154, ambiguous: 16, other: 12, ordinary: 138 }, rows.values.tally)
   end
 
   def test_names_and_quoted_text_arent_addresses
@@ -81,6 +81,27 @@ class DeviceRequestTest < Minitest::Test
     end
     output, = cli("__device", "On my Mac, open Mail. On my iPhone mini, tap Done")
     assert_equal MINI, JSON.parse(output).fetch("message")
+  end
+
+  def test_unclear_search_asks_for_the_address_first
+    text = "Search for cats on my iPhone mini"
+    assert_equal ['Say "On my iPhone mini, search for cats".', 12], cli("do", text, "--dry-run")
+    assert_equal MINI, Target.read("On my iPhone mini, search for cats").message
+  end
+
+  def test_only_strip_a_plain_mac_address
+    ["On the Mac App Store page, click Get", "On the Mac tab, click Delete"].each do |text|
+      assert_equal ["", 0], cli("__device", text)
+    end
+    ["On my Mac Studio", "On my Mac mini", "On my MacBook"].each do |model|
+      text = "#{model}, open Mail"
+      output, = cli("__device", text, "On my iPhone mini")
+      assert_equal text, JSON.parse(output).fetch("request")
+    end
+    ["On my Mac open Mail", "And, on my Mac, open Mail", "Um, on my Mac, open Mail"].each do |text|
+      output, = cli("__device", text, "On my iPhone mini")
+      assert_equal "open Mail", JSON.parse(output).fetch("request")
+    end
   end
 
   def test_agent_refuses_before_pinning_or_starting_pi

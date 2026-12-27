@@ -128,6 +128,10 @@ public struct Session: Equatable, Sendable {
     }
     /// Nothing runs and nothing is asked: an agent session's answer may take the panel.
     public var quiet: Bool { phase == .idle || phase == .listening }
+    var agentInvolved: Bool {
+        if case .question(_, _, _, .agent) = phase { return true }
+        return phase == .working(.agent)
+    }
     public var question: Ask? {
         if case let .question(ask, _, _, _) = phase { return ask }
         return nil
@@ -183,7 +187,7 @@ public struct Session: Equatable, Sendable {
         // Leave both kinds of answer alone. Otherwise release only the hold for speech, not a user's pause.
         if question == nil, !asked || sentence.speech < askedAt, Session.filler(words) { return sync() }
         lastHeard = now
-        device.received(reply, for: sentence)
+        device.received(reply, for: sentence, agent: agentInvolved)
         // Not an answer, queued work or a correction. Release only the hold for this speech.
         if let reply, request == nil { return sync() + [.device(reply)] }
         let text = clean(request ?? sentence.text)
@@ -422,7 +426,8 @@ public struct Session: Equatable, Sendable {
                           "okay", "ok", "alright", "all right", "yeah",
                           "thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
                           "bye", "goodbye", "good bye", "cool", "nice", "great", "wow"]
-    private static let onlyFiller = "^(?:(?:" + fillers.joined(separator: "|") + ")(?: |$))+$"
+    static let leadingFillers = "^(?:(?:" + fillers.joined(separator: "|") + ")(?: |$))+"
+    private static let onlyFiller = leadingFillers + "$"
 
     static func filler(_ words: String) -> Bool {
         words.isEmpty || words.range(of: onlyFiller, options: .regularExpression) != nil
@@ -452,12 +457,12 @@ public struct Session: Equatable, Sendable {
 
     /// Bare “pause” is a playback request only when the agent isn't working.
     static func holdsAgent(_ words: String) -> Bool {
-        isWait(words) || words.wholeMatch(of: /(?:(?:no|oh|please|hey|ok|okay|now|just|um|uh|wait|hold on|hang on) )*pause(?: (?:pause|please|now|there|here|for|a|one|moment|second|sec|minute))*/) != nil
+        isWait(words) || words.wholeMatch(of: /(?:(?:and|then|no|oh|please|hey|ok|okay|now|just|um|uh|wait|hold on|hang on) )*pause(?: (?:pause|please|now|there|here|for|a|one|moment|second|sec|minute))*/) != nil
     }
 
     /// Nothing but "wait" or "hold on": neither a stop nor a correction.
     static func isWait(_ words: String) -> Bool {
-        words.wholeMatch(of: /(?:(?:no|oh|ok|okay|hey|please|just|now) )*(?:wait|hold on|hold it|hang on|(?:a|one) (?:moment|second|sec|minute))(?: (?:wait|hold on|hang on|no|please|now|just|a|one|moment|second|sec|minute))*/) != nil
+        words.wholeMatch(of: /(?:(?:and|then|no|oh|ok|okay|hey|please|just|now) )*(?:wait|hold on|hold it|hang on|(?:a|one) (?:moment|second|sec|minute))(?: (?:wait|hold on|hang on|no|please|now|just|a|one|moment|second|sec|minute))*/) != nil
     }
 
     public static func isStopListening(_ words: String) -> Bool {

@@ -7,6 +7,7 @@ private func said(_ text: String, at seconds: Int = 0) -> Heard {
     Heard(text, started: t + .seconds(seconds), ended: t + .seconds(seconds + 1))
 }
 private let refused = DeviceReply(message: "Unavailable.", waiting: false, mac: false)
+private let continued = DeviceReply(message: "Unavailable.", waiting: false, mac: false, continuation: true)
 private let prefix = "On my iPhone mini,"
 
 @Test func everyDeviceInTheRubyTableIsCheckedBeforePlanning() throws {
@@ -22,7 +23,7 @@ private let prefix = "On my iPhone mini,"
         #expect(session.request(in: text) == nil, "\(text)")
         checked += 1
     }
-    #expect(checked == 138)
+    #expect(checked == 182)
 }
 
 @Test func preflightDoesNotPlanOrHandOverOnFailure() {
@@ -55,9 +56,9 @@ private let prefix = "On my iPhone mini,"
     _ = session.speechStarted(now: t + .seconds(4))
     _ = session.tick(now: t + .seconds(8))
     let next = said("open Settings", at: 4)
-    #expect(session.device.query(next, in: session) == .refuse(refused))
-    let result = session.heard(next, device: refused)
-    #expect(result == [.device(refused)])
+    #expect(session.device.query(next, in: session) == .refuse(continued))
+    let result = session.heard(next, device: continued)
+    #expect(result == [.device(continued)])
     #expect(session.device.query(next, in: session) == nil)
     _ = session.heard(said(prefix), device: held)
     #expect(session.device.query(said("open Settings", at: 6), in: session) == nil)
@@ -106,9 +107,9 @@ private func afterPhone(agent: Bool, asking: Bool = false, waiting: Bool = true)
 @Test func cutRequestsOnlyKeepObviousContinuationsAfterACompleteCommand() {
     for agent in [true, false] {
         let s = afterPhone(agent: agent, waiting: false)
-        for start in ["and", "then", "and then", "also"] {
+        for start in ["and", "then", "and then", "also", "Um, and", "uh, okay, then"] {
             let next = said(start + " tap General", at: 2)
-            #expect(s.device.query(next, in: s) == .refuse(refused))
+            #expect(s.device.query(next, in: s) == .refuse(continued))
             #expect(s.request(in: next.text) == nil)
         }
         #expect(s.device.query(said("open Mail", at: 2), in: s) == nil)
@@ -120,7 +121,7 @@ private func afterPhone(agent: Bool, asking: Bool = false, waiting: Bool = true)
     for asking in [true, false] {
         let s = afterPhone(agent: true, asking: asking)
         for words in ["wait", "hold on", "pause", "stop typing", "I said stop", "no don't do that",
-                      "don't do that", "yes", "no", "no thanks", "use the other one"] {
+                      "don't do that", "yes", "no", "no thanks", "no, use the other one", "don’t click Save"] {
             let next = said(words, at: 2)
             #expect(s.device.query(next, in: s) == nil)
             var working = s
@@ -130,20 +131,62 @@ private func afterPhone(agent: Bool, asking: Bool = false, waiting: Bool = true)
             else if Session.holdsAgent(next.words) { #expect(!effects.contains(.resume)) }
             else if asking { #expect(working.question == nil) }
         }
-        #expect(s.device.query(said("and tap General", at: 2), in: s) == .refuse(refused))
+        for text in ["open Settings", "use the other one", "and tap General"] {
+            let next = said(text, at: 2)
+            #expect(s.device.query(next, in: s) == .refuse(continued))
+            var working = s
+            #expect(working.heard(next, device: continued) == [.device(continued)])
+            #expect(working.phase == s.phase)
+        }
         #expect(s.device.query(said("stop typing on my phone", at: 2), in: s) == nil)
     }
     let s = afterPhone(agent: false)
-    #expect(s.device.query(said("pause", at: 2), in: s) == .refuse(refused)) // Otherwise a Mac playback action.
+    #expect(s.device.query(said("pause", at: 2), in: s) == .refuse(continued)) // Otherwise a Mac playback action.
     for words in ["wait", "hold on", "stop", "yes", "no", "nope"] {
         #expect(s.device.query(said(words, at: 2), in: s) == nil)
+    }
+}
+
+@Test func heldAddressCannotAnswerAnAgentsLastReply() {
+    var s = afterPhone(agent: true)
+    s.finished(reply: "Which one?", now: t)
+    let next = said("open Settings", at: 2)
+    #expect(s.device.query(next, in: s) == .refuse(continued))
+    #expect(s.heard(next, device: continued) == [.device(continued)])
+    #expect(s.asked)
+}
+
+@Test func andWaitHoldsTheAgentAfterACompleteRefusal() {
+    var s = afterPhone(agent: true, waiting: false)
+    let wait = said("and wait", at: 2)
+    #expect(s.device.query(wait, in: s) == nil)
+    #expect(s.heard(wait) == [.hold])
+    #expect(s.holding == .user)
+    let next = said("Um, and tap General", at: 4)
+    #expect(s.device.query(next, in: s) == .refuse(continued))
+    _ = s.heard(next, device: continued)
+    #expect(s.device.query(said("also open Mail", at: 6), in: s) == nil)
+}
+
+@Test func waitingDoesNotConsumeTheAddressOrExtendItsDeadline() {
+    for control in ["wait", "hold on", "and wait", "then hold on", "and then pause"] {
+        var s = afterPhone(agent: true)
+        let wait = said(control, at: 2)
+        #expect(s.device.query(wait, in: s) == nil)
+        _ = s.heard(wait)
+        #expect(s.holding == .user)
+        let next = said("open Settings", at: 4)
+        #expect(s.device.query(next, in: s) == .refuse(continued))
+        _ = s.heard(next, device: continued)
+        #expect(s.device.query(said("then tap General", at: 5), in: s) == .refuse(continued))
+        #expect(s.device.query(said("then tap General", at: 6), in: s) == nil)
     }
 }
 
 @Test func macOverrideActsOnOnlyTheRemainder() {
     var s = afterPhone(agent: false)
     let next = said("On my Mac, open Mail", at: 2)
-    #expect(s.device.query(next, in: s) == .check([next.text], fallback: refused))
+    #expect(s.device.query(next, in: s) == .check([next.text], fallback: continued))
     let reply = DeviceReply(message: "Mac", waiting: false, mac: true, request: "open Mail")
     let effects = s.heard(next, device: reply)
     #expect(effects == [.act("open Mail", answering: false)])
@@ -158,14 +201,24 @@ private func afterPhone(agent: Bool, asking: Bool = false, waiting: Bool = true)
     child.executableURL = URL(filePath: "/bin/sleep")
     child.arguments = ["10"]
     let start = ContinuousClock.now
-    let result = await DeviceReply.check(child)
+    let result = await DeviceReply.check { child }
     #expect(result == DeviceReply.failure)
     #expect(start.duration(to: .now) < .seconds(4))
     let next = Process()
     next.executableURL = URL(filePath: "/usr/bin/true")
-    let ordinary = await DeviceReply.check(next)
+    let ordinary = await DeviceReply.check { next }
     #expect(ordinary == nil)
     #expect(!child.isRunning)
+}
+
+@Test func slowSealCheckFailsClosedBeforeLaunch() async {
+    let start = ContinuousClock.now
+    let result = await DeviceReply.check {
+        try await Task.detached { try await Task.sleep(for: .seconds(5)) }.value
+        return Process()
+    }
+    #expect(result == DeviceReply.failure)
+    #expect(start.duration(to: .now) < .seconds(4))
 }
 
 @Test func phoneSpeechDoesNotSteerAnswerOrReplaceQueuedMacWork() {

@@ -5,6 +5,9 @@ public struct DeviceReply: Decodable, Equatable, Sendable {
     public let message: String
     public let waiting, mac: Bool
     var request: String?
+    // Only a reused refusal keeps the original deadline; a fresh Ruby answer starts its own.
+    var continuation = false
+    private enum CodingKeys: CodingKey { case message, waiting, mac, request }
 
     static let failure = Self(message: "Couldn’t check the device; nothing was sent.", waiting: false, mac: false)
 
@@ -14,28 +17,42 @@ public struct DeviceReply: Decodable, Equatable, Sendable {
         return failure
     }
 
-    /// Race the complete result, not just exit: even a pipe left open can't stall later transcripts.
-    public static func check(_ child: Process, expecting: Bool = false) async -> Self? {
-        let pipe = Pipe()
-        child.standardOutput = pipe
-        child.standardError = pipe
-        child.standardInput = FileHandle.nullDevice
-        do { try child.run() } catch { return failure }
-        let (results, sender) = AsyncStream<(String, Int32)>.makeStream()
-        Task.detached {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            child.waitUntilExit()
-            let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            sender.yield((output, child.terminationStatus))
-            sender.finish()
+    private enum Stage: Sendable { case ready(Process), result(String, Int32) }
+
+    /// One deadline for the seal, launch, exit and pipe. Only this loop can launch a checked child.
+    public static func check(expecting: Bool = false, ready: @escaping @Sendable () async throws -> Process) async -> Self? {
+        let deadline = ContinuousClock.now + .milliseconds(1500)
+        let (events, sender) = AsyncStream<Stage>.makeStream()
+        let preparation = Task {
+            do { sender.yield(.ready(try await ready())) } catch { sender.finish() }
         }
         let timeout = Task {
-            try await Task.sleep(for: .milliseconds(1500))
+            try await Task.sleep(until: deadline, clock: .continuous)
             sender.finish()
         }
-        defer { timeout.cancel() }
-        for await (output, status) in results { return read(output, status: status, expecting: expecting) }
-        if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        defer { timeout.cancel(); preparation.cancel() }
+        var running: Process?
+        for await event in events {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { break }
+            switch event {
+            case let .ready(child):
+                let pipe = Pipe()
+                child.standardOutput = pipe
+                child.standardError = pipe
+                child.standardInput = FileHandle.nullDevice
+                do { try child.run() } catch { return failure }
+                running = child
+                Task.detached {
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    child.waitUntilExit()
+                    let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                    sender.yield(.result(output, child.terminationStatus))
+                    sender.finish()
+                }
+            case let .result(output, status): return read(output, status: status, expecting: expecting)
+            }
+        }
+        if let child = running, child.isRunning { kill(child.processIdentifier, SIGKILL) }
         return failure
     }
 }
@@ -68,7 +85,8 @@ public struct Device: Equatable, Sendable {
     }
 
     private func continues(_ words: String) -> Bool {
-        words.hasPrefix("and ") || words.hasPrefix("then ") || words.hasPrefix("also ")
+        let rest = words.replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
+        return rest.hasPrefix("and ") || rest.hasPrefix("then ") || rest.hasPrefix("also ")
     }
 
     func might(_ text: String) -> Bool {
@@ -79,15 +97,16 @@ public struct Device: Equatable, Sendable {
         guard might(sentence.text) else { return nil }
         let words = sentence.words
         let running = session.holdsEscape
-        let agent = session.phase == .working(.agent)
+        let agent = session.agentInvolved
         guard !Session.isStopListening(words), !(running ? Session.stops(words) : Session.isStop(words)),
               !(agent ? Session.holdsAgent(words) : Session.isWait(words)),
               !Session.isYes(words), !Session.isNo(words), !Session.filler(words)
         else { return nil }
 
         let answering = session.question != nil || session.asked || agent
-        let held = sentence.speech < until && (continues(words) || (waiting && !answering))
-        let fallback = held ? last.map { DeviceReply(message: $0.message, waiting: false, mac: false) } : nil
+        let correction = words.hasPrefix("no ") || words.hasPrefix("don t ") || words.hasPrefix("dont ")
+        let held = sentence.speech < until && (continues(words) || (waiting && !correction))
+        let fallback = held ? last.map { DeviceReply(message: $0.message, waiting: false, mac: false, continuation: true) } : nil
         if let miniUntil, sentence.speech < miniUntil, !answering {
             return .check([clean(sentence.text), "On my iPhone mini"])
         }
@@ -96,13 +115,16 @@ public struct Device: Equatable, Sendable {
         return fallback.map(Query.refuse)
     }
 
-    mutating func received(_ reply: DeviceReply?, for sentence: Heard) {
-        if reply == nil, Session.filler(sentence.words) { return }
+    mutating func received(_ reply: DeviceReply?, for sentence: Heard, agent: Bool) {
+        if reply == nil {
+            let words = sentence.words
+            if Session.filler(words) || (agent ? Session.holdsAgent(words) : Session.isWait(words)) { return }
+        }
         last = nil
         guard let reply else { return }
         if reply.mac { miniUntil = nil; return }
         if miniUntil != nil { connected(at: sentence.ended) }
         last = reply
-        until = sentence.ended + .seconds(5)
+        if !reply.continuation { until = sentence.ended + .seconds(5) }
     }
 }

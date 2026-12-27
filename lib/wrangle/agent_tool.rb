@@ -177,6 +177,8 @@ module Wrangle
       end
       # Killed (128 and up, or no status) it may have pressed too. Any other failure came before the press.
       code = status.exitstatus
+      # A plain click can resolve to the focused watch page's transport in the Mac tool.
+      @run.playback_pending = true if code == UNCONFIRMED
       @run.playback_pending = false if playback && code && code != UNCONFIRMED && code < 128
       [err, status]
     end

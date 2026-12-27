@@ -111,7 +111,8 @@ enum YouTube {
 
     /// The browser's own search, as VoiceOver uses it: a page with its comments has thousands of elements to walk.
     /// It looks into embedded documents too, so a second player anywhere is seen, and `current` tells whose it is.
-    private static func find(in window: AXUIElement, of app: AXUIElement, until deadline: ContinuousClock.Instant) throws -> Player? {
+    private static func find(in window: AXUIElement, of app: AXUIElement, until deadline: ContinuousClock.Instant,
+                             requirePlayer: Bool = true) throws -> Player? {
         guard let role = NamedElements.copy(window, kAXRoleAttribute) as? String else { throw Unread() }
         guard role == kAXWindowRole, let (page, url) = try page(in: window, until: deadline) else { return nil }
         let limit = 20
@@ -129,20 +130,23 @@ enum YouTube {
                 player = Player(app: app, window: window, page: page, button: button, url: url, offered: offered)
             }
         }
-        if player == nil { throw Unread() }
+        if requirePlayer && player == nil { throw Unread() }
         return player
+    }
+
+    static func focused(until deadline: ContinuousClock.Instant) throws -> Player? {
+        let pid = ThisMac.expected
+        guard Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        guard let window = NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)) else { throw Unread() }
+        return try find(in: window, of: app, until: deadline, requirePlayer: false)
     }
 
     /// The players in all windows of the browsers that run. A tab that is not shown has none.
     static func players(for action: Playback, until deadline: ContinuousClock.Instant) -> [Player]? {
-        let pid = ThisMac.expected
-        if Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) {
-            let app = AXUIElementCreateApplication(pid)
-            if let window = NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)),
-                var here = try? find(in: window, of: app, until: deadline), action == .play || here.offered == .pause {
-                here.focused = true
-                return [here]
-            }
+        if var here = try? focused(until: deadline), action == .play || here.offered == .pause {
+            here.focused = true
+            return [here]
         }
         return everywhere(until: deadline)
     }
@@ -169,6 +173,5 @@ enum YouTube {
         guard let found = everywhere(until: .now + .seconds(1)), let index = Seek.choose(found.map(\.offered)) else { return nil }
         let player = found[index]
         return player.current() == player.offered ? player : nil
-
     }
 }

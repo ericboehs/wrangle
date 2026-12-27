@@ -5,13 +5,25 @@ import VNCCore
 enum Players {
     enum Outcome { case done, nothingPressed, explain(String), unconfirmed }
 
-    static func perform(_ action: Playback, target: Playback.Target?) async throws -> Outcome {
-        let deadline = ContinuousClock.now + .milliseconds(390)
-        ThisMac.limitAccessibility(to: 0.05)
+    static func perform(_ action: Playback, target: Playback.Target?, focusedClick: Bool = false) async throws -> Outcome {
+        let deadline = ContinuousClock.now + .milliseconds(1400)
+        ThisMac.limitAccessibility(to: 0.12)
         defer { ThisMac.limitAccessibility(to: nil) }
         guard !ThisMac.checkOnly, SystemDialogs.find(front: ThisMac.expected) == nil,
             ThisMac.menuWindows().isEmpty else { return .nothingPressed }
 
+        if focusedClick {
+            let video: YouTube.Player
+            do {
+                guard let found = try YouTube.focused(until: deadline) else { return .nothingPressed }
+                video = found
+            } catch { return .explain("Cannot check the front browser window; nothing pressed") }
+            return try await press(action, .init(.youtube, video.offered), until: deadline) {
+                guard let window = NamedElements.element(NamedElements.copy(video.app, kAXFocusedWindowAttribute)),
+                    CFEqual(window, video.window) else { return nil }
+                return video.current().map { (video.button, $0) }
+            }
+        }
         var videos: [YouTube.Player] = []
         if target == nil || target == .youtube {
             guard let found = YouTube.players(for: action, until: deadline) else {
@@ -45,7 +57,7 @@ enum Players {
     }
 
     /// Re-read the selected control before sending. Even an AX error may mean delivery, so only poll after that.
-    private static func press(_ action: Playback, _ player: Playback.Candidate, until deadline: ContinuousClock.Instant,
+    static func press(_ action: Playback, _ player: Playback.Candidate, until deadline: ContinuousClock.Instant,
                               current: () -> (AXUIElement, Playback)?) async throws -> Outcome {
         let name = player.target.rawValue
         var actions: CFArray?
@@ -111,7 +123,7 @@ private struct MusicPlayer {
     private func transport(_ app: AXUIElement) -> (AXUIElement, Playback)? {
         let copy = NamedElements.copy
         var nodes = copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        let deadline = ContinuousClock.now + .milliseconds(75)
+        let deadline = ContinuousClock.now + .milliseconds(200)
         for _ in 0..<300 {
             guard let node = nodes.popLast(), ContinuousClock.now < deadline else { return nil }
             switch copy(node, kAXRoleAttribute) as? String {

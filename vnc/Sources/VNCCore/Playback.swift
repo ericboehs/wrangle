@@ -53,6 +53,15 @@ public enum Playback: String, Sendable {
         return .use(index)
     }
 
+    /// A plain click remains a click unless the focused window is a verified watch page.
+    public static func frontClick(_ label: String?) -> Playback? {
+        switch label?.lowercased() {
+        case "play", "the play button", "play on youtube": .play
+        case "pause", "the pause button", "pause on youtube": .pause
+        default: nil
+        }
+    }
+
     /// A combined Play/Pause label does not establish state.
     public static func transport(_ label: String?) -> Playback? {
         switch label {

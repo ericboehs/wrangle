@@ -13,6 +13,7 @@ public enum LocalPart: Equatable, Sendable {
     case place(Placement, number: Int)
     case playback(Playback, app: Playback.Target? = nil)
     case seek(seconds: Int)
+    case seekTo(Int, play: Bool)
     case videoSound(VideoSound)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
@@ -138,6 +139,15 @@ public enum LocalBatch {
             if let sound = try VideoSound.parse(item) {
                 guard list.count == 1 else { throw VNCUsageError("video sound must be a single step") }
                 parts.append(.videoSound(sound))
+                continue
+            }
+            if item["action"] as? String == "seek", let number = item["at"] as? NSNumber {
+                let play = item["play"] as? NSNumber
+                guard list.count == 1, item.count == (play == nil ? 2 : 3),
+                    CFGetTypeID(number) != CFBooleanGetTypeID(), let at = number as? Int, (0...Int(Int32.max)).contains(at),
+                    play == nil || (at == 0 && CFGetTypeID(play!) == CFBooleanGetTypeID() && play == true)
+                else { throw VNCUsageError("seek to a whole time, optionally playing from zero, as a single step") }
+                parts.append(.seekTo(at, play: play != nil))
                 continue
             }
             if item["action"] as? String == "seek" {

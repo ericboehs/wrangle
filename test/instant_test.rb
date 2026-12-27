@@ -25,6 +25,17 @@ class InstantTest < Minitest::Test
     end
   end
 
+  def test_transport_clicks_keep_the_original_label_for_non_watch_pages
+    %w[Notes Safari].each do |front|
+      rules = Wrangle::Instant.new(here: true, front:)
+      { "Click play." => "play", "click pause" => "pause", "press play" => "play", "press pause" => "pause",
+        "click the play button" => "the play button", "click play on YouTube" => "play on YouTube",
+        "play the YouTube video" => "play" }.each do |phrase, label|
+        assert_equal [{ "action" => "click", "says" => label, "wait" => 0.2 }], rules.steps(phrase)
+      end
+    end
+  end
+
   def test_named_playback
     rules = Wrangle::Instant.new(here: true)
     { "YouTube" => ["the video", "youtube"], "Music" => ["Music", "Apple Music"],

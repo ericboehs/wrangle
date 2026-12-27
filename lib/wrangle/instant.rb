@@ -179,6 +179,7 @@ module Wrangle
       return unless @here && @mac
 
       case phrase
+      when "press play", "press pause", "play the youtube video" then transport_click(phrase)
       when /\A(pause|play|resume) (the video|the youtube video|youtube|spotify|apple music|music|the music|the song)\z/
         verb, target = Regexp.last_match.captures
         app = case target
@@ -190,8 +191,16 @@ module Wrangle
         [{ "action" => verb == "pause" ? "pause" : "play", "app" => app }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
-      else SeekPhrase.read(phrase) || (VideoSound.read(phrase) if @alone)
+      else SeekPhrase.read(phrase) || (video_request(phrase) if @alone)
       end
+    end
+
+    def transport_click(phrase)
+      clicked(phrase == "press pause" ? "click pause" : "click play") if @alone
+    end
+
+    def video_request(phrase)
+      SeekPhrase.absolute(phrase) || VideoSound.read(phrase)
     end
 
     def unknown(part)

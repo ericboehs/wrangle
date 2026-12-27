@@ -160,7 +160,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place, .playback, .seek, .videoSound:
+        case .steps, .wheel, .select, .place, .playback, .seek, .seekTo, .videoSound:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -193,6 +193,7 @@ enum ThisMac {
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
+        var playerClick = false
         for (index, part) in parts.enumerated() {
             opening = index == 0
             if pinned { try checkFront() }
@@ -209,6 +210,10 @@ enum ThisMac {
             case .videoSound(let sound):
                 if expected == 0 { expected = frontmost() }
                 let status = try await YouTube.sound(sound)
+                if status != 0 { return status }
+            case .seekTo(let at, let play):
+                if expected == 0 { expected = frontmost() }
+                let status = try await YouTube.seek(at, absolute: true, play: play)
                 if status != 0 { return status }
             case .seek(let seconds):
                 if expected == 0 { expected = frontmost() }
@@ -233,6 +238,22 @@ enum ThisMac {
                 try await place(to)
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
+                if !checkOnly, !afterRightClick, misheard == nil, allowedAsks.isEmpty,
+                    let action = Playback.frontClick(lone),
+                    Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
+                    switch try await Players.perform(action, target: .youtube, focusedClick: true) {
+                    case .nothingPressed: break // Ordinary named click, including on non-watch pages.
+                    case .done:
+                        playerClick = true
+                        continue
+                    case .explain(let message):
+                        WrangleVNC.output.err(message)
+                        return LocalBatch.unavailable
+                    case .unconfirmed:
+                        WrangleVNC.output.err("YouTube did not confirm \(action.rawValue). Do not try again.")
+                        return LocalBatch.unconfirmed
+                    }
+                }
                 if try await run(part, before: Array(parts[(index + 1)...])) == false {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
@@ -246,8 +267,8 @@ enum ThisMac {
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
                 switch parts.last {
-                case .playback, .seek, .videoSound: break
-                default: throw error
+                case .playback, .seek, .seekTo, .videoSound: break
+                default: if !playerClick { throw error }
                 }
                 WrangleVNC.output.err("no picture: \(error)")
             }

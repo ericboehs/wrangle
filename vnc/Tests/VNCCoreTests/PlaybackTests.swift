@@ -28,6 +28,18 @@ final class PlaybackTests: XCTestCase {
         }
     }
 
+    func testOnlyPlainTransportClicksCanUseAFocusedWatchPage() throws {
+        for label in ["Play", "the play button", "play on YouTube"] {
+            XCTAssertEqual(Playback.frontClick(label), .play)
+        }
+        XCTAssertEqual(Playback.frontClick("Pause"), .pause)
+        XCTAssertNil(Playback.frontClick("play next"))
+        XCTAssertNil(Playback.frontClick("Play/Pause"))
+        let numbered = try LocalBatch.parse(#"[{"action":"click","says":"Play","number":2}]"#)
+        XCTAssertNil(Playback.frontClick(LocalBatch.loneClick(numbered)))
+        XCTAssertFalse(Playback.watchPage(URL(string: "https://www.youtube.com/results?search_query=play")!))
+    }
+
     func testMusicControlsMustOfferOneExactAction() {
         XCTAssertEqual(Playback.transport("Play"), .play)
         XCTAssertEqual(Playback.transport("Pause"), .pause)

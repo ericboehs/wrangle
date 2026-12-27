@@ -8,25 +8,22 @@ extension YouTube {
         let player: Player
         let slider, movie: AXUIElement
         let end: Double
-        let action: CFString
 
-        init?(_ player: Player, forward: Bool) {
+        init?(_ player: Player) {
             let copy = NamedElements.copy
             guard let slider = player.unique("Seek slider", key: "AXSliderSearchKey"), player.belongs(slider),
                 let container = NamedElements.element(copy(slider, kAXParentAttribute)),
                 let movie = NamedElements.element(copy(container, kAXParentAttribute)),
                 let end = copy(slider, kAXMaxValueAttribute) as? Double, end > 0, end < Double(Int32.max)
             else { return nil }
-            let action = forward ? kAXIncrementAction : kAXDecrementAction
             var actions: CFArray?
             guard AXUIElementCopyActionNames(slider, &actions) == .success,
-                (actions as? [String])?.contains(action) == true,
+                let names = actions as? [String], names.contains(kAXIncrementAction), names.contains(kAXDecrementAction),
                 !ThisMac.strict || !ThisMac.refuses(["Seek slider"]) else { return nil }
             self.player = player
             self.slider = slider
             self.movie = movie
             self.end = end
-            self.action = action as CFString
         }
 
         private static let attributes = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
@@ -52,50 +49,76 @@ extension YouTube {
         }
     }
 
-    static func seek(_ seconds: Int) async throws -> Int32 {
+    static func seek(_ seconds: Int, absolute: Bool = false, play: Bool = false) async throws -> Int32 {
+        let began = ContinuousClock.now
         guard !ThisMac.nativeMenu().open, let player = singlePlayer() else {
             WrangleVNC.output.err("No single YouTube video to seek in the browser windows; nothing pressed")
             return LocalBatch.unfound
         }
-        guard let timeline = Timeline(player, forward: seconds > 0), let start = timeline.position() else {
+        guard let timeline = Timeline(player), let start = timeline.position() else {
             WrangleVNC.output.err("YouTube seek slider unavailable or an ad is playing; nothing pressed")
             return 1
         }
         try ThisMac.checkFront()
-        let plan = Seek(seconds: seconds, start: start, end: timeline.end)
-        var position = start
-        if plan.steps == 0 {
-            print(plan.report(position))
-            return 0
+        if absolute && Double(seconds) > timeline.end {
+            WrangleVNC.output.err("YouTube video is only \(Int(timeline.end)) seconds long; nothing pressed")
+            return LocalBatch.unavailable
         }
-        let began = ProcessInfo.processInfo.systemUptime
+        let plan = Seek(seconds: seconds, start: start, end: timeline.end, absolute: absolute)
+        // Reserve a margin for the final read and the button state check. AX calls are synchronous.
+        let deadline = began + plan.budget - .milliseconds(180)
+        guard plan.feasible, ContinuousClock.now < deadline else {
+            WrangleVNC.output.err("Too far to seek in time; nothing pressed")
+            return LocalBatch.unfound
+        }
+        ThisMac.limitAccessibility(to: 0.1)
+        defer { ThisMac.limitAccessibility(to: nil) }
+        var position = start
         func uncertain() -> Int32 {
             WrangleVNC.output.err("YouTube seek not confirmed (\(start) → \(position)s). Do not try again.")
             return LocalBatch.unconfirmed
         }
-        // WebKit coalesces updates while buffering. An unchanged value is not a reason to repeat an
-        // action, nor to wait for every intermediate frame. Read after each and wait only at the end.
-        func read() -> Bool {
-            guard let now = timeline.position(), seconds > 0 ? now >= position : now <= position else { return false }
-            position = now
-            return true
+        // Short bursts avoid waiting for a decoded frame for every five seconds. Never
+        // overlap bursts: allow lagging updates to settle before accounting for lost steps.
+        var corrected = false
+        while !plan.reached(position) {
+            let forward = position < plan.target
+            guard !corrected, ContinuousClock.now < deadline else { return uncertain() }
+            corrected = forward != (start < plan.target)
+            let previous = position
+            let action = forward ? kAXIncrementAction : kAXDecrementAction
+            let count = corrected ? 1 : plan.burst(from: previous)
+            guard (try? ThisMac.checkFront()) != nil else { return uncertain() }
+            for _ in 0..<count {
+                guard ContinuousClock.now < deadline,
+                    AXUIElementPerformAction(timeline.slider, action as CFString) == .success else { return uncertain() }
+            }
+            let stall = min(deadline, ContinuousClock.now + .milliseconds(1600))
+            var changed = ContinuousClock.now
+            repeat {
+                guard ContinuousClock.now < stall else { return uncertain() }
+                guard let value = timeline.position() else { return uncertain() }
+                if value != position { changed = .now }
+                position = value
+                let progress = forward ? value - previous : previous - value
+                if plan.reached(value) || progress >= Double(count * 5 - 1) { break }
+                if progress >= 3 && changed.duration(to: .now) >= .milliseconds(300) { break }
+                try? await ThisMac.pause(0.012)
+            } while true
+            if plan.reached(position) && position != timeline.end {
+                // A buffered update can be followed by another; verify before declaring success.
+                try? await ThisMac.pause(0.09)
+                guard let settled = timeline.position() else { return uncertain() }
+                position = settled
+                if plan.target == 0 && position <= 1 && player.offered == .pause { break }
+            }
         }
-        for _ in 0..<plan.steps {
-            guard AXUIElementPerformAction(timeline.slider, timeline.action) == .success, read() else { return uncertain() }
-            if plan.atLimit(position) { break }
+        guard position == timeline.end || player.current() == player.offered else { return uncertain() }
+        if play && player.offered == .play {
+            guard case .done = try? await Players.press(.play, .init(.youtube, .play), until: deadline, current: {
+                player.current().map { (player.button, $0) }
+            }) else { return uncertain() }
         }
-        // When paused, the first read can still show the penultimate keyframe. Give larger jumps
-        // time to buffer, without sending any additional actions.
-        let deadline = ContinuousClock.now + .milliseconds(plan.steps > 9 ? 3000 : 900)
-        let tolerance = player.offered == .play ? 1.0 : 4.0
-        while abs(position - plan.target) > tolerance || position == start {
-            if ContinuousClock.now >= deadline { break }
-            try? await ThisMac.pause(0.015)
-            guard read() else { return uncertain() }
-        }
-        // At the end the button changes to Replay. The slider itself confirms the endpoint.
-        guard position == timeline.end || player.current() == player.offered,
-            plan.confirmed(position, elapsed: ProcessInfo.processInfo.systemUptime - began) else { return uncertain() }
         print(plan.report(position))
         return 0
     }

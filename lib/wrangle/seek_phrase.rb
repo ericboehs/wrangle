@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Wrangle
-  # Only relative times: never a chapter, an ad, a song or browser history.
+  # Time in a video, never a chapter, an ad, a song or browser history.
   module SeekPhrase
     REQUEST = /\A(?<verb>skip(?: forward| ahead| back)?|fast[ -]forward|rewind|go forward|go back)(?: (?<time>.+))?\z/
     SMALL = %w[zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
@@ -11,6 +11,7 @@ module Wrangle
     module_function
 
     def read(phrase)
+      phrase = "skip #{phrase} seconds" if phrase.match?(/\A(?:forward|back) \d{1,3}\z/)
       match = REQUEST.match(phrase) or return
       return if !match[:time] && ["skip", "go forward", "go back"].include?(match[:verb])
 
@@ -20,6 +21,40 @@ module Wrangle
 
       seconds = -seconds if match[:verb].end_with?("back", "rewind")
       [{ "action" => "seek", "seconds" => seconds }]
+    end
+
+    def absolute(phrase)
+      case phrase
+      when "start from the beginning", "start over", "restart the video", "go to the beginning of the video"
+        [{ "action" => "seek", "at" => 0 }]
+      when "play it from the beginning"
+        [{ "action" => "seek", "at" => 0, "play" => true }]
+      when /\A(?:skip|go|jump) to (.+)\z/
+        seconds = timestamp(Regexp.last_match(1)) or return
+        [{ "action" => "seek", "at" => seconds }]
+      end
+    end
+
+    # A bare 230 could mean seconds or a clock. Require two fields, or an explicit unit.
+    def timestamp(time)
+      case time
+      when /\A(\d{1,3}):([0-5]\d):([0-5]\d)\z/
+        Regexp.last_match.captures.reduce(0) { |total, field| (total * 60) + field.to_i }
+      when /\A(\d{1,4})[:. ]([0-5]\d)\z/
+        (Regexp.last_match(1).to_i * 60) + Regexp.last_match(2).to_i
+      when /\Aminute (.+)\z/, /\Athe (.+) minute mark\z/
+        number(Regexp.last_match(1))&.*(60)
+      when /\A(.+?) minutes? (.+?)(?: seconds?)?\z/,
+           /\A(#{SMALL.join("|")}) (#{TENS.first(4).join("|")})\z/
+        clock(*Regexp.last_match.captures)
+      else duration(time)
+      end
+    end
+
+    def clock(left, right)
+      minutes = number(left)
+      seconds = number(right)
+      (minutes * 60) + seconds if minutes && seconds && seconds < 60
     end
 
     def duration(time)

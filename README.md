@@ -1793,8 +1793,10 @@ closed, for a page whose state the task would lose.
 
 On this Mac, say “skip forward 45 seconds”, “rewind a minute and a half” or “skip ahead” (10 seconds).
 Voice, `wrangle do --here` and the voice agent use the watch page's seek slider, even behind another app.
-The only playing video wins; otherwise there must be just one. Skips round to five seconds, up to ten minutes
-per request. An unconfirmed skip is never retried.
+The only playing video wins; otherwise there must be just one. Relative skips round to five seconds.
+As a whole request, say “skip to 2:30”, “jump to 1:02:03”, “go to minute five” or “start over”.
+Seeking preserves playback; “play it from the beginning” also starts it. A jump too far for the bounded
+slider loop is handed off without pressing anything. An unconfirmed skip is never retried.
 
 “Mute”, “unmute” and “turn it up” or “turn it down” as single requests control that video's sound, not the
 Mac or microphone. Volume changes by 20 points, 10 for “a little” and 40 for “a lot”. Turning it up while

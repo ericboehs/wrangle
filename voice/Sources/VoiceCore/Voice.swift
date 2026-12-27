@@ -45,7 +45,8 @@ public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String
         let says, key, text, app, url, to, button, unit: String?
-        let count, number, seconds, points: Int?
+        let count, number, seconds, points, at: Int?
+        let play: Bool?
         let by: Double?
 
         // The step in words: what the panel shows before it happens.
@@ -61,6 +62,7 @@ public struct Plan: Equatable, Sendable {
                 let change = points ?? 0
                 return "YouTube volume \(change < 0 ? "down" : "up") \(change.magnitude) points"
             case "seek":
+                if let at { return play == true ? "Play from the beginning" : "Seek to \(at) seconds" }
                 let amount = seconds ?? 0
                 return "Skip \(amount < 0 ? "back" : "forward") \(amount.magnitude) seconds"
             case "key": return "Press \(spelled(key ?? ""))"

@@ -52,6 +52,8 @@ struct PlaybackTimeline {
     private var filter: PlaybackFilter?
     private var silence = 0
     private var running = false
+    private var misses = [ContinuousClock.Instant]()
+    private var bypassRemainder = 0
     private var tail = PlaybackFilter.Audio()
     private(set) var latency = 0
 
@@ -82,18 +84,22 @@ struct PlaybackTimeline {
                 if recoveredSince == nil { recoveredSince = at }
                 if let recoveredSince, at - recoveredSince > .seconds(5) { failures = 0 }
             case .failed:
-                stop(flush: true)
-                guard failures < 3 else {
-                    if !warned { warned = true; unavailable() }
-                    return
-                }
-                retry(after: .milliseconds(300 << failures))
-                failures += 1
+                failed()
             case .changed:
                 stop(flush: true)
                 retry(after: .milliseconds(300))
             }
         }
+    }
+
+    private func failed() {
+        stop(flush: true)
+        guard failures < 3 else {
+            if !warned { warned = true; unavailable() }
+            return
+        }
+        retry(after: .milliseconds(300 << failures))
+        failures += 1
     }
 
     private func retry(after delay: Duration) {
@@ -111,6 +117,8 @@ struct PlaybackTimeline {
         close?(); close = nil
         timeline = PlaybackTimeline()
         running = false
+        misses.removeAll()
+        bypassRemainder = 0
         silence = 0
         if flush {
             if let filter { tail = filter.finish() }
@@ -132,7 +140,14 @@ struct PlaybackTimeline {
             try? await Task.sleep(until: min(deadline, .now + .milliseconds(24)), clock: .continuous)
             if generation == current {
                 reference = timeline.samples(at: at, count: samples.count)
-            } else if tail.detector.isEmpty {
+                // Repeated gaps keep restarting the filter's evidence hold even
+                // when callbacks still arrive. Flush once and retry on raw audio.
+                if reference == nil {
+                    misses.removeAll { at - $0 > .seconds(2) }
+                    misses.append(at)
+                    if misses.count >= 3 { failed() }
+                }
+            } else if !listening {
                 return .init(detector: samples, transcription: samples)
             }
         }
@@ -143,6 +158,7 @@ struct PlaybackTimeline {
             silence = 0
         } else if filter != nil { silence += samples.count }
         if let filter {
+            bypassRemainder = 0
             audio.append(filter.process(microphone: samples, reference: reference))
             // Let the room tail decay, then return to bit-exact bypass.
             if silence >= 8_000 {
@@ -150,6 +166,10 @@ struct PlaybackTimeline {
                 self.filter = nil
             }
         } else {
+            for end in stride(from: 160 - bypassRemainder, through: samples.count, by: 160) {
+                audio.evidence.append((audio.detector.count + end, 1))
+            }
+            bypassRemainder = (bypassRemainder + samples.count) % 160
             audio.detector += samples
             audio.transcription += samples
         }

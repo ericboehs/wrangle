@@ -221,12 +221,13 @@ final class App: NSObject {
 
     private func connectWatchers() {
         nameWatch.changed = { Hearing.shared.expect($0) }
-        micWatch.changed = { [weak self] other in
+        micWatch.changed = { [weak self] recording in
             guard let self, session.active else { return }
-            trace("other microphone user: \(other ?? "none")")
+            let other = recording.other
+            trace("other microphone user: \(other ?? (recording == .unknown ? "unknown" : "none"))")
             otherMic = other
+            ear.checkedForCall = recording == .idle
             ear.muted = other != nil
-            ear.checkedForCall = true
             apply(session.microphone(busy: other != nil))
             refreshPanel()
         }

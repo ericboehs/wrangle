@@ -7,10 +7,13 @@ import VoiceCore
 /// objects, only those with an input device (Microphone.Recorder), polled once a second while a session is on.
 @MainActor
 final class MicWatch {
-    var changed: (_ other: String?) -> Void = { _ in }
+    enum Recording: Equatable, Sendable {
+        case unknown, idle, busy(String)
+        var other: String? { if case let .busy(name) = self { name } else { nil } }
+    }
+    var changed: (Recording) -> Void = { _ in }
     private var task: Task<Void, Never>?
-    private var last: String?
-    private var checked = false
+    private var last: Recording?
     private var devices = Microphone.Devices()
 
     func start() {
@@ -18,15 +21,14 @@ final class MicWatch {
         task = Task { [weak self] in
             while !Task.isCancelled {
                 guard var devices = self?.devices else { return }
-                let other: String?
+                let other: Recording
                 (other, devices) = await Task.detached { [devices] in
                     var devices = devices
                     return (MicWatch.otherRecording(&devices), devices)
                 }.value
                 guard let self, !Task.isCancelled else { return }
                 self.devices = devices
-                if !self.checked || other != self.last {
-                    self.checked = true
+                if other != self.last {
                     self.last = other
                     self.changed(other)
                 }
@@ -39,13 +41,12 @@ final class MicWatch {
         task?.cancel()
         task = nil
         last = nil
-        checked = false
         devices = Microphone.Devices()
     }
 
-    /// The bundle id (or pid) of a process taking the microphone, other than this app and what it started, or nil.
-    nonisolated static func otherRecording(_ devices: inout Microphone.Devices) -> String? {
-        guard let objects = processes() else { return nil }
+    /// A missing process list cannot establish that opening the playback tap is safe.
+    nonisolated static func otherRecording(_ devices: inout Microphone.Devices, objects: [AudioObjectID]? = processes()) -> Recording {
+        guard let objects, !objects.isEmpty else { return .unknown }
         devices.keep(objects)
         for object in objects {
             var running: UInt32 = 0
@@ -55,9 +56,9 @@ final class MicWatch {
             let name = bundleID(object).flatMap { $0.isEmpty ? nil : $0 } ?? "process \(pid)"
             let recorder = Microphone.Recorder(name: name, running: true, ours: InputWatch.ours(pid),
                                                devices: devices.count(object, inputDevices(object)))
-            if recorder.takesTheMicrophone { return name }
+            if recorder.takesTheMicrophone { return .busy(name) }
         }
-        return nil
+        return .idle
     }
 
     /// Every process CoreAudio knows; nil when it does not say.

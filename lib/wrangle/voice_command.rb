@@ -103,8 +103,10 @@ module Wrangle
     def source_key
       digest = Digest::SHA256.new
       sources = "{*.icns,*.png,*.entitlements,Info.plist,Package.swift,Package.resolved," \
-                "Sources/**/*.swift,Sources/CEcho/**/*.{h,cc,c,inc,ipp}}"
-      Dir.glob(sources, base: ROOT).sort.each do |file|
+                "Sources/**/*.swift,Sources/CEcho/**/*}"
+      Dir.glob(sources, File::FNM_DOTMATCH, base: ROOT).uniq.sort.each do |file|
+        next unless File.file?(File.join(ROOT, file))
+
         digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
       end
       digest.hexdigest

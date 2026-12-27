@@ -5,6 +5,15 @@ import VoiceCore
 @testable import wrangle_voice
 
 struct PlaybackTests {
+    @Test func missingProcessListIsNotIdle() {
+        var devices = Microphone.Devices()
+        for objects: [AudioObjectID]? in [nil, []] {
+            let recording = MicWatch.otherRecording(&devices, objects: objects)
+            #expect(recording == .unknown)
+            #expect(recording.other == nil)
+        }
+    }
+
     @Test func rememberedSwitch() throws {
         let usual = ["--key", "ctrl+option+space"]
         #expect(try Launch(usual, test: false).echoFilter)
@@ -99,6 +108,39 @@ struct PlaybackTests {
         }
     }
 
+    @MainActor @Test func intermittentMissesFlushThenReopenOnRawAudio() async throws {
+        let fake = Fake(), playback = fake.playback, start = ContinuousClock.now - .seconds(5)
+        playback.listen(true)
+        let mic = [Float](repeating: 0.1, count: 1024)
+        var count = 0
+        for i in 0..<6 {
+            let at = start + .milliseconds(i * 64)
+            if i.isMultiple(of: 2) { fake.reports[0](.audio(mic, at)) }
+            let audio = await playback.process(mic, at: at)
+            count += audio.detector.count
+            if i < 5 { #expect(fake.closes == 0) }
+            else { #expect(audio.transcription.suffix(mic.count) == mic[...]) }
+        }
+        #expect(count == 6 * mic.count && playback.latency == 0)
+        #expect(fake.closes == 1)
+        try await fake.waitForOpen(2)
+        playback.listen(false)
+    }
+
+    @MainActor @Test func bypassVotesSurviveMixedChunk() async {
+        let fake = Fake(), playback = fake.playback, start = ContinuousClock.now
+        playback.listen(true)
+        var audio = await playback.process([0.1], at: start)
+        audio.append(await playback.process([Float](repeating: 0.1, count: 479), at: start))
+        let at = start + .milliseconds(30), samples = [Float](repeating: 0.1, count: 1024)
+        fake.reports[0](.audio(samples, at))
+        audio.append(await playback.process(samples, at: at))
+        let ratios = audio.take(1024).ratios
+        #expect(ratios.count > 3)
+        #expect(Array(ratios.prefix(3)) == [1, 1, 1])
+        playback.listen(false)
+    }
+
     @MainActor @Test func lateReferenceDoesNotAccumulateLatency() async {
         let fake = Fake(), playback = fake.playback
         playback.listen(true)
@@ -175,6 +217,10 @@ struct PlaybackTests {
             .deletingLastPathComponent().appending(path: "Sources/wrangle-voice")
         for name in ["PlaybackTap", "Playback", "PlaybackFilter"] {
             let source = try String(contentsOf: root.appending(path: name + ".swift"), encoding: .utf8)
+            if name == "PlaybackTap" {
+                let launch = try #require(source.range(of: "try child.run()"))
+                #expect(source[..<launch.lowerBound].contains("guard (try? Seal.own()) != nil else { return false }"))
+            }
             for sink in ["FileHandle", "FileManager", ".write(", "print(", "trace(", "Logger(", "Hearing.", "Recognition(", "URLSession"] {
                 #expect(!source.contains(sink))
             }

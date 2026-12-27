@@ -455,7 +455,7 @@ final class Ear {
 struct SplitDetector {
     private let vad: VadManager
     private var state, sensitive: VadStreamState
-    private var votes = 0
+    private(set) var votes = 0
     var keep: Bool { PlaybackFilter.keep(votes: votes) }
 
     init(_ vad: VadManager) async {
@@ -468,9 +468,9 @@ struct SplitDetector {
         let result = try await vad.processStreamingChunk(strong, state: state)
         state = result.state
         if !speaking { votes = 0 }
-        guard !ratios.isEmpty else {
+        if ratios.isEmpty || (ratios.allSatisfy { $0 == 1 } && strong == speech) {
             sensitive = state
-            if result.probability >= Sentences.threshold { votes += Sentences.chunk / 160 }
+            if result.probability >= Sentences.threshold { votes += ratios.isEmpty ? Sentences.chunk / 160 : ratios.count }
             return result.probability
         }
         let second = try? await vad.processStreamingChunk(speech, state: sensitive)

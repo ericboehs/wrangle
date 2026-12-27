@@ -53,6 +53,7 @@ final class PlaybackTap: @unchecked Sendable {
         question.withLock { $0 = pipe }
         defer { question.withLock { $0 = nil } }
         guard !closed.load(ordering: .acquiring) else { return false }
+        guard (try? Seal.own()) != nil else { return false }
         do { try child.run() } catch { return false }
         child.waitUntilExit()
         guard child.terminationReason == .exit, child.terminationStatus == 0 else { return false }

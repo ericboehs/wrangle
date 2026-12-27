@@ -712,7 +712,7 @@ now”, “I said stop”, “stop typing”: any short sentence with “stop”
 middle of typing: the panel says “Stopped” once it really has;
 say **“stop listening”**, tap Control–Option–Space again, or say nothing for two minutes (while nothing runs) to end
 the session, which stops everything: actions, the agent and the microphone. Esc is taken only while something runs,
-a question is up or a card is being read. If another app starts using a microphone (a call), the session pauses and says so until it
+a question is up or a card is being read. If another app starts using a microphone (a call), Wrangle notices within about a second. The session pauses and says so until the other app
 lets go: nothing is transcribed, kept or shown meanwhile, the agent holds, and only the keys work: Control–Option–Space, Esc, and Control–Option–Y on a question.
 Background audio helpers that use no input device do not count as a call; if macOS cannot say whether one does, it
 counts as a call for about five seconds at most. When headphones come or go and stop the microphone, or no sound

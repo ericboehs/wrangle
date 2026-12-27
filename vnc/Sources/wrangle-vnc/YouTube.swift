@@ -79,7 +79,10 @@ enum YouTube {
                 node.role != kAXSheetRole, node.role != "AXDialog" else { throw Unread() }
             remaining -= 1
             guard node.role == "AXWebArea" else { stack += node.children; continue }
-            guard let url = NamedElements.copy(element, kAXURLAttribute) as? URL, Playback.watchPage(url) else { continue }
+            var value: CFTypeRef?
+            let read = AXUIElementCopyAttributeValue(element, kAXURLAttribute as CFString, &value)
+            guard [.success, .noValue, .attributeUnsupported].contains(read) else { throw Unread() }
+            guard let url = value as? URL, Playback.watchPage(url) else { continue }
             guard found == nil else { throw Unread() }
             found = (element, url)
         }
@@ -89,8 +92,8 @@ enum YouTube {
     /// The browser's own search, as VoiceOver uses it: a page with its comments has thousands of elements to walk.
     /// It looks into embedded documents too, so a second player anywhere is seen, and `current` tells whose it is.
     private static func find(in window: AXUIElement, of app: AXUIElement) throws -> Player? {
-        guard NamedElements.copy(window, kAXRoleAttribute) as? String == kAXWindowRole,
-            let (page, url) = try page(in: window) else { return nil }
+        guard let role = NamedElements.copy(window, kAXRoleAttribute) as? String else { throw Unread() }
+        guard role == kAXWindowRole, let (page, url) = try page(in: window) else { return nil }
         let limit = 20
         var player: Player?
         for text in Playback.searches {

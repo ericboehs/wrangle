@@ -137,17 +137,24 @@ module Wrangle
     # Answers, holds and corrections belong to the request at work; a stop ends only it, and nothing after it counts.
     def app_event(data)
       return if !@request || @request[:halted]
+
+      @spoken_in = data["app"] if data["type"] == "say"
       return super unless data["type"] == "stop"
 
       halt("Stopped")
     end
 
-    # What the user says while it works is about the window they look at by then, as a new request would be: the run may
-    # act there too. An app that comes to the front by itself, with nothing said, still ends the step.
+    # What the user says while it works is about the window they look at, as a new request would be: the run may act
+    # there too. Only the app that was in front when they began to speak and still is, so none that came up by itself.
     def correct(text)
-      name, bundle = @front.call
-      @run.pin(name, bundle.to_s) unless name.to_s.empty? || @run.pins.include?([name, bundle.to_s])
+      name, bundle = @front.call unless text.empty? || @spoken_in.to_s.empty?
+      here = [name.to_s, bundle.to_s]
+      @run.pin(*here) if bundle.to_s.casecmp?(@spoken_in.to_s) && !@run.pins.include?(here) && allowed?(here)
       super
+    end
+
+    def allowed?(front)
+      !front.first.empty? && !AgentGuard.new(front:, spoken: "", run: nil).send(:blocked?, *front)
     end
 
     def halt(reason)

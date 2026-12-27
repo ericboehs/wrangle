@@ -358,7 +358,9 @@ public enum AgentMessage: Equatable, Sendable {
 
 /// What the app writes to `wrangle agent --protocol`, one JSON object a line.
 public enum AgentReply: Equatable, Sendable {
-    case answer(Int, yes: Bool), say(String), hold, resume, stop
+    case answer(Int, yes: Bool), hold, resume, stop
+    /// `app`: the bundle id of the app in front when the user began to speak, where the agent may act from then on.
+    case say(String, app: String = "")
     /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
     /// carries its number.
     /// `sounds`: names on the screen that sound like the words of a click that were not there.
@@ -367,7 +369,7 @@ public enum AgentReply: Equatable, Sendable {
     public var line: String {
         let object: [String: Any] = switch self {
         case let .answer(id, yes): ["type": "answer", "id": id, "yes": yes]
-        case let .say(text): ["type": "say", "text": text]
+        case let .say(text, app): ["type": "say", "text": text].merging(app.isEmpty ? [:] : ["app": app]) { $1 }
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]

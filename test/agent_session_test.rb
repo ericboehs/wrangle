@@ -136,16 +136,24 @@ class AgentSessionTest < Minitest::Test
     front = %w[Safari com.apple.Safari]
     session = Wrangle::AgentSession.new(binary: @fake, front: -> { front })
     session.instance_variable_set(:@dir, @dir)
+    session.instance_variable_set(:@request, {})
     session.define_singleton_method(:to_pi) { |**| nil }
     session.send(:fresh, %w[Botsun com.ericboehs.botsun], "hit play")
     run = session.instance_variable_get(:@run)
     guard = -> { Wrangle::AgentGuard.new(front:, spoken: run.said, run:, asks: true) }
+    say = ->(text, app) { session.send(:app_event, { "type" => "say", "text" => text, "app" => app }.compact) }
     assert_raises(Wrangle::AgentGuard::Refused) { guard.call.look }
-    2.times { session.send(:correct, "hit play") }
+    # A noise, an app that came up while he spoke, or an old voice app that does not say where he was.
+    [["  ", "com.apple.Safari"], ["hit play", "com.ericboehs.botsun"], ["hit play", nil]].each { say.call(*_1) }
+    assert_equal [%w[Botsun com.ericboehs.botsun]], run.pins
+    2.times { say.call("hit play", "com.apple.Safari") }
     assert_equal [%w[Botsun com.ericboehs.botsun], front], run.pins
     assert_includes guard.call.look, "Safari"
     front = %w[Mail com.apple.mail]
     assert_raises(Wrangle::AgentGuard::Refused) { guard.call.look }
+    front = %w[Ghostty com.mitchellh.ghostty]
+    say.call("continue", "com.mitchellh.ghostty")
+    assert_equal 2, run.pins.size
   end
 
   # The names that sound like the words are the agent's to weigh; the user never said them.

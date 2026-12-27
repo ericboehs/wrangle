@@ -241,11 +241,15 @@ final class App: NSObject {
         }
     }
 
+    /// The app in front when the user last began to speak.
+    private var spokenIn = ""
+
     private func connectEar() {
         ear.started = { [weak self] in
             guard let self else { return }
             nameWatch.refresh()
             trace("speech starts")
+            spokenIn = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
             desk.hush()
             apply(session.speechStarted())
         }
@@ -406,7 +410,7 @@ final class App: NSObject {
             case .stopAction: stopAction()
             case .hold: tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
-            case let .say(text): tell(.say(text)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
+            case let .say(text): tell(.say(text, app: spokenIn)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
             case .sayAgain: questionNote = Hint.again; showQuestion()
             case let .refused(sound): questionNote = Hint.refused(sound); showQuestion()
             case let .skipped(text):

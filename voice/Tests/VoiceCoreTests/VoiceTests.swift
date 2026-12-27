@@ -169,6 +169,8 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(AgentMessage(#"{"type":"ask","question":"no id"}"#) == .other(#"{"type":"ask","question":"no id"}"#))
     #expect(AgentReply.answer(2, yes: true).line == #"{"id":2,"type":"answer","yes":true}"# + "\n")
     #expect(AgentReply.say("a \"b\"\nc").line == #"{"text":"a \"b\"\nc","type":"say"}"# + "\n")
+    #expect(AgentReply.say("hit play", app: "com.apple.Safari").line
+        == #"{"app":"com.apple.Safari","text":"hit play","type":"say"}"# + "\n")
     #expect(AgentReply.hold.line == #"{"type":"hold"}"# + "\n")
     let addressed = AgentMessage.addressed(#"{"type":"done","request":7,"text":"x"}"#)
     #expect(addressed.request == 7 && addressed.message == .done("x"))

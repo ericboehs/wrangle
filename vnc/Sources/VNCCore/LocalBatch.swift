@@ -46,6 +46,9 @@ public enum LocalBatch {
     /// the screen, as in "go to billing".
     public static let noApp: Int32 = 8
 
+    /// The exit status when a player's button was pressed and nothing shows whether that worked. It is never pressed again.
+    public static let unconfirmed: Int32 = 9
+
     /// After a selection nobody could check, only another selection or a plain copy may follow: a cut, a paste,
     /// typing or anything else would act on what may be the wrong text. `single`: the agent's runs, one step at a
     /// time, cannot see what comes next, so they always stop and the agent looks at the picture first.

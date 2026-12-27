@@ -51,6 +51,20 @@ private func risky() throws -> Plan {
     #expect(effects == [.hold])
     let correction = agent.heard(said("pause the video", from: 2))
     #expect(correction == [.say("pause the video")])
+    // Said while the agent was only being started: it is held, and gets no correction.
+    var starting = started()
+    _ = starting.heard(said("find the file", from: 1))
+    _ = starting.delegate()
+    _ = starting.heard(said("pause", from: 2))
+    let begun = starting.agentStarted()
+    #expect(begun == [.hold] && starting.holding == .user)
+    // The same when it was said before the hand-over.
+    var early = started()
+    _ = early.heard(said("find the file", from: 1))
+    _ = early.heard(said("pause", from: 2))
+    _ = early.delegate()
+    let taken = early.agentStarted()
+    #expect(taken == [.hold] && early.holding == .user)
 }
 
 @Test func eachSentenceIsActedOnAndStrayWordsAreDropped() {

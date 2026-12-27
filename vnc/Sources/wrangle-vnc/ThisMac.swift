@@ -208,9 +208,14 @@ enum ThisMac {
             case .hideApp(let name): try await hide(app: name)
             case .playback(let action):
                 if expected == 0 { expected = frontmost() }
-                guard !nativeMenu().open, try await YouTube.perform(action) else {
+                switch nativeMenu().open ? .nothingPressed : try await YouTube.perform(action) {
+                case .done: break
+                case .nothingPressed:
                     WrangleVNC.output.err("No unique YouTube player in the front page; nothing pressed")
                     return index == 0 ? LocalBatch.unfound : 1
+                case .unconfirmed:
+                    WrangleVNC.output.err("Pressed \(action.rawValue) on YouTube, but its button did not change. Do not try again.")
+                    return LocalBatch.unconfirmed
                 }
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }

@@ -19,6 +19,9 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(Playback.offered(title: "", description: "Play keyboard shortcut k"), .play)
         XCTAssertEqual(Playback.offered(title: "Pause keyboard shortcut k", description: nil), .pause)
         XCTAssertEqual(Playback.offered(title: "Pause (k)", description: "Pause (k)"), .pause)
+        XCTAssertEqual(Playback.offered(title: "Pause (k)", description: "Pause keyboard shortcut k"), .pause)
+        XCTAssertNil(Playback.offered(title: "Play (k)", description: "Pause keyboard shortcut k"))
+        XCTAssertNil(Playback.offered(title: "", description: nil))
         for name in ["Play", "Replay (k)", "Play keyboard shortcut K", "pause (k)", "Play (k) now"] {
             XCTAssertNil(Playback.offered(title: name, description: nil))
             XCTAssertNil(Playback.offered(title: name, description: "Play (k)"))

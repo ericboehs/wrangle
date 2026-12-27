@@ -18,6 +18,8 @@ module Wrangle
     PAUSED = 6
     # From this-mac: the words are nowhere on the screen, or in several places. Nothing was clicked.
     UNFOUND = 7
+    # From this-mac: a player's button was pressed, and nothing shows whether that worked.
+    UNCONFIRMED = 9
 
     def initialize(run: AgentRun.received, shot: ENV.fetch("WRANGLE_AGENT_SHOT"),
                    guard: -> { AgentGuard.new }, mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
@@ -168,7 +170,9 @@ module Wrangle
       playback = %w[play pause].include?(checked.step["action"])
       @run.playback_pending = true if playback
       err, status = send_step(guard, checked, approved)
-      @run.playback_pending = false if playback && (status.success? || status.exitstatus == UNFOUND)
+      # Killed (128 and up, or no status) it may have pressed too. Any other failure came before the press.
+      code = status.exitstatus
+      @run.playback_pending = false if playback && code && code != UNCONFIRMED && code < 128
       [err, status]
     end
 

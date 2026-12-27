@@ -58,15 +58,23 @@ class AgentToolTest < Minitest::Test
   def test_an_uncertain_player_press_stops_retries_even_by_click
     front = %w[Safari com.apple.Safari]
     @run.pin(*front)
-    @answers << ["", "no player", Status.new(7)] << ["", "not confirmed", Status.new(5)]
-    assert_equal 7, run_tool("play", front:).first
-    refute @run.playback_pending
-    assert_equal 5, run_tool("pause", front:).first
+    [7, 5, 1].each do |code|
+      @answers << ["", "nothing pressed", Status.new(code)]
+      assert_equal code, run_tool("play", front:).first
+      refute @run.playback_pending
+    end
+    @answers << ["", "stopped", Status.new(143)]
+    run_tool("pause", front:)
+    assert @run.playback_pending
+    @run.playback_pending = false
+    @calls.clear
+    @answers << ["", "not confirmed", Status.new(9)]
+    assert_equal 9, run_tool("pause", front:).first
     assert @run.playback_pending
     assert JSON.parse(@run.hand_over(held: false))["playback_pending"]
     assert_equal 2, run_tool("pause", front:).first
     assert_equal 2, run_tool("click Pause", front:).first
-    assert_equal 2, @calls.size
+    assert_equal 1, @calls.size
     assert(@calls.all? { strict?(_1) && _1.include?("--require-front") })
   end
 

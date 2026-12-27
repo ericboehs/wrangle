@@ -312,6 +312,11 @@ public struct Session: Equatable, Sendable {
         let held = sync()
         guard let text = queued else { return held }
         queued = nil
+        // "Pause" was a request until the agent took over; now it holds it, as anywhere while it works.
+        if Session.holdsAgent(Heard.words(text)) {
+            userPaused = true
+            return held + sync()
+        }
         agentHeld = false
         return [.say(text)] + sync()
     }

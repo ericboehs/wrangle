@@ -4,15 +4,19 @@ import Foundation
 public enum Playback: String, Sendable {
     case play, pause
 
+    /// What `offered` knows contains one of these.
+    public static let searches = ["keyboard shortcut k", "(k)"]
+
+    /// Safari gives the label, the tooltip or both. Every name has to say the same.
     public static func offered(title: String?, description: String?) -> Playback? {
-        let names = Set([title, description].compactMap { $0 }.filter { !$0.isEmpty })
-        guard names.count == 1 else { return nil }
-        // Safari also exposes the shortcut in parentheses on the English watch page.
-        switch names.first {
-        case "Play keyboard shortcut k", "Play (k)": return .play
-        case "Pause keyboard shortcut k", "Pause (k)": return .pause
-        default: return nil
-        }
+        let offers = Set([title, description].compactMap { $0 }.filter { !$0.isEmpty }.map { name -> Playback? in
+            switch name {
+            case "Play keyboard shortcut k", "Play (k)": .play
+            case "Pause keyboard shortcut k", "Pause (k)": .pause
+            default: nil
+            }
+        })
+        return offers.count == 1 ? offers.first ?? nil : nil
     }
 
     public static func watchPage(_ url: URL) -> Bool {

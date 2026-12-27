@@ -24,7 +24,7 @@ struct EchoTests {
     }
 }
 
-private struct Noise {
+struct Noise {
     var seed: UInt64 = 123
     mutating func next() -> Float {
         seed = seed &* 6364136223846793005 &+ 1
@@ -32,9 +32,7 @@ private struct Noise {
     }
 }
 
-/// WRANGLE_ECHO_BENCH=1 nice swift test -c release -j 3 --filter EchoBench
-/// No audio device, no session and no model download. Each trial starts with a cold path.
-struct EchoBench {
+struct EchoFixtures {
     private let commands = [
         "Open the calendar for next week", "Show me the latest changes", "Close the window on the left",
         "What is the weather tomorrow", "Search for the train schedule", "Start a new conversation",
@@ -92,9 +90,9 @@ struct EchoBench {
 
     // Direct path, three early reflections and a diffuse tail, soft clipping, fractional
     // resampling in both directions, independent room noise. Vary path and level separately.
-    private func room(_ ref: [Float], trial: Int) -> [Float] {
-        var random = Noise(seed: UInt64(trial + 92))
-        let delay = 320 + trial * 2880 / 19
+    private func room(_ ref: [Float], trial: Int, modern: Bool = false, tune: Bool = false, jump: Int? = nil) -> [Float] {
+        var random = Noise(seed: UInt64(trial + (tune ? 200 : 92)))
+        let delay = 320 + trial * (modern ? 4480 : 2880) / 19
         let drift = Double(50 + trial * 50 / 19) * (trial.isMultiple(of: 2) ? 1e-6 : -1e-6)
         let gain = pow(Float(10), -Float((trial * 7) % 20) / 19)
         let speaker = ref.map { tanh(4 * $0) / 4 }
@@ -105,93 +103,80 @@ struct EchoBench {
             for i in lag..<ref.count { out[i] += level * speaker[i - lag] }
         }
         return ref.indices.map { i in
-            let position = Double(i) * (1 + drift) - Double(delay)
+            let step = i >= (jump ?? ref.count) ? (delay > 4000 ? -800 : 800) : 0
+            let position = Double(i) * (1 + drift) - Double(delay + step)
             guard position >= 0 else { return 0 }
             let j = Int(position), f = Float(position - Double(j))
             return gain * (out[j] + f * (out[j + 1] - out[j]))
         }
     }
 
-    private func hear(_ audio: [Float], vad: VadManager, asr: Parakeet) async throws -> [String] {
-        var state = await vad.makeStreamState(), sentences = Sentences(), results = [String]()
-        for i in stride(from: 0, through: audio.count - Sentences.chunk, by: Sentences.chunk) {
-            let chunk = Array(audio[i..<(i + Sentences.chunk)])
-            let result = try await vad.processStreamingChunk(chunk, state: state)
-            state = result.state
-            for event in sentences.feed(chunk, probability: result.probability, at: .now) {
-                if case let .ended(samples, _, _, _) = event {
-                    let text = try await asr.transcribe(samples, names: nil)
-                    if !text.isEmpty { results.append(text) }
+    // Calibration and test are separate invocations, including different room seeds.
+    func generate(tune: Bool, run: (EchoTrial) async throws -> Void) async throws {
+        let prompts = tune ? ["Please bring up my appointments", "Look for a recipe for soup",
+                              "Remove this from my shopping list", "Call the office this afternoon"] : commands
+        let script = tune ? ["A lighthouse stood on the rocky cliffs above the harbour",
+                             "A pair of dogs were sleeping beside the old stove",
+                             "Farmers need plenty of sunshine during the summer months",
+                             "Fresh bread is available at the bakery every morning"] : stories
+        let users = tune ? ["Moira"] : ["Samantha", "Rishi"]
+        let hosts = tune ? ["Tessa"] : ["Daniel", "Karen"]
+        var clips = [[Float]]()
+        for i in script.indices { clips.append(try speech(script[i], voice: hosts[(i / 2) % hosts.count])) }
+        for i in prompts.indices {
+            let user = try speech(prompts[i], voice: users[i % users.count])
+            let video = clips[i], music = instrumental(i, length: video.count)
+            if !tune {
+                let oldUser = i % 2 == 0 ? user : try speech(commands[i], voice: "Samantha")
+                let oldVideo = i / 2 % 2 == 0 ? video : try speech(stories[i], voice: "Daniel")
+                let oldMusic = instrumental(i, length: oldVideo.count)
+                let n = ((max(oldUser.count + 6400, oldVideo.count) + 32000) / 4096 + 1) * 4096
+                let silence = [Float](repeating: 0, count: n)
+                var random = Noise(seed: UInt64(i + 7))
+                let noise = silence.map { _ in 0.0004 * random.next() }
+                for (c, name) in ["oldVideo", "oldMusic", "alone", "oldTalk", "oldSong"].enumerated() {
+                    var ref = silence, mic = noise
+                    if c != 2 {
+                        ref.replaceSubrange(0..<oldVideo.count, with: c == 0 || c == 3 ? oldVideo : oldMusic)
+                        mic = vDSP.add(mic, room(ref, trial: i))
+                    }
+                    if c >= 2 { for j in oldUser.indices { mic[j + 6400] += oldUser[j] } }
+                    try await run(EchoTrial(i, name, mic, ref, c >= 2 ? prompts[i] : ""))
                 }
             }
-        }
-        return results
-    }
-
-    private func words(_ text: String) -> [Substring] { text.lowercased().split { !$0.isLetter } }
-
-    private func errors(_ expected: String, _ heard: [String]) -> Int {
-        let source = words(expected)
-        var row = Array(0...source.count)
-        for word in words(heard.joined(separator: " ")) {
-            var next = [row[0] + 1]
-            for (i, token) in source.enumerated() {
-                next.append(min(row[i + 1] + 1, next[i] + 1, row[i] + (token == word ? 0 : 1)))
+            let bed = vDSP.add(video, vDSP.multiply(0.6, music))
+            var stream = [Float](), index = i + 1
+            while stream.count < 480000 {
+                stream += clips[index % clips.count] + [Float](repeating: 0, count: 1600)
+                index += 1
             }
-            row = next
-        }
-        return row.last!
-    }
-
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["WRANGLE_ECHO_BENCH"] == "1"))
-    func files() async throws {
-        try #require(AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: .ultra), version: .ultra))
-        let asr = try await Parakeet.load(names: nil) { _ in }
-        let directory = AsrModels.defaultCacheDirectory(for: .ultra).deletingLastPathComponent()
-        let model = directory.appending(path: "silero-vad/\(ModelNames.VAD.sileroVadFile)")
-        let config = MLModelConfiguration()
-        config.computeUnits = VadConfig.default.computeUnits
-        let vad = VadManager(vadModel: try MLModel(contentsOf: model, configuration: config))
-        var totals = Array(repeating: [0, 0], count: 5)
-        var times = Array(repeating: [Double](), count: 5)
-        var cpu = Array(repeating: 0.0, count: 5)
-        for i in commands.indices {
-            let user = try speech(commands[i], voice: "Samantha")
-            let video = try speech(stories[i], voice: "Daniel")
-            let music = instrumental(i, length: video.count)
-            let n = ((max(user.count + 6400, video.count) + 32000) / 4096 + 1) * 4096
-            let silence = [Float](repeating: 0, count: n)
-            var random = Noise(seed: UInt64(i + 7))
-            let noise = silence.map { _ in 0.0004 * random.next() }
-            for c in 0..<5 {
-                var ref = silence, mic = noise
-                if c != 2 {
-                    ref.replaceSubrange(0..<video.count, with: c == 0 || c == 3 ? video : music)
-                    mic = vDSP.add(mic, room(ref, trial: i))
+            let cases = ["cold", "warm", "bed", "jump", "gap", "stop", "quiet", "equal", "loud"]
+                + (i < 2 ? ["stream"] : [])
+            for name in cases {
+                let start = name == "cold" || name == "stream" ? 0 : 160000
+                let play = name == "stream" ? Array(stream.prefix(480000)) : name == "bed" ? bed : video
+                let talk = ["quiet", "equal", "loud", "stop"].contains(name)
+                let onset = start + (name == "stop" ? play.count : 6400)
+                let n = (max(start + play.count, onset + user.count) / 4096 + 9) * 4096
+                var ref = Array(stream.prefix(start)) + play
+                ref += [Float](repeating: 0, count: n - ref.count)
+                let mid = start + play.count / 2
+                let path = room(ref, trial: tune ? [2, 8, 13, 17][i] : i, modern: true, tune: tune,
+                                jump: name == "jump" || name == "stream" ? mid : nil)
+                if name == "gap" || name == "stream" {
+                    let gap = name == "stream" ? 320000 : mid
+                    ref.replaceSubrange(gap..<gap+3200, with: repeatElement(Float.zero, count: 3200))
                 }
-                if c >= 2 { for j in user.indices { mic[j + 6400] += user[j] } }
-                var echo = Echo(), clean = [Float]()
-                let start = clock()
-                for j in stride(from: 0, to: n, by: 1024) {
-                    let batch = j..<(j + 1024)
-                    let now = DispatchTime.now().uptimeNanoseconds
-                    clean += echo.clean(Array(mic[batch]), playback: Array(ref[batch]))
-                    times[c].append(Double(DispatchTime.now().uptimeNanoseconds - now) / 1e6)
+                var random = Noise(seed: UInt64(i + 301))
+                var mic = path.map { $0 + 0.0004 * random.next() }
+                if talk {
+                    let db: Float = name == "quiet" ? -10 : name == "loud" ? 10 : 0
+                    let rms = vDSP.rootMeanSquare(Array(path[start..<start+play.count]))
+                    let gain = name == "stop" ? 1 : rms * pow(10, db / 20) / vDSP.rootMeanSquare(user)
+                    for j in user.indices { mic[onset + j] += user[j] * gain }
                 }
-                cpu[c] += Double(clock() - start) / Double(CLOCKS_PER_SEC)
-                if c == 2 { #expect(mic == clean) }
-                for (k, audio) in [mic, clean].enumerated() {
-                    let heard = try await hear(audio, vad: vad, asr: asr)
-                    totals[c][k] += c < 2 ? heard.count : errors(commands[i], heard)
-                    print("trial \(i) case \(c) mode \(k): \(heard)")
-                }
+                try await run(EchoTrial(i, name, mic, ref, talk ? prompts[i] : "", start))
             }
-        }
-        print("Words", commands.map { words($0).count }.reduce(0, +))
-        for c in 0..<5 {
-            let sorted = times[c].sorted()
-            print("Case", c, totals[c], "ms p99/max", sorted[sorted.count * 99 / 100], sorted.last!,
-                  "DSP CPU %", 100 * cpu[c] / (Double(sorted.count) * 0.064))
         }
     }
 }

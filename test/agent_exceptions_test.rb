@@ -31,6 +31,27 @@ class AgentExceptionsTest < Minitest::Test
     end
   end
 
+  def test_a_lookup_the_way_it_is_really_said
+    ["Alright, look up online how Black-Eyed Peas really got their name and then type it in notes for me",
+     "Okay so google the peas", "I want you to search for peas", "Can you find out how peas grow?"].each do |said|
+      assert_empty guard(said).checked("open #{SEARCH}how+did+peas+get+their+name%3F").first.asks, said
+    end
+    ["click the search field with peas", "peas, don't look it up"].each do |said|
+      refute_empty guard(said).checked("open #{SEARCH}peas").first.asks, said
+    end
+  end
+
+  def test_cleared_text_can_be_brought_back
+    ["Alright, select all delete.", "delete everything", "Clear all of the text please"].each do |said|
+      step = guard(said).checked("press cmd+a then press forward delete").last
+      assert_empty step.asks, said
+      assert_equal "BackSpace", step.step["key"]
+    end
+    refute_empty guard("delete everything in the folder").checked(CLEAR).last.asks
+    keys = ->(mac) { Wrangle::Instant.new(here: mac, mac:).steps("press delete").first["key"] }
+    assert_equal %w[BackSpace Delete], [keys.call(true), keys.call(false)]
+  end
+
   def test_search_budget_survives_calls_and_corrections
     run = Wrangle::AgentRun.new(pins: [["Notes", ""]], said: "write a note", asks: true)
     run.correct("find out about peas")

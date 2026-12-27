@@ -4,7 +4,7 @@ module Wrangle
   # Only a short search on a subject the user named may take an unsaid query out of the Mac.
   module AgentSearch
     SEARCH = %r{\Ahttps://(?:(?:www\.google|google|www\.bing)\.com/search|duckduckgo\.com/)\?q=([^&#]+)\z}
-    LOOKUP = /(?:\A|\b(?:please|you|then|and|actually|instead)\s+)(?:look\ up|search|google|find\ (?:online|out))\b|
+    LOOKUP = /(?:\A|[,.;:!?]\s*|\b(?:please|you|then|and|actually|instead|alright|right|okay|ok|now|just|so|to)\s+)(?:look\ up|search|google|find\ (?:online|out))\b|
               \bon\ the\ (?:internet|web)\b/ix
     FILLER = %w[the and for about how what when where why who did does was are have can could would you me please
                 this that these those their they them its then into type write notes note here look search google
@@ -13,7 +13,7 @@ module Wrangle
     def requested_search?(url)
       raw = SEARCH.match(url)&.[](1) or return false
       query = URI.decode_www_form_component(raw)
-      return false unless query.valid_encoding? && query.size <= 120 && query.match?(/\A[\p{L}\d '-]+\z/)
+      return false unless query.valid_encoding? && query.size <= 120 && query.match?(/\A[\p{L}\d '’-]+\??\z/)
       return false if query.match?(/\d{6}|\b(?:dot|localhost|password|passcode|pin|otp|verification code)\b/i)
       return false if sensitive?(query)
 

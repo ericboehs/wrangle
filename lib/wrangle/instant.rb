@@ -48,7 +48,8 @@ module Wrangle
     }.freeze
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
-      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "up" => "Up", "down" => "Down",
+      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "forward delete" => "Delete",
+      "up" => "Up", "down" => "Down",
       "left" => "Left", "right" => "Right", "home" => "Home", "end" => "End",
       "page up" => "Page_Up", "page down" => "Page_Down"
     }.freeze
@@ -247,6 +248,8 @@ module Wrangle
       key = KEY_NAMES[last] || (last if last&.match?(/\A(?:[a-z0-9]|f(?:[1-9]|1[0-2]))\z/))
       return unless key && held.all?
 
+      # A Mac keyboard's own delete key.
+      key = "BackSpace" if @mac && last == "delete"
       key = key.upcase if key.match?(/\Af\d/)
       [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
     end

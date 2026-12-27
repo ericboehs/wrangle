@@ -23,7 +23,8 @@ module Wrangle
     # "text": only what a select step chose, which the user asked to cut or paste over when they asked for that.
     def check_selection(step, app, bundle)
       key = step["key"].to_s
-      track_all(key, app, bundle)
+      # After a forward delete Notes cannot undo it.
+      step["key"] = key = "BackSpace" if track_all(key, app, bundle)
       all = key.split("+").sort == %w[a super] || chooses_all?(step)
       if @selected && (step["action"] == "type" || replaces?(key))
         ask_replacement unless @clear_text
@@ -44,12 +45,14 @@ module Wrangle
     end
 
     KEEP_ASKING = %w[mail finder messages com.apple.mail com.apple.finder com.apple.ichat com.apple.messages].freeze
-    CLEAR = /\A(?:please\ )?(?:select\ (?:all|everything)\ (?:(?:and|then)\ )?(?:press\ )?
-             (?:delete|clear|erase)(?:\ it)?|(?:delete|clear|erase)\ the\ whole\ (?:note|document|text))\z/x
+    CLEAR = /\A(?:(?:please|alright|all\ right|okay|ok|now|then|and|yes|just|so)\ )*(?:select\ (?:all|everything)\ (?:(?:and|then)\ )?(?:press\ )?
+             (?:delete|clear|erase)(?:\ it)?|(?:delete|clear|erase)\ (?:the\ whole|all\ (?:of\ )?the)\ (?:note|document|text)|
+             (?:delete|clear|erase)\ (?:everything|all\ of\ (?:it|this)))(?:\ (?:please|now))?\z/x
 
     def track_all(key, app, bundle)
       @clear_text = @last_all == [app, bundle] && clear_text?(key, app, bundle)
       @last_all = ([app, bundle] if key == "super+a")
+      @clear_text
     end
 
     def clear_text?(key, app, bundle)

@@ -1,6 +1,7 @@
 # File-only playback benchmark
 
-Nothing here is a SwiftPM product dependency. `build.sh` downloads **source**
+The test harness is not a SwiftPM product dependency. The split filter now
+lives in `Sources/CEcho` and is not connected to the live app. `build.sh` downloads **source**
 archives, checks SHA-256 before extraction and builds only the linked subset
 with the Apple silicon CLT. No brew, configure, CMake or Meson needed. Run from
 `voice/` with the app's Parakeet Ultra and Silero caches already populated:
@@ -66,7 +67,8 @@ clean compile + link with three jobs (one local run, not SwiftPM timings):
   including the smallft/FFTPACK attribution.
 * `Sources/wrangle-voice/Echo.swift`: 1 file / 2,955 bytes, 0.79 s for
   `swiftc -O -parse-as-library -c` with a warm SDK cache, no new license.
-  No upstream source or binaries are distributed by this test.
+  The original test shipped no upstream code. The new CEcho target vendors
+  only the AEC3/Abseil subset below; no Speex or prebuilt binaries.
 
 ## Held-out results on Apple silicon
 
@@ -91,3 +93,96 @@ more quiet command with AEC3 and two with Speex by the overlap metric. No
 threshold was retuned after seeing that failure. On the original user-over-
 video trial, errors / 111 were raw 24, prototype 0, AEC3 22, Speex 0. Stream
 counts alone are misleading: one long transcript can contain a whole video.
+
+## Split detection and transcription
+
+Build the adapters as above, including `Split.h`. Keep the original raw/AEC3
+baseline log. From `voice/`, after setting `WRANGLE_ECHO_BENCH=1`:
+
+```sh
+export ECHO_SPLIT="$scratch/aec3.dylib"
+ECHO_SET=tune nice swift test -c release -j 3 --filter EchoBench > "$scratch/calibration"
+ruby Tests/EchoBench/split.rb "$scratch/calibration"
+ECHO_SET=test nice swift test -c release -j 3 --filter EchoBench > "$scratch/split"
+ruby Tests/EchoBench/split.rb "$scratch/test" "$scratch/split"
+ECHO_SET=second nice swift test -c release -j 3 --filter EchoBench > "$scratch/second"
+ruby Tests/EchoBench/split.rb "$scratch/second"
+```
+
+* Calibration: 38 original + 16 quiet and 12 each music-only and user over
+  music, reusing calibration texts and voices. Requiring two consistent
+  delay matches before calling a jump avoided false holds over tonal music.
+  Final calibration: 10 edits/110 quiet words, no losses, zero other edits,
+  zero false except 2/min in stream. One frozen candidate evaluated once on
+  each test set. The earlier default AEC3 music false transcripts were “And”,
+  “That's”, “I think that's”, “Ooh.” No transcript enters the filter.
+* Strong Silero on normal AEC3. For transcription, use the exported linear
+  residual with a soft spectral mask: 20 ms sine windows, 10 ms hop, complex
+  coherence across four bins and recent frames, aligned render power scaled
+  by estimated room gain. Also run a second Silero on this audio; use the
+  larger probability when at least two 10 ms frames in a chunk have excess
+  power above 18% of predicted echo plus a noise floor. Same segmenter and
+  lead-in. Keep a sentence with at least 16 such frames in voiced chunks.
+  Simulate that decision from logged counts, including rejected ASR results.
+* The gap test assumes a transport that flags missing samples, not knowledge
+  of the acoustic path. Jumps are inferred from first differences. Discount
+  evidence for 1.2 s, strongest in the first 400 ms, not an added wait.
+  No-render prefix bypasses both outputs exactly. After sustained render
+  silence, discard the hold. This cannot guarantee preservation of short
+  interjections coincident with missing data or reacquisition.
+* Measured impulse lags: 128 samples strong, 224 masked linear (64 linear
+  plus 160 overlap-add). With framing, max 24 ms algorithmic delay above
+  existing chunks; no additional segment lookahead. CPU adds the second
+  VAD and evidence vote pass over scored audio. Excludes ASR and normal
+  VAD, as above. Does not measure wall-clock scheduling or live I/O.
+* Second set generated after the first evaluation: 20 new command/story
+  pairs, Tara/Aman vs Eddy/Flo, new reflection taps, tail and noise seeds,
+  new instrumental variants. Ten conditions per pair. `oldTalk` and
+  `oldSong` denote the original level convention, now with balanced voices.
+  All three paths evaluated together. No threshold changes between sets.
+
+### Results and gate
+
+Raw / default AEC3 / split. False sentences per 20 trials (stream per
+minute); speech entries are word edits (lost sentences), 111 reference
+words per condition on set 1 and 105 on set 2. Lost still means no common
+word. The second set is the deciding result.
+
+| Case | Set 1 (282) | Set 2 (200) |
+|---|---|---|
+| Warm | 20 / 0 / 0 | 20 / 1 / 0 |
+| Cold | 20 / 2 / 0 | 20 / 10 / 1 |
+| Music | 1 / 4 / 0 | 4 / 2 / 0 |
+| Original video | 20 / 1 / 0 | — |
+| Speech over music, no user | 20 / 0 / 0 | — |
+| Jump | 20 / 9 / 2 | — |
+| Gap | 20 / 17 / 0 | — |
+| Stream | 2 / 3 / 2 | — |
+| Alone | 0 (0) / 0 (0) / 0 (0) | 2 (0) / 2 (0) / 2 (0) |
+| Original video + user | 24 (1) / 22 (1) / 0 (0) | 25 (0) / 20 (0) / 3 (0) |
+| Music + user | 0 (0) / 7 (0) / 0 (0) | 4 (0) / 7 (0) / 1 (0) |
+| Stop | 184 (0) / 1 (0) / 1 (0) | 160 (0) / 6 (0) / 2 (0) |
+| Quiet | 175 (7) / 106 (14) / 5 (0) | 160 (10) / 90 (12) / 16 (0) |
+| Equal | 107 (4) / 15 (0) / 1 (0) | 105 (7) / 25 (1) / 3 (0) |
+| Loud | 1 (0) / 2 (0) / 1 (0) | 3 (0) / 8 (0) / 3 (0) |
+
+Pass on both sets: warm ≤2, cold ≤4, music ≤raw+1; no additional
+losses or edits in any equal-or-louder or post-playback condition; no
+additional quiet losses; exact no-playback samples. Pass for algorithmic
+delay (24 ms ≤50 ms) and CPU (2.42% first set, 2.24% repeat calibration,
+<5% of one core). Discarded timing from the interrupted second run.
+Synthetic rooms, voices and instrumental tracks do not establish live
+device latency, echo control across route changes, or real conversation
+accuracy. Stream leakage and jump false starts remain.
+
+### Shipping sources
+
+`Sources/CEcho/vendor` contains unmodified files from the two pinned
+archives in `build.sh`: the union of relative WebRTC and Abseil paths in
+`aec3/*.d` from `-MMD`, plus the licenses and notices enumerated in
+`THIRD_PARTY_NOTICES.md`. The CLT release target alone took 55.25 s on
+Apple silicon (`DEVELOPER_DIR=/Library/Developer/CommandLineTools nice -n 19
+swift build -c release -j 2 --target CEcho`), not an end-to-end install time.
+`PlaybackFilter` owns the native state and aligns both streams by buffering
+the faster one. Its chunk and vote API is available for tests; no live
+capture, reference source, or app routing is added.

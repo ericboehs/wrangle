@@ -29,6 +29,8 @@ def errors(source, heard)
   row.last
 end
 
+return unless $PROGRAM_NAME == __FILE__
+
 calibration = rows(ARGV.fetch(0)).group_by { |row| row[2] }
 test = rows(ARGV.fetch(1)).group_by { |row| row[2] }
 abort 'No results' if test.empty?

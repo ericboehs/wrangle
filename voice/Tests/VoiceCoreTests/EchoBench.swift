@@ -9,7 +9,9 @@ import VoiceCore
 struct EchoTrial {
     let index: Int, name: String, microphone: [Float], reference: [Float], expected: String, start: Int
 
-    init(_ i: Int, _ name: String, _ mic: [Float], _ ref: [Float], _ expected: String, _ start: Int = 0) {
+    let missing: Range<Int>?
+    init(_ i: Int, _ name: String, _ mic: [Float], _ ref: [Float], _ expected: String, _ start: Int = 0, missing: Range<Int>? = nil) {
+        self.missing = missing
         index = i; self.name = name; microphone = mic; reference = ref; self.expected = expected; self.start = start
     }
 }
@@ -54,6 +56,47 @@ private struct Adapter {
             }
         }
         return Array(output[delay..<delay+n])
+    }
+}
+
+private struct SplitAdapter {
+    typealias Frame = @convention(c) (OpaquePointer, UnsafePointer<Float>, UnsafePointer<Float>, Int32,
+                                    UnsafeMutablePointer<Float>, UnsafeMutablePointer<Float>) -> Float
+    let create: Adapter.Create, destroy: Adapter.Destroy, frame: Frame
+
+    init(_ path: String) throws {
+        let library = try #require(dlopen(path, RTLD_NOW | RTLD_LOCAL))
+        create = unsafeBitCast(try #require(dlsym(library, "create_split")), to: Adapter.Create.self)
+        destroy = unsafeBitCast(try #require(dlsym(library, "destroy_split")), to: Adapter.Destroy.self)
+        frame = unsafeBitCast(try #require(dlsym(library, "split_frame")), to: Frame.self)
+    }
+
+    func process(_ trial: EchoTrial) -> (strong: [Float], speech: [Float], evidence: [Float]) {
+        let n = trial.microphone.count
+        let state = create()
+        defer { destroy(state) }
+        let pad = [Float](repeating: 0, count: 480)
+        var strong = [Float](repeating: 0, count: n + pad.count), speech = strong, evidence = [Float]()
+        var first: Int?
+        (trial.microphone + pad).withUnsafeBufferPointer { mic in
+            (trial.reference + pad).withUnsafeBufferPointer { ref in
+                strong.withUnsafeMutableBufferPointer { a in
+                    speech.withUnsafeMutableBufferPointer { b in
+                        for i in stride(from: 0, to: n + 224, by: 160) {
+                            let x = ref.baseAddress! + i
+                            if first == nil, UnsafeBufferPointer(start: x, count: 160).contains(where: { $0 != 0 }) { first = i }
+                            let gap = trial.missing?.overlaps(i..<i+160) == true
+                            let value = first == nil ? 1 : frame(state, mic.baseAddress! + i, x, gap ? 1 : 0,
+                                                                  a.baseAddress! + i, b.baseAddress! + i)
+                            evidence.append(value)
+                        }
+                        (a.baseAddress! + 128).update(from: mic.baseAddress!, count: first ?? n)
+                        (b.baseAddress! + 224).update(from: mic.baseAddress!, count: first ?? n)
+                    }
+                }
+            }
+        }
+        return (Array(strong[128..<128+n]), Array(speech[224..<224+n]), evidence)
     }
 }
 
@@ -128,6 +171,41 @@ struct EchoBench {
         return result
     }
 
+    private func split(_ trial: EchoTrial, adapter: SplitAdapter, vad: VadManager, asr: Parakeet) async throws {
+        let start = clock()
+        let signals = adapter.process(trial)
+        let dsp = clock() - start
+        if !trial.reference.contains(where: { $0 != 0 }) {
+            #expect(signals.strong == trial.microphone)
+            #expect(signals.speech == trial.microphone)
+        }
+        let strong = try await detect(Array(signals.strong.dropFirst(trial.start)), vad: vad)
+        let now = clock()
+        let sensitive = try await detect(Array(signals.speech.dropFirst(trial.start)), vad: vad)
+        var extra = clock() - now
+        var sentences = Sentences(), votes = [Int](), heard = [[Any]]()
+        for k in strong.indices {
+            let i = trial.start + k * Sentences.chunk
+            let begin = clock()
+            let frames = signals.evidence[(i+224)/160..<(i+224+Sentences.chunk)/160]
+            let (probability, count) = PlaybackFilter.vote(strong: strong[k], sensitive: sensitive[k], ratios: Array(frames))
+            votes.append(count)
+            extra += clock() - begin
+            let chunk = Array(signals.speech[i..<i+Sentences.chunk])
+            for event in sentences.feed(chunk, probability: probability, at: .now) {
+                if case let .ended(samples, _, _, _) = event {
+                    let count = votes.suffix(samples.count / Sentences.chunk).reduce(0, +)
+                    let text = try await asr.transcribe(samples, names: nil)
+                    if !text.isEmpty { heard.append([text, count]) }
+                }
+            }
+        }
+        let row: [Any] = [trial.index, trial.name, "split", trial.expected, trial.microphone.count,
+                          trial.microphone.count - trial.start, Double(dsp) / Double(CLOCKS_PER_SEC),
+                          Double(extra) / Double(CLOCKS_PER_SEC), heard]
+        print("ECHO", String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
+    }
+
     private func homemade(_ trial: EchoTrial) -> [Float] {
         var echo = Echo(), clean = [Float]()
         for j in stride(from: 0, to: trial.microphone.count, by: 1024) {
@@ -142,8 +220,9 @@ struct EchoBench {
         let env = ProcessInfo.processInfo.environment
         let tune = env["ECHO_SET"] == "tune"
         var filters = [(String, (EchoTrial) -> [Float])]()
-        filters.append(("home", homemade))
-        if let folder = env["ECHO_LIBS"] {
+        let splitAdapter = try env["ECHO_SPLIT"].map { try SplitAdapter($0) }
+        if splitAdapter == nil { filters.append(("home", homemade)) }
+        if let folder = env["ECHO_LIBS"], splitAdapter == nil {
             for (name, delay) in [("aec3", 128), ("speex", 160)] {
                 let adapter = try Adapter("\(folder)/\(name).dylib", delay: delay)
                 filters.append((name, adapter.clean))
@@ -156,7 +235,14 @@ struct EchoBench {
         let config = MLModelConfiguration()
         config.computeUnits = VadConfig.default.computeUnits
         let vad = VadManager(vadModel: try MLModel(contentsOf: model, configuration: config))
-        try await EchoFixtures().generate(tune: tune) { trial in
+        let second = env["ECHO_SET"] == "second"
+        let baseline = try second ? env["ECHO_SPLIT"].map { try Adapter($0, delay: 128) } : nil
+        if let baseline { filters.append(("aec3", baseline.clean)) }
+        try await EchoFixtures().generate(tune: tune, expanded: splitAdapter != nil, second: second) { trial in
+            if let splitAdapter {
+                try await split(trial, adapter: splitAdapter, vad: vad, asr: asr)
+                if !second { return }
+            }
             let raw = Array(trial.microphone.dropFirst(trial.start))
             let now = clock()
             let before = try await detect(raw, vad: vad)

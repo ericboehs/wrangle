@@ -95,13 +95,17 @@ focused window, never a frame's.
 ## App (Swift)
 
 - `Replay.swift` (VoiceCore, tested): phrases, names, matching. A name matches only as the whole sentence, after the usual
-  clean-up of case, punctuation, "please" and lead-ins. Phrases: "remember that/this as NAME", "remember that", "what do you
-  remember", "show NAME" / "forget NAME" (only when NAME is saved; otherwise the sentence goes its usual way).
+  clean-up of case, punctuation, "please" and lead-ins. Phrases: "remember that/this as NAME", "remember that/this", "what do
+  you remember", "show NAME" / "forget NAME" (only when NAME is saved; otherwise the sentence goes its usual way), and
+  "forget everything". Show/forget also work for button names, across all sites with those words; the list says where each
+  button name counts.
 - `Kept.swift` (VoiceCore, tested): the file `~/.wrangle/voice-kept.json` (0600, written whole, then renamed) with an
   HMAC-SHA256 over its exact contents, at most 100 entries. The key comes from a protocol `KeptKey`; the real one is a random 32
   bytes in the login keychain, made and read by the app with `kSecUseAuthenticationUI: kSecUseAuthenticationUIFail`, so no
   prompt ever shows. A key that cannot be read without a prompt counts as a wrong one. A file that does not match is refused:
-  "The saved steps were changed by something else, so they are not used." It is never overwritten without a yes.
+  "The saved steps were changed by something else, so they are not used." It is never overwritten without a yes. "Forget
+  everything" asks "Forget everything saved?" and only a yes moves the file aside to `voice-kept.json.old`, starting empty;
+  this works also when the file is refused.
 - What "that" is: the last request that finished well, by the agent (`ran`) or by Wrangle itself (its Plan's batch as RAN). It is
   gone after the session, a failure, or a newer request.
 - "Remember that as NAME" runs `replay-check`, then puts one yes/no question with the card's lines, what is left out and, for

@@ -155,8 +155,7 @@ class AgentReplayTest < Minitest::Test
      "the system dialog you said yes to is gone; nothing was sent",
      "that text is not on the screen; nothing was selected",
      "nothing was copied: no text is selected, or the app does not copy it",
-     "nothing was pressed: a menu is open, and keys would pick in it unseen",
-     "the system dialog changed or went away; nothing more was clicked"].each do |line|
+     "nothing was pressed: a menu is open, and keys would pick in it unseen"].each do |line|
       replay([entry(open("https://github.com"))])
       @replay.tool_finished("", line, 5)
       assert_nil @session.failed, line
@@ -167,6 +166,7 @@ class AgentReplayTest < Minitest::Test
   def test_exit_5_stops_unless_the_last_stderr_line_plainly_says_nothing_was_done
     ["no picture: disk full", "clicked, but what is there changed meanwhile",
      "clicked once, then stopped: moved; nothing was clicked",
+     "the system dialog changed or went away; nothing more was clicked",
      "Blocked: a password field has the keyboard; wrangle does not type there"].each do |line|
       replay([entry(open("https://github.com"))])
       @replay.tool_finished("", line, 5)
@@ -178,6 +178,13 @@ class AgentReplayTest < Minitest::Test
                           "icons [[\"nothing was clicked\",1,2]]\nno picture: disk full\n", 5)
     assert_nil @session.handover
     assert_match(/Stopped/, @session.failed)
+  end
+
+  def test_an_end_without_a_site_is_not_held_against_the_page
+    replay([entry(click("Save"))])
+    @replay.instance_variable_set(:@ending, { "app" => "Safari", "bundle" => "com.apple.Safari", "site" => "" })
+    assert @replay.send(:end_fits?, %w[Safari com.apple.Safari], "github.com")
+    refute @replay.send(:end_fits?, %w[Notes com.apple.Notes], "")
   end
 
   def test_summary_returns_only_the_first_useful_line_shortened_and_visible

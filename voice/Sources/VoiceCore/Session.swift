@@ -176,15 +176,17 @@ public struct Session: Equatable, Sendable {
                                now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
         if !speaking.isEmpty { speaking.removeFirst() }
-        let words = sentence.words
+        // Strip an explicit Mac address for commands, never for deciding whether a yes counts.
+        let request = reply?.mac == true ? reply?.request : nil
+        let words = request.map(Heard.words) ?? sentence.words
         if Session.isStopListening(words) { end(); return [.end] }
         // Leave both kinds of answer alone. Otherwise release only the hold for speech, not a user's pause.
         if question == nil, !asked || sentence.speech < askedAt, Session.filler(words) { return sync() }
         lastHeard = now
         device.received(reply, for: sentence)
         // Not an answer, queued work or a correction. Release only the hold for this speech.
-        if let reply { return sync() + [.device(reply)] }
-        let text = clean(sentence.text)
+        if let reply, request == nil { return sync() + [.device(reply)] }
+        let text = clean(request ?? sentence.text)
         switch phase {
         case .idle: return []
         case let .question(ask, shown, until, work):
@@ -240,7 +242,7 @@ public struct Session: Equatable, Sendable {
         if Session.leansYes(words) { return [.sayAgain] }
         // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
         guard sentence.speech >= shown else { return work == .local ? queue(text, words) : [] }
-        let corrects = !Session.leansYes(words) && !["no", "nope", "no thanks"].contains(words)
+        let corrects = !Session.leansYes(words) && !Session.isNo(words)
         var effects = resolve(ask, yes: false, work: work)
         if case .agent = ask, corrects {
             agentHeld = false
@@ -449,7 +451,7 @@ public struct Session: Equatable, Sendable {
     }
 
     /// Bare “pause” is a playback request only when the agent isn't working.
-    private static func holdsAgent(_ words: String) -> Bool {
+    static func holdsAgent(_ words: String) -> Bool {
         isWait(words) || words.wholeMatch(of: /(?:(?:no|oh|please|hey|ok|okay|now|just|um|uh|wait|hold on|hang on) )*pause(?: (?:pause|please|now|there|here|for|a|one|moment|second|sec|minute))*/) != nil
     }
 
@@ -461,6 +463,8 @@ public struct Session: Equatable, Sendable {
     public static func isStopListening(_ words: String) -> Bool {
         words.wholeMatch(of: /(?:(?:no|please|ok|okay|alright|all right|so|yeah|um|uh|oh|hey|now) )*stop listening(?: (?:please|now))*/) != nil
     }
+
+    static func isNo(_ words: String) -> Bool { ["no", "nope", "no thanks"].contains(words) }
 
     /// Nothing but a yes, in any wording.
     static func isYes(_ words: String) -> Bool {

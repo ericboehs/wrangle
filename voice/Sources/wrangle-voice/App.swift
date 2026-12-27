@@ -376,13 +376,16 @@ final class App: NSObject {
     }
 
     private func device(_ heard: Heard) async -> DeviceReply? {
-        guard let query = session.device.query(heard) else { return nil }
+        guard let query = session.device.query(heard, in: session) else { return nil }
         planned.drop()
-        do {
-            let child = try await runner.ready(["__device"] + query)
-            let (output, status) = try await Self.finish(child)
-            return DeviceReply.read(output, status: status, expecting: query.count > 1)
-        } catch { return DeviceReply.read("", status: -1, expecting: true) }
+        switch query {
+        case let .refuse(reply): return reply
+        case let .check(args, fallback):
+            do {
+                let child = try await runner.ready(["__device"] + args)
+                return await DeviceReply.check(child, expecting: args.count > 1) ?? fallback
+            } catch { return DeviceReply.read("", status: -1, expecting: true) }
+        }
     }
 
     private func hear(_ heard: Heard) async {

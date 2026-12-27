@@ -18,7 +18,7 @@ class DeviceRequestTest < Minitest::Test
       rows[text] = expected
       assert_equal expected, Target.read(text)&.device || :ordinary, text
     end
-    assert_equal({ mini: 80, ambiguous: 10, other: 10, ordinary: 100 }, rows.values.tally)
+    assert_equal({ mini: 110, ambiguous: 16, other: 12, ordinary: 122 }, rows.values.tally)
   end
 
   def test_names_and_quoted_text_arent_addresses
@@ -63,6 +63,24 @@ class DeviceRequestTest < Minitest::Test
     output, status = cli("__device", "open Settings", prefix)
     assert_equal 12, status
     assert_equal({ "message" => MINI, "waiting" => false, "mac" => false }, JSON.parse(output))
+  end
+
+  def test_fillers_leave_the_prefix_waiting
+    ["um", "please", "uh, please", "thanks, please"].each do |tail|
+      output, status = cli("__device", "On my iPhone mini, #{tail}")
+      assert_equal 12, status
+      assert JSON.parse(output).fetch("waiting"), tail
+    end
+  end
+
+  def test_explicit_mac_overrides_prefix_but_never_hides_a_phone_request
+    %w[my the].each do |article|
+      output, status = cli("__device", "On #{article} Mac, open Mail", "On my iPhone mini")
+      assert_equal 12, status
+      assert_equal "open Mail", JSON.parse(output).fetch("request")
+    end
+    output, = cli("__device", "On my Mac, open Mail. On my iPhone mini, tap Done")
+    assert_equal MINI, JSON.parse(output).fetch("message")
   end
 
   def test_agent_refuses_before_pinning_or_starting_pi

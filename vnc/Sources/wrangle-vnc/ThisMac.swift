@@ -1952,7 +1952,8 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
-            if strict, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
+            // Only Notes needs it so far: elsewhere an icon's inner picture may answer for the button, which the mouse accepts.
+            if keepPictureBounds, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
                picturedMenus.isEmpty, let picked = NamedElements.picked {
                 do {
                     switch try await pressToolbar(picked, step: step) {

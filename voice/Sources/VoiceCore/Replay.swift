@@ -188,10 +188,6 @@ public enum Replay {
         case usual, forgetEverything, say(String)
     }
 
-    public enum Route: Equatable, Sendable {
-        case command(Command), replay(ReplayRoutine), button(ButtonName), usual
-    }
-
     /// Same list as Browsers in VNCCore and AgentGuard::BROWSERS in Ruby (keep them together).
     public static let browsers: Set<String> = [
         "com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome", "org.chromium.chromium",
@@ -236,16 +232,6 @@ public enum Replay {
     }
 
     static func sentenceKey(_ text: String) -> String { allowedWords(normalized(text)) }
-
-    /// A name counts only as the whole sentence, after the usual clean-up.
-    public static func matches(_ name: String, _ sentence: String) -> Bool {
-        let wanted = sentenceKey(name)
-        return !wanted.isEmpty && wanted == sentenceKey(sentence)
-    }
-
-    public static func match(_ sentence: String, in names: [String]) -> String? {
-        names.first { matches($0, sentence) }
-    }
 
     public static func command(_ text: String, knows: (String) -> Bool) -> Command? {
         let s = normalized(text)
@@ -298,13 +284,6 @@ public enum Replay {
             return "That name is one Wrangle uses itself. Choose another."
         }
         return nil
-    }
-
-    public static func route(_ text: String, kept: Kept, bundle: String = "", site: String = "") -> Route {
-        if let command = command(text, knows: { kept.routine(named: $0) != nil }) { return .command(command) }
-        if let routine = kept.routine(named: text) { return .replay(routine) }
-        if let button = button(for: text, bundle: bundle, site: site, in: kept.buttons) { return .button(button) }
-        return .usual
     }
 
     public static func clickTarget(_ request: String) -> String? {
@@ -382,7 +361,7 @@ public enum Replay {
         let data = try JSONSerialization.data(withJSONObject: [["action": "click", "says": button.label, "wait": 0.2]],
                                               options: [.sortedKeys])
         return try Plan(request: clickRequest(label: button.label), batch: String(decoding: data, as: UTF8.self),
-                        app: app, bundle: button.bundle, said: said)
+                        app: app, bundle: button.bundle, said: said, requireSite: button.site)
     }
 
     public static func parseCheck(_ output: String) -> Result<ReplayCheck, ReplayFailure> {

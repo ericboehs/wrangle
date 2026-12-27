@@ -240,15 +240,18 @@ private final class FrontApp: PressWorld {
     func checkFront() throws {
         try ThisMac.checkFront()
         try sure?()
+        try ThisMac.checkSiteBeforeInput()
     }
     func show(at point: CGPoint) { ThisMac.pointer.press(at: point) }
 
     func press(_ element: AXUIElement) -> PressAnswer {
-        PressAnswer(AXUIElementPerformAction(element, kAXPressAction as CFString))
+        ThisMac.markInputSent()
+        return PressAnswer(AXUIElementPerformAction(element, kAXPressAction as CFString))
     }
 
     func select(_ row: AXUIElement, in table: AXUIElement) -> PressAnswer {
-        PressAnswer(AXUIElementSetAttributeValue(table, kAXSelectedRowsAttribute as CFString, [row] as CFArray))
+        ThisMac.markInputSent()
+        return PressAnswer(AXUIElementSetAttributeValue(table, kAXSelectedRowsAttribute as CFString, [row] as CFArray))
     }
 
     func state(of element: AXUIElement, _ query: String) -> State {
@@ -302,6 +305,7 @@ extension ThisMac {
         guard let step = steps.first, case .click(.says(let query), _, _) = step.action else {
             return try await run(steps, first: first, previous: previous)
         }
+        ThisMac.startStep()
         if let misheard { return try await pressMisheard(misheard, step, number: first) }
         if said, let done = try await pressSaid(query, step, number: first) { return done }
         let rest = Array(steps.dropFirst())

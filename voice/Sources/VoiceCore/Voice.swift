@@ -135,6 +135,8 @@ public struct Plan: Equatable, Sendable {
     public let request, batch, app, summary: String
     /// What the user said, and the front app's bundle id.
     public let said, bundle: String
+    /// A saved button's site: the Mac tool checks the front page still has it right before the press.
+    public let requireSite: String?
     /// The one app to open, when that is all there is to do.
     private let appAlone: String?
     /// Playback or a menu command: when it is not there, nothing was pressed and the agent may be offered.
@@ -160,8 +162,9 @@ public struct Plan: Equatable, Sendable {
 
     /// After a yes to exactly these reasons of the Mac tool's; without one, a lone plain click or app may go by sound.
     public func arguments(allowing reasons: [String]) -> [String] {
-        guard reasons.isEmpty else { return arguments + reasons.flatMap { ["--allow-ask", $0] } }
-        return arguments + (bySound ? (messages ? ["--no-groups"] : []) + ["--by-sound"] : [])
+        let site = requireSite.map { ["--require-site", $0] } ?? []
+        guard reasons.isEmpty else { return arguments + site + reasons.flatMap { ["--allow-ask", $0] } }
+        return arguments + site + (bySound ? (messages ? ["--no-groups"] : []) + ["--by-sound"] : [])
     }
 
     /// One plain click that asks nothing, in an app whose names may be read, or one app to open or hide.
@@ -260,12 +263,14 @@ public struct Plan: Equatable, Sendable {
 
     /// `bundle`: the front app's bundle id, which stays the same in every language.
     /// `said`: the user's own words, when `request` was made from them.
-    public init(request: String, batch: String, app: String, bundle: String = "", said: String? = nil) throws {
+    public init(request: String, batch: String, app: String, bundle: String = "", said: String? = nil,
+                requireSite: String? = nil) throws {
         let steps = try JSONDecoder().decode([Step].self, from: Data(batch.utf8))
         guard !steps.isEmpty, !app.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         self.request = request
         self.said = said ?? request
         self.bundle = bundle
+        self.requireSite = requireSite.flatMap { $0.isEmpty ? nil : $0 }
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
@@ -389,7 +394,7 @@ public enum AgentReply: Equatable, Sendable {
     /// `sounds`: names on the screen that sound like the words of a click that were not there.
     case request(Int, String, app: String, sounds: [String] = [])
     /// A saved routine to run in the session's agent, without pi, in the app in front now.
-    case replay(Int, name: String, app: String, routine: ReplayRoutine)
+    case replay(Int, name: String, app: String, routine: ReplayRoutine, agent: Bool = true)
 
     public var line: String {
         let object: [String: Any] = switch self {
@@ -400,8 +405,9 @@ public enum AgentReply: Equatable, Sendable {
         case .stop: ["type": "stop"]
         case let .request(id, text, app, sounds):
             ["type": "request", "id": id, "text": text, "app": app].merging(sounds.isEmpty ? [:] : ["sounds": sounds]) { $1 }
-        case let .replay(id, name, app, routine):
+        case let .replay(id, name, app, routine, agent):
             ["type": "replay", "id": id, "name": name, "app": app, "routine": routine.any]
+                .merging(agent ? [:] : ["agent": false]) { $1 }
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self) + "\n"

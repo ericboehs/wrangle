@@ -350,7 +350,7 @@ extension App {
     private func sendReplay(_ routine: ReplayRoutine, app: String, number: Int) throws {
         if agentProcess?.isRunning != true { try launchAgent(agent ?? "") }
         agentRequest = Request(number: number, text: routine.request, app: app, replayName: routine.name)
-        tell(.replay(number, name: routine.name, app: app, routine: routine))
+        tell(.replay(number, name: routine.name, app: app, routine: routine, agent: agent != nil))
     }
 
     private func runSavedButton(_ button: ButtonName, request: String, app: String, bundle: String, number: Int) async -> Bool {

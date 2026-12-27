@@ -39,6 +39,13 @@ enum ThisMac {
     static var clearText = false
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
+    /// With --require-site: the host the front page must still have right before the press or key.
+    private static var requireSite: String?
+    /// With --tell-site: print the host as the first line, before anything from the page.
+    private static var tellSite = false
+    private static var siteTold = false
+    /// Whether input was already sent in this step.
+    private static var inputSent = false
     /// The whole request is one plain click by its words.
     private static var onlyClick = false
     private static var onScreen: [OCRLine] = []
@@ -73,35 +80,7 @@ enum ThisMac {
         if arguments == ["--front-site"] {
             let pid = frontmost()
             guard pid != 0 else { throw VNCTransportError("no front app") }
-            guard Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else {
-                print("")
-                return 0
-            }
-            limitAccessibility(to: 0.2)
-            defer { limitAccessibility(to: nil) }
-            let app = AXUIElementCreateApplication(pid)
-            guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else {
-                print("")
-                return 0
-            }
-            let deadline = Date().addingTimeInterval(0.4)
-            var queue = [window]
-            var next = 0
-            var seen = 0
-            var address = ""
-            // Breadth first, stopping at the first web area: that is the outermost one, never a frame's.
-            while next < queue.count, seen < 1500, Date() < deadline {
-                let node = queue[next]
-                next += 1
-                seen += 1
-                if role(node) == "AXWebArea" {
-                    if let url = attribute(node, kAXURLAttribute) as? URL { address = url.absoluteString }
-                    break
-                }
-                guard Date() < deadline else { break }
-                queue += children(node)
-            }
-            print(FrontSite.host(of: address))
+            print(readFrontSite(pid: pid))
             return 0
         }
         // For the agent's pin: the app an opened address lands in.
@@ -135,6 +114,12 @@ enum ThisMac {
             if flag == "--clear-text" { clearText = true; continue }
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
             if flag == "--no-groups" { NamedElements.groups = false; continue }
+            if flag == "--tell-site" { tellSite = true; continue }
+            if flag == "--require-site" {
+                guard !args.isEmpty else { throw VNCUsageError(usage) }
+                requireSite = args.removeFirst()
+                continue
+            }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
@@ -841,6 +826,7 @@ enum ThisMac {
         switch part {
         case .steps(let steps, let first): return try await carryOut(steps, first: first, later: rest)
         case .wheel(let to, let by, let number):
+            inputSent = false
             do {
                 let moved = try await wheel(to, by: by)
                 print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
@@ -850,6 +836,7 @@ enum ThisMac {
                 return false
             }
         case .select(let wanted, let number):
+            inputSent = false
             do {
                 let note = try await select(wanted)
                 if let note, LocalBatch.stopsAfterUnchecked(rest, single: strict) {
@@ -1921,6 +1908,8 @@ enum ThisMac {
     private static func closeMenu(_ root: AXUIElement?) async throws {
         precondition(!checkOnly, "--check-only never sends")
         guard let root else { throw VNCTransportError("the open menu cannot be read, so it is not closed; tell the user") }
+        try checkSiteBeforeInput()
+        markInputSent()
         // An app busy with its menu may answer late or not at all: whether the menu goes is what counts.
         AXUIElementPerformAction(root, kAXCancelAction as CFString)
         let deadline = Date().addingTimeInterval(1)
@@ -1988,6 +1977,50 @@ enum ThisMac {
         if now == 0 || now != expected { throw Moved(to: now) }
     }
 
+    /// The host of the page in the front browser window, with the same time limits as --front-site.
+    static func readFrontSite(pid: pid_t) -> String {
+        guard pid != 0, Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return "" }
+        limitAccessibility(to: 0.2)
+        defer { limitAccessibility(to: nil) }
+        let app = AXUIElementCreateApplication(pid)
+        guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return "" }
+        let deadline = Date().addingTimeInterval(0.4)
+        var queue = [window]
+        var next = 0
+        var seen = 0
+        var address = ""
+        // Breadth first, stopping at the first web area: that is the outermost one, never a frame's.
+        while next < queue.count, seen < 1500, Date() < deadline {
+            let node = queue[next]
+            next += 1
+            seen += 1
+            if role(node) == "AXWebArea" {
+                if let url = attribute(node, kAXURLAttribute) as? URL { address = url.absoluteString }
+                break
+            }
+            guard Date() < deadline else { break }
+            queue += children(node)
+        }
+        return FrontSite.host(of: address)
+    }
+
+    static func markInputSent() { inputSent = true }
+    static func startStep() { inputSent = false }
+
+    /// Right before the press or key: tell the site if asked, and refuse a page that moved to another host.
+    static func checkSiteBeforeInput() throws {
+        guard tellSite || requireSite != nil else { return }
+        let host = readFrontSite(pid: frontmost())
+        if tellSite, !siteTold {
+            print("site \(host)")
+            fflush(stdout)
+            siteTold = true
+        }
+        if let required = requireSite, let why = FrontSite.refusal(required: required, host: host, sent: inputSent) {
+            throw VNCTransportError(why)
+        }
+    }
+
     /// Characters and Return do not go into a password field; a shortcut such as cmd+tab types nothing there.
     private static func checkNoPassword() throws {
         guard !IsSecureEventInputEnabled() else {
@@ -1999,6 +2032,7 @@ enum ThisMac {
 
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         precondition(!checkOnly, "--check-only never sends")
+        inputSent = false
         defer { NamedElements.picked = nil }
         // Waited for here, so that nothing comes between the last check and the key.
         await overlayStarted()
@@ -2537,6 +2571,8 @@ enum ThisMac {
     private static func press(_ keysyms: [UInt32], combo: String) throws {
         precondition(!checkOnly, "--check-only never sends")
         let (code, held) = try key(for: keysyms, combo: combo)
+        try checkSiteBeforeInput()
+        markInputSent()
         // Modifiers are pressed and let go as keys of their own. Setting only the flags on the key, up and
         // down, leaves macOS believing Command is still held, for the user's own typing too.
         let modifiers = modifierKeys.filter { held.contains($0.flag) }
@@ -2589,6 +2625,8 @@ enum ThisMac {
             try checkNoPassword()
             if strict, nativeMenu().open { throw VNCTransportError(OpenMenu.noKeys) }
             try checkFocus(.type, enter: character == "\n", askable: first && index == 0)
+            try checkSiteBeforeInput()
+            markInputSent()
             if let code = ["\n": kVK_Return, "\t": kVK_Tab][character] {
                 try press([code == kVK_Return ? Keysyms.return : Keysyms.tab], combo: "")
             } else {
@@ -2653,6 +2691,8 @@ enum ThisMac {
                     owner: other, sure: sure, ownerNow: { try await owner(at: point) }, changed: changed) : true
             }
             if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
+            try checkSiteBeforeInput()
+            markInputSent()
             isDown = true
             if number == 1 {
                 lap("down")
@@ -2728,6 +2768,8 @@ enum ThisMac {
         var wanted = CFRange(location: range.location, length: range.length)
         guard let value = AXValueCreate(.cfRange, &wanted) else { return false }
         try checkFront()
+        try checkSiteBeforeInput()
+        markInputSent()
         let has = { element(attribute(app, kAXFocusedUIElementAttribute)).map { CFEqual($0, field) } ?? false }
         if !has() { AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) }
         guard AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success else { return false }
@@ -2793,6 +2835,8 @@ enum ThisMac {
         try checkNoPassword()
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         try checkText(at: point)
+        try checkSiteBeforeInput()
+        markInputSent()
         for type: CGEventType in [.leftMouseDown, .leftMouseUp] {
             let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
             event?.flags = extending ? .maskShift : []
@@ -2838,6 +2882,8 @@ enum ThisMac {
         try await pause(0.05)
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         _ = pointer.move(to: point)
+        try checkSiteBeforeInput()
+        markInputSent()
         pointer.scroll(up: to == .up || to == .top)
         for turn in to.turns(by: share, height: window.height) {
             try checkFront()

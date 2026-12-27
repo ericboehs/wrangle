@@ -13,6 +13,19 @@ final class FrontSiteTests: XCTestCase {
         XCTAssertEqual(FrontSite.host(of: "https://XN--BCHER-KVA.example/x"), "xn--bcher-kva.example")
     }
 
+    func testWwwAndTrailingDotAreIgnoredForTheSiteCheck() {
+        XCTAssertTrue(FrontSite.same("github.com", "www.GitHub.com."))
+        XCTAssertFalse(FrontSite.same("github.com", "gitlab.com"))
+        XCTAssertFalse(FrontSite.same("github.com", ""))
+        XCTAssertNil(FrontSite.refusal(required: "github.com", host: "www.github.com", sent: false))
+        XCTAssertEqual(FrontSite.refusal(required: "github.com", host: "gitlab.com", sent: false),
+                       "the page is not on github.com any more; nothing was clicked")
+        XCTAssertEqual(FrontSite.refusal(required: "github.com", host: "", sent: false),
+                       "the page is not on github.com any more; nothing was clicked")
+        XCTAssertEqual(FrontSite.refusal(required: "github.com", host: "gitlab.com", sent: true),
+                       "the page is not on github.com any more")
+    }
+
     func testOtherSchemesAndEmptyHaveNoHost() {
         for address in ["", "file:///tmp/a", "about:blank", "data:text/html,hi", "blob:https://github.com/id", "https://"] {
             XCTAssertEqual(FrontSite.host(of: address), "", address)

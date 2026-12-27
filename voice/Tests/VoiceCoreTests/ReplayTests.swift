@@ -22,15 +22,17 @@ import Testing
     }
 
     @Test func aNameOnlyMatchesTheWholeSentence() {
-        let names = ["go to billing"]
-        #expect(Replay.match("go to billing", in: names) == "go to billing")
-        #expect(Replay.match("Go to Billing!", in: names) == "go to billing")
-        #expect(Replay.match("please go to billing", in: names) == "go to billing")
-        #expect(Replay.match("go to billing please", in: names) == "go to billing")
-        #expect(Replay.match("can you go to billing", in: names) == "go to billing")
+        let routine = ReplayRoutine(name: "go to billing", request: "Open GitHub billing", steps: [],
+                                    end: ReplayEnd(app: "Safari", bundle: "com.apple.Safari", site: "github.com"))
+        let kept = Kept(routines: [routine])
+        #expect(kept.routine(named: "go to billing")?.name == "go to billing")
+        #expect(kept.routine(named: "Go to Billing!")?.name == "go to billing")
+        #expect(kept.routine(named: "please go to billing")?.name == "go to billing")
+        #expect(kept.routine(named: "go to billing please")?.name == "go to billing")
+        #expect(kept.routine(named: "can you go to billing")?.name == "go to billing")
         for sentence in ["go to billing now", "go to billings", "go to billing and scroll down",
                          "show go to billing", "please go to billing now"] {
-            #expect(Replay.match(sentence, in: names) == nil, "\(sentence)")
+            #expect(kept.routine(named: sentence) == nil, "\(sentence)")
         }
     }
 
@@ -95,7 +97,7 @@ import Testing
         let ahead = Ahead<PlanKey, String>()
         let key = PlanKey(request: "go to billing", app: "Safari", bundle: "com.apple.Safari", process: 1)
         ahead.begin(key) { "a local plan" }
-        #expect(Replay.route("go to billing", kept: kept, bundle: "com.apple.Safari", site: "github.com") == .replay(routine))
+        #expect(kept.routine(named: "go to billing") == routine)
         // The ahead plan is not what runs a saved name: it is dropped instead.
         ahead.drop()
         #expect(await ahead.take(key) == nil)
@@ -105,10 +107,10 @@ import Testing
         let button = ButtonName(words: "my avatar", label: "Open user navigation menu",
                                 bundle: "com.apple.Safari", site: "github.com")
         let kept = Kept(buttons: [button])
-        #expect(Replay.route("click my avatar", kept: kept, bundle: "com.apple.Safari", site: "github.com") == .button(button))
-        #expect(Replay.route("click my avatar", kept: kept, bundle: "com.apple.Safari", site: "www.github.com") == .button(button))
-        #expect(Replay.route("click my avatar", kept: kept, bundle: "com.apple.Safari", site: "gitlab.com") == .usual)
-        #expect(Replay.route("click my avatar", kept: kept, bundle: "com.google.Chrome", site: "github.com") == .usual)
+        #expect(Replay.button(for: "click my avatar", bundle: "com.apple.Safari", site: "github.com", in: kept.buttons) == button)
+        #expect(Replay.button(for: "click my avatar", bundle: "com.apple.Safari", site: "www.github.com", in: kept.buttons) == button)
+        #expect(Replay.button(for: "click my avatar", bundle: "com.apple.Safari", site: "gitlab.com", in: kept.buttons) == nil)
+        #expect(Replay.button(for: "click my avatar", bundle: "com.google.Chrome", site: "github.com", in: kept.buttons) == nil)
         // A browser name is never kept without a site.
         let candidate = Replay.buttonCandidate(asked: "my avatar", ran: .array([.object([
             "step": .object(["action": .string("click"), "says": .string("Open user navigation menu")]),
@@ -119,6 +121,9 @@ import Testing
         let risky = ButtonName(words: "trash", label: "Delete", bundle: "com.apple.Safari", site: "github.com")
         let plan = try Replay.buttonPlan(risky, app: "Safari")
         #expect(plan.risky && plan.batch.contains("\"wait\":0.2"))
+        let args = plan.arguments(allowing: [])
+        let at = try #require(args.firstIndex(of: "--require-site"))
+        #expect(args[at + 1] == "github.com")
     }
 
     @Test func theCheckCardHintsAndButtonCandidate() throws {
@@ -187,6 +192,12 @@ import Testing
         let routineObject = try #require(object["routine"] as? [String: Any])
         #expect(routineObject["name"] as? String == "go to billing")
         #expect((routineObject["steps"] as? [[String: Any]])?.first?["site"] as? String == "")
+        let off = AgentReply.replay(7, name: "go to billing", app: "Notes", routine: routine, agent: false).line
+        let offObject = try #require(try JSONSerialization.jsonObject(with: Data(off.utf8)) as? [String: Any])
+        #expect(offObject["agent"] as? Bool == false)
+        let on = AgentReply.replay(7, name: "go to billing", app: "Notes", routine: routine).line
+        let onObject = try #require(try JSONSerialization.jsonObject(with: Data(on.utf8)) as? [String: Any])
+        #expect(onObject["agent"] == nil)
     }
 
     @Test func aRefusedFileLeavesOtherSentencesAlone() {
@@ -224,8 +235,10 @@ import Testing
         #expect(Replay.askedClick("open notes") == nil)
         let one = App.Request(number: 1, text: "click my avatar", app: "Safari")
         let two = App.Request(number: 2, text: "open notes", app: "Notes")
+        let replay = App.Request(number: 3, text: "Open billing", app: "Safari", replayName: "go to billing")
         #expect(one.click == "my avatar")
         #expect(two.click == nil)
+        #expect(one.mayStartAgain && two.mayStartAgain && !replay.mayStartAgain)
     }
 
     @Test func aButtonCandidateAllowsOnlyScrollsAndAChangedClick() {

@@ -104,6 +104,8 @@ final class App: NSObject {
         /// The agent has said something about it, so it was read.
         var known = false
         var again = false
+        /// A saved routine never turns into an ordinary spoken request.
+        var mayStartAgain: Bool { replayName == nil }
 
         init(number: Int, text: String, app: String, sounds: [String] = [], replayName: String? = nil) {
             self.number = number
@@ -979,7 +981,8 @@ final class App: NSObject {
             self.agentInput = nil
             guard var request = self.agentRequest else { return }
             // It was already on its way out (out of time, or pi crashed) and never read this sentence: a new one does.
-            if self.agentProblem == nil, !request.known, !request.again, self.session.phase == .working(.agent) {
+            if self.agentProblem == nil, !request.known, !request.again, request.mayStartAgain,
+                self.session.phase == .working(.agent) {
                 request.again = true
                 self.trace("the agent was gone; starting another")
                 if (try? self.send(request, to: model)) != nil {

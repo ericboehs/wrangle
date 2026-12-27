@@ -57,6 +57,8 @@ extension ThisMac {
         }
         if clip == .paste { try checkPasteTarget() }
         try checkFront()
+        try checkSiteBeforeInput()
+        markInputSent()
         // A timeout may mean that the command ran. Never press again or suggest a retry.
         guard AXUIElementPerformAction(last.item, kAXPressAction as CFString) == .success else {
             WrangleVNC.output.err("the menu press could not be confirmed; do not try again")

@@ -35,10 +35,12 @@ ROUTINE:
 ### Session (app to Ruby, one JSON object a line)
 
 - New: `{"type":"replay","id":7,"name":"go to billing","app":"Notes","routine":ROUTINE}`. `app` is the app in front.
+  With no agent turned on in the app, `"agent":false` is sent; the replay still runs, but never starts pi or hands over to it.
 
 ### Session (Ruby to app)
 
 - `done` gains `ran` and `end` when steps succeeded: `{"type":"done","request":7,"text":"..","ran":[..],"end":{..}}`.
+  They are left out when the user said no in that request, or when a replay could not confirm its end.
 - A replay sends `step` lines (`"Replay: open github.com/settings/billing"`), `ask` as for the agent, then `done` with
   `"replayed":true`, or `failed`. When the agent finished it: `done` with `"repaired":true` and the full `ran` (the steps
   the replay did, then the agent's).
@@ -47,13 +49,22 @@ ROUTINE:
 
 In: `{"name":"go to billing","request":"..","ran":[RAN..],"end":END}`.
 Out: `{"routine":ROUTINE,"card":["Open https://github.com/settings/billing"],"left_out":["the text the agent wrote"]}`
-or `{"error":"one sentence for the user"}`.
+or `{"error":"one sentence for the user"}`. Each card line goes through `AgentGuard.visible`; it adds "in APP" or
+"on SITE" when that changes from the line before, and a last "Ends ..." line when the end is elsewhere. Only left/right
+clicks, one or two of them, and waits up to 2 s may be saved; a browser step needs a site.
 
 ### `wrangle-vnc this-mac --front-site`
 
 Prints the host of the page in the front browser window, lower case, "" when there is none; always exit 0 unless the front
 app cannot be told. Only the host: never the path, query or title. Only for known browsers. The outermost web area of the
 focused window, never a frame's.
+
+- `--require-site HOST`: compares the front page's host right before the press or key (mouse, Accessibility press, key,
+  choose, wheel, select). If it differs or cannot be read, exits 5 with "the page is not on HOST any more; nothing was
+  clicked"; if input was already sent in that step, without the "; nothing was clicked". Replay steps with a site and
+  saved button names pass it.
+- `--tell-site`: prints one line `site HOST` (empty when unknown) as the first line, read before the press; AgentRecord
+  takes only that first line and removes it from what pi sees.
 
 ## What may be saved (Ruby, `ReplaySteps`)
 

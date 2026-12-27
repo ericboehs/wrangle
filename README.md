@@ -760,6 +760,15 @@ speaking, it is thrown away, as it is by “stop”, Esc, the end of the session
 asked or sent before the sentence is over, and the screen is read anew for every click. Only with Parakeet: Apple's
 recognizer gets ready for one sentence at a time.
 
+**Saved tasks you can replay.** After something finished well, say “remember that as go to billing”. Wrangle shows
+the steps on a card and saves them only after your yes; “what do you remember?” lists them, “show go to billing”
+shows them, and “forget go to billing” removes them. Later, “go to billing” runs those steps without a model, through
+the same guard and questions as the agent: risky steps still ask, a click must match once, and a failed press is never
+repeated. An address shown in full on the card opens without asking; one with `?` or `#` still asks. After the agent
+repairs a saved path, say “remember that” to save the new way. When the agent finds a button you named (“click my
+avatar”) under another label on one site, it offers to remember that name for that site too. Saved steps are kept by
+the app in `~/.wrangle/voice-kept.json`, signed with a key in the login keychain; a changed file is refused.
+
 **Speech.** FluidAudio's voice detector finds where each sentence starts and ends; [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra)
 (through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Neural Engine) transcribes it, with
 a live guess on the panel while you speak. **The first start downloads the model, about 630 MB, once** (to

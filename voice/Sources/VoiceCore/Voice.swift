@@ -330,7 +330,9 @@ public enum Hint {
 /// One line from `wrangle agent --protocol`. Only `ask` ever becomes a question, and its words are the guard's;
 /// the model's words arrive only inside `step` and `done`, which the panel marks as the agent's.
 public enum AgentMessage: Equatable, Sendable {
-    case step(String), ask(id: Int, question: String, detail: String), done(String), failed(String), other(String)
+    case step(String), ask(id: Int, question: String, detail: String), failed(String), other(String)
+    /// `ran` and `end` are kept as raw JSON so replay-check gets the very steps Ruby reported.
+    case done(String, ran: RawJSON? = nil, end: RawJSON? = nil, replayed: Bool = false, repaired: Bool = false)
     /// Why an act step did not work, for the trace alone.
     case problem(String)
     /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
@@ -344,14 +346,22 @@ public enum AgentMessage: Equatable, Sendable {
     }
 
     public init(_ line: String) {
-        struct Wire: Decodable { let type: String; let text, question, detail: String?; let id: Int? }
+        struct Wire: Decodable {
+            let type: String
+            let text, question, detail: String?
+            let id: Int?
+            let ran, end: RawJSON?
+            let replayed, repaired: Bool?
+        }
         guard let wire = try? JSONDecoder().decode(Wire.self, from: Data(line.utf8)) else { self = .other(line); return }
         switch wire.type {
         case "step": self = .step(wire.text ?? "")
         case "ask":
             guard let id = wire.id, let question = wire.question else { self = .other(line); return }
             self = .ask(id: id, question: question, detail: wire.detail ?? "")
-        case "done": self = .done(wire.text ?? "")
+        case "done":
+            self = .done(wire.text ?? "", ran: wire.ran, end: wire.end,
+                         replayed: wire.replayed ?? false, repaired: wire.repaired ?? false)
         case "problem": self = .problem(wire.text ?? "")
         case "failed": self = .failed(wire.text ?? "")
         case "draw":
@@ -378,6 +388,8 @@ public enum AgentReply: Equatable, Sendable {
     /// carries its number.
     /// `sounds`: names on the screen that sound like the words of a click that were not there.
     case request(Int, String, app: String, sounds: [String] = [])
+    /// A saved routine to run in the session's agent, without pi, in the app in front now.
+    case replay(Int, name: String, app: String, routine: ReplayRoutine)
 
     public var line: String {
         let object: [String: Any] = switch self {
@@ -388,6 +400,8 @@ public enum AgentReply: Equatable, Sendable {
         case .stop: ["type": "stop"]
         case let .request(id, text, app, sounds):
             ["type": "request", "id": id, "text": text, "app": app].merging(sounds.isEmpty ? [:] : ["sounds": sounds]) { $1 }
+        case let .replay(id, name, app, routine):
+            ["type": "replay", "id": id, "name": name, "app": app, "routine": routine.any]
         }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return String(decoding: data, as: UTF8.self) + "\n"

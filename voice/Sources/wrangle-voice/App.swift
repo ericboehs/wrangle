@@ -6,7 +6,7 @@ import VoiceCore
 @MainActor
 final class App: NSObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let panel = Panel()
+    let panel = Panel()
     private var answerTimer: Task<Void, Never>?
     /// Until then Esc puts the answer away.
     private var answerEscape = ContinuousClock.now
@@ -23,18 +23,19 @@ final class App: NSObject {
     private var otherMic: String?
     /// A plain request pasted, and nothing has moved on since: Return would send it.
     private var pasted = false
-    private var session = Session()
+    var session = Session()
     private var ticker, timer: Task<Void, Never>?
     /// The agent's run and any other job, apart, so a stop reaches both.
-    private let jobs = Jobs()
+    let jobs = Jobs()
     /// The steps for what was said before a pause, in case it was the end. Nothing is sent for them.
-    private let planned = Ahead<PlanKey, Previewed>()
+    let planned = Ahead<PlanKey, Previewed>()
     /// A running `wrangle do`, and the agent.
-    private var local, agentProcess: Process?
+    private var local: Process?
+    var agentProcess: Process?
     /// What the app tells the agent: `wrangle agent --session`, one for the whole session.
-    private var agentInput: FileHandle?
+    var agentInput: FileHandle?
     /// The request the agent works on, until it says that one is over.
-    private var agentRequest: Request?
+    var agentRequest: Request?
     /// Why the agent itself could not run (pi is missing), told about no request.
     private var agentProblem: String?
     /// What a stopped agent had said by then, if it had already finished.
@@ -42,8 +43,8 @@ final class App: NSObject {
     /// What ran when the last session ended: nothing new starts before it has exited.
     private var leaving: Task<Void, Never>?
     /// The request now being worked on. Whatever reports for an older one is ignored.
-    private var current = 0
-    private var steps = [String]()
+    var current = 0
+    var steps = [String]()
     /// The microphone is not heard yet: just started, or being opened again.
     private var micOpening = false {
         didSet { if micOpening, !oldValue { openingSince = .now } }
@@ -58,38 +59,60 @@ final class App: NSObject {
     /// The shortcut for yes, while this app has it.
     private var yesKey: String?
     /// The app's own note ("Skipped: …"), shown small while it listens.
-    private var appNote = ""
+    var appNote = ""
     private var playbackNotice = false
     /// Fed words end their session by themselves: what came of them stays in view.
     private var lastSaid: Said?
     private var deskQuestions = [Int: Agents.Question]()
     private var deskAsked = 0
     /// The only way anything is started.
-    private let runner: Runner
+    let runner: Runner
     private let chord: String
     private let heard: String?
     #if WRANGLE_VOICE_TEST
     private let feed: [Feed]?
     private var audio = [String: [Float]]()
     #endif
-    private let dry: Bool
+    let dry: Bool
     private let direct: Bool
     /// --mouse: no click is a press by accessibility.
     private let mouse: Bool
     /// The last request, when nothing showed that its click worked.
     private var unproven: Plan?
     /// The agent's model, empty for pi's own choice; nil without --agent.
-    private let agent: String?
+    let agent: String?
     /// Questions to the user's named agent sessions (AgentDesk.swift).
     private let desk: AgentDesk
+    /// Saved routines and button names, signed and kept in ~/.wrangle.
+    let keptStore: KeptStore
+    /// What the last good request was, and whether a card may save it.
+    var replayState = ReplayMemory()
+    var nextCard = 0
+    /// Saved steps loaded once when a session starts, off the main thread.
+    var kept: Result<Kept, KeptError>?
+    var keptTask: Task<Result<Kept, KeptError>, Never>?
+    var keptGeneration = 0
+    var keptNoted = false
 
-    private struct Request {
+    struct Request {
         let number: Int
         let text, app: String
         var sounds = [String]()
+        var replayName: String? = nil
+        /// What he asked to click, kept with this request alone.
+        var click: String?
         /// The agent has said something about it, so it was read.
         var known = false
         var again = false
+
+        init(number: Int, text: String, app: String, sounds: [String] = [], replayName: String? = nil) {
+            self.number = number
+            self.text = text
+            self.app = app
+            self.sounds = sounds
+            self.replayName = replayName
+            click = Replay.askedClick(text)
+        }
     }
 
     init(_ launch: Launch, _ runner: Runner) throws {
@@ -101,6 +124,7 @@ final class App: NSObject {
         self.feed = feed
         #endif
         desk = AgentDesk(runner, chord: chord, dry: dry, speak: launch.speak)
+        keptStore = KeptStore(file: KeptStore.defaultFile(), key: KeychainKeptKey())
         super.init()
         ear.playback.enabled = launch.echoFilter
         #if WRANGLE_VOICE_TEST
@@ -312,6 +336,8 @@ final class App: NSObject {
         panel.unsay()
         appNote = ""
         lastSaid = nil
+        replayState.ended()
+        keptSessionStarted()
         pasted = false
         otherMic = nil
         ear.checkedForCall = false
@@ -368,6 +394,8 @@ final class App: NSObject {
         endAgent()
         leaving = Task { await work?.value }
         deskQuestions = [:]
+        replayState.ended()
+        keptSessionEnded()
         overlay.clear()
         refreshEscape()
         guard was else { return }
@@ -422,7 +450,7 @@ final class App: NSObject {
         if effects.isEmpty { refreshPanel() }
     }
 
-    private func apply(_ effects: [Session.Effect]) {
+    func apply(_ effects: [Session.Effect]) {
         panel.device = session.device.label
         for effect in effects {
             trace("do \(effect)")
@@ -528,7 +556,7 @@ final class App: NSObject {
 
     /// TERM to the tool, and to its process group when it leads one, so the Mac tool lets go of any key or button
     /// it holds; KILL if it is still there after two seconds.
-    private static func end(_ child: Process) {
+    static func end(_ child: Process) {
         let pid = child.processIdentifier
         guard child.isRunning, pid > 0 else { return }
         let target = getpgid(pid) == pid ? -pid : pid
@@ -584,7 +612,7 @@ final class App: NSObject {
     }
 
     /// Something to say outside a session.
-    private func note(_ message: String, as style: Panel.Style) {
+    func note(_ message: String, as style: Panel.Style) {
         timer?.cancel()
         let parts = message.split(separator: "\n", maxSplits: 1).map(String.init)
         var heading = parts.first ?? message
@@ -620,12 +648,12 @@ final class App: NSObject {
     }
 
     /// A request has ended, in the app's own words.
-    private func done(_ message: String, as style: Panel.Style, number: Int) {
+    func done(_ message: String, as style: Panel.Style, number: Int) {
         done(Said(result: message, failed: style == .failure), number: number)
     }
 
     /// A request has ended: what came of it is shown, nothing when there is nothing to say.
-    private func done(_ said: Said?, number: Int, reply: String? = nil) {
+    func done(_ said: Said?, number: Int, reply: String? = nil) {
         guard number == current, session.active else { return }
         trace("done \(said.map { "\($0.title): \(Plan.withoutNames($0.text))" } ?? "")")
         session.finished(reply: reply)
@@ -643,7 +671,7 @@ final class App: NSObject {
         }
     }
 
-    private func putQuestion(_ question: String, detail: String) {
+    func putQuestion(_ question: String, detail: String) {
         trace("ask \(question) / \(detail)")
         overlay.clear()
         // No words of an agent beside a question.
@@ -681,6 +709,8 @@ final class App: NSObject {
         // What the last session was doing has to be gone before anything new is sent.
         await leaving?.value
         do {
+            try Task.checkCancellation()
+            if try await replay(request, number: number) { return }
             try Task.checkCancellation()
             switch try await desk.take(request) {
             case .notMine: break
@@ -726,7 +756,7 @@ final class App: NSObject {
             guard status == 0 else { throw Problem(batch) }
             let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
-            await runOrAsk(plan, number: number)
+            _ = await runOrAsk(plan, number: number)
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
@@ -753,7 +783,7 @@ final class App: NSObject {
         return true
     }
 
-    private struct Previewed: Sendable { let output: String; let status: Int32 }
+    struct Previewed: Sendable { let output: String; let status: Int32 }
 
     /// The arguments that turn a request into its steps and send nothing.
     private func preview(_ request: String, _ app: String) -> [String] { [request, "--app", app, "--dry-run"] }
@@ -771,59 +801,89 @@ final class App: NSObject {
         }
     }
 
-    private func runOrAsk(_ plan: Plan, number: Int) async {
+    enum RunResult { case finished, notFound }
+
+    @discardableResult
+    func runOrAsk(_ plan: Plan, number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
         // Only the kinds of data on the clipboard are looked at, never what it holds.
         let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
-        guard plan.asks(secretClipboard: secret, pasted: pasted) else { return await run(plan, number: number) }
-        guard session.ask(.plan(plan)) else { return }
+        guard plan.asks(secretClipboard: secret, pasted: pasted) else {
+            return await run(plan, number: number, fallbackOnNotFound: fallbackOnNotFound)
+        }
+        guard session.ask(.plan(plan)) else { return .finished }
         putQuestion(plan.summary, detail: secret ? "In \(plan.app). The clipboard holds something marked secret, such as a password." : "In \(plan.app)")
+        return .finished
     }
 
-    private func run(_ plan: Plan, allowing: [String] = [], number: Int) async {
+    @discardableResult
+    private func run(_ plan: Plan, allowing: [String] = [], number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
         // Never in the way of a click.
         panel.unsay()
         panel.show(.working, plan.request)
         do {
+            // Read beside the press, never before it: a click waits for nothing else.
+            let beforeSiteTask = dry ? nil : FrontSiteRead.start()
             let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing)
             unproven = nil
             let (said, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
             let (output, ways) = Plan.traced(said)
             ways.forEach { trace($0) }
             if Plan.unproven(output) { unproven = plan }
+            if status == Plan.unfound, fallbackOnNotFound, allowing.isEmpty { return .notFound }
             if status == Plan.asks, let reasons = Plan.reasons(output) {
-                guard session.ask(.waive(plan, reasons)) else { return }
+                guard session.ask(.waive(plan, reasons)) else { return .finished }
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))
-                return
+                return .finished
             }
             if status == Plan.noApp, !dry, allowing.isEmpty {
                 if let click = plan.clickInstead {
                     trace("no app has that name, so looking on the screen")
                     try await clickInstead(click, of: plan, number: number)
-                    return
+                    return .finished
                 }
                 if agent != nil, direct, session.delegate() {
                     trace("no app has that name, so to the agent")
                     startAgent(plan.said, app: plan.app, number: number)
-                    return
+                    return .finished
                 }
             }
             // As for a request without a local plan, offer the agent only when no press was attempted.
             if status == Plan.unfound, plan.offersAgent, agent != nil, !direct, !dry, allowing.isEmpty,
                plan.said == brief(plan.said, lines: 3, characters: 300), session.ask(.offer(plan.said, app: plan.app)) {
                 putQuestion("Ask the agent?", detail: "“\(plan.said)”\nIt looks at \(plan.app) and acts there.")
-                return
+                return .finished
             }
             // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
             if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
                 startAgent(plan.said, app: plan.app, number: number, sounds: Plan.sounds(output))
-                return
+                return .finished
             }
             guard status == 0 else { throw Problem(Plan.failure(output)) }
             pasted = plan.leavesPaste(pasted)
+            if dry {
+                done(plan.report(output), as: .done, number: number)
+                return .finished
+            }
+            let front = NSWorkspace.shared.frontmostApplication
+            let end = ReplayEnd(app: front?.localizedName ?? plan.app,
+                                bundle: front?.bundleIdentifier ?? plan.bundle, site: "")
+            let endSiteTask = FrontSiteRead.start()
+            let finishedNumber = number
+            let finishedPlan = plan
             done(plan.report(output), as: .done, number: number)
+            Task { [weak self] in
+                let beforeSite = await beforeSiteTask?.value ?? ""
+                let endSite = await endSiteTask.value
+                guard let self, finishedNumber == self.current, self.session.active else { return }
+                let known = ReplayEnd(app: end.app, bundle: end.bundle, site: endSite)
+                self.replayState.finished(Replay.lastGood(from: finishedPlan, output: output,
+                                                          beforeSite: beforeSite, end: known))
+            }
+            return .finished
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
+            return .finished
         }
     }
 
@@ -833,7 +893,7 @@ final class App: NSObject {
         try Task.checkCancellation()
         guard status == 0 else { throw Problem(batch) }
         let click = try Plan(request: request, batch: batch, app: opening.app, bundle: opening.bundle, said: opening.said)
-        await runOrAsk(click, number: number)
+        _ = await runOrAsk(click, number: number)
     }
 
     private func resolve(_ ask: Ask, yes: Bool) {
@@ -843,15 +903,27 @@ final class App: NSObject {
             tell(.answer(id, yes: yes))
             showAgent(yes ? "Allowed: that one step" : "Not allowed")
         case let .plan(plan):
-            if yes { jobs.start { [weak self] in await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
+            if yes { jobs.start { [weak self] in _ = await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .waive(plan, reasons):
-            if yes { jobs.start { [weak self] in await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
+            if yes { jobs.start { [weak self] in _ = await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .offer(request, app):
             if yes { startAgent(request, app: app, number: number) } else { done("Not sent to the agent.", as: .done, number: number) }
         case let .desk(id):
             let question = deskQuestions.removeValue(forKey: id)
             let waiting = yes ? question.map(desk.send) : nil
             if session.phase == .listening { done(waiting ?? "Nothing was sent.", as: .done, number: number) }
+        case let .save(card):
+            if yes {
+                jobs.start { [weak self] in await self?.save(card, number: number) }
+            } else {
+                done("Not saved.", as: .done, number: number)
+            }
+        case .forgetEverything:
+            if yes {
+                jobs.start { [weak self] in await self?.forgetEverythingConfirmed(number: number) }
+            } else {
+                done("Not forgotten.", as: .done, number: number)
+            }
         }
     }
 
@@ -878,11 +950,11 @@ final class App: NSObject {
         tell(.request(request.number, request.text, app: request.app, sounds: request.sounds))
     }
 
-    private func tell(_ reply: AgentReply) {
+    func tell(_ reply: AgentReply) {
         try? agentInput?.write(contentsOf: Data(reply.line.utf8))
     }
 
-    private func launchAgent(_ model: String) throws {
+    func launchAgent(_ model: String) throws {
         let output = Pipe(), input = Pipe()
         let child = try runner.command(["agent", "--session"] + (model.isEmpty ? [] : ["--model", model]),
                                        Plan.clicking(mouse: mouse, trace: false).merging(["WRANGLE_PI": runner.seal.pi]) { $1 })
@@ -915,8 +987,17 @@ final class App: NSObject {
                     return
                 }
             }
-            self.agentFinished(self.agentProblem ?? "The agent stopped", status: 1)
+            self.agentFinished(AgentEnd(text: self.agentProblem ?? "The agent stopped", status: 1))
         }
+    }
+
+    private struct AgentEnd {
+        let text: String
+        let status: Int32
+        var ran: RawJSON? = nil
+        var end: RawJSON? = nil
+        var replayed = false
+        var repaired = false
     }
 
     /// Only what is about the request at work counts; a question for an older one is a no.
@@ -929,26 +1010,43 @@ final class App: NSObject {
             return
         }
         agentRequest?.known = true
-        if let (text, status) = hear(line.message) { agentFinished(text, status: status) }
+        if let ended = hear(line.message) { agentFinished(ended) }
     }
 
     /// The agent's request has ended. An empty answer: the sentence was not for it, and nothing is shown.
-    private func agentFinished(_ text: String, status: Int32) {
+    private func agentFinished(_ ended: AgentEnd) {
         guard let number = agentRequest?.number else { return }
+        let request = agentRequest
         agentRequest = nil
+        let text = ended.text, status = ended.status
+        let asked = request?.click
         // What it drew stays for the user to look at while they read the answer that points to it.
         if !Drawing.stays(after: session.phase, failed: status != 0, answer: text) { overlay.clear() }
         if case .stopping = session.phase {
             if status == 0, !text.isEmpty { finishedAnyway = text }
             return
         }
-        if status == 0, text.isEmpty { done(nil, number: number, reply: ""); return }
-        let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        var shown = text
+        if status == 0, let ran = ended.ran, let end = ended.end, let request {
+            replayState.finished(LastGood(request: request.text, ran: ran, end: end))
+            if ended.repaired, let name = request.replayName {
+                replayState.repaired(name)
+                shown += "\n" + Replay.saveNewWayHint
+            } else if !ended.replayed, request.replayName == nil, let asked,
+                      let button = Replay.buttonCandidate(asked: asked, ran: ran) {
+                replayState.foundButton(button)
+                shown += "\n" + Replay.buttonHint(asked)
+            }
+        } else if status != 0 {
+            replayState.failed()
+        }
+        if status == 0, shown.isEmpty { done(nil, number: number, reply: ""); return }
+        let said = shown.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
         done(Said(agent: said, failed: status != 0), number: number, reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
-    private func hear(_ message: AgentMessage) -> (String, Int32)? {
+    private func hear(_ message: AgentMessage) -> AgentEnd? {
         trace("agent says \(message)")
         switch message {
         case .step(let text), .other(let text):
@@ -967,8 +1065,9 @@ final class App: NSObject {
                 trace("drew \(drawn) of \(marks.count)")
             }
         case .problem: break
-        case .done(let text): return (text, 0)
-        case .failed(let text): return (text, 1)
+        case let .done(text, ran, end, replayed, repaired):
+            return AgentEnd(text: text, status: 0, ran: ran, end: end, replayed: replayed, repaired: repaired)
+        case let .failed(text): return AgentEnd(text: text, status: 1)
         }
         return nil
     }

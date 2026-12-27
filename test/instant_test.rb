@@ -16,7 +16,7 @@ class InstantTest < Minitest::Test
 
   def test_playback_is_a_whole_local_mac_phrase
     rules = Wrangle::Instant.new(here: true)
-    { "pause" => ["pause", "pause it", "pause the video", "hit pause"],
+    { "pause" => ["pause", "pause it", "pause that", "pause the video", "pause youtube", "hit pause"],
       "play" => ["play", "hit play", "play it", "play the video", "resume the video"] }.each do |action, phrases|
       phrases.each do |phrase|
         assert_equal [{ "action" => action }], rules.steps("Okay, could you #{phrase.capitalize}, please?")

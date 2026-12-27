@@ -292,9 +292,8 @@ module Wrangle
       when "key" then check_key(step["key"], app, bundle)
       when "type" then check_typing(step["text"], app, bundle)
       when "open" then check_open(step)
-      when "play", "pause"
-        refuse("playback requires a browser") unless bundle.to_s.empty? || BROWSERS.include?(normalize(bundle))
-      when "wheel", "select", "place" then nil
+      # The Mac tool presses nothing but the player of a YouTube page, in whichever browser window shows it.
+      when "wheel", "select", "place", "play", "pause" then nil
       else refuse("unknown action")
       end
     end

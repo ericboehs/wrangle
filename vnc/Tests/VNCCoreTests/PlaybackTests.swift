@@ -28,6 +28,18 @@ final class PlaybackTests: XCTestCase {
         }
     }
 
+    func testTheOnePlayingIsPausedAndOnlyALoneOneIsStarted() {
+        XCTAssertEqual(Playback.choose(.pause, among: [.play, .pause, .play]), 1)
+        XCTAssertNil(Playback.choose(.pause, among: [.pause, .pause]))
+        XCTAssertEqual(Playback.choose(.pause, among: [.play, .play]), 0)
+        XCTAssertNil(Playback.choose(.pause, among: []))
+        XCTAssertEqual(Playback.choose(.play, among: [.play]), 0)
+        XCTAssertEqual(Playback.choose(.play, among: [.pause]), 0)
+        XCTAssertNil(Playback.choose(.play, among: [.play, .play]))
+        XCTAssertNil(Playback.choose(.play, among: [.pause, .play]))
+        XCTAssertNil(Playback.choose(.play, among: []))
+    }
+
     func testPlaybackIsASeparateStepEvenWhenGuarded() throws {
         XCTAssertEqual(try LocalBatch.parse(#"[{"action":"play"},{"action":"pause"}]"#, guarded: true),
                        [.playback(.play), .playback(.pause)])

@@ -175,9 +175,9 @@ module Wrangle
       return unless @here && @mac
 
       case phrase
-      when "pause the video" then [{ "action" => "pause" }]
+      when "pause the video", "pause youtube" then [{ "action" => "pause" }]
       when "play the video", "resume the video" then [{ "action" => "play" }]
-      when "pause", "pause it", "hit pause" then [{ "action" => "pause" }] if @alone
+      when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
       end
     end

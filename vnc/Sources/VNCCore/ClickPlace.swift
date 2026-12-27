@@ -236,6 +236,20 @@ public struct ClickPlace: Equatable, Sendable {
         return box.contains(CGPoint(x: target.x, y: target.y)) ? box : nil
     }
 
+    /// Ignore only whole lines inside a playing preview. A line that crosses its edge stays
+    /// in the ordinary comparison, and the title must stand on its own in both pictures.
+    public static func sameCaption(_ query: String, at target: VNCBatchPoint, outside video: CGRect,
+                                   was: [OCRLine], now: [OCRLine]) -> Bool {
+        func outside(_ lines: [OCRLine]) -> [OCRLine] {
+            lines.filter { !video.contains(CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h)) }
+        }
+        guard let first = unique(query, at: target, in: was), let last = unique(query, at: target, in: now),
+            !video.intersects(first), !video.intersects(last) else { return false }
+        let old = outside(was), fresh = outside(now)
+        return unique(query, at: target, in: old) == first && unique(query, at: target, in: fresh) == last
+            && stillLevel(query, alike: true, at: target, was: old, now: fresh)
+    }
+
     private static func here(_ query: String, _ target: VNCBatchPoint, _ lines: [OCRLine]) -> VNCSaysMatch? {
         VNCSays.places(query: query, in: lines).first {
             ($0.x...$0.x + $0.w).contains(target.x) && ($0.y...$0.y + $0.h).contains(target.y)

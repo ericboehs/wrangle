@@ -270,6 +270,19 @@ final class ClickPlaceTests: XCTestCase {
         XCTAssertNil(ClickPlace.unique("View", at: middle, in: []))
     }
 
+    func testCaptionComparisonNeverBorrowsWordsFromThePreview() {
+        let video = CGRect(x: 0, y: 0, width: 260, height: 80)
+        func agrees(_ old: [(String, Int)], _ new: [(String, Int)]) -> Bool {
+            ClickPlace.sameCaption("View", at: middle, outside: video, was: strip(old), now: strip(new))
+        }
+        let row = [("Intro", 100), ("View", 300), ("Alice", 600)]
+        XCTAssertTrue(agrees(row, [("Film", 100), ("View", 300), ("Alice", 600)]))
+        XCTAssertFalse(agrees(row, [("Film", 101), ("View", 300), ("Alice", 600)]))
+        XCTAssertFalse(agrees(row, [("Film", 100), ("View", 300), ("Bob", 600)]))
+        XCTAssertFalse(agrees(row, [("View", 100), ("Delete", 300), ("Alice", 600)]))
+        XCTAssertFalse(agrees(row, [("View", 100), ("View", 300), ("Alice", 600)]))
+    }
+
     func testAllChangedPixelsMustFitInsideThePreview() {
         let before = Framebuffer(width: 500, height: 80)
         var now = before

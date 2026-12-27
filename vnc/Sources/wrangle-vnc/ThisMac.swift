@@ -2019,7 +2019,7 @@ enum ThisMac {
 
     /// A title and a separate preview can be two links to the same destination. Never infer a
     /// preview from an image role or a name: Safari exposes the playing video as a blob-backed
-    /// empty group. The whole changed area must fit inside that video, clear of the title.
+    /// empty group. The video must be clear of both the title and its matched ink.
     private static func link(around hit: AXUIElement, heading: Bool) -> URL? {
         var current = hit
         for _ in 0..<6 {
@@ -2033,14 +2033,12 @@ enum ThisMac {
         return nil
     }
 
-    private static func playing(_ change: Framebuffer.Rect, in strip: Framebuffer.Rect, beside title: CGRect, url: URL) -> Bool {
-        let box = CGRect(x: origin.x + Double(strip.x + change.x) / scale, y: origin.y + Double(strip.y + change.y) / scale,
-                         width: Double(change.width) / scale, height: Double(change.height) / scale)
-        guard !box.intersects(title), let hit = hitElement(at: CGPoint(x: box.midX, y: box.midY)),
-            role(hit) == "AXGroup", attribute(hit, kAXSubroleAttribute) as? String == "AXEmptyGroup",
+    private static func playing(at point: CGPoint, beside title: CGRect, url: URL) -> CGRect? {
+        guard let hit = hitElement(at: point), role(hit) == "AXGroup",
+            attribute(hit, kAXSubroleAttribute) as? String == "AXEmptyGroup",
             (attribute(hit, kAXURLAttribute) as? URL)?.scheme == "blob", let video = frame(of: hit),
-            !video.intersects(title), video.contains(box), link(around: hit, heading: false) == url else { return false }
-        return true
+            !video.intersects(title), video.contains(point), link(around: hit, heading: false) == url else { return nil }
+        return video
     }
 
     /// For the agent the hidden mouse settles while the blue pointer travels. The page may change on the way, or while its picture was
@@ -2158,11 +2156,17 @@ enum ThisMac {
         var protectedTitle = title(in: onScreen)
         var known = first
         var usedPreview = false
+        func preview(_ strip: Framebuffer) -> (video: CGRect, changes: CGRect)? {
+            guard let protectedTitle, let titleURL, let delta = ClickEffect.differences(known, strip) else { return nil }
+            let box = CGRect(x: origin.x + Double(area.x + delta.x) / scale, y: origin.y + Double(area.y + delta.y) / scale,
+                             width: Double(delta.width) / scale, height: Double(delta.height) / scale)
+            guard let video = playing(at: CGPoint(x: box.midX, y: box.midY), beside: protectedTitle, url: titleURL) else { return nil }
+            return (video, box)
+        }
         func unchanged(_ strip: Framebuffer) -> Bool {
             if ClickEffect.alike(strip, known) { return true }
             // Every pixel outside the video must match the last picture actually read.
-            guard let protectedTitle, let titleURL, let delta = ClickEffect.differences(known, strip),
-                playing(delta, in: area, beside: protectedTitle, url: titleURL) else { return false }
+            guard let match = preview(strip), match.video.contains(match.changes) else { return false }
             usedPreview = true
             return true
         }
@@ -2218,11 +2222,23 @@ enum ThisMac {
                 texts = old
                 let fresh = try await WrangleVNC.recognizeText(strip)
                 lap("strip checked")
-                if ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
-                                         now: agent ? Close.placed(fresh, in: area) : fresh) {
+                let placed = Close.placed(fresh, in: area)
+                var agrees = ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
+                                                  now: agent ? placed : fresh)
+                // A tooltip can arrive at the same time. Keep the full row check, leaving out only
+                // entire lines inside the video. Neither picture may borrow a word from it.
+                if !agrees, let query, let current = title(in: placed), let match = preview(strip),
+                    !current.intersects(match.video) {
+                    let pixels = CGRect(x: (match.video.minX - origin.x) * scale, y: (match.video.minY - origin.y) * scale,
+                                        width: match.video.width * scale, height: match.video.height * scale)
+                    agrees = ClickPlace.sameCaption(query, at: target, outside: pixels,
+                                                    was: agent ? old : Close.placed(old, in: area), now: placed)
+                    if agrees { usedPreview = true }
+                }
+                if agrees {
                     // A tooltip may have appeared too. Only after the ordinary row comparison
                     // succeeds, and only if this reading still finds the words just here.
-                    if protectedTitle != nil { protectedTitle = title(in: Close.placed(fresh, in: area)) }
+                    if protectedTitle != nil { protectedTitle = title(in: placed) }
                     known = strip
                     reads += 1
                     return false

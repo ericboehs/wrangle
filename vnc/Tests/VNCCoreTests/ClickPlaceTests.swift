@@ -397,4 +397,14 @@ final class ClickPlaceTests: XCTestCase {
         }
         XCTAssertTrue(ClickPlace.stillSays("pause", numbered: true, at: second, was: player("0:12 / 3:40"), now: player("0:15 / 3:40")))
     }
+
+    func testAnAddressManyLinksShareSaysNothingOfWhereOneLeads() {
+        let page = URL(string: "https://www.youtube.com/results?search_query=batteries#top")
+        func leads(_ url: String) -> Bool { ClickPlace.leads(URL(string: url)!, from: page) }
+        XCTAssertTrue(leads("https://www.youtube.com/watch?v=abc"))
+        XCTAssertFalse(leads("https://www.youtube.com/results?search_query=batteries#"))
+        XCTAssertFalse(leads("https://www.youtube.com/results?search_query=batteries"))
+        XCTAssertFalse(leads("javascript:void(0)"))
+        XCTAssertFalse(ClickPlace.leads(URL(string: "https://www.youtube.com/watch?v=abc")!, from: nil))
+    }
 }

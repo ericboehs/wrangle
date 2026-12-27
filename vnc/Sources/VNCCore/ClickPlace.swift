@@ -228,6 +228,14 @@ public struct ClickPlace: Equatable, Sendable {
         return whole(level(target, lines: now).map(\.text), level(target, lines: was).map(\.text), hover: true)
     }
 
+    /// Whether an address says where a link goes: "#", javascript: and the page's own address are shared by links
+    /// that do different things.
+    public static func leads(_ url: URL, from page: URL?) -> Bool {
+        func bare(_ url: URL) -> String { url.absoluteString.split(separator: "#", omittingEmptySubsequences: false)[0].description }
+        guard let page, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return false }
+        return bare(url) != bare(page)
+    }
+
     /// Positive evidence from the whole picture, not merely the absence of a second match.
     public static func unique(_ query: String, at target: VNCBatchPoint, in lines: [OCRLine]) -> CGRect? {
         let places = VNCSays.places(query: query, in: lines)

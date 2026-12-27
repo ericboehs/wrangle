@@ -2033,6 +2033,7 @@ enum ThisMac {
         return nil
     }
 
+    /// The frame of a video element there that belongs to the same link, clear of the title. Whether it plays is not known.
     private static func playing(at point: CGPoint, beside title: CGRect, url: URL) -> CGRect? {
         guard let hit = hitElement(at: point), role(hit) == "AXGroup",
             attribute(hit, kAXSubroleAttribute) as? String == "AXEmptyGroup",
@@ -2072,7 +2073,9 @@ enum ThisMac {
         let titleURL: URL? = {
             guard browser, agent || webClick, let query, !numbered, !joinedRow, allowedAsks.isEmpty, let under,
                 before.role == "AXStaticText", before.frame?.contains(point) == true,
-                let url = link(around: under, heading: true), ClickPlace.unique(query, at: target, in: was) != nil else { return nil }
+                let url = link(around: under, heading: true), ClickPlace.unique(query, at: target, in: was) != nil,
+                let page = ancestors(of: under, limit: 200)?.first(where: { role($0) == "AXWebArea" }),
+                ClickPlace.leads(url, from: attribute(page, kAXURLAttribute) as? URL) else { return nil }
             var direct = before
             direct.said = Self.texts(of: under)
             return direct.reachesWebText(query) ? url : nil

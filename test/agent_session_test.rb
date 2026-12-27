@@ -145,7 +145,7 @@ class AgentSessionTest < Minitest::Test
     given = JSON.parse(session.instance_variable_get(:@run).hand_over(held: false))
     assert_equal({ "said" => "type hello", "pins" => [%w[Mail com.apple.mail]], "selected" => nil, "pending" => nil,
                    "approved" => nil, "asks" => true, "held" => false, "menu" => false, "unproven" => nil,
-                   "playback_pending" => false, "searches" => 0, "last_all" => nil }, given)
+                   "playback_pending" => false, "searches" => 0, "last_all" => nil, "cleared" => nil }, given)
   end
 
   # He clicked another window and spoke on: that is where he means now. With nothing said it stays out of bounds.

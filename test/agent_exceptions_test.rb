@@ -74,7 +74,7 @@ class AgentExceptionsTest < Minitest::Test
 
   def test_one_clear_for_each_time_he_says_it
     twice = "press cmd+a then press delete then press cmd+a then press delete"
-    assert_equal [false, false, false, true], guard("select all delete").checked(twice).map { _1.asks.any? }
+    assert_equal([false, false, false, true], guard("select all delete").checked(twice).map { _1.asks.any? })
     after_click = 'press cmd+a then click "Will" then press cmd+a then press delete'
     refute_empty guard("select all delete").checked(after_click).last.asks
 

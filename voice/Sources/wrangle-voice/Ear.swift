@@ -10,7 +10,7 @@ final class Ear {
     var started: () -> Void = {}
     /// What has been heard so far in the sentence (only while Parakeet is ready).
     var partial: (String) -> Void = { _ in }
-    var sentence: (Heard) -> Void = { _ in }
+    var sentence: (Heard) async -> Void = { _ in }
     /// The words said before a pause that may be the end. The sentence is not over: only for planning.
     var paused: (String) -> Void = { _ in }
     /// It was not the end, or what was said is dropped: whatever was planned from those words is void.
@@ -318,7 +318,7 @@ final class Ear {
                 // After a mute, a new microphone or a gap in the sound, nothing from before is joined to what comes.
                 let gap = at - (pendingAt + .seconds(Double(pending.count) / Double(Sentences.rate)))
                 if generation != self.generation || gap > .seconds(1) {
-                    if sentences.speaking, generation == self.generation { self.lostSentence() }
+                    if sentences.speaking, generation == self.generation { await self.lostSentence() }
                     self.speaking = false
                     generation = self.generation
                     pending = []
@@ -362,8 +362,8 @@ final class Ear {
     }
 
     /// A sentence cut off by a gap in the sound: it counts as one with no words.
-    private func lostSentence() {
-        sentence(Heard("", started: .now, ended: .now))
+    private func lostSentence() async {
+        await sentence(Heard("", started: .now, ended: .now))
     }
 
     /// The words before a pause, while it lasts. Not behind another sentence, which goes first.
@@ -402,11 +402,13 @@ final class Ear {
             guard !Task.isCancelled else { return }
             let text = await Hearing.shared.transcribe(samples, known: known)
             guard let self, !Task.isCancelled, self.generation == generation else { return }
+            // Keep preflight in transcript order. No head start for the next sentence until the device is known.
+            await sentence(heard(text))
+            guard self.generation == generation else { return }
             waiting -= 1
             #if WRANGLE_VOICE_TEST
             heardCount += 1
             #endif
-            sentence(heard(text))
         }
     }
 

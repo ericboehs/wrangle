@@ -80,6 +80,7 @@ public struct Session: Equatable, Sendable {
         case refused(Sound)
         /// A sentence that was waiting its turn will not run: say so.
         case skipped(String)
+        case device(DeviceReply)
     }
 
     /// A yes must start this long after its question appeared.
@@ -95,6 +96,7 @@ public struct Session: Equatable, Sendable {
     public static let yeses: Set<String> = ["yes", "yes do it"]
 
     public private(set) var phase = Phase.idle
+    public internal(set) var device = Device()
     /// The agent's last reply asked the user something.
     public private(set) var asked = false
     /// When it did: a “yeah” begun before that is no answer to it.
@@ -170,7 +172,7 @@ public struct Session: Equatable, Sendable {
 
     /// A whole sentence. Returns what to do, in order. `sound`: what the Mac played from when the question that is
     /// up appeared until the sentence ended.
-    public mutating func heard(_ sentence: Heard, sound: Sound = .unknown,
+    public mutating func heard(_ sentence: Heard, sound: Sound = .unknown, device reply: DeviceReply? = nil,
                                now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
         if !speaking.isEmpty { speaking.removeFirst() }
@@ -179,6 +181,9 @@ public struct Session: Equatable, Sendable {
         // Leave both kinds of answer alone. Otherwise release only the hold for speech, not a user's pause.
         if question == nil, !asked || sentence.speech < askedAt, Session.filler(words) { return sync() }
         lastHeard = now
+        device.received(reply, for: sentence)
+        // Not an answer, queued work or a correction. Release only the hold for this speech.
+        if let reply { return sync() + [.device(reply)] }
         let text = clean(sentence.text)
         switch phase {
         case .idle: return []
@@ -350,6 +355,7 @@ public struct Session: Equatable, Sendable {
 
     /// The time checks: a lapsed question is a no; two quiet minutes with nothing running end the session.
     public mutating func tick(now: ContinuousClock.Instant = .now) -> [Effect] {
+        if speaking.isEmpty { device.expire(at: now) }
         switch phase {
         case let .question(ask, _, until, work) where now >= until:
             // Half a minute old by now: what waited is not run out of the blue.

@@ -44,7 +44,7 @@ extension Session {
     /// is asked. Changes nothing. An answer to the agent goes to it as it is, and a question to the user's agents has no
     /// plan either.
     public func request(in text: String) -> String? {
-        guard phase == .listening, !micBusy, !asked else { return nil }
+        guard phase == .listening, !micBusy, !asked, !device.might(text) else { return nil }
         var tried = self
         guard case let .act(request, answering)? = tried.heard(Heard(text, started: .now, ended: .now)).first, !answering,
               !Agents.might(request) else { return nil }

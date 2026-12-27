@@ -167,6 +167,10 @@ final class Panel: NSPanel {
         if isVisible, alphaValue == 1 { render() }
     }
 
+    var device: String? {
+        didSet { if device != oldValue, isVisible { render() } }
+    }
+
     private func render() {
         showing += 1
         // Never an answer beside a question, or over what runs.
@@ -174,7 +178,8 @@ final class Panel: NSPanel {
         let ask = now.style == .ask
         let signed = answer.map { $0.failed ? Style.failure : $0.agent ? nil : .done } ?? (answer == nil ? now.style : nil)
         // An agent's name, or that it failed; "Agent says" goes without saying.
-        name.stringValue = answer.map { $0.agent && $0.title != Said.usual ? $0.title : "" } ?? ""
+        let author = answer.map { $0.agent && $0.title != Said.usual ? $0.title : "" } ?? ""
+        name.stringValue = [device ?? "", author].filter { !$0.isEmpty }.joined(separator: " · ")
         name.isHidden = name.stringValue.isEmpty
         words.stringValue = answer.map { $0.agent ? $0.text : $0.title } ?? now.words
         // The dots beside them say that it goes on.

@@ -127,6 +127,9 @@ module Wrangle
       request = Spoken.request(text)
       return finish("") if Spoken.filler?(request)
 
+      target = DeviceRequest.read(request)
+      return finish(target.message, :failure) if target
+
       return finish(gone(front), :failure) unless front?(front)
 
       @hud.show(:working, request)

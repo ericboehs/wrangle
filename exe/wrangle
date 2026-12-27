@@ -129,7 +129,7 @@ module Wrangle
 
       wrangle --version | wrangle --help
 
-      Exit codes: 0 ok, 2 usage, 3 stale (observe and retry), 4 session over, 5 unavailable.
+      Exit codes: 0 ok, 2 usage, 3 stale (observe and retry), 4 session over, 5 unavailable, 9 device request.
     TEXT
 
     module_function
@@ -143,6 +143,7 @@ module Wrangle
       return AgentsCommand.new.run(argv) if command == "agents"
       return AtspiCommand.run(argv) if command == "atspi"
       return here_command(argv) if command == "here"
+      return DeviceRequest.voice(*argv) if command == "__device"
       return instant(argv) if command == "do"
 
       dispatch(command, argv, parse(argv))
@@ -204,6 +205,13 @@ module Wrangle
         return warn('usage: wrangle do "REQUEST" [--here | --app NAME | --front] [--dry-run] [VNC OPTIONS]') || USAGE
       end
 
+      target = DeviceRequest.read(request)
+      return warn(target.message) || DeviceRequest::EXIT if target
+
+      instant_steps(request, argv, dry_run)
+    end
+
+    def instant_steps(request, argv, dry_run)
       here = argv.delete("--here") || argv.any?(/\A--(?:app|front)(?:=|\z)/)
       mac = argv.include?("--username") || !ENV["WRANGLE_VNC_USERNAME"].to_s.empty?
       linux = here && Wrangle::Platform.linux?

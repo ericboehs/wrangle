@@ -158,6 +158,9 @@ module Wrangle
       @protocol = argv.include?("--protocol")
       request, options = parse(argv - ["--protocol"])
       return warn(USAGE) || 2 unless request
+
+      target = DeviceRequest.read(request)
+      return failed(target.message, DeviceRequest::EXIT) if target
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
       front = pinned_front(options["--app"]) or return 1
@@ -300,9 +303,9 @@ module Wrangle
       $stdout.flush
     end
 
-    def failed(message)
+    def failed(message, status = 1)
       @protocol ? emit("failed", text: message) : warn(message)
-      1
+      status
     end
 
     # TERM first, so the Mac tool lets go of any key or button it holds; KILL whatever is left after GRACE.
@@ -387,16 +390,6 @@ module Wrangle
         while (line = @input.gets)
           @queue << [:line, line]
         end
-      end
-    end
-
-    def app_event(data)
-      case data["type"]
-      when "answer" then answered(data["id"], data["yes"] == true)
-      when "hold" then hold(true)
-      when "resume" then hold(false)
-      when "say" then correct(data["text"].to_s.strip)
-      when "stop" then stop("Stopped")
       end
     end
 

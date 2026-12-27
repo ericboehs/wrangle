@@ -38,6 +38,12 @@ module Wrangle
               "okay", "ok", "alright", "all right", "yeah"].freeze
     POLITE = ["thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
               "bye", "goodbye", "good bye", "cool", "nice", "great", "wow"].freeze
+    # How people start a spoken request. Never part of a name: "uh.edu", "uh-oh".
+    # Praise and thanks only before a pause: "nice cut" is no request to cut.
+    LEAD_IN = /\A(?:(?:#{SOUNDS.join("|").gsub(" ", "\\s")}|so|hey|now|please|wrangle|
+                    (?:can|could|would|will)\syou|
+                    (?:#{POLITE.join("|").gsub(" ", "\\s")}|you['’]re\swelcome|awesome|perfect)(?=[,.!]))
+                    \b(?![.-]\w)[,.!]?\s*)+/ix
     FILLERS = (SOUNDS + POLITE).freeze
     FILLER = /#{FILLERS.join("|")}/io
 

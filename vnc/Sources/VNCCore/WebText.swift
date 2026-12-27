@@ -31,12 +31,23 @@ extension NamedTree {
                 && control(of: index).map { Self.clicked.contains(nodes[$0].role) || Self.rows.contains(nodes[$0].role) } == true
         }) { return false }
         let holding = Set(all.flatMap(ancestors)).filter { Self.rows.contains(nodes[$0].role) }
-        let named = all.filter { !holding.contains($0) }
+        let named = all.filter { !holding.contains($0) && !repeatsLink($0) }
         let controls = Set(named.compactMap(control(of:)))
         guard let one = controls.first else { return false }
         return controls.count > 1 || named.contains { index in
             ["AXStaticText", "AXHeading"].contains(nodes[index].role) && index != one && !ancestors(of: index).contains(one)
         }
+    }
+
+    /// Safari reports a linked heading twice. It is neither a rival nor a separate bit of inert text
+    /// for OCR to account for. Keep the link itself and every name inside it in the running.
+    private func repeatsLink(_ index: Int) -> Bool {
+        let heading = nodes[index]
+        guard complete, heading.role == "AXHeading", !heading.presses else { return false }
+        let children = nodes.filter { $0.parent == index }
+        guard children.count == 1, let link = children.first, link.role == "AXLink",
+            heading.frame == link.frame, heading.shown == link.shown else { return false }
+        return Set(FocusGuard.nonBlank(heading.names)) == Set(FocusGuard.nonBlank(link.names))
     }
 
     /// Leave out only inert page text, then require the same certainty as if it had never been there.
@@ -46,7 +57,7 @@ extension NamedTree {
         var labels: [CGRect] = []
         let staticRoles = ["AXStaticText", "AXHeading"]
         for (i, node) in nodes.enumerated() {
-            guard let box = node.shown, staticRoles.contains(node.role), control(of: i) == nil,
+            guard let box = node.shown, staticRoles.contains(node.role), control(of: i) == nil, !repeatsLink(i),
                 Self.match(query, anyOf: node.names) != nil else { continue }
             let path = [i] + ancestors(of: i)
             guard let web = path.firstIndex(where: { nodes[$0].role == "AXWebArea" }),

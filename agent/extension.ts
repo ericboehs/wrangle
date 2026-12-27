@@ -135,14 +135,15 @@ export default function (pi: ExtensionAPI) {
   if (process.env.WRANGLE_AGENT_DRAWS === "1") pi.registerTool({
     name: "draw", label: "Draw", executionMode: "sequential",
     description: "Show the user where something is: circle, box, arrow or a short label drawn over the screen for a few seconds. " +
-      "Place each mark on text you see on screen (text, preferred: exact), or for something without text on x, y (and w, h) in pixels of the last picture. " +
+      "Place each mark on text you see on screen (text, preferred: exact), or for something without text on a place in the last picture, in its pixels: x, y, w, h is the box around it, with x, y its top-left corner; x, y alone is the middle of a small spot. " +
       "Use labels like 1, 2, 3 for steps. Sends no clicks or keys.",
     parameters: Type.Object({
       marks: Type.Array(Type.Object({
         shape: Type.Union([Type.Literal("circle"), Type.Literal("box"), Type.Literal("arrow"), Type.Literal("label")]),
         text: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: "Text on screen to mark" })),
-        x: Type.Optional(Type.Number()), y: Type.Optional(Type.Number()),
-        w: Type.Optional(Type.Number()), h: Type.Optional(Type.Number()),
+        x: Type.Optional(Type.Number({ description: "Left edge with w and h, else the middle" })),
+        y: Type.Optional(Type.Number({ description: "Top edge with w and h, else the middle" })),
+        w: Type.Optional(Type.Number({ description: "Width; give w and h together" })), h: Type.Optional(Type.Number()),
         label: Type.Optional(Type.String({ maxLength: 24, description: "A step number (1, 2, 3) or a few plain words" })),
       }), { minItems: 1, maxItems: 5 }),
     }),

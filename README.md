@@ -798,10 +798,11 @@ why a step of the agent's failed. For a click it also says whether it was a pres
 milliseconds each stage took. Once the mouse takes over, that click and the steps after it share one line; steps that
 start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
 
-**Play and pause on this Mac.** “Pause it” pauses the player in front if it is playing, otherwise the only
-playing YouTube video, Music or Spotify. If several are playing in the background, say which: “pause YouTube”,
-“pause Music” or “pause Spotify”. “Hit play” prefers YouTube; “resume the music” chooses only between running
-music apps. Neither command opens an app, changes focus or uses the mouse. Accessibility must show an English
+**Play and pause on this Mac.** “Play” and “pause” use the player in front: a YouTube watch page, Music
+or Spotify. From another window, “pause” picks the only one playing. “Play” needs just one available player.
+If there’s a choice, say which: “play YouTube”, “pause Music” or “play Spotify”. A music app whose state
+can’t be read won’t block “play” from another window. Neither command opens an app, changes focus or uses
+the mouse. Accessibility must show an English
 Play or Pause control in the Music window or Spotify’s Playback menu. While the agent works, “pause” alone
 still holds the agent.
 
@@ -1791,16 +1792,19 @@ closed, for a page whose state the task would lose.
 
 ## YouTube
 
-On this Mac, say “skip forward 45 seconds”, “rewind a minute and a half” or “skip ahead” (10 seconds).
-Voice, `wrangle do --here` and the voice agent use the watch page's seek slider, even behind another app.
-The only playing video wins; otherwise there must be just one. Relative skips round to five seconds.
-As a whole request, say “skip to 2:30”, “jump to 1:02:03”, “go to minute five” or “start over”.
-Seeking preserves playback; “play it from the beginning” also starts it. A jump too far for the bounded
-slider loop is handed off without pressing anything. An unconfirmed skip is never retried.
+With the YouTube watch page in front, say “skip forward 45 seconds”, “rewind a minute and a half”,
+“skip to 2:30” or “start over”. Seeking keeps the video playing or paused. “Play it from the beginning”
+also starts it. From another window, name the video: “skip 30 seconds on YouTube”, “skip the video to
+2:30” or “restart the video”. If several videos are open, bring the one you want to the front.
 
-“Mute”, “unmute” and “turn it up” or “turn it down” as single requests control that video's sound, not the
-Mac or microphone. Volume changes by 20 points, 10 for “a little” and 40 for “a lot”. Turning it up while
-muted restores the previous level.
+The slider moves in five-second steps. Ask for at least three seconds. A skip past the end aims for
+five seconds before it. A jump of more than 20 minutes is refused. Wrangle stops if the slider moves
+unexpectedly and never retries a skip it couldn’t confirm.
+
+With the watch page in front, say “mute”, “unmute”, “turn it up” or “turn it down”. From another window,
+say “mute the video” or “turn down YouTube”. These change only the video’s sound, never the Mac or the
+microphone. Volume changes by 20 points, 10 for “a little” and 40 for “a lot”. Turning it up while muted
+restores the previous level.
 
 The `youtube` pi tool searches by keyword and duration, reads video details and
 chapters, searches timestamped captions, and grabs up to 16 labeled frames as a

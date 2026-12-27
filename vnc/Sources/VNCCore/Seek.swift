@@ -9,31 +9,42 @@ public struct Seek: Sendable {
 
     public let start, end, target: Double
     public let seconds: Int
+    public let limited: Bool
     public var steps: Int { Int(ceil(abs(target - start) / 5)) }
-    public var budget: Duration { steps <= 24 ? .seconds(3) : .seconds(6) }
-    public var feasible: Bool { steps <= 60 }
+    public var budget: Duration { .seconds(steps > 60 ? 9 : 3) + .milliseconds(steps * 45) }
+    public var feasible: Bool { steps <= 240 }
+
+    public static func tooShort(_ seconds: Int, absolute: Bool) -> Bool {
+        !absolute && seconds.magnitude < 3
+    }
+
+    public func stable(position: Double, maximum: Double, playing: Bool) -> Bool {
+        maximum == end && (start...start + (playing ? 2 : 0)).contains(position)
+    }
 
     public init(seconds: Int, start: Double, end: Double, absolute: Bool = false) {
         self.start = start
         self.end = end
         let delta = absolute ? Double(seconds) - start : (Double(seconds) / 5).rounded() * 5
         self.seconds = Int(delta)
-        target = max(0, min(end, start + delta))
-    }
-
-    public func burst(from position: Double) -> Int {
-        if reached(position) { return 0 }
-        return min(2, max(1, Int(abs(target - position) / 5)))
+        limited = start + delta >= end || (!absolute && start + Double(seconds) >= end)
+        target = max(0, limited ? end - 5 : start + delta)
     }
 
     public func reached(_ position: Double) -> Bool {
-        if target == 0 || target == end { return position == target }
+        if target == 0 { return position == 0 }
         return abs(position - target) <= 2.5
     }
 
+    /// Allow the integer clock to tick while the video plays, but not an unrelated drag.
+    public func explains(_ value: Double, from previous: Double, forward: Bool, playing: Bool) -> Bool {
+        let expected = max(0, min(end, previous + (forward ? 5 : -5)))
+        return (expected - 1...expected + (playing ? 2 : 1)).contains(value)
+    }
+
     public func report(_ position: Double) -> String {
-        let limit = target == 0 ? " (limited by start)" : target == end ? " (limited by end)" : ""
-        let direction = seconds < 0 ? "back" : "forward"
+        let limit = limited ? " (limited by end)" : target == 0 ? " (limited by start)" : ""
+        let direction = target < start ? "back" : "forward"
         return "YouTube: \(direction) \(Int(abs(position - start).rounded())) seconds\(limit), \(Int(start)) → \(Int(position))s"
     }
 }

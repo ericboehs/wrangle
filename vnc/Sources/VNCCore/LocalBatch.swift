@@ -12,9 +12,9 @@ public enum LocalPart: Equatable, Sendable {
     case select(TextSelection, number: Int)
     case place(Placement, number: Int)
     case playback(Playback, app: Playback.Target? = nil)
-    case seek(seconds: Int)
-    case seekTo(Int, play: Bool)
-    case videoSound(VideoSound)
+    case seek(seconds: Int, named: Bool = false)
+    case seekTo(Int, play: Bool, named: Bool = false)
+    case videoSound(VideoSound, named: Bool = false)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -136,29 +136,32 @@ public enum LocalBatch {
                 parts.append(.playback(action, app: app))
                 continue
             }
-            if let sound = try VideoSound.parse(item) {
+            var video = item
+            let named = video["app"] as? String == "YouTube"
+            if named { video.removeValue(forKey: "app") }
+            if let sound = try VideoSound.parse(video) {
                 guard list.count == 1 else { throw VNCUsageError("video sound must be a single step") }
-                parts.append(.videoSound(sound))
+                parts.append(.videoSound(sound, named: named))
                 continue
             }
             if item["action"] as? String == "seek", let number = item["at"] as? NSNumber {
                 let play = item["play"] as? NSNumber
-                guard list.count == 1, item.count == (play == nil ? 2 : 3),
+                guard list.count == 1, video.count == (play == nil ? 2 : 3),
                     CFGetTypeID(number) != CFBooleanGetTypeID(), let at = number as? Int, (0...Int(Int32.max)).contains(at),
                     play == nil || (at == 0 && CFGetTypeID(play!) == CFBooleanGetTypeID() && play == true)
                 else { throw VNCUsageError("seek to a whole time, optionally playing from zero, as a single step") }
-                parts.append(.seekTo(at, play: play != nil))
+                parts.append(.seekTo(at, play: play != nil, named: named))
                 continue
             }
             if item["action"] as? String == "seek" {
-                guard item.count == 2, let number = item["seconds"] as? NSNumber,
+                guard video.count == 2, let number = item["seconds"] as? NSNumber,
                     CFGetTypeID(number) != CFBooleanGetTypeID(), let seconds = number as? Int,
                     seconds != 0, (-secondsLeft...secondsLeft).contains(seconds) else {
                     throw VNCUsageError("seek takes signed whole seconds, up to 10 minutes per request")
                 }
                 try flush(before: index + 1)
                 secondsLeft -= abs(seconds)
-                parts.append(.seek(seconds: seconds))
+                parts.append(.seek(seconds: seconds, named: named))
                 continue
             }
             if item["action"] as? String == "wheel" {

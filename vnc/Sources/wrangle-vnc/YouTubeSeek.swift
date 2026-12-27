@@ -26,6 +26,23 @@ extension YouTube {
             self.end = end
         }
 
+        /// Hover can reveal the controls. Check the hit on the exact slider after the mouse arrives.
+        func jumpPoint(_ target: Double) -> (point: CGPoint, seconds: Double)? {
+            guard player.focused, player.isFront, let frame = ThisMac.frame(of: slider),
+                frame.width >= 200, frame.height > 0, frame.height < 60, end / frame.width <= 3 else { return nil }
+            // The left edge can be covered. Land on the nearest verified part, then step back.
+            for extra in stride(from: 0, through: target < 5 ? 15 : 0, by: 1) {
+                let seconds = target + Double(extra)
+                guard seconds < end else { return nil }
+                let x = frame.minX + min(frame.width - 1, max(1, frame.width * seconds / end))
+                for y in [frame.midY, frame.minY + 1, frame.maxY - 1] {
+                    let point = CGPoint(x: x, y: y)
+                    if let hit = ThisMac.hitElement(at: point), CFEqual(hit, slider) { return (point, seconds) }
+                }
+            }
+            return nil
+        }
+
         private static let attributes = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
                                          kAXEnabledAttribute, kAXMinValueAttribute, kAXMaxValueAttribute, kAXValueAttribute]
 
@@ -49,15 +66,18 @@ extension YouTube {
         }
     }
 
-    static func seek(_ seconds: Int, absolute: Bool = false, play: Bool = false) async throws -> Int32 {
-        let began = ContinuousClock.now
-        guard !ThisMac.nativeMenu().open, let player = singlePlayer() else {
-            WrangleVNC.output.err("No single YouTube video to seek in the browser windows; nothing pressed")
-            return LocalBatch.unfound
+    static func seek(_ seconds: Int, named: Bool, absolute: Bool = false, play: Bool = false) async throws -> Int32 {
+        guard !Seek.tooShort(seconds, absolute: absolute) else {
+            WrangleVNC.output.err("Skip at least three seconds; YouTube moves in five-second steps.")
+            return LocalBatch.unavailable
+        }
+        guard !ThisMac.nativeMenu().open, let player = singlePlayer(named: named) else {
+            WrangleVNC.output.err("Bring one YouTube video to the front; nothing pressed.")
+            return LocalBatch.unavailable
         }
         guard let timeline = Timeline(player), let start = timeline.position() else {
             WrangleVNC.output.err("YouTube seek slider unavailable or an ad is playing; nothing pressed")
-            return 1
+            return LocalBatch.unavailable
         }
         try ThisMac.checkFront()
         if absolute && Double(seconds) > timeline.end {
@@ -65,21 +85,64 @@ extension YouTube {
             return LocalBatch.unavailable
         }
         let plan = Seek(seconds: seconds, start: start, end: timeline.end, absolute: absolute)
-        // Reserve a margin for the final read and the button state check. AX calls are synchronous.
-        let deadline = began + plan.budget - .milliseconds(180)
-        guard plan.feasible, ContinuousClock.now < deadline else {
-            WrangleVNC.output.err("Too far to seek in time; nothing pressed")
-            return LocalBatch.unfound
+        guard plan.feasible else {
+            WrangleVNC.output.err("YouTube can move at most 20 minutes at a time; nothing pressed.")
+            return LocalBatch.unavailable
         }
+        guard play || abs(plan.target - start) >= 3 else {
+            WrangleVNC.output.err("The target is under three seconds away; nothing pressed.")
+            return LocalBatch.unavailable
+        }
+        // Watch for a moving maximum before sending even the first increment.
+        try await ThisMac.pause(1.1)
+        let playing = player.offered == .pause
+        guard let checked = timeline.position(),
+            let maximum = NamedElements.copy(timeline.slider, kAXMaxValueAttribute) as? Double,
+            plan.stable(position: checked, maximum: maximum, playing: playing),
+            player.current() == player.offered else {
+            WrangleVNC.output.err("YouTube's timeline changed or is live; nothing pressed.")
+            return LocalBatch.unavailable
+        }
+        let deadline = ContinuousClock.now + plan.budget
         ThisMac.limitAccessibility(to: 0.1)
         defer { ThisMac.limitAccessibility(to: nil) }
-        var position = start
+        var position = checked
         func uncertain() -> Int32 {
             WrangleVNC.output.err("YouTube seek not confirmed (\(start) → \(position)s). Do not try again.")
             return LocalBatch.unconfirmed
         }
-        // Short bursts avoid waiting for a decoded frame for every five seconds. Never
-        // overlap bursts: allow lagging updates to settle before accounting for lost steps.
+        var home: CGPoint?
+        if plan.steps >= 6, let (point, landing) = timeline.jumpPoint(plan.target), abs(landing - checked) > 5 {
+            home = CGEvent(source: nil)?.location
+            var verified = false
+            do {
+                try await ThisMac.click(at: point, right: false, count: 1) {
+                    guard let current = timeline.position(), (checked...checked + (playing ? 1 : 0)).contains(current),
+                        player.isFront, let live = ThisMac.frame(of: timeline.slider), live.contains(point),
+                        abs((point.x - live.minX) * timeline.end / live.width - landing) <= 3,
+                        let hit = ThisMac.hitElement(at: point), CFEqual(hit, timeline.slider)
+                    else { throw VNCTransportError("The slider moved.") }
+                    verified = true
+                    return true
+                }
+            } catch {
+                if verified { return uncertain() }
+                WrangleVNC.output.err("Cannot verify YouTube’s seek slider at that point; nothing pressed.")
+                return LocalBatch.unavailable
+            }
+            repeat {
+                try? await ThisMac.pause(0.04)
+                guard let value = timeline.position(), ContinuousClock.now < deadline else { return uncertain() }
+                position = value
+                if abs(value - landing) <= 3 { break }
+                guard (checked...checked + (playing ? 2 : 0)).contains(value) else { return uncertain() }
+            } while true
+            try? await ThisMac.pause(0.09)
+            guard let settled = timeline.position(), (position...position + (playing ? 1 : 0)).contains(settled)
+            else { return uncertain() }
+            position = settled
+        }
+        // Read back each five-second step. Never steer back after an unexplained jump.
         var corrected = false
         while !plan.reached(position) {
             let forward = position < plan.target
@@ -87,28 +150,26 @@ extension YouTube {
             corrected = forward != (start < plan.target)
             let previous = position
             let action = forward ? kAXIncrementAction : kAXDecrementAction
-            let count = corrected ? 1 : plan.burst(from: previous)
-            guard (try? ThisMac.checkFront()) != nil else { return uncertain() }
-            for _ in 0..<count {
-                guard ContinuousClock.now < deadline,
-                    AXUIElementPerformAction(timeline.slider, action as CFString) == .success else { return uncertain() }
-            }
-            let stall = min(deadline, ContinuousClock.now + .milliseconds(1600))
-            var changed = ContinuousClock.now
+            guard (try? ThisMac.checkFront()) != nil, named || player.isFront,
+                ContinuousClock.now < deadline,
+                AXUIElementPerformAction(timeline.slider, action as CFString) == .success else { return uncertain() }
+            // Leave WebKit a quiet interval to publish the new value before another full AX walk.
+            let stall = min(deadline, ContinuousClock.now + .seconds(3))
+            try? await ThisMac.pause(0.04)
+            ThisMac.leavePreview(home)
+            home = nil
             repeat {
-                guard ContinuousClock.now < stall else { return uncertain() }
-                guard let value = timeline.position() else { return uncertain() }
-                if value != position { changed = .now }
+                guard ContinuousClock.now < stall, let value = timeline.position() else { return uncertain() }
                 position = value
-                let progress = forward ? value - previous : previous - value
-                if plan.reached(value) || progress >= Double(count * 5 - 1) { break }
-                if progress >= 3 && changed.duration(to: .now) >= .milliseconds(300) { break }
-                try? await ThisMac.pause(0.012)
+                if plan.explains(value, from: previous, forward: forward, playing: playing) { break }
+                guard (previous...previous + (playing ? 2 : 0)).contains(value) else { return uncertain() }
+                try? await ThisMac.pause(0.25)
             } while true
             if plan.reached(position) && position != timeline.end {
                 // A buffered update can be followed by another; verify before declaring success.
                 try? await ThisMac.pause(0.09)
-                guard let settled = timeline.position() else { return uncertain() }
+                guard let settled = timeline.position(),
+                    (position...position + (playing ? 1 : 0)).contains(settled) else { return uncertain() }
                 position = settled
                 if plan.target == 0 && position <= 1 && player.offered == .pause { break }
             }

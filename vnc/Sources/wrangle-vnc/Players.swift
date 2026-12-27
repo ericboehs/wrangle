@@ -25,20 +25,19 @@ enum Players {
             }
         }
         var videos: [YouTube.Player] = []
-        if target == nil || target == .youtube {
-            guard let found = YouTube.players(for: action, until: deadline) else {
+        var apps = target == .youtube ? [] : MusicPlayer.running(target)
+        if let front = apps.first(where: { $0.process.processIdentifier == ThisMac.expected }) {
+            apps = [front]
+        } else if target == nil || target == .youtube {
+            guard let found = YouTube.players(until: deadline) else {
                 return .explain("Could not check all browser windows; nothing pressed")
             }
             videos = found
         }
-        var candidates = videos.map { Playback.Candidate(.youtube, $0.offered, focused: $0.focused) }
-        var apps: [MusicPlayer] = []
-        if target != .youtube, videos.isEmpty || (action == .pause && videos.first?.focused != true) {
-            apps = MusicPlayer.running(target)
-            candidates += apps.map { $0.candidate }
-        }
+        if videos.first?.focused == true { apps = [] }
+        let candidates = videos.map { Playback.Candidate(.youtube, $0.offered, focused: $0.focused) } + apps.map(\.candidate)
         guard ContinuousClock.now < deadline else { return .explain("Player check timed out; nothing pressed") }
-        switch action.decide(candidates) {
+        switch action.decide(candidates, named: target != nil) {
         case .missing:
             if let target, target != .youtube {
                 return .explain(target == .either ? "Neither Music nor Spotify is running" : "\(target.rawValue) is not running")

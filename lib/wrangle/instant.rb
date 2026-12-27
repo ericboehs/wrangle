@@ -105,11 +105,12 @@ module Wrangle
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
     # front: the app the first step acts in, when it is known, or a callable that finds it out when that matters.
-    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil)
+    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil, watch: nil)
       @here = here
       @mac = (mac || here) && !linux
       @linux = linux
       @front = front
+      @watch = watch
       @launcher = launcher || ("super+space" if mac)
     end
 
@@ -186,16 +187,12 @@ module Wrangle
         [{ "action" => verb == "pause" ? "pause" : "play", "app" => app }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
-      else SeekPhrase.read(phrase) || (video_request(phrase) if @alone)
+      else SeekPhrase.read(phrase, alone: @alone, focused: @watch) || (VideoSound.read(phrase) if @alone)
       end
     end
 
     def transport_click(phrase)
       clicked(phrase == "press pause" ? "click pause" : "click play") if @alone
-    end
-
-    def video_request(phrase)
-      SeekPhrase.absolute(phrase) || VideoSound.read(phrase)
     end
 
     def unknown(part)

@@ -42,7 +42,12 @@ enum YouTube {
 
         /// Check the live parent chain too: a page can move a control during a walk.
         func current() -> Playback? {
-            belongs(button) ? Node(button)?.offered : nil
+            (focused && !isFront) || !belongs(button, inMovie: true) ? nil : Node(button)?.offered
+        }
+
+        var isFront: Bool {
+            guard let front = NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)) else { return false }
+            return CFEqual(front, window)
         }
 
         func unique(_ text: String, key: String) -> AXUIElement? {
@@ -90,18 +95,24 @@ enum YouTube {
     private struct Unread: Error {}
 
     /// The watch page a window shows, nil when it shows none. Only what is around it is walked, so this is quick on any page.
-    private static func page(in window: AXUIElement, until deadline: ContinuousClock.Instant) throws -> (AXUIElement, URL)? {
+    private static func page(in window: AXUIElement, until deadline: ContinuousClock.Instant, focused: Bool) throws -> (AXUIElement, URL)? {
         var found: (AXUIElement, URL)?
         var stack = [window]
         var remaining = 1500
         while let element = stack.popLast() {
             guard remaining > 0, ContinuousClock.now < deadline, let node = Node(element),
-                node.role != kAXSheetRole, node.role != "AXDialog" else { throw Unread() }
+                node.role != kAXSheetRole, node.role != "AXDialog" else {
+                if focused && found == nil { return nil }
+                throw Unread()
+            }
             remaining -= 1
             guard node.role == "AXWebArea" else { stack += node.children; continue }
             var value: CFTypeRef?
             let read = AXUIElementCopyAttributeValue(element, kAXURLAttribute as CFString, &value)
-            guard read == .success, let url = value as? URL else { throw Unread() }
+            guard read == .success, let url = value as? URL else {
+                if focused && found == nil { return nil }
+                throw Unread()
+            }
             guard Playback.watchPage(url) else { continue }
             guard found == nil else { throw Unread() }
             found = (element, url)
@@ -112,9 +123,12 @@ enum YouTube {
     /// The browser's own search, as VoiceOver uses it: a page with its comments has thousands of elements to walk.
     /// It looks into embedded documents too, so a second player anywhere is seen, and `current` tells whose it is.
     private static func find(in window: AXUIElement, of app: AXUIElement, until deadline: ContinuousClock.Instant,
-                             requirePlayer: Bool = true) throws -> Player? {
-        guard let role = NamedElements.copy(window, kAXRoleAttribute) as? String else { throw Unread() }
-        guard role == kAXWindowRole, let (page, url) = try page(in: window, until: deadline) else { return nil }
+                             focused: Bool = false) throws -> Player? {
+        guard let role = NamedElements.copy(window, kAXRoleAttribute) as? String else {
+            if focused { return nil }
+            throw Unread()
+        }
+        guard role == kAXWindowRole, let (page, url) = try page(in: window, until: deadline, focused: focused) else { return nil }
         let limit = 20
         var player: Player?
         for text in Playback.searches {
@@ -130,7 +144,8 @@ enum YouTube {
                 player = Player(app: app, window: window, page: page, button: button, url: url, offered: offered)
             }
         }
-        if requirePlayer && player == nil { throw Unread() }
+        guard player != nil else { throw Unread() }
+        player?.focused = focused
         return player
     }
 
@@ -138,16 +153,15 @@ enum YouTube {
         let pid = ThisMac.expected
         guard Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        guard let window = NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)) else { throw Unread() }
-        return try find(in: window, of: app, until: deadline, requirePlayer: false)
+        guard let window = NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)) else { return nil }
+        return try find(in: window, of: app, until: deadline, focused: true)
     }
 
     /// The players in all windows of the browsers that run. A tab that is not shown has none.
-    static func players(for action: Playback, until deadline: ContinuousClock.Instant) -> [Player]? {
-        if var here = try? focused(until: deadline), action == .play || here.offered == .pause {
-            here.focused = true
-            return [here]
-        }
+    static func players(until deadline: ContinuousClock.Instant) -> [Player]? {
+        do {
+            if let here = try focused(until: deadline) { return [here] }
+        } catch { return nil }
         return everywhere(until: deadline)
     }
 
@@ -167,10 +181,15 @@ enum YouTube {
     }
 
     /// Unlike pause, a seek must never pick the first of several paused videos.
-    static func singlePlayer() -> Player? {
+    static func singlePlayer(named: Bool) -> Player? {
         ThisMac.limitAccessibility()
         guard !ThisMac.checkOnly, SystemDialogs.find(front: ThisMac.expected) == nil, ThisMac.menuWindows().isEmpty else { return nil }
-        guard let found = everywhere(until: .now + .seconds(1)), let index = Seek.choose(found.map(\.offered)) else { return nil }
+        let deadline = ContinuousClock.now + .seconds(1)
+        if !named {
+            guard let here = try? focused(until: deadline), here.current() == here.offered else { return nil }
+            return here
+        }
+        guard let found = players(until: deadline), let index = Seek.choose(found.map(\.offered)) else { return nil }
         let player = found[index]
         return player.current() == player.offered ? player : nil
     }

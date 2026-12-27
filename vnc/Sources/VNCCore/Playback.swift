@@ -33,24 +33,27 @@ public enum Playback: String, Sendable {
     }
 
     /// Input is already restricted to the requested apps. An unreadable running app is not proof of silence.
-    public func decide(_ players: [Candidate]) -> Decision {
-        let videos = players.indices.filter { players[$0].target == .youtube }
-        if self == .play, !videos.isEmpty {
-            if let index = videos.first(where: { players[$0].focused }) { return .use(index) }
-            return videos.count == 1 ? .use(videos[0]) : .missing
-        }
-        let playing = players.indices.filter { players[$0].offered == .pause }
-        if self == .pause, let front = playing.first(where: { players[$0].focused }) { return .use(front) }
-        if self == .play, players.count > 1 { return .explain("Which app should play: Spotify or Music?") }
-        if let unknown = players.first(where: { $0.offered == nil }) {
+    public func decide(_ players: [Candidate], named: Bool = false) -> Decision {
+        if let front = players.firstIndex(where: { $0.focused }) { return .use(front) }
+        if self == .pause, let unknown = players.first(where: { $0.offered == nil }) {
             return .explain("Cannot tell whether \(unknown.target.rawValue) is playing; nothing pressed")
         }
-        if playing.count > 1 {
-            let names = playing.map { players[$0].target.rawValue }.joined(separator: ", ")
-            return .explain("Playing: \(names). Which should I pause?")
+        let choices = players.indices.filter {
+            self == .pause ? players[$0].offered == .pause : named || players[$0].offered != nil
         }
-        guard let index = playing.first ?? players.indices.first else { return .missing }
-        return .use(index)
+        guard let first = choices.first else {
+            if players.isEmpty { return .missing }
+            return .explain(self == .pause ? "Nothing is playing." : "Cannot read the player controls; nothing pressed.")
+        }
+        if choices.count == 1 { return .use(first) }
+        var names: [String] = []
+        for index in choices {
+            let name = players[index].target.rawValue
+            if !names.contains(name) { names.append(name) }
+        }
+        if names.count == 1 { return .explain("Bring the \(names[0]) window you want to the front.") }
+        let options = names.map { "\"\(rawValue) \($0)\"" }.joined(separator: " or ")
+        return .explain("Say \(options).")
     }
 
     /// A plain click remains a click unless the focused window is a verified watch page.

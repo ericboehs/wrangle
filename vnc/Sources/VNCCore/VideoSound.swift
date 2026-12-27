@@ -4,6 +4,13 @@ public enum VideoSound: Equatable, Sendable {
     case muted(Bool)
     case volume(Int)
 
+    public var hint: String {
+        switch self {
+        case .muted(let mute): return "Say \"\(mute ? "mute" : "unmute") the video\"."
+        case .volume(let points): return "Say \"turn \(points < 0 ? "down" : "up") YouTube\"."
+        }
+    }
+
     public static func parse(_ item: [String: Any]) throws -> VideoSound? {
         switch item["action"] as? String {
         case "mute", "unmute":

@@ -50,6 +50,10 @@ enum ThisMac {
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
+        if arguments == ["--watch-front"] {
+            expected = frontmost()
+            return YouTube.singlePlayer(named: false) == nil ? LocalBatch.unavailable : 0
+        }
         // For the agent's guard: the name of the app in front, as every check here spells it. Needs no permission.
         if arguments == ["--front-name"] {
             let pid = frontmost()
@@ -207,17 +211,17 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
-            case .videoSound(let sound):
+            case .videoSound(let sound, let named):
                 if expected == 0 { expected = frontmost() }
-                let status = try await YouTube.sound(sound)
+                let status = try await YouTube.sound(sound, named: named)
                 if status != 0 { return status }
-            case .seekTo(let at, let play):
+            case .seekTo(let at, let play, let named):
                 if expected == 0 { expected = frontmost() }
-                let status = try await YouTube.seek(at, absolute: true, play: play)
+                let status = try await YouTube.seek(at, named: named, absolute: true, play: play)
                 if status != 0 { return status }
-            case .seek(let seconds):
+            case .seek(let seconds, let named):
                 if expected == 0 { expected = frontmost() }
-                let status = try await YouTube.seek(seconds)
+                let status = try await YouTube.seek(seconds, named: named)
                 if status != 0 { return status == LocalBatch.unfound && index > 0 ? 1 : status }
             case .playback(let action, let target):
                 if expected == 0 { expected = frontmost() }
@@ -2519,6 +2523,11 @@ enum ThisMac {
         }
     }
 
+    /// Leave the seek preview before checking the clock, unless the user took the mouse.
+    static func leavePreview(_ home: CGPoint?) {
+        if let home, !mouse.isTheUsers, (try? checkFront()) != nil { move(to: home) }
+    }
+
     private static func move(to point: CGPoint) {
         precondition(!checkOnly, "--check-only never sends")
         mouse.put(at: point)
@@ -2533,7 +2542,7 @@ enum ThisMac {
     /// `sure` throws when what is under the point is not what was checked, and is false when that took long enough for
     /// the other checks to be made again.
     /// `arrived`: the mouse is there already, and has been long enough for the page to answer.
-    private static func click(at point: CGPoint, right: Bool, count: Int, arrived: Bool = false,
+    static func click(at point: CGPoint, right: Bool, count: Int, arrived: Bool = false,
                               sure: () async throws -> Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left

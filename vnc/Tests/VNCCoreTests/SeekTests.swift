@@ -27,8 +27,23 @@ final class SeekTests: XCTestCase {
         }
         let plan = Seek(seconds: 150, start: 53, end: 600, absolute: true)
         XCTAssertEqual(plan.target, 150)
-        XCTAssertEqual(plan.budget, .seconds(3))
-        XCTAssertFalse(Seek(seconds: 0, start: 500, end: 600, absolute: true).feasible)
+        XCTAssertEqual(plan.budget, .milliseconds(3900))
+        XCTAssertTrue(Seek(seconds: 0, start: 1200, end: 1500, absolute: true).feasible)
+        XCTAssertFalse(Seek(seconds: 0, start: 1201, end: 1500, absolute: true).feasible)
+        XCTAssertEqual(try LocalBatch.parse(#"[{"action":"seek","at":0,"app":"YouTube"}]"#),
+                       [.seekTo(0, play: false, named: true)])
+        XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"seek","seconds":10,"app":"Music"}]"#))
+    }
+
+    func testBeforeFirstPress() {
+        XCTAssertTrue(Seek.tooShort(-2, absolute: false))
+        XCTAssertTrue(Seek.tooShort(1, absolute: false))
+        XCTAssertFalse(Seek.tooShort(3, absolute: false))
+        XCTAssertFalse(Seek.tooShort(0, absolute: true))
+        let plan = Seek(seconds: 45, start: 100, end: 350)
+        XCTAssertFalse(plan.stable(position: 101, maximum: 351, playing: true))
+        XCTAssertFalse(plan.stable(position: 130, maximum: 350, playing: true))
+        XCTAssertTrue(plan.stable(position: 101, maximum: 350, playing: true))
     }
 
     func testBoundsAndStepBudget() {
@@ -40,15 +55,15 @@ final class SeekTests: XCTestCase {
         let back = Seek(seconds: -12, start: 6, end: 80)
         XCTAssertEqual(back.steps, 2)
         XCTAssertTrue(back.reached(0))
-        XCTAssertEqual(forward.burst(from: 20), 2)
-        XCTAssertEqual(forward.burst(from: 59), 1)
-        XCTAssertEqual(forward.burst(from: 64), 0)
-        XCTAssertEqual(forward.burst(from: 70), 1)
+        XCTAssertTrue(forward.explains(25, from: 20, forward: true, playing: false))
+        XCTAssertFalse(forward.explains(65, from: 20, forward: true, playing: true))
+        XCTAssertFalse(back.explains(40, from: 6, forward: false, playing: false))
         XCTAssertTrue(back.report(0).contains("start"))
         XCTAssertFalse(back.reached(6))
         let nearEnd = Seek(seconds: 120, start: 79, end: 80)
         XCTAssertEqual(nearEnd.steps, 1)
-        XCTAssertTrue(nearEnd.report(80).contains("end"))
+        XCTAssertEqual(nearEnd.target, 75)
+        XCTAssertTrue(nearEnd.report(75).contains("end"))
         XCTAssertFalse(nearEnd.reached(79))
         XCTAssertEqual(Seek(seconds: -2, start: 2, end: 80).steps, 0)
         XCTAssertEqual(Seek(seconds: 13, start: 2, end: 80).seconds, 15)

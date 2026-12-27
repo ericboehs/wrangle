@@ -5,7 +5,7 @@ require "wrangle/instant"
 
 class SeekPhraseTest < Minitest::Test
   def test_directions_and_durations
-    rules = Wrangle::Instant.new(here: true)
+    rules = Wrangle::Instant.new(here: true, watch: -> { true })
     { "forward 45" => 45, "back 45" => -45,
       "skip forward 45 seconds" => 45, "skip ahead thirty seconds" => 30, "skip 10 seconds" => 10,
       "fast forward two minutes" => 120, "go forward a minute" => 60, "go back 10 seconds" => -10,
@@ -20,11 +20,10 @@ class SeekPhraseTest < Minitest::Test
   end
 
   def test_absolute_video_time
-    rules = Wrangle::Instant.new(here: true, front: "Notes")
+    rules = Wrangle::Instant.new(here: true, front: "Safari", watch: -> { true })
     { "go to 2:30" => 150, "skip to 2 30" => 150, "jump to 2.30" => 150, "skip to two thirty" => 150,
       "jump to 1:02:03" => 3723, "skip to two minutes thirty" => 150, "go to minute five" => 300,
-      "skip to the 10 minute mark" => 600, "start from the beginning" => 0, "start over" => 0,
-      "restart the video" => 0, "go to the beginning of the video" => 0 }.each do |phrase, at|
+      "skip to the 10 minute mark" => 600, "start from the beginning" => 0, "start over" => 0 }.each do |phrase, at|
       assert_equal [{ "action" => "seek", "at" => at }], rules.steps("Okay, could you #{phrase}, please?")
     end
     assert_equal [{ "action" => "seek", "at" => 0, "play" => true }], rules.steps("play it from the beginning")
@@ -34,6 +33,21 @@ class SeekPhraseTest < Minitest::Test
     rescue Wrangle::Instant::NotUnderstood
       next
     end
+  end
+
+  def test_away_from_a_watch_page
+    rules = Wrangle::Instant.new(here: true, front: "Safari", watch: -> { false })
+    ["start over", "start from the beginning", "go to 10 30", "go back 2 minutes", "skip 30 seconds"].each do |phrase|
+      refute rules.steps(phrase).any? { _1["action"] == "seek" }, phrase
+    rescue Wrangle::Instant::NotUnderstood
+      next
+    end
+    ["restart the video", "go to the beginning of the video", "start YouTube from the beginning"].each do |phrase|
+      assert_equal [{ "action" => "seek", "app" => "YouTube", "at" => 0 }], rules.steps(phrase)
+    end
+    assert_equal [{ "action" => "seek", "app" => "YouTube", "seconds" => 30 }],
+                 rules.steps("skip 30 seconds on YouTube")
+    assert_equal [{ "action" => "seek", "app" => "YouTube", "at" => 150 }], rules.steps("skip the video to 2:30")
   end
 
   def test_only_whole_local_time_requests

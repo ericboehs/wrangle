@@ -13,6 +13,8 @@ final class VideoSoundTests: XCTestCase {
         XCTAssertEqual(try LocalBatch.parse(#"[{"action":"mute"}]"#, guarded: true), [.videoSound(.muted(true))])
         XCTAssertEqual(try LocalBatch.parse(#"[{"action":"unmute"}]"#), [.videoSound(.muted(false))])
         XCTAssertEqual(try LocalBatch.parse(#"[{"action":"volume","points":-20}]"#), [.videoSound(.volume(-20))])
+        XCTAssertEqual(try LocalBatch.parse(#"[{"action":"mute","app":"YouTube"}]"#), [.videoSound(.muted(true), named: true)])
+        XCTAssertEqual(VideoSound.muted(true).hint, "Say \"mute the video\".")
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"mute"},{"action":"play"}]"#))
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"volume","points":100}]"#))
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"mute","app":"Zoom"}]"#))

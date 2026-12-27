@@ -43,11 +43,14 @@ extension YouTube {
         }
     }
 
-    static func sound(_ request: VideoSound) async throws -> Int32 {
-        guard !ThisMac.nativeMenu().open, let player = singlePlayer(), let controls = SoundControls(player),
-            let muted = controls.muted() else {
-            WrangleVNC.output.err("No single YouTube video with accessible sound controls; nothing pressed")
-            return LocalBatch.unfound
+    static func sound(_ request: VideoSound, named: Bool) async throws -> Int32 {
+        guard !ThisMac.nativeMenu().open, let player = singlePlayer(named: named) else {
+            WrangleVNC.output.err(named ? "Bring one YouTube video to the front; nothing pressed." : request.hint)
+            return LocalBatch.unavailable
+        }
+        guard let controls = SoundControls(player), let muted = controls.muted() else {
+            WrangleVNC.output.err("YouTube sound controls unavailable; nothing pressed.")
+            return LocalBatch.unavailable
         }
         func uncertain() -> Int32 {
             WrangleVNC.output.err("YouTube sound change not confirmed. Do not try again.")
@@ -62,6 +65,7 @@ extension YouTube {
         case .muted(let wanted):
             let state = wanted ? "muted" : "unmuted"
             guard wanted != muted else { print("YouTube is already \(state)"); return 0 }
+            guard named || player.isFront else { WrangleVNC.output.err(request.hint); return LocalBatch.unavailable }
             guard AXUIElementPerformAction(controls.button, kAXPressAction as CFString) == .success else { return uncertain() }
             let deadline = ContinuousClock.now + .milliseconds(600)
             repeat {
@@ -77,14 +81,15 @@ extension YouTube {
         case .volume(let points):
             guard let slider = controls.slider, var level = controls.level() else {
                 WrangleVNC.output.err("YouTube volume slider unavailable; nothing pressed")
-                return LocalBatch.unfound
+                return LocalBatch.unavailable
             }
             if muted && points < 0 { print("YouTube is already muted"); return 0 }
             let action = points > 0 ? kAXIncrementAction : kAXDecrementAction
             let target = min(100, max(0, level + points))
             for _ in 0..<(abs(points) / 5) {
                 if level == target { break }
-                guard AXUIElementPerformAction(slider, action as CFString) == .success else { return uncertain() }
+                guard (try? ThisMac.checkFront()) != nil, named || player.isFront,
+                    AXUIElementPerformAction(slider, action as CFString) == .success else { return uncertain() }
                 let deadline = ContinuousClock.now + .milliseconds(400)
                 var now = level
                 repeat {

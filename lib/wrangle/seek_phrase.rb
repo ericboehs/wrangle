@@ -10,14 +10,31 @@ module Wrangle
 
     module_function
 
-    def read(phrase)
+    VIDEO = /(?:the (?:youtube )?video|youtube)/
+
+    def read(phrase, alone:, focused:)
+      words = phrase.sub(/\A(skip|rewind|fast[ -]forward|jump|start|play|restart|go) #{VIDEO}(?= |\z)/, '\1')
+                    .sub(/ (?:on|in|of) #{VIDEO}\z/, "")
+      named = words != phrase
+      return if !named && ["restart", "go to the beginning", "play from the beginning"].include?(words)
+
+      steps = relative(words) || (absolute(words) if alone)
+      return unless steps && (named || focused&.call)
+
+      seconds = steps.first["seconds"]
+      raise Instant::Never, "skip between 1 second and 10 minutes" if seconds && !(1..600).cover?(seconds.abs)
+
+      steps.first["app"] = "YouTube" if named
+      steps
+    end
+
+    def relative(phrase)
       phrase = "skip #{phrase} seconds" if phrase.match?(/\A(?:forward|back) \d{1,3}\z/)
       match = REQUEST.match(phrase) or return
       return if !match[:time] && ["skip", "go forward", "go back"].include?(match[:verb])
 
       seconds = match[:time] ? duration(match[:time]) : 10
       return unless seconds
-      raise Instant::Never, "skip between 1 second and 10 minutes" unless (1..600).cover?(seconds)
 
       seconds = -seconds if match[:verb].end_with?("back", "rewind")
       [{ "action" => "seek", "seconds" => seconds }]
@@ -25,9 +42,9 @@ module Wrangle
 
     def absolute(phrase)
       case phrase
-      when "start from the beginning", "start over", "restart the video", "go to the beginning of the video"
+      when "start from the beginning", "start over", "restart", "go to the beginning"
         [{ "action" => "seek", "at" => 0 }]
-      when "play it from the beginning"
+      when "play it from the beginning", "play from the beginning"
         [{ "action" => "seek", "at" => 0, "play" => true }]
       when /\A(?:skip|go|jump) to (.+)\z/
         seconds = timestamp(Regexp.last_match(1)) or return

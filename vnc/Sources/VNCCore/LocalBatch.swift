@@ -11,7 +11,7 @@ public enum LocalPart: Equatable, Sendable {
     case wheel(WheelMove, by: Double?, number: Int)
     case select(TextSelection, number: Int)
     case place(Placement, number: Int)
-    case playback(Playback)
+    case playback(Playback, app: Playback.Target? = nil)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -45,6 +45,9 @@ public enum LocalBatch {
     /// The exit status when no app has a name that was to be opened: nothing was opened or sent. It may be something on
     /// the screen, as in "go to billing".
     public static let noApp: Int32 = 8
+
+    /// No press: a choice or unavailable named player the agent cannot resolve.
+    public static let unavailable: Int32 = 10
 
     /// The exit status when a player's button was pressed and nothing shows whether that worked. It is never pressed again.
     public static let unconfirmed: Int32 = 9
@@ -120,9 +123,13 @@ public enum LocalBatch {
         }
         for (index, item) in list.enumerated() {
             if let action = (item["action"] as? String).flatMap(Playback.init) {
-                guard item.count == 1 else { throw VNCUsageError("play and pause take no arguments") }
+                let name = item["app"] as? String
+                let app = name == "Apple Music" ? Playback.Target.music : name.flatMap(Playback.Target.init)
+                guard item.count == (app == nil ? 1 : 2) else {
+                    throw VNCUsageError("play and pause take only an optional app: YouTube, Spotify, Music or the music")
+                }
                 try flush(before: index + 1)
-                parts.append(.playback(action))
+                parts.append(.playback(action, app: app))
                 continue
             }
             if item["action"] as? String == "wheel" {

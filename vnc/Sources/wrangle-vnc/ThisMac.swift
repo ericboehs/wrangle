@@ -206,15 +206,18 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
-            case .playback(let action):
+            case .playback(let action, let target):
                 if expected == 0 { expected = frontmost() }
-                switch nativeMenu().open ? .nothingPressed : try await YouTube.perform(action) {
+                switch try await Players.perform(action, target: target) {
                 case .done: break
+                case .explain(let message):
+                    WrangleVNC.output.err(message)
+                    return LocalBatch.unavailable
                 case .nothingPressed:
-                    WrangleVNC.output.err("No single YouTube video to \(action.rawValue) in the browser windows; nothing pressed")
+                    WrangleVNC.output.err("No single player to \(action.rawValue); nothing pressed")
                     return index == 0 ? LocalBatch.unfound : 1
                 case .unconfirmed:
-                    WrangleVNC.output.err("Pressed \(action.rawValue) on YouTube, but its button did not change. Do not try again.")
+                    WrangleVNC.output.err("Sent \(action.rawValue), but the player did not confirm it. Do not try again.")
                     return LocalBatch.unconfirmed
                 }
             case .place(let to, _):

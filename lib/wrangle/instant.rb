@@ -175,8 +175,15 @@ module Wrangle
       return unless @here && @mac
 
       case phrase
-      when "pause the video", "pause the youtube video", "pause youtube" then [{ "action" => "pause" }]
-      when "play the video", "resume the video", "play the youtube video" then [{ "action" => "play" }]
+      when /\A(pause|play|resume) (the video|the youtube video|youtube|spotify|apple music|music|the music|the song)\z/
+        verb, target = Regexp.last_match.captures
+        app = case target
+              when "the video", "the youtube video", "youtube" then "YouTube"
+              when "spotify" then "Spotify"
+              when "music", "apple music" then "Music"
+              else "the music"
+              end
+        [{ "action" => verb == "pause" ? "pause" : "play", "app" => app }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
       end

@@ -55,7 +55,7 @@ public struct Plan: Equatable, Sendable {
                 let verb = button == "right" ? "Right-click" : count == 2 ? "Double-click" : "Click"
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
                 return "\(verb) \(which)“\(says ?? "")”"
-            case "play", "pause": return "\(action.capitalized) the video"
+            case "play", "pause": return [action.capitalized, app].compactMap { $0 }.joined(separator: " ")
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
             case "place":

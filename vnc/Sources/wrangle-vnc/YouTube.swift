@@ -34,10 +34,11 @@ enum YouTube {
         }
     }
 
-    @MainActor private struct Player {
+    @MainActor struct Player {
         let app, window, page, button: AXUIElement
         let url: URL
         let offered: Playback
+        var focused = false
 
         /// Check the live parent chain too: a page can move a control during a walk.
         func current() -> Playback? {
@@ -69,8 +70,7 @@ enum YouTube {
     private struct Unread: Error {}
 
     /// The watch page a window shows, nil when it shows none. Only what is around it is walked, so this is quick on any page.
-    private static func page(in window: AXUIElement) throws -> (AXUIElement, URL)? {
-        let deadline = ContinuousClock.now + .milliseconds(250)
+    private static func page(in window: AXUIElement, until deadline: ContinuousClock.Instant) throws -> (AXUIElement, URL)? {
         var found: (AXUIElement, URL)?
         var stack = [window]
         var remaining = 1500
@@ -81,8 +81,8 @@ enum YouTube {
             guard node.role == "AXWebArea" else { stack += node.children; continue }
             var value: CFTypeRef?
             let read = AXUIElementCopyAttributeValue(element, kAXURLAttribute as CFString, &value)
-            guard [.success, .noValue, .attributeUnsupported].contains(read) else { throw Unread() }
-            guard let url = value as? URL, Playback.watchPage(url) else { continue }
+            guard read == .success, let url = value as? URL else { throw Unread() }
+            guard Playback.watchPage(url) else { continue }
             guard found == nil else { throw Unread() }
             found = (element, url)
         }
@@ -91,9 +91,9 @@ enum YouTube {
 
     /// The browser's own search, as VoiceOver uses it: a page with its comments has thousands of elements to walk.
     /// It looks into embedded documents too, so a second player anywhere is seen, and `current` tells whose it is.
-    private static func find(in window: AXUIElement, of app: AXUIElement) throws -> Player? {
+    private static func find(in window: AXUIElement, of app: AXUIElement, until deadline: ContinuousClock.Instant) throws -> Player? {
         guard let role = NamedElements.copy(window, kAXRoleAttribute) as? String else { throw Unread() }
-        guard role == kAXWindowRole, let (page, url) = try page(in: window) else { return nil }
+        guard role == kAXWindowRole, let (page, url) = try page(in: window, until: deadline) else { return nil }
         let limit = 20
         var player: Player?
         for text in Playback.searches {
@@ -113,65 +113,27 @@ enum YouTube {
     }
 
     /// The players in all windows of the browsers that run. A tab that is not shown has none.
-    /// `all`: every window was read, so nothing plays that is not among them.
-    private static func everywhere() -> (players: [Player], all: Bool) {
-        let deadline = ContinuousClock.now + .seconds(1)
+    static func players(for action: Playback, until deadline: ContinuousClock.Instant) -> [Player]? {
+        let pid = ThisMac.expected
+        if Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) {
+            let app = AXUIElementCreateApplication(pid)
+            if let window = NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)),
+                var here = try? find(in: window, of: app, until: deadline), action == .play || here.offered == .pause {
+                here.focused = true
+                return [here]
+            }
+        }
         var players: [Player] = []
-        var all = true
         for browser in NSWorkspace.shared.runningApplications where Browsers.isKnown(browser.bundleIdentifier) {
             let app = AXUIElementCreateApplication(browser.processIdentifier)
-            guard ContinuousClock.now < deadline else { return (players, false) }
-            guard let windows = NamedElements.copy(app, kAXWindowsAttribute) as? [AXUIElement] else { all = false; continue }
+            guard let windows = NamedElements.copy(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
             for window in windows {
-                guard ContinuousClock.now < deadline else { return (players, false) }
-                do { if let player = try find(in: window, of: app) { players.append(player) } } catch { all = false }
+                guard ContinuousClock.now < deadline else { return nil }
+                do {
+                    if let player = try find(in: window, of: app, until: deadline) { players.append(player) }
+                } catch { return nil }
             }
         }
-        return (players, all)
-    }
-
-    enum Outcome { case done, nothingPressed, unconfirmed }
-
-    /// Only `nothingPressed` is safe to hand over. After AXPress even an error is uncertain delivery, never a miss.
-    static func perform(_ action: Playback) async throws -> Outcome {
-        let pid = ThisMac.expected
-        ThisMac.limitAccessibility()
-        guard !ThisMac.checkOnly, SystemDialogs.find(front: pid) == nil, ThisMac.menuWindows().isEmpty else { return .nothingPressed }
-        let app = AXUIElementCreateApplication(pid)
-        let here = Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
-            ? NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)).flatMap { try? find(in: $0, of: app) } : nil
-        var players = here.map { [$0] } ?? []
-        var chosen = Playback.choose(action, among: players.map(\.offered))
-        // Not in the window in front, or paused there already: another one may be the one that is heard.
-        if here == nil || (action == .pause && here?.offered == .play) {
-            let found = everywhere()
-            players = found.players
-            chosen = Playback.choose(action, among: players.map(\.offered), all: found.all)
-        }
-        guard let chosen else { return .nothingPressed }
-        let player = players[chosen]
-        var actions: CFArray?
-        guard AXUIElementCopyActionNames(player.button, &actions) == .success,
-            (actions as? [String])?.contains(kAXPressAction) == true,
-            player.current() == player.offered,
-            !ThisMac.strict || !ThisMac.refuses([kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
-                NamedElements.copy(player.button, $0) as? String
-            }) else { return .nothingPressed }
-        try ThisMac.checkFront()
-        let state = action == .play ? "playing" : "paused"
-        guard player.offered == action else {
-            print("YouTube is already \(state)")
-            return .done
-        }
-        let deadline = ContinuousClock.now + .seconds(1)
-        _ = AXUIElementPerformAction(player.button, kAXPressAction as CFString)
-        while ContinuousClock.now < deadline {
-            if let now = player.current(), now != action {
-                print("YouTube is \(state)")
-                return .done
-            }
-            try await ThisMac.pause(0.025)
-        }
-        return .unconfirmed
+        return ContinuousClock.now < deadline ? players : nil
     }
 }

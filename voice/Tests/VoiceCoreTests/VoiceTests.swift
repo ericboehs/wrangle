@@ -1,6 +1,14 @@
 import Testing
 import VoiceCore
 
+@Test func closedMenuPlan() throws {
+    let note = try Plan(request: "choose File > New Note", batch: #"[{"action":"choose","menu":"File","says":"New Note"}]"#, app: "Notes")
+    #expect(note.summary == "Choose “File” > “New Note”")
+    #expect(!note.risky)
+    let remove = try Plan(request: "choose Edit > Delete", batch: #"[{"action":"choose","menu":"Edit","says":"Delete"}]"#, app: "Notes")
+    #expect(remove.risky)
+}
+
 @Test func cleanup() {
     #expect(clean("  Open calculator, then type 12 +7.\n") == "Open calculator, then type 12 +7")
     #expect(clean("Go to github.com.") == "Go to github.com")
@@ -19,7 +27,7 @@ private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", 
 @Test func playbackNamesOnlyTheRequestedPlayer() throws {
     let p = try plan(#"[{"action":"pause","app":"Spotify"},{"action":"play"}]"#)
     #expect(p.summary == "Pause Spotify\nPlay")
-    #expect(p.startsWithPlayback)
+    #expect(p.offersAgent)
     #expect(!Plan.handsOver(10, direct: true))
 }
 

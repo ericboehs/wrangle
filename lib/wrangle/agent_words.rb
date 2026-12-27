@@ -6,6 +6,7 @@ module Wrangle
     def words(step)
       case step["action"]
       when "click" then click_words(step)
+      when "choose" then "Choose “#{step["menu"]}” > “#{step["says"]}”"
       when "key" then key_words(step["key"])
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
       when "open" then "Open #{[step["url"], step["app"]].compact.join(" in ")}"

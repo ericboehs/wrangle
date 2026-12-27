@@ -7,6 +7,7 @@ require "json"
 require "digest"
 require_relative "agent_ai_apps"
 require_relative "agent_clipboard"
+require_relative "agent_search"
 require_relative "agent_dialogs"
 require_relative "agent_menus"
 require_relative "clipboard_words"
@@ -19,6 +20,7 @@ module Wrangle
   # Apps match by name or by bundle identifier, which stays the same in every language.
   class AgentGuard
     include AgentClipboard
+    include AgentSearch
     include AgentAiApps
     include AgentMenus
     extend AgentWords
@@ -138,7 +140,7 @@ module Wrangle
       checked(request).then { |steps| look + strict(*steps) + ["--batch", JSON.generate(steps.map(&:step))] }
     end
 
-    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, keyword_init: true)
+    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, :clear_text, keyword_init: true)
 
     # Each step from `from` on, with what about it needs the user's yes (empty when nothing), the app it acts in,
     # and whether Select All was in effect before it. Anything never allowed refuses the whole rest at once.
@@ -258,14 +260,16 @@ module Wrangle
 
     def check_all(steps, selected)
       app = [@front, @bundle]
-      @selected = selected.nil? ? @run&.selected : selected
+      @searches = @run&.searches.to_i
+      start_selection(selected)
       steps.map do |step|
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         before = @selected
         @reasons = []
         check(step, *app)
-        check_selection(step)
-        Checked.new(step:, asks: @reasons, app: app.first, bundle: app.last, selected: before || false)
+        check_selection(step, *app)
+        Checked.new(step:, asks: @reasons, app: app.first, bundle: app.last, selected: before || false,
+                    clear_text: @clear_text)
       end
     end
 
@@ -286,9 +290,7 @@ module Wrangle
     def check(step, app, bundle)
       refuse("cannot control #{app}") if blocked?(app, bundle)
       case step["action"]
-      when "click"
-        check_click(step, finder?(app, bundle))
-        check_ai_click(step, app, bundle)
+      when "click", "choose" then check_target(step, app, bundle)
       when "key" then check_key(step["key"], app, bundle)
       when "type" then check_typing(step["text"], app, bundle)
       when "open" then check_open(step)
@@ -302,7 +304,7 @@ module Wrangle
 
     def check_key(combo, app, bundle)
       *held, key = combo.split("+")
-      refuse("unsafe shortcut: #{combo}") if never_key?(combo)
+      refuse("unsafe shortcut: #{combo}") if forbidden_shortcut?(combo, app, bundle)
       check_clipboard(combo)
       ask("#{combo} may quit or send") if unsafe_key?(combo)
       ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
@@ -317,12 +319,7 @@ module Wrangle
       refuse("in Finder #{combo} opens the selected file")
     end
 
-    # Include formatted card numbers and even the start of a private key, not only a complete block.
-    def unsaid_secret?(text)
-      return false if said?(text)
-
-      text.match?(/(?<!\d)(?:\d[-.\p{Zs}]?){12,18}\d(?!\d)|-----BEGIN [A-Z ]*PRIVATE KEY/i) || Secrets.find(text).any?
-    end
+    def unsaid_secret?(text) = !said?(text) && sensitive?(text)
 
     # Match whole words only, not a single character or a fragment of a longer name.
     def said?(text)
@@ -354,14 +351,16 @@ module Wrangle
 
     def check_open(step)
       return refuse("cannot open #{step["app"]}") if step["app"] && (blocked?(step["app"]) || store?(step["app"]))
-      return unless step["url"]
 
-      uri = URI.parse(step["url"])
+      url = step["url"] or return
+
+      uri = URI.parse(url)
       refuse("only http and https addresses") unless %w[http https].include?(uri.scheme&.downcase)
-      refuse("an address with a user name") if uri.userinfo || step["url"].include?("@")
-      ask("an address with ? or # can carry what is on screen away") if uri.query || uri.fragment ||
-                                                                        step["url"].match?(/[?#]/)
-      check_site(step["url"])
+      refuse("an address with a user name") if uri.userinfo || url.include?("@")
+      return if allow_search?(url)
+
+      ask("an address with ? or # can carry what is on screen away") if uri.query || uri.fragment || url.match?(/[?#]/)
+      check_site(url)
     rescue URI::Error
       refuse("not an address")
     end

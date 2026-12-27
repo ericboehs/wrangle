@@ -36,6 +36,7 @@ enum ThisMac {
     private static var afterRightClick = false
     /// With --said: the user's own words hold the name the agent clicks, so it may be a press.
     static var said = false
+    static var clearText = false
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
     /// The whole request is one plain click by its words.
@@ -96,6 +97,7 @@ enum ThisMac {
             if flag == "--check-only" { checkOnly = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
             if flag == "--said" { said = true; continue }
+            if flag == "--clear-text" { clearText = true; continue }
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
             if flag == "--no-groups" { NamedElements.groups = false; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard"].contains(flag), !args.isEmpty else {
@@ -138,11 +140,12 @@ enum ThisMac {
             return 0
         }
         var parts = try LocalBatch.parse(batch, guarded: strict)
+        let choosing = if case .choose = parts[0] { true } else { false }
         if checkOnly {
             // Only an agent run's one step, in the app already in front: nothing to open, hide, scroll or save.
             let steps: Int? = parts.count == 1 ? { if case .steps(let steps, _) = parts[0] { steps.count } else { nil } }() : nil
             guard FocusGuard.checkOnlyUsable(strict: strict, pinned: pinned, app: app != nil, waivers: allowedAsks.count,
-                                             shot: shot != nil, steps: steps)
+                                             shot: shot != nil, steps: choosing ? 1 : steps)
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
         }
         guard !NamedElements.bySound || (!strict && allowedAsks.isEmpty && LocalBatch.mayGoBySound(parts)) else {
@@ -164,7 +167,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place, .playback, .seek, .seekTo, .videoSound:
+        case .steps, .wheel, .select, .place, .playback, .seek, .seekTo, .videoSound, .choose:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -190,7 +193,7 @@ enum ThisMac {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
-        if let app, pinned {
+        if let app, pinned || choosing {
             expected = frontmost()
             guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
                 throw VNCTransportError("\(app) is no longer in front")
@@ -211,6 +214,10 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
+            case .choose(let choice):
+                if expected == 0 { expected = frontmost() }
+                let result = try choose(choice)
+                if result != 0 || checkOnly { return result }
             case .videoSound(let sound, let named):
                 if expected == 0 { expected = frontmost() }
                 let status = try await YouTube.sound(sound, named: named)
@@ -270,6 +277,7 @@ enum ThisMac {
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
+                if !choosing { guard case .playback = parts.last else { throw error } }
                 switch parts.last {
                 case .playback, .seek, .seekTo, .videoSound: break
                 default: if !playerClick { throw error }
@@ -769,7 +777,7 @@ enum ThisMac {
         let lines: [OCRLine]
         if !picturedMenus.isEmpty {
             lines = try await readMenu(frame)
-        } else if agentClick, SystemDialogs.shown == nil, let old = seen.first,
+        } else if agentClick, !keepPictureBounds, SystemDialogs.shown == nil, let old = seen.first,
                   let band = AgentPicture.changedBand(old.frame, frame, lines: old.lines, margin: Int(40 * scale)) {
             let same = old.lines.filter { $0.y + $0.h <= band.y || $0.y >= band.y + band.height }
             let fresh = try await WrangleVNC.recognizeText(frame.cropped(to: band))
@@ -1295,7 +1303,7 @@ enum ThisMac {
         attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
 
-    private static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
+    static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
 
     /// What an element says of itself. A text field's value is the user's own text, not a command.
     /// In a dialog a text role's value is read too: a read-only text area may hold the message.
@@ -1497,6 +1505,17 @@ enum ThisMac {
         }
     }
 
+    private static func canClear(_ focused: AXUIElement?) -> Bool {
+        guard let focused else { return false }
+        var writable = DarwinBoolean(false)
+        let editable = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &writable) == .success
+            && writable.boolValue && (attribute(focused, kAXEnabledAttribute) as? Bool != false) // Notes omits AXEnabled.
+        let names = fieldNames(focused)
+        return !AgentPointer.namesSecret(names) && !FocusGuard.isTerminal(names) && FocusGuard.canClear(
+            role: role(focused), editable: editable, password: isPassword(focused),
+            bundle: NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
+    }
+
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
     private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false,
@@ -1509,6 +1528,10 @@ enum ThisMac {
         limitAccessibility()
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
         let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
+        // A yes only waives the selection question, never the normal Delete refusals below.
+        if clearText, input == .erase, !allowedAsks.contains(FocusGuard.clearReason), !canClear(focused) {
+            throw AskFirst(FocusGuard.clearReason)
+        }
         if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map { texts(of: $0) } ?? [],
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
@@ -1613,7 +1636,7 @@ enum ThisMac {
 
     /// The agent's copy, cut or paste: never in a password field, a cut or a paste only in a text field that is not
     /// the address field, and a paste of a clipboard marked secret only after a yes to just that.
-    private static func clipboardReasons(_ clip: ClipboardKey) throws -> [String?] {
+    static func clipboardReasons(_ clip: ClipboardKey) throws -> [String?] {
         try checkNoPassword()
         let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
         if focused.map(isPassword) == true {
@@ -1627,7 +1650,7 @@ enum ThisMac {
     }
 
     /// A plain paste never goes into a password field either.
-    private static func checkPasteTarget() throws {
+    static func checkPasteTarget() throws {
         try checkNoPassword()
         let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
         if focused.map(isPassword) == true {
@@ -1652,7 +1675,7 @@ enum ThisMac {
     }
 
     /// Asks once about every reason not already said yes to.
-    private static func askAll(_ reasons: [String]) throws {
+    static func askAll(_ reasons: [String]) throws {
         let open = FocusGuard.unwaived(reasons, allowed: allowedAsks)
         guard !open.isEmpty else { return }
         if let sounded = NamedElements.sounded {
@@ -1737,7 +1760,7 @@ enum ThisMac {
     /// For a press of the agent's on the control in `box`: all that is checked before a click of its, by the text of the
     /// screen level with the control. A reason to ask leaves it to the mouse way, which asks; what is refused throws, as
     /// there. Reading took a moment, so the screen must still look the same there. Returns the check for right before.
-    static func checkAround(_ box: CGRect, _ step: VNCBatchStep) async throws -> () throws -> Void {
+    static func checkAround(_ box: CGRect, _ step: VNCBatchStep, toolbar: AXUIElement? = nil) async throws -> () throws -> Void {
         let picture = try await capture()
         guard display.contains(box), let area = PressRules.surroundings(
             of: box.offsetBy(dx: -origin.x, dy: -origin.y), scale: scale, width: picture.width, height: picture.height)
@@ -1761,16 +1784,22 @@ enum ThisMac {
         let inside = box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -2, dy: -2)
         guard case .click(.says(let words), _, _) = step.action, VNCSays.places(query: words, in: onScreen).contains(where: {
             inside.contains(CGPoint(x: (Double($0.x) + Double($0.w) / 2) / scale, y: (Double($0.y) + Double($0.h) / 2) / scale))
-        }) else { throw PressDecline.notWritten }
+        }) || (toolbar != nil && VNCSays.places(query: words, in: onScreen).isEmpty) else { throw PressDecline.notWritten }
         guard try await preInput(step, to: target).isEmpty else { throw PressDecline.asks }
         // A cursor that blinks level with it is no other text: read again, twice and no more.
         for last in [false, true] {
-            let now = try await capture(only: area)
+            let now = try await keepPictureBounds ? capture(only: wholeScreen).cropped(to: area) : capture(only: area)
             if ClickEffect.alike(known, now) { break }
             guard !last, try await read(now).map(\.text) == lines.map(\.text) else { throw PressDecline.changed }
             known = now
         }
-        return { try checkControl(at: point, askable: true) }
+        return {
+            try checkControl(at: point, askable: true)
+            if let toolbar {
+                guard let hit = hitElement(at: point), CFEqual(hit, toolbar), frame(of: toolbar) == box,
+                      attribute(toolbar, kAXEnabledAttribute) as? Bool == true else { throw PressDecline.changed }
+            }
+        }
     }
 
     // MARK: Open menus
@@ -1869,7 +1898,7 @@ enum ThisMac {
     }
 
     /// A menu item that pastes or auto-fills (by title, or a Command-V shortcut) asks.
-    private static func pasteMenuReason(_ item: AXUIElement) -> String? {
+    static func pasteMenuReason(_ item: AXUIElement) -> String? {
         FocusGuard.pasteMenuReason(role: role(item), title: attribute(item, kAXTitleAttribute) as? String,
                                    commandChar: attribute(item, kAXMenuItemCmdCharAttribute) as? String,
                                    modifiers: (attribute(item, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue)
@@ -1985,6 +2014,17 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
+            // Only Notes needs it so far: elsewhere an icon's inner picture may answer for the button, which the mouse accepts.
+            if keepPictureBounds, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
+               picturedMenus.isEmpty, let picked = NamedElements.picked {
+                do {
+                    switch try await pressToolbar(picked, step: step) {
+                    case .pressed(let note, _): remark = note; lap("toolbar press"); return
+                    case .turnedOff, .mouse(.changed), .mouse(.covered): throw changed
+                    case .mouse(let why): lap("not a toolbar press: \(why.rawValue)")
+                    }
+                } catch is PressDecline { throw changed }
+            }
             showingTarget = false
             if strict { isDown = false }
             defer { if showingTarget && !isDown { pointer.rest() } }
@@ -2196,6 +2236,14 @@ enum ThisMac {
                                       width: box.width / scale, height: box.height / scale))
         }
         var protectedTitle = title(in: onScreen)
+        let full = agent && keepPictureBounds && picturedMenus.isEmpty
+        var sampled: Framebuffer?
+        func takeStrip() async throws -> Framebuffer {
+            guard full else { return try await capture(only: area) }
+            let whole = try await capture(only: wholeScreen)
+            sampled = whole
+            return whole.cropped(to: area)
+        }
         var known = first
         var usedPreview = false
         func preview(_ strip: Framebuffer) -> (video: CGRect, changes: CGRect)? {
@@ -2225,20 +2273,19 @@ enum ThisMac {
                     let whole = try await capture(only: wholeScreen)
                     lap("last look")
                     lastLook = (whole, lastLook?.picture ?? arrival.picture)
+                    if full { sampled = whole }
                     strip = whole.cropped(to: area)
                     // That takes a while, and a drawing may change unseen by accessibility: the strip once more, last.
                     if unchanged(strip) {
-                        strip = try await capture(only: area)
+                        strip = try await takeStrip()
                         lap("last strip")
                     }
                 } else {
-                    strip = try await capture(only: area)
+                    strip = try await takeStrip()
                 }
                 if unchanged(strip) { break }
                 if agent {
-                    let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: {
-                        try await capture(only: area)
-                    })
+                    let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: takeStrip)
                     if now.isSame { break }
                     if let unread = now.toRead { strip = unread }
                     if now.hasReturned {
@@ -2262,9 +2309,9 @@ enum ThisMac {
                 // not the old picture again while an insertion point blinks on and off.
                 let old = if agent { onScreen } else if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
                 texts = old
-                let fresh = try await WrangleVNC.recognizeText(strip)
+                let fresh = try await WrangleVNC.recognizeText(sampled ?? strip)
                 lap("strip checked")
-                let placed = Close.placed(fresh, in: area)
+                let placed = sampled == nil ? Close.placed(fresh, in: area) : fresh
                 var agrees = ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
                                                   now: agent ? placed : fresh)
                 // A tooltip can arrive at the same time. Keep the full row check, leaving out only
@@ -2909,6 +2956,13 @@ enum ThisMac {
     }
 
     static func capture() async throws -> Framebuffer { try frame(of: try await picture()) }
+
+    /// Notes composites its translucent sidebar differently for a short sourceRect, even in a still window.
+    /// Vision also reads its trash icon as an extra letter on a crop. Keep both capture and OCR bounds
+    /// unchanged between looks, including when the only change is the insertion point in the editor.
+    private static var keepPictureBounds: Bool {
+        strict && NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.Notes"
+    }
 
     /// A part of what the last picture showed, as it is now.
     private static func capture(only area: Framebuffer.Rect) async throws -> Framebuffer {

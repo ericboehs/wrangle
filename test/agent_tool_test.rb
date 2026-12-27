@@ -89,6 +89,15 @@ class AgentToolTest < Minitest::Test
     assert(@calls.all? { strict?(_1) && _1.include?("--require-front") })
   end
 
+  def test_an_unconfirmed_menu_command_is_never_repeated
+    front = %w[Notes com.apple.Notes]
+    @run.pin(*front)
+    @answers << ["", "not confirmed", Status.new(9)]
+    assert_equal 9, run_tool("choose File > New Note", front:).first
+    assert_equal 2, run_tool("choose File > New Note", front:).first
+    assert_equal 1, @calls.size
+  end
+
   # this-mac has no check-only for an address: it is asked about on the guard's word, and still runs after a yes.
   def test_an_address_is_asked_about_without_a_check_only_run_and_runs_after_a_yes
     request = "open https://example.org/?q=1"

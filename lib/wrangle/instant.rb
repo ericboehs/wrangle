@@ -50,7 +50,8 @@ module Wrangle
     }.freeze
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
-      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "up" => "Up", "down" => "Down",
+      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "forward delete" => "Delete",
+      "up" => "Up", "down" => "Down",
       "left" => "Left", "right" => "Right", "home" => "Home", "end" => "End",
       "page up" => "Page_Up", "page down" => "Page_Down"
     }.freeze
@@ -166,7 +167,8 @@ module Wrangle
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
       playback(phrase.sub(/[.?!]+\z/, "")) || tab(phrase) || named_key(phrase) || placed(phrase) ||
-        pressed(phrase) || typed(part) || clicked(part) || selected(part) || hidden(part) ||
+        pressed(phrase) || typed(part) || clicked(part) || (@here && @mac && MenuPhrase.steps(part, alone: @alone)) ||
+        selected(part) || hidden(part) ||
         opened(part.delete_suffix(".")) || unknown(part)
     end
 
@@ -264,6 +266,8 @@ module Wrangle
       key = KEY_NAMES[last] || (last if last&.match?(/\A(?:[a-z0-9]|f(?:[1-9]|1[0-2]))\z/))
       return unless key && held.all?
 
+      # A Mac keyboard's own delete key.
+      key = "BackSpace" if @mac && last == "delete"
       key = key.upcase if key.match?(/\Af\d/)
       [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
     end

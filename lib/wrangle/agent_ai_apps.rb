@@ -15,9 +15,15 @@ module Wrangle
     # What the Mac tool looks for in the button a click really lands on: the label "tests" is found in "Run tests" too.
     # Only a click or a key that presses a button gets the wider list there, so moving around and typing do not ask.
     def strict(*checked)
-      return self.class::STRICT unless checked.any? { ai_press?(_1) }
+      extra = checked.any?(&:clear_text) ? ["--clear-text"] : []
+      patterns = [self.class::RISK]
+      patterns << "\\b(?:#{AI_APPROVAL_WORDS.join("|")})\\b" if checked.any? { ai_press?(_1) }
+      if checked.any? { _1.step["action"] == "choose" }
+        patterns << self.class::LABELS.source << "(?x:#{AgentMenus::ALWAYS.source})"
+      end
+      return self.class::STRICT + extra if patterns.one?
 
-      ["--refuse-text", "(?i)(?:#{self.class::RISK}|\\b(?:#{AI_APPROVAL_WORDS.join("|")})\\b)"]
+      ["--refuse-text", "(?i)(?:#{patterns.join("|")})", *extra]
     end
 
     private
@@ -26,7 +32,8 @@ module Wrangle
       return false unless listed?(AI_APPS, checked.app, checked.bundle)
 
       step = checked.step
-      step["action"] == "click" || (step["action"] == "key" && step["key"].match?(/(?:\A|\+)(?:Return|space)\z/)) ||
+      %w[click choose].include?(step["action"]) ||
+        (step["action"] == "key" && step["key"].match?(/(?:\A|\+)(?:Return|space)\z/)) ||
         (step["action"] == "type" && newline?(step["text"]))
     end
 

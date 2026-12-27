@@ -13,7 +13,7 @@ module Wrangle
     # How the Mac tool ends the line of a step that showed nothing (VNCBatchReport.nothingChanged).
     NOTHING_CHANGED = ", but nothing on the screen changed"
     ASK = 4
-    CHECKABLE = %w[click key type].freeze
+    CHECKABLE = %w[click choose key type].freeze
     # Not a failure: the user is speaking. Told apart from 0 so no later step runs.
     PAUSED = 6
     # From this-mac: the words are nowhere on the screen, or in several places. Nothing was clicked.
@@ -77,7 +77,7 @@ module Wrangle
       return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
       err, status, asked = answered(guard, checked, approved)
-      follow_menu(checked.step, status.exitstatus)
+      follow_menu(checked.step, status.exitstatus, err)
       # Nothing was sent when it asks, and what the user is saying may change the request.
       return paused(index) if asked && @run.held?
       return ask(guard, checked, index, (checked.asks + still_open(approved, asked) + asked).uniq) if asked
@@ -111,11 +111,14 @@ module Wrangle
 
     # After a right click the next click may pick in a menu that a page draws, which nothing but this tells the Mac
     # tool. One that failed may have been sent all the same.
-    def follow_menu(step, code)
+    def follow_menu(step, code, err)
       return @run.menu = false if step["key"] == "Escape" && @out.to_s.include?("the menu is closed")
       return unless %w[click open].include?(step["action"])
 
       if step["button"] == "right"
+        # This refusal is before mouse-down. Keep any earlier menu, but don't invent one for the next click.
+        return if code == 5 && err.chomp == "what is under the pointer changed; nothing was clicked"
+
         @run.menu = true unless [ASK, UNFOUND].include?(code)
       elsif code&.zero?
         @run.menu = false
@@ -167,19 +170,19 @@ module Wrangle
     end
 
     def mac(guard, checked, approved)
-      playback = %w[play pause seek mute unmute volume].include?(checked.step["action"])
-      @run.playback_pending = true if playback
+      once = %w[play pause seek mute unmute volume choose].include?(checked.step["action"])
+      @run.playback_pending = true if once
       begin
         err, status = send_step(guard, checked, approved)
       rescue SystemCallError
-        @run.playback_pending = false if playback # It never started.
+        @run.playback_pending = false if once # It never started.
         raise
       end
       # Killed (128 and up, or no status) it may have pressed too. Any other failure came before the press.
       code = status.exitstatus
       # A plain click can resolve to the focused watch page's transport in the Mac tool.
       @run.playback_pending = true if code == UNCONFIRMED
-      @run.playback_pending = false if playback && code && code != UNCONFIRMED && code < 128
+      @run.playback_pending = false if once && code && code != UNCONFIRMED && code < 128
       [err, status]
     end
 
@@ -187,12 +190,23 @@ module Wrangle
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
       said = said(guard, checked, waive)
-      out, err, status = tool(guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch)
+      args = guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch
+      out, err, status = dispatch(checked, args)
       $stdout.print(out)
       # The names of icons are the page's own words: never taken for what the tool says of a step.
       @out = out.gsub(/^icons .*$/, "")
       @run.unproven = name(checked) if said.any? && @out.include?(NOTHING_CHANGED)
       [err, status]
+    end
+
+    # A plan is checked several times. Spend a search only on dispatch, and remember only a successful Command-A.
+    def dispatch(checked, args)
+      @run.last_all = nil
+      @run.use_up_clear if checked.clear_text || %w[click choose open].include?(checked.step["action"])
+      @run.count_search if checked.asks.empty? && checked.step["url"]&.include?("?")
+      tool(args).tap do |_, _, status|
+        @run.last_all = [checked.app, checked.bundle] if status.success? && checked.step["key"] == "super+a"
+      end
     end
 
     def how_to_choose(step)
@@ -203,7 +217,7 @@ module Wrangle
 
     # A question and its yes last for one call only: whatever happens, both are gone afterwards.
     def take_pending(from)
-      refuse("the last player press was not confirmed; report it and stop") if @run.playback_pending
+      refuse("the last press was not confirmed; report it and stop") if @run.playback_pending
       pending = @run.take_pending
       return unless from
       return pending if pending && pending["from"] == from
@@ -229,6 +243,7 @@ module Wrangle
     end
 
     def ask(guard, step, index, reasons)
+      reasons |= [AgentClipboard::REPLACE_ALL] if step.clear_text
       question, detail = AgentGuard.question(step, reasons)
       refuse("too long to show the user in full; tell them to do it by hand") unless question
       nonce = SecureRandom.hex(16)

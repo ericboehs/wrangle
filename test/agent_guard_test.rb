@@ -359,7 +359,7 @@ class AgentGuardTest < Minitest::Test
             "press backspace", "press delete", "press shift+Return"]
     keys.each do |key|
       assert_match(/replaces the selected text/, asks(%(select "budget" then #{key}), "Notes").last.join, key)
-      assert_match(/replaces everything/, asks("select all then #{key}", "Notes").last.join, key)
+      assert_match(/replaces everything/, asks("select all then #{key}", "Notes", spoken: "select all").last.join, key)
       blocked(%(select "budget" then #{key}), "Notes")
     end
     ["press Right", "press shift+End", "press alt+Left", "press Escape", "press ctrl+Tab", "press cmd+s"].each do |key|

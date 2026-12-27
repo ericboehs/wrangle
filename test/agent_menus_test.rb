@@ -154,6 +154,26 @@ class AgentMenusTest < Minitest::Test
     [input, user].each(&:close)
   end
 
+  def test_closed_menu_uses_exact_words_and_reads_the_window
+    ["choose File > New Note", "choose New Note from the File menu", 'choose "File" > "New Note"'].each do |words|
+      assert_equal 0, act(words, words)
+      args = @calls.last
+      assert_includes args, "--require-front"
+      assert_includes args, "--shot"
+      refute_includes args, "--said"
+      assert_equal [{ "action" => "choose", "menu" => "File", "says" => "New Note" }],
+                   JSON.parse(args.fetch(args.index("--batch") + 1))
+    end
+  end
+
+  def test_risky_menu_item_is_first_checked_without_pressing
+    @answers = [asks(pick("Edit", "Delete"))]
+    assert_equal 4, act("choose Edit > Delete", "choose Edit > Delete")
+    assert_includes @calls.first, "--check-only"
+    assert_includes @run.pending["detail"], "Choose “Edit” > “Delete”"
+    assert_includes @run.pending["reasons"], pick("Edit", "Delete")
+  end
+
   def test_escape_that_closed_the_menu_ends_the_state
     @run.menu = true
     act("press escape", "press escape")
@@ -179,6 +199,20 @@ class AgentMenusTest < Minitest::Test
     act("right click Rose", ROSE)
     @answers = [["", "changed", Status.new(5)]]
     act("click Pin", ROSE)
+    assert @run.menu
+  end
+
+  def test_pointer_change_before_right_mouse_down_does_not_invent_a_menu
+    refusal = ["", "what is under the pointer changed; nothing was clicked\n", Status.new(5)]
+    @answers = [refusal, ["", "", Status.new(0)], ["", "lost connection", Status.new(5)], refusal]
+    assert_equal 5, act("right click Rose", ROSE)
+    refute @run.menu
+    act("right click Lily", ROSE)
+    refute_includes @calls.last, "--after-right-click"
+    @run.menu = false
+    act("right click Rose", ROSE)
+    assert @run.menu
+    act("right click Lily", ROSE)
     assert @run.menu
   end
 

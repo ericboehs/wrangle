@@ -198,7 +198,6 @@ import Testing
             #expect(Replay.withoutStore(phrase, error: error) == .usual, "\(phrase)")
         }
         for phrase in ["remember that as go to billing", "remember that", "what do you remember"] {
-                       "what do you remember", "show go to billing", "forget go to billing", "show my avatar"] {
             #expect(Replay.withoutStore(phrase, error: error) == .say(error), "\(phrase)")
         }
         #expect(Replay.withoutStore("forget everything", error: error) == .forgetEverything)

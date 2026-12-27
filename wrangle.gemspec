@@ -32,6 +32,8 @@ Gem::Specification.new do |spec|
   spec.files = Dir["lib/**/*.rb", "lib/wrangle/*.jsonl", "lib/wrangle/js/*.js", "lib/wrangle/macos/*.swift",
                    "lib/wrangle/linux/*.py", "agent/extension.ts",
                    "voice/Package.swift", "voice/Package.resolved", "voice/Sources/**/*.swift",
+                   "voice/Sources/CEcho/**/*.{h,cc,c,inc,ipp}",
+                   "voice/Sources/CEcho/**/{AUTHORS,COPYING,LICENSE,PATENTS}",
                    "voice/Info.plist", "voice/*.entitlements",
                    "voice/*.icns", "voice/*.png",
                    "vnc/Package.swift", "vnc/Sources/**/*.swift",

@@ -4,6 +4,17 @@ Parts of the VNC client were written with the help of these projects. No file of
 
 The voice app (`wrangle voice`) builds with FluidAudio and downloads the Parakeet Ultra model; see the end.
 
+## File-tested echo filter
+
+`voice/Sources/CEcho/vendor` contains unmodified source subsets of
+[webrtc-audio-processing 2.1](https://freedesktop.org/software/pulseaudio/webrtc/)
+(Google and WebRTC contributors, BSD-3-Clause; see `COPYING`, `AUTHORS`, `webrtc/LICENSE`,
+`webrtc/PATENTS`, and `webrtc/common_audio/third_party/{ooura,spl_sqrt_floor}/LICENSE`)
+and [Abseil 20240722.1](https://github.com/abseil/abseil-cpp/releases/tag/20240722.1)
+(Apache-2.0; see `abseil-cpp-20240722.1/LICENSE` and `AUTHORS`). The licenses, patent grant,
+notices and source copyrights ship alongside those sources. Archive hashes and the linked
+source list are in `voice/Tests/EchoBench/build.sh` in the repository.
+
 ## zDesk
 
 <https://github.com/andrewtheguy/zdesk>: the byte formats of Apple's Screen Sharing clipboard messages, in

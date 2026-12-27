@@ -12,6 +12,7 @@ public enum LocalPart: Equatable, Sendable {
     case select(TextSelection, number: Int)
     case place(Placement, number: Int)
     case playback(Playback)
+    case choose(MenuChoice)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -119,6 +120,13 @@ public enum LocalBatch {
             pending = []
         }
         for (index, item) in list.enumerated() {
+            if item["action"] as? String == "choose" {
+                guard list.count == 1, item.count == 3, let menu = item["menu"] as? String, let title = item["says"] as? String,
+                      let choice = MenuChoice(menu: menu, item: title) else {
+                    throw VNCUsageError("choose takes one allowed app menu and one item, in a step by itself")
+                }
+                return [.choose(choice)]
+            }
             if let action = (item["action"] as? String).flatMap(Playback.init) {
                 guard item.count == 1 else { throw VNCUsageError("play and pause take no arguments") }
                 try flush(before: index + 1)

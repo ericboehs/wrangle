@@ -286,9 +286,7 @@ module Wrangle
     def check(step, app, bundle)
       refuse("cannot control #{app}") if blocked?(app, bundle)
       case step["action"]
-      when "click"
-        check_click(step, finder?(app, bundle))
-        check_ai_click(step, app, bundle)
+      when "click", "choose" then check_target(step, app, bundle)
       when "key" then check_key(step["key"], app, bundle)
       when "type" then check_typing(step["text"], app, bundle)
       when "open" then check_open(step)
@@ -302,7 +300,7 @@ module Wrangle
 
     def check_key(combo, app, bundle)
       *held, key = combo.split("+")
-      refuse("unsafe shortcut: #{combo}") if never_key?(combo)
+      refuse("unsafe shortcut: #{combo}") if forbidden_shortcut?(combo, app, bundle)
       check_clipboard(combo)
       ask("#{combo} may quit or send") if unsafe_key?(combo)
       ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)

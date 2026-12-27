@@ -6,9 +6,11 @@ require "json"
 require_relative "errors"
 require_relative "request_split"
 require_relative "scroll_phrase"
+require_relative "seek_phrase"
 require_relative "select_phrase"
 require_relative "spoken"
 require_relative "tab_phrase"
+require_relative "video_sound"
 
 module Wrangle
   # Plain requests that need no model: "next tab", "press ctrl+s", "click Save", "type \"hi\" then press
@@ -48,7 +50,8 @@ module Wrangle
     }.freeze
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
-      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "up" => "Up", "down" => "Down",
+      "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "forward delete" => "Delete",
+      "up" => "Up", "down" => "Down",
       "left" => "Left", "right" => "Right", "home" => "Home", "end" => "End",
       "page up" => "Page_Up", "page down" => "Page_Down"
     }.freeze
@@ -103,11 +106,12 @@ module Wrangle
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
     # front: the app the first step acts in, when it is known, or a callable that finds it out when that matters.
-    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil)
+    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil, watch: nil)
       @here = here
       @mac = (mac || here) && !linux
       @linux = linux
       @front = front
+      @watch = watch
       @launcher = launcher || ("super+space" if mac)
     end
 
@@ -123,6 +127,8 @@ module Wrangle
       @alone = parts.one?
       steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
+
+      raise Never, "skip at most 10 minutes per request" if steps.sum { _1.fetch("seconds", 0).abs } > 600
 
       steps
     end
@@ -171,11 +177,24 @@ module Wrangle
       return unless @here && @mac
 
       case phrase
-      when "pause the video", "pause the youtube video", "pause youtube" then [{ "action" => "pause" }]
-      when "play the video", "resume the video", "play the youtube video" then [{ "action" => "play" }]
+      when "press play", "press pause", "play the youtube video" then transport_click(phrase)
+      when /\A(pause|play|resume) (the video|the youtube video|youtube|spotify|apple music|music|the music|the song)\z/
+        verb, target = Regexp.last_match.captures
+        app = case target
+              when "the video", "the youtube video", "youtube" then "YouTube"
+              when "spotify" then "Spotify"
+              when "music", "apple music" then "Music"
+              else "the music"
+              end
+        [{ "action" => verb == "pause" ? "pause" : "play", "app" => app }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
+      else SeekPhrase.read(phrase, alone: @alone, focused: @watch) || (VideoSound.read(phrase) if @alone)
       end
+    end
+
+    def transport_click(phrase)
+      clicked(phrase == "press pause" ? "click pause" : "click play") if @alone
     end
 
     def unknown(part)
@@ -247,6 +266,8 @@ module Wrangle
       key = KEY_NAMES[last] || (last if last&.match?(/\A(?:[a-z0-9]|f(?:[1-9]|1[0-2]))\z/))
       return unless key && held.all?
 
+      # A Mac keyboard's own delete key.
+      key = "BackSpace" if @mac && last == "delete"
       key = key.upcase if key.match?(/\Af\d/)
       [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
     end

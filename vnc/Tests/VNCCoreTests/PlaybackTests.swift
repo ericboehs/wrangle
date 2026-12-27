@@ -28,6 +28,28 @@ final class PlaybackTests: XCTestCase {
         }
     }
 
+    func testOnlyPlainTransportClicksCanUseAFocusedWatchPage() throws {
+        for label in ["Play", "the play button", "play on YouTube"] {
+            XCTAssertEqual(Playback.frontClick(label), .play)
+        }
+        XCTAssertEqual(Playback.frontClick("Pause"), .pause)
+        XCTAssertNil(Playback.frontClick("play next"))
+        XCTAssertNil(Playback.frontClick("Play/Pause"))
+        let numbered = try LocalBatch.parse(#"[{"action":"click","says":"Play","number":2}]"#)
+        XCTAssertNil(Playback.frontClick(LocalBatch.loneClick(numbered)))
+        XCTAssertFalse(Playback.watchPage(URL(string: "https://www.youtube.com/results?search_query=play")!))
+    }
+
+    func testMusicControlsMustOfferOneExactAction() {
+        XCTAssertEqual(Playback.transport("Play"), .play)
+        XCTAssertEqual(Playback.transport("Pause"), .pause)
+        for label in [nil, "Play/Pause", "Play Pause", "Pause All", "Replay", "play"] {
+            XCTAssertNil(Playback.transport(label))
+        }
+        XCTAssertEqual(Playback.Target.music.bundle, "com.apple.Music")
+        XCTAssertEqual(Playback.Target.spotify.bundle, "com.spotify.client")
+    }
+
     func testTheOnePlayingIsPausedAndOnlyALoneOneIsStarted() {
         XCTAssertEqual(Playback.choose(.pause, among: [.play, .pause, .play]), 1)
         XCTAssertNil(Playback.choose(.pause, among: [.pause, .pause]))
@@ -43,9 +65,38 @@ final class PlaybackTests: XCTestCase {
         XCTAssertEqual(Playback.choose(.pause, among: [.play, .pause], all: false), 1)
     }
 
+    func testChoiceAcrossApps() {
+        let video = Playback.Candidate(.youtube, .pause)
+        let music = Playback.Candidate(.music, .pause)
+        let paused = Playback.Candidate(.spotify, .play)
+        XCTAssertEqual(Playback.pause.decide([paused, music, paused]), .use(1))
+        XCTAssertEqual(Playback.pause.decide([video, music]), .explain("Say \"pause YouTube\" or \"pause Music\"."))
+        XCTAssertEqual(Playback.pause.decide([video, .init(.music, .pause, focused: true)]), .use(1))
+        XCTAssertEqual(Playback.pause.decide([music, .init(.youtube, .pause, focused: true)]), .use(1))
+        XCTAssertEqual(Playback.pause.decide([paused, paused]), .explain("Nothing is playing."))
+        XCTAssertEqual(Playback.pause.decide([video, .init(.spotify, .play, focused: true)]), .use(1))
+        XCTAssertEqual(Playback.play.decide([video, .init(.music, nil, focused: true)]), .use(1))
+        XCTAssertEqual(Playback.play.decide([.init(.music, nil), video]), .use(1))
+        XCTAssertEqual(Playback.play.decide([.init(.music, nil)], named: true), .use(0))
+        XCTAssertEqual(Playback.pause.decide([]), .missing)
+        XCTAssertEqual(Playback.play.decide([paused]), .use(0))
+        XCTAssertEqual(Playback.play.decide([music]), .use(0))
+        XCTAssertEqual(Playback.play.decide([video, video]), .explain("Bring the YouTube window you want to the front."))
+        XCTAssertEqual(Playback.play.decide([video, music]), .explain("Say \"play YouTube\" or \"play Music\"."))
+        XCTAssertEqual(Playback.play.decide([music, paused]), .explain("Say \"play Music\" or \"play Spotify\"."))
+        XCTAssertEqual(Playback.play.decide([]), .missing)
+        XCTAssertEqual(Playback.pause.decide([video, .init(.music, nil)]),
+                       .explain("Cannot tell whether Music is playing; nothing pressed"))
+    }
+
     func testPlaybackIsASeparateStepEvenWhenGuarded() throws {
         XCTAssertEqual(try LocalBatch.parse(#"[{"action":"play"},{"action":"pause"}]"#, guarded: true),
                        [.playback(.play), .playback(.pause)])
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"pause","says":"Delete"}]"#))
+        XCTAssertEqual(try LocalBatch.parse(#"[{"action":"pause","app":"Spotify"}]"#, guarded: true),
+                       [.playback(.pause, app: .spotify)])
+        for value in [#""Notes""#, "false", "null", #""Spotify","wait":1"#] {
+            XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"play","app":\#(value)}]"#, guarded: true))
+        }
     }
 }

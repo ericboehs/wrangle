@@ -11,7 +11,10 @@ public enum LocalPart: Equatable, Sendable {
     case wheel(WheelMove, by: Double?, number: Int)
     case select(TextSelection, number: Int)
     case place(Placement, number: Int)
-    case playback(Playback)
+    case playback(Playback, app: Playback.Target? = nil)
+    case seek(seconds: Int, named: Bool = false)
+    case seekTo(Int, play: Bool, named: Bool = false)
+    case videoSound(VideoSound, named: Bool = false)
     case choose(MenuChoice)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
@@ -46,6 +49,9 @@ public enum LocalBatch {
     /// The exit status when no app has a name that was to be opened: nothing was opened or sent. It may be something on
     /// the screen, as in "go to billing".
     public static let noApp: Int32 = 8
+
+    /// No press: a choice or unavailable named player the agent cannot resolve.
+    public static let unavailable: Int32 = 10
 
     /// The exit status when a player's button was pressed and nothing shows whether that worked. It is never pressed again.
     public static let unconfirmed: Int32 = 9
@@ -104,6 +110,7 @@ public enum LocalBatch {
             throw VNCUsageError("--batch takes 1 to \(VNCBatch.maxSteps) steps")
         }
         var parts: [LocalPart] = []
+        var secondsLeft = 600
         var pending: [[String: Any]] = []
         func flush(before number: Int) throws {
             guard !pending.isEmpty else { return }
@@ -128,9 +135,41 @@ public enum LocalBatch {
                 return [.choose(choice)]
             }
             if let action = (item["action"] as? String).flatMap(Playback.init) {
-                guard item.count == 1 else { throw VNCUsageError("play and pause take no arguments") }
+                let name = item["app"] as? String
+                let app = name == "Apple Music" ? Playback.Target.music : name.flatMap(Playback.Target.init)
+                guard item.count == (app == nil ? 1 : 2) else {
+                    throw VNCUsageError("play and pause take only an optional app: YouTube, Spotify, Music or the music")
+                }
                 try flush(before: index + 1)
-                parts.append(.playback(action))
+                parts.append(.playback(action, app: app))
+                continue
+            }
+            var video = item
+            let named = video["app"] as? String == "YouTube"
+            if named { video.removeValue(forKey: "app") }
+            if let sound = try VideoSound.parse(video) {
+                guard list.count == 1 else { throw VNCUsageError("video sound must be a single step") }
+                parts.append(.videoSound(sound, named: named))
+                continue
+            }
+            if item["action"] as? String == "seek", let number = item["at"] as? NSNumber {
+                let play = item["play"] as? NSNumber
+                guard list.count == 1, video.count == (play == nil ? 2 : 3),
+                    CFGetTypeID(number) != CFBooleanGetTypeID(), let at = number as? Int, (0...Int(Int32.max)).contains(at),
+                    play == nil || (at == 0 && CFGetTypeID(play!) == CFBooleanGetTypeID() && play == true)
+                else { throw VNCUsageError("seek to a whole time, optionally playing from zero, as a single step") }
+                parts.append(.seekTo(at, play: play != nil, named: named))
+                continue
+            }
+            if item["action"] as? String == "seek" {
+                guard video.count == 2, let number = item["seconds"] as? NSNumber,
+                    CFGetTypeID(number) != CFBooleanGetTypeID(), let seconds = number as? Int,
+                    seconds != 0, (-secondsLeft...secondsLeft).contains(seconds) else {
+                    throw VNCUsageError("seek takes signed whole seconds, up to 10 minutes per request")
+                }
+                try flush(before: index + 1)
+                secondsLeft -= abs(seconds)
+                parts.append(.seek(seconds: seconds, named: named))
                 continue
             }
             if item["action"] as? String == "wheel" {

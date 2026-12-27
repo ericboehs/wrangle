@@ -36,6 +36,7 @@ enum ThisMac {
     private static var afterRightClick = false
     /// With --said: the user's own words hold the name the agent clicks, so it may be a press.
     static var said = false
+    static var clearText = false
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
     /// The whole request is one plain click by its words.
@@ -50,6 +51,10 @@ enum ThisMac {
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
+        if arguments == ["--watch-front"] {
+            expected = frontmost()
+            return YouTube.singlePlayer(named: false) == nil ? LocalBatch.unavailable : 0
+        }
         // For the agent's guard: the name of the app in front, as every check here spells it. Needs no permission.
         if arguments == ["--front-name"] {
             let pid = frontmost()
@@ -92,6 +97,7 @@ enum ThisMac {
             if flag == "--check-only" { checkOnly = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
             if flag == "--said" { said = true; continue }
+            if flag == "--clear-text" { clearText = true; continue }
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
             if flag == "--no-groups" { NamedElements.groups = false; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard"].contains(flag), !args.isEmpty else {
@@ -161,7 +167,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place, .playback, .choose:
+        case .steps, .wheel, .select, .place, .playback, .seek, .seekTo, .videoSound, .choose:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -194,6 +200,7 @@ enum ThisMac {
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
 
+        var playerClick = false
         for (index, part) in parts.enumerated() {
             opening = index == 0
             if pinned { try checkFront() }
@@ -211,15 +218,30 @@ enum ThisMac {
                 if expected == 0 { expected = frontmost() }
                 let result = try choose(choice)
                 if result != 0 || checkOnly { return result }
-            case .playback(let action):
+            case .videoSound(let sound, let named):
                 if expected == 0 { expected = frontmost() }
-                switch nativeMenu().open ? .nothingPressed : try await YouTube.perform(action) {
+                let status = try await YouTube.sound(sound, named: named)
+                if status != 0 { return status }
+            case .seekTo(let at, let play, let named):
+                if expected == 0 { expected = frontmost() }
+                let status = try await YouTube.seek(at, named: named, absolute: true, play: play)
+                if status != 0 { return status }
+            case .seek(let seconds, let named):
+                if expected == 0 { expected = frontmost() }
+                let status = try await YouTube.seek(seconds, named: named)
+                if status != 0 { return status == LocalBatch.unfound && index > 0 ? 1 : status }
+            case .playback(let action, let target):
+                if expected == 0 { expected = frontmost() }
+                switch try await Players.perform(action, target: target) {
                 case .done: break
+                case .explain(let message):
+                    WrangleVNC.output.err(message)
+                    return LocalBatch.unavailable
                 case .nothingPressed:
-                    WrangleVNC.output.err("No single YouTube video to \(action.rawValue) in the browser windows; nothing pressed")
+                    WrangleVNC.output.err("No single player to \(action.rawValue); nothing pressed")
                     return index == 0 ? LocalBatch.unfound : 1
                 case .unconfirmed:
-                    WrangleVNC.output.err("Pressed \(action.rawValue) on YouTube, but its button did not change. Do not try again.")
+                    WrangleVNC.output.err("Sent \(action.rawValue), but the player did not confirm it. Do not try again.")
                     return LocalBatch.unconfirmed
                 }
             case .place(let to, _):
@@ -227,6 +249,22 @@ enum ThisMac {
                 try await place(to)
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
+                if !checkOnly, !afterRightClick, misheard == nil, allowedAsks.isEmpty,
+                    let action = Playback.frontClick(lone),
+                    Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
+                    switch try await Players.perform(action, target: .youtube, focusedClick: true) {
+                    case .nothingPressed: break // Ordinary named click, including on non-watch pages.
+                    case .done:
+                        playerClick = true
+                        continue
+                    case .explain(let message):
+                        WrangleVNC.output.err(message)
+                        return LocalBatch.unavailable
+                    case .unconfirmed:
+                        WrangleVNC.output.err("YouTube did not confirm \(action.rawValue). Do not try again.")
+                        return LocalBatch.unconfirmed
+                    }
+                }
                 if try await run(part, before: Array(parts[(index + 1)...])) == false {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
@@ -240,6 +278,10 @@ enum ThisMac {
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
                 if !choosing { guard case .playback = parts.last else { throw error } }
+                switch parts.last {
+                case .playback, .seek, .seekTo, .videoSound: break
+                default: if !playerClick { throw error }
+                }
                 WrangleVNC.output.err("no picture: \(error)")
             }
         }
@@ -1463,6 +1505,17 @@ enum ThisMac {
         }
     }
 
+    private static func canClear(_ focused: AXUIElement?) -> Bool {
+        guard let focused else { return false }
+        var writable = DarwinBoolean(false)
+        let editable = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &writable) == .success
+            && writable.boolValue && (attribute(focused, kAXEnabledAttribute) as? Bool != false) // Notes omits AXEnabled.
+        let names = fieldNames(focused)
+        return !AgentPointer.namesSecret(names) && !FocusGuard.isTerminal(names) && FocusGuard.canClear(
+            role: role(focused), editable: editable, password: isPassword(focused),
+            bundle: NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
+    }
+
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
     private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false,
@@ -1475,6 +1528,10 @@ enum ThisMac {
         limitAccessibility()
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
         let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
+        // A yes only waives the selection question, never the normal Delete refusals below.
+        if clearText, input == .erase, !allowedAsks.contains(FocusGuard.clearReason), !canClear(focused) {
+            throw AskFirst(FocusGuard.clearReason)
+        }
         if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map { texts(of: $0) } ?? [],
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
@@ -2513,6 +2570,11 @@ enum ThisMac {
         }
     }
 
+    /// Leave the seek preview before checking the clock, unless the user took the mouse.
+    static func leavePreview(_ home: CGPoint?) {
+        if let home, !mouse.isTheUsers, (try? checkFront()) != nil { move(to: home) }
+    }
+
     private static func move(to point: CGPoint) {
         precondition(!checkOnly, "--check-only never sends")
         mouse.put(at: point)
@@ -2527,7 +2589,7 @@ enum ThisMac {
     /// `sure` throws when what is under the point is not what was checked, and is false when that took long enough for
     /// the other checks to be made again.
     /// `arrived`: the mouse is there already, and has been long enough for the page to answer.
-    private static func click(at point: CGPoint, right: Bool, count: Int, arrived: Bool = false,
+    static func click(at point: CGPoint, right: Bool, count: Int, arrived: Bool = false,
                               sure: () async throws -> Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let button: CGMouseButton = right ? .right : .left

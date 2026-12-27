@@ -24,6 +24,13 @@ import VoiceCore
 
 private func plan(_ batch: String) throws -> Plan { try Plan(request: "opaque", batch: batch, app: "Mail") }
 
+@Test func playbackNamesOnlyTheRequestedPlayer() throws {
+    let p = try plan(#"[{"action":"pause","app":"Spotify"},{"action":"play"}]"#)
+    #expect(p.summary == "Pause Spotify\nPlay")
+    #expect(p.offersAgent)
+    #expect(!Plan.handsOver(10, direct: true))
+}
+
 @Test func riskAndTarget() throws {
     for label in ["Move to bin", "Empty bin", "Force push", "Force-push", "Revoke", "Terminate", "Donate", "Block user",
                   "Block sender", "Block contact", "Block caller", "Block this number", "Block and report", "Book now",

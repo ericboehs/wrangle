@@ -4,6 +4,76 @@ import Foundation
 public enum Playback: String, Sendable {
     case play, pause
 
+    public enum Target: String, Sendable {
+        case youtube = "YouTube", spotify = "Spotify", music = "Music", either = "the music"
+
+        public var bundle: String? {
+            switch self {
+            case .spotify: "com.spotify.client"
+            case .music: "com.apple.Music"
+            default: nil
+            }
+        }
+    }
+
+    public struct Candidate: Sendable {
+        public let target: Target
+        public let offered: Playback?
+        public let focused: Bool
+
+        public init(_ target: Target, _ offered: Playback?, focused: Bool = false) {
+            self.target = target
+            self.offered = offered
+            self.focused = focused
+        }
+    }
+
+    public enum Decision: Equatable, Sendable {
+        case use(Int), missing, explain(String)
+    }
+
+    /// Input is already restricted to the requested apps. An unreadable running app is not proof of silence.
+    public func decide(_ players: [Candidate], named: Bool = false) -> Decision {
+        if let front = players.firstIndex(where: { $0.focused }) { return .use(front) }
+        if self == .pause, let unknown = players.first(where: { $0.offered == nil }) {
+            return .explain("Cannot tell whether \(unknown.target.rawValue) is playing; nothing pressed")
+        }
+        let choices = players.indices.filter {
+            self == .pause ? players[$0].offered == .pause : named || players[$0].offered != nil
+        }
+        guard let first = choices.first else {
+            if players.isEmpty { return .missing }
+            return .explain(self == .pause ? "Nothing is playing." : "Cannot read the player controls; nothing pressed.")
+        }
+        if choices.count == 1 { return .use(first) }
+        var names: [String] = []
+        for index in choices {
+            let name = players[index].target.rawValue
+            if !names.contains(name) { names.append(name) }
+        }
+        if names.count == 1 { return .explain("Bring the \(names[0]) window you want to the front.") }
+        let options = names.map { "\"\(rawValue) \($0)\"" }.joined(separator: " or ")
+        return .explain("Say \(options).")
+    }
+
+    /// A plain click remains a click unless the focused window is a verified watch page.
+    public static func frontClick(_ label: String?) -> Playback? {
+        switch label?.lowercased() {
+        case "play", "the play button", "play on youtube": .play
+        case "pause", "the pause button", "pause on youtube": .pause
+        default: nil
+        }
+    }
+
+    /// A combined Play/Pause label does not establish state.
+    public static func transport(_ label: String?) -> Playback? {
+        switch label {
+        case "Play": .play
+        case "Pause": .pause
+        default: nil
+        }
+    }
+
     /// What `offered` knows contains one of these.
     public static let searches = ["keyboard shortcut k", "(k)"]
 

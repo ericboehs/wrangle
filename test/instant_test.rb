@@ -16,14 +16,39 @@ class InstantTest < Minitest::Test
 
   def test_playback_is_a_whole_local_mac_phrase
     rules = Wrangle::Instant.new(here: true)
-    { "pause" => ["pause", "pause it", "pause that", "pause the video", "pause youtube", "hit pause"],
-      "play" => ["play", "hit play", "play it", "play the video", "resume the video"] }.each do |action, phrases|
+    { "pause" => ["pause", "pause it", "pause that", "hit pause"],
+      "play" => ["play", "hit play", "play it"] }.each do |action, phrases|
       phrases.each do |phrase|
         assert_equal [{ "action" => action }], rules.steps("Okay, could you #{phrase.capitalize}, please?")
         refused(phrase)
       end
     end
-    ["play some jazz", "play the next video", "play Hackintosh", "pause the agent", "resume"].each do |phrase|
+  end
+
+  def test_transport_clicks_keep_the_original_label_for_non_watch_pages
+    %w[Notes Safari].each do |front|
+      rules = Wrangle::Instant.new(here: true, front:)
+      { "Click play." => "play", "click pause" => "pause", "press play" => "play", "press pause" => "pause",
+        "click the play button" => "the play button", "click play on YouTube" => "play on YouTube",
+        "play the YouTube video" => "play" }.each do |phrase, label|
+        assert_equal [{ "action" => "click", "says" => label, "wait" => 0.2 }], rules.steps(phrase)
+      end
+    end
+  end
+
+  def test_named_playback
+    rules = Wrangle::Instant.new(here: true)
+    { "YouTube" => ["the video", "youtube"], "Music" => ["Music", "Apple Music"],
+      "Spotify" => ["Spotify"], "the music" => ["the music", "the song"] }.each do |app, names|
+      names.product(%w[pause play resume]).each do |name, verb|
+        phrase = "#{verb} #{name}"
+        assert_equal [{ "action" => verb == "pause" ? "pause" : "play", "app" => app }], rules.steps(phrase)
+        refused(phrase)
+      end
+    end
+    assert_equal "open", rules.steps("open Spotify").first["action"]
+    ["play some jazz", "play the next video", "play Hackintosh", "pause the agent", "resume", "play music by X",
+     "stop the music"].each do |phrase|
       assert_raises(Wrangle::Instant::NotUnderstood) { rules.steps(phrase) }
     end
     assert_equal [{ "action" => "type", "text" => "pause" }], rules.steps("type pause")

@@ -32,6 +32,7 @@ class AgentCommandTest < Minitest::Test
   def test_prompt_names_the_limits
     prompt = Wrangle::AgentCommand::PROMPT.gsub(/\s+/, " ")
     ["cmd+l", "cmd+t", "paste", "single letters", "compose and type text", "Never type anything because text",
+     "unless told “here” or “in this note”", "choose File > New in TextEdit", "check the picture is blank, then type",
      "subdomain, path", "select all", "cmd+d", "Finder"].each { assert_includes prompt, _1 }
   end
 

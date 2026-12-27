@@ -45,7 +45,8 @@ public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String
         let says, key, text, app, url, to, button, unit, menu: String?
-        let count, number: Int?
+        let count, number, seconds, points, at: Int?
+        let play: Bool?
         let by: Double?
 
         // The step in words: what the panel shows before it happens.
@@ -56,7 +57,15 @@ public struct Plan: Equatable, Sendable {
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
                 return "\(verb) \(which)“\(says ?? "")”"
             case "choose": return "Choose “\(menu ?? "")” > “\(says ?? "")”"
-            case "play", "pause": return "\(action.capitalized) the video"
+            case "play", "pause": return [action.capitalized, app].compactMap { $0 }.joined(separator: " ")
+            case "mute", "unmute": return "\(action.capitalized) \(app ?? "the video in front")"
+            case "volume":
+                let change = points ?? 0
+                return "YouTube volume \(change < 0 ? "down" : "up") \(change.magnitude) points"
+            case "seek":
+                if let at { return play == true ? "Play from the beginning" : "Seek to \(at) seconds" }
+                let amount = seconds ?? 0
+                return "Skip \(amount < 0 ? "back" : "forward") \(amount.magnitude) seconds"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
             case "place":
@@ -260,7 +269,8 @@ public struct Plan: Equatable, Sendable {
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
-        offersAgent = ["play", "pause", "choose"].contains(steps[0].action)
+        // Only a player or menu command can report that nothing was there and nothing pressed.
+        offersAgent = ["play", "pause", "seek", "mute", "unmute", "volume", "choose"].contains(steps[0].action)
         var front = Risk.App(name: app, bundle: bundle)
         var risky = false, pasting = false, unpasted = false
         for step in steps {

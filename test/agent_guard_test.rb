@@ -26,7 +26,7 @@ class AgentGuardTest < Minitest::Test
     args = arguments("play the video then pause the video", %w[Safari com.apple.Safari])
     assert_includes args, "--require-front"
     assert_includes args, "--refuse-text"
-    assert_equal [{ "action" => "play" }, { "action" => "pause" }], JSON.parse(args.last)
+    assert_equal %w[play pause].map { { "action" => _1, "app" => "YouTube" } }, JSON.parse(args.last)
     # The video may be in a window behind another app.
     assert_equal [{ "action" => "pause" }], JSON.parse(arguments("pause it", %w[Notes com.apple.Notes]).last)
   end
@@ -359,7 +359,7 @@ class AgentGuardTest < Minitest::Test
             "press backspace", "press delete", "press shift+Return"]
     keys.each do |key|
       assert_match(/replaces the selected text/, asks(%(select "budget" then #{key}), "Notes").last.join, key)
-      assert_match(/replaces everything/, asks("select all then #{key}", "Notes").last.join, key)
+      assert_match(/replaces everything/, asks("select all then #{key}", "Notes", spoken: "select all").last.join, key)
       blocked(%(select "budget" then #{key}), "Notes")
     end
     ["press Right", "press shift+End", "press alt+Left", "press Escape", "press ctrl+Tab", "press cmd+s"].each do |key|

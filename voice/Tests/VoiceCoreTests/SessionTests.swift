@@ -40,8 +40,26 @@ private func risky() throws -> Plan {
     do { let r = session.heard(said("open safari", from: 2)); #expect(r.isEmpty) }
 }
 
+@Test func muteDuringWorkCorrectsTheAgent() {
+    var agent = working()
+    let effects = agent.heard(said("mute", from: 1))
+    #expect(effects == [.say("mute")])
+    let correction = agent.heard(said("start over", from: 2))
+    #expect(correction == [.say("start over")])
+}
+
+@Test func seekPlanShowsDirectionAndReportsActualDistance() throws {
+    let plan = try Plan(request: "rewind", batch: #"[{"action":"seek","seconds":-10}]"#, app: "Notes")
+    #expect(plan.offersAgent)
+    #expect(plan.summary == "Skip back 10 seconds")
+    let restart = try Plan(request: "start over", batch: #"[{"action":"seek","at":0}]"#, app: "Notes")
+    #expect(restart.summary == "Seek to 0 seconds")
+    #expect(plan.report("YouTube: at start") == "YouTube: at start")
+    #expect(!Plan.handsOver(9, direct: true))
+}
+
 @Test func playbackIsLocalButPauseStillHoldsAnAgent() {
-    for word in ["pause", "play"] {
+    for word in ["pause", "play", "rewind", "skip forward 45 seconds", "mute", "unmute"] {
         var session = started()
         let effects = session.heard(said(word, from: 1))
         #expect(effects == [.act(word, answering: false)])
@@ -391,6 +409,24 @@ private func risky() throws -> Plan {
             #expect(session.question == .plan(try risky()))
             let again = session.heard(spoken("Yes.", at: 9))
             #expect(again == [.answer(.plan(try risky()), yes: true)])
+        }
+    }
+}
+
+@Test func readingTheReminderDoesNotAnswer() {
+    for words in ["not counted", "not counted yet", "what", "huh", "why not", "say yes again", "just yes again",
+                  "Not counted yet: say just “yes” again.", "no", "no don't", "stop", "never mind", "the other one"] {
+        var session = working()
+        _ = session.ask(.agent(1), now: at(1))
+        _ = session.heard(spoken("yes", at: 1.13), now: at(2))
+        let effects = session.heard(spoken(words, at: 4), now: at(5))
+        if ["no", "no don't", "stop", "never mind", "the other one"].contains(words) {
+            #expect(effects.contains(.answer(.agent(1), yes: false)))
+        } else {
+            #expect(effects == [.sayAgain])
+            #expect(session.question == .agent(1))
+            let late = session.heard(spoken("not counted", at: 16), now: at(17))
+            #expect(late.contains(.answer(.agent(1), yes: false)))
         }
     }
 }

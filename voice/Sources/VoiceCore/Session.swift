@@ -101,6 +101,12 @@ public struct Session: Equatable, Sendable {
     public private(set) var asked = false
     /// When it did: a “yeah” begun before that is no answer to it.
     private var askedAt = ContinuousClock.Instant.now
+    private var reminded: ContinuousClock.Instant?
+
+    private mutating func remind(at now: ContinuousClock.Instant) -> [Effect] {
+        reminded = now
+        return [.sayAgain]
+    }
     /// Another process has the microphone (a call): nothing is heard meanwhile.
     public private(set) var micBusy = false
     /// Said while a local command ran: runs next.
@@ -243,7 +249,12 @@ public struct Session: Equatable, Sendable {
             return [.refused(sound)]
         }
         // Too soon, or not just "yes": it allows nothing, but it is no "no" either.
-        if Session.leansYes(words) { return [.sayAgain] }
+        if Session.leansYes(words) { return remind(at: now) }
+        // Reading the reminder back is not a correction. Never extend the question's deadline.
+        if let reminded, now - reminded < .seconds(10),
+           words.wholeMatch(of: /what|huh|why not|not counted(?: yet)?(?: say (?:just )?yes again)?|(?:say (?:just )?|just )yes again/) != nil {
+            return remind(at: now)
+        }
         // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
         guard sentence.speech >= shown else { return work == .local ? queue(text, words) : [] }
         let corrects = !Session.leansYes(words) && !Session.isNo(words)
@@ -337,6 +348,7 @@ public struct Session: Equatable, Sendable {
     public mutating func ask(_ ask: Ask, now: ContinuousClock.Instant = .now) -> Bool {
         guard case let .working(work) = phase else { return false }
         if case .agent = ask, work != .agent || reason != nil { return false }
+        reminded = nil
         phase = .question(ask, shown: now, until: now + Session.answerWait, work: work)
         return true
     }
@@ -345,7 +357,7 @@ public struct Session: Equatable, Sendable {
     /// appeared was meant for something else. During a call the agent stays held, with this step allowed.
     public mutating func confirm(now: ContinuousClock.Instant = .now) -> [Effect] {
         guard case let .question(ask, shown, until, work) = phase else { return [] }
-        guard now - shown >= Session.arming, now < until else { return [.sayAgain] }
+        guard now - shown >= Session.arming, now < until else { return remind(at: now) }
         userPaused = false
         return resolve(ask, yes: true, work: work)
     }
@@ -434,7 +446,7 @@ public struct Session: Equatable, Sendable {
     }
 
     /// Whole requests of one word; any other single word is more likely noise.
-    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize", "play", "pause"]
+    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize", "play", "pause", "rewind", "mute", "unmute"]
 
     /// Two words or more, or one of `single`, and not a leftover yes or a "hold on".
     private static func request(_ words: String) -> Bool {

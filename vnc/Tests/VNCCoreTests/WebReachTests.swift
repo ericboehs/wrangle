@@ -35,6 +35,23 @@ final class WebReachTests: XCTestCase {
         XCTAssertNil(find(walk(true)))
     }
 
+    func testHeadingThatOnlyRepeatsItsLinkIsNotAnotherPlace() {
+        let item = link(100)
+        func tree(_ title: String, presses: Bool = false, sibling: Bool = false) -> NamedTree {
+            let heading = NamedNode(role: "AXHeading", names: [title, ""], frame: item.frame, presses: presses)
+            let nodes = [NamedNode(role: "AXWebArea", frame: view), heading, item, link(200)]
+            return NamedTree.walk([0], display: view, limit: 10, expired: { false }) {
+                (nodes[$0], [sibling ? [1, 3] : [1], [2], [], []][$0])
+            }.tree
+        }
+        let title = item.names[0]
+        XCTAssertFalse(tree(title).competingOnPage("billing"))
+        XCTAssertNil(tree(title).besideText("billing", loaded: { _ in true }, inert: { _ in true }))
+        XCTAssertTrue(tree("Billing history").competingOnPage("billing"))
+        XCTAssertTrue(tree(title, presses: true).competingOnPage("billing"))
+        XCTAssertTrue(tree(title, sibling: true).competingOnPage("billing"))
+    }
+
     /// A row named by its cell, given again by column, is one thing; the same words in two rows, or on a button there, are not.
     func testATableRowDoesNotCompeteWithItself() {
         func table(second: String, button: Bool = false) -> NamedTree {

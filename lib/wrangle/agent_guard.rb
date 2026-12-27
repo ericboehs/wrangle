@@ -14,6 +14,7 @@ require_relative "clipboard_words"
 require_relative "scroll_phrase"
 require_relative "secrets"
 require_relative "agent_words"
+require_relative "agent_guard_replay"
 
 module Wrangle
   # Check the entire parsed batch before handing anything to the Mac. Only explicit opens change targets.
@@ -169,7 +170,7 @@ module Wrangle
     def said_click?(checked)
       step = checked.step
       step["action"] == "click" && (step.keys - %w[action says wait]).empty? && checked.asks.empty? &&
-        !squash(step["says"]).empty? && said?(step["says"])
+        !squash(step["says"]).empty? && (@run&.replay? || said?(step["says"]))
     end
 
     # What the user is asked, composed here from the checked step and never from the model's words. Nil when it is
@@ -217,6 +218,15 @@ module Wrangle
       return if @run.nil? || !BROWSERS.include?(normalize(@bundle)) || BROWSERS.include?(normalize(@browser.call&.last))
 
       @run.pin(@front, @bundle.to_s)
+    end
+
+    # Match whole words only, not a single character or a fragment of a longer name.
+    def said?(text)
+      typed = squash(text)
+      return true if typed.empty?
+      return false if typed.length < 2
+
+      squash(@spoken).match?(/(?<![[:alnum:]])#{Regexp.escape(typed)}(?![[:alnum:]])/)
     end
 
     private
@@ -324,15 +334,6 @@ module Wrangle
 
     def unsaid_secret?(text) = !said?(text) && sensitive?(text)
 
-    # Match whole words only, not a single character or a fragment of a longer name.
-    def said?(text)
-      typed = squash(text)
-      return true if typed.empty?
-      return false if typed.length < 2
-
-      squash(@spoken).match?(/(?<![[:alnum:]])#{Regexp.escape(typed)}(?![[:alnum:]])/)
-    end
-
     def squash(text) = text.to_s.unicode_normalize(:nfkc).downcase.gsub(/[[:space:]]+|\\n/, " ").strip
 
     def check_click(step, finder)
@@ -437,3 +438,6 @@ module Wrangle
     end
   end
 end
+
+Wrangle::AgentGuard.prepend(Wrangle::AgentGuardReplay)
+Wrangle::AgentGuard.singleton_class.prepend(Wrangle::AgentGuardReplayClass)

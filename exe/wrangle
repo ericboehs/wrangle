@@ -144,6 +144,7 @@ module Wrangle
       return AtspiCommand.run(argv) if command == "atspi"
       return here_command(argv) if command == "here"
       return DeviceRequest.voice(*argv) if command == "__device"
+      return replay_check if command == "replay-check"
       return instant(argv) if command == "do"
 
       dispatch(command, argv, parse(argv))
@@ -153,6 +154,18 @@ module Wrangle
     rescue Wrangle::Error => e
       warn "#{e.class.name.split("::").last}: #{e.message}"
       UNAVAILABLE
+    end
+
+    def replay_check
+      data = JSON.parse($stdin.read)
+      puts JSON.generate(Wrangle::ReplaySteps.check(data))
+      0
+    rescue JSON::ParserError
+      puts JSON.generate(error: "The saved steps could not be read.")
+      0
+    rescue Wrangle::ReplaySteps::Invalid => e
+      puts JSON.generate(error: e.message)
+      0
     end
 
     def dispatch(command, argv, options)

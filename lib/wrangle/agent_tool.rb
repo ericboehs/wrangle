@@ -3,6 +3,8 @@
 require "json"
 require "open3"
 require "securerandom"
+require_relative "agent_record"
+require_relative "agent_tool_replay"
 
 module Wrangle
   # `wrangle agent-tool act REQUEST [--from N]`, which the agent's extension runs: the batch is checked whole, then
@@ -294,3 +296,6 @@ module Wrangle
     end
   end
 end
+
+Wrangle::AgentTool.prepend(Wrangle::AgentRecord)
+Wrangle::AgentTool.prepend(Wrangle::AgentToolReplay)

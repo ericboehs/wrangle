@@ -15,6 +15,9 @@ class AgentToolTest < Minitest::Test
     @run = run_with
     @calls = []
     @answers = []
+    @site = ""
+    @site_calls = 0
+    @site_status = Status.new(0)
   end
 
   def teardown
@@ -32,6 +35,11 @@ class AgentToolTest < Minitest::Test
       Wrangle::AgentGuard.new(front:, spoken:, run: @run, browser: -> { %w[Safari com.apple.Safari] }, asks: true)
     }
     Wrangle::AgentTool.new(run: @run, shot: "/run/screen.jpg", guard:, mac: lambda { |args|
+      if args == ["this-mac", "--front-site"]
+        @site_calls += 1
+        next [@site.to_s, "", @site_status]
+      end
+
       @calls << args
       @answers.shift || ["step 1 ok\n", "", Status.new(0)]
     })
@@ -434,6 +442,60 @@ class AgentToolTest < Minitest::Test
     assert_equal Wrangle::AgentTool::PAUSED, status
     assert_includes out, "Paused before step 2"
     assert_includes out, "Already done, do not do again: Click “To”."
+  end
+
+  def test_a_successful_step_is_recorded_with_its_site_and_words
+    @run.pin(*%w[Safari com.apple.Safari])
+    @site = "github.com"
+    status, = run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save")
+    assert_equal 0, status
+    assert_equal 1, @site_calls
+    assert_equal [{ "step" => { "action" => "click", "says" => "Save", "wait" => 0.2 },
+                    "app" => "Safari", "bundle" => "com.apple.Safari", "site" => "github.com",
+                    "said" => true, "changed" => true }], @run.ran
+    @calls.clear
+    @run.pin(*%w[Notes com.apple.Notes])
+    status, = run_tool('type "hello"', front: %w[Notes com.apple.Notes], spoken: "write it")
+    assert_equal 0, status
+    assert_equal 1, @site_calls
+    assert_equal false, @run.ran.last["said"]
+    assert_equal "", @run.ran.last["site"]
+  end
+
+  def test_a_step_with_nothing_changed_is_recorded_as_such_and_an_open_has_no_site
+    @run.pin(*%w[Safari com.apple.Safari])
+    @site = "github.com"
+    @answers << ["step 1 ok, but nothing on the screen changed\n", "", Status.new(0)]
+    assert_equal 0, run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save").first
+    assert_equal false, @run.ran.last["changed"]
+    before = @site_calls
+    assert_equal 0, run_tool("open example.org", front: %w[Safari com.apple.Safari], spoken: "open example.org").first
+    assert_equal before, @site_calls
+    assert_equal "", @run.ran.last["site"]
+  end
+
+  def test_an_unknown_front_site_flag_or_failure_is_empty_and_a_failed_step_is_not_recorded
+    @run.pin(*%w[Safari com.apple.Safari])
+    @site = "github.com"
+    @site_status = Status.new(9)
+    assert_equal 0, run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save").first
+    assert_equal "", @run.ran.last["site"]
+    @run = run_with
+    @run.pin(*%w[Safari com.apple.Safari])
+    @answers << ["", "Blocked: no\n", Status.new(5)]
+    assert_equal 5, run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save").first
+    assert_empty @run.ran
+  end
+
+  def test_a_replay_click_may_take_the_said_way
+    @run.pin(*%w[Notes com.apple.Notes])
+    @run.replay!
+    run_tool('click "Save"', front: %w[Notes com.apple.Notes], spoken: "go to billing")
+    assert_equal [true], said_flags
+    @run.take_over
+    @calls.clear
+    run_tool('click "Save"', front: %w[Notes com.apple.Notes], spoken: "go to billing")
+    assert_equal [false], said_flags
   end
 
   def test_never_means_never

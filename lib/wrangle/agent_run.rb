@@ -13,15 +13,19 @@ module Wrangle
     PIPES = "WRANGLE_AGENT_PIPES"
 
     attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven, :playback_pending, :searches,
-                :last_all, :cleared
+                :last_all, :cleared, :ran
     attr_writer :approved
+    attr_accessor :granted
 
     # pins: [name, bundle id] pairs. selected: "all", "text" or nil. asks: someone is there to say yes.
     # menu: the last click was a right click, so the next one may pick in a menu that a page draws.
     # unproven: the name last pressed without the mouse with nothing to show for it.
     def initialize(said: "", pins: [], selected: nil, pending: nil, approved: nil, asks: false, held: false,
                    menu: false, unproven: nil, playback_pending: false, searches: 0, last_all: nil, cleared: nil,
-                   input: nil, report: nil) # rubocop:disable Metrics/ParameterLists
+                   input: nil, report: nil, granted: [], replay: false) # rubocop:disable Metrics/ParameterLists
+      @ran = []
+      @granted = granted
+      @replay = replay
       @searches = searches
       @last_all = last_all
       @cleared = cleared
@@ -56,7 +60,7 @@ module Wrangle
     # For the tool about to start. A question and its yes are for one call only, so both are gone afterwards.
     def hand_over(held:)
       line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:, menu:, unproven:,
-                           playback_pending:, searches:, last_all:, cleared:)
+                           playback_pending:, searches:, last_all:, cleared:, granted:, replay: @replay)
       @pending = @approved = nil
       line
     end
@@ -65,23 +69,41 @@ module Wrangle
     def learn(report)
       report.each_line do |line|
         change = JSON.parse(line)
-        @searches = change["searches"] if change.key?("searches")
-        @last_all = change["last_all"] if change.key?("last_all")
-        @cleared = change["cleared"] if change.key?("cleared")
+        learn_fields(change)
         @pins += [change["pin"]] if change["pin"]
-        @selected = change["selected"] if change.key?("selected")
         @pending = change["pending"] if change.key?("pending")
-        @drawing = change["drawing"] if change.key?("drawing")
-        @menu = change["menu"] if change.key?("menu")
-        @unproven = change["unproven"] if change.key?("unproven")
-        @playback_pending = change["playback_pending"] if change.key?("playback_pending")
+        @ran << change["ran"] if change["ran"]
       rescue JSON::ParserError
         next
       end
     end
 
+    def learn_fields(change)
+      %w[searches last_all cleared selected drawing menu unproven playback_pending].each do |key|
+        instance_variable_set("@#{key}", change[key]) if change.key?(key)
+      end
+    end
+
     # A correction counts as said.
     def correct(text) = @said += "\n#{text}"
+
+    def replay? = @replay
+
+    def replay!
+      @replay = true
+    end
+
+    # The agent goes on in place of the replay: approved addresses and its way of clicking no longer apply.
+    def take_over
+      @granted = []
+      @replay = false
+    end
+
+    # In the tool, once for each step that surely succeeded.
+    def record_ran(entry)
+      @ran << entry
+      tell(ran: entry)
+    end
 
     def take_drawing
       @drawing.tap { @drawing = nil }

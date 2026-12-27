@@ -89,6 +89,14 @@ class LinuxVoiceTest < Minitest::Test
     @voice.drain
   end
 
+  def test_a_phone_request_never_previews_or_runs
+    @ears.text = "On my iPhone mini, open Settings."
+    tap_key
+    tap_key
+    assert_empty @runner.calls
+    assert_equal [:failure, "Wrangle can’t use the iPhone mini yet.", "", ""], @hud.last
+  end
+
   def test_a_tap_listens_and_the_next_runs_a_plain_request_at_once
     tap_key
     assert_equal :listening, @voice.state

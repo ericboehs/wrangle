@@ -100,6 +100,7 @@ private final class FrontApp: PressWorld {
     /// nil. `prepare`: once that is there and uncovered, all checks that take time; what it throws ends the press.
     /// `sure`: right before the press.
     var judge: ((NamedTree) -> PressDecline?)?
+    var toolbar: AXUIElement?
     var prepare: (() async throws -> Void)?
     var sure: (() throws -> Void)?
     private(set) var refusal: (any Error)?
@@ -172,6 +173,11 @@ private final class FrontApp: PressWorld {
             (ThisMac.attribute(title, kAXTitleAttribute) as? String).map { NamedTree.isWhole(query, $0) } ?? false
         }) else { throw PressDecline.several }
         let found = walk([window] + others(), query, until: deadline)
+        if let toolbar {
+            let index = try found.tree.toolbarButton(query).get()
+            guard same(toolbar, found.elements[index]) else { throw PressDecline.changed }
+            guard !ThisMac.refuses(found.tree.texts(of: index)) else { throw PressDecline.risky }
+        }
         if let why = judge?(found.tree) { throw why }
         return found
     }
@@ -287,6 +293,7 @@ private final class FrontApp: PressWorld {
 extension ThisMac {
     private static let pressing = ProcessInfo.processInfo.environment["WRANGLE_DIRECT_PRESS"] != "0"
     private static let tracing = ProcessInfo.processInfo.environment["WRANGLE_CLICK_TRACE"] == "1"
+    private static var pressedToolbar = false
 
     /// The steps up to the next opening. A click by name that starts them may be a press by accessibility; else, and
     /// for all else, the mouse way. `later`: the parts of the request after these. `previous`: the screen before the direct
@@ -343,10 +350,11 @@ extension ThisMac {
             if !why.leavesSound { NamedElements.bySound = false }
             let began = Date()
             stages = trace
+            pressedToolbar = false
             lapped = began
             defer {
-                stages.add("mouse", Int(Date().timeIntervalSince(began) * 1000))
-                if tracing { print(stages.line(mouse: why)) }
+                stages.add(pressedToolbar ? "total" : "mouse", Int(Date().timeIntervalSince(began) * 1000))
+                if tracing { print(stages.line(mouse: pressedToolbar ? nil : why)) }
             }
             defer { endWebClick() }
             // An app that draws web pages, with nothing against a press but that.
@@ -413,6 +421,26 @@ extension ThisMac {
         print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false) + (remark.map { ", \($0)" } ?? ""))
         print(NamedElements.heard(click.heard, clicked: name))
         return true
+    }
+
+    /// The ordinary agent search and all of preInput have already checked the full picture and the
+    /// name of this icon. Pin the press to that very button, without summoning a tooltip over it.
+    static func pressToolbar(_ picked: NamedElements.Picked, step: VNCBatchStep) async throws -> PressOutcome {
+        guard pressing, role(picked.control) == kAXButtonRole, let box = frame(of: picked.control),
+              ancestors(of: picked.control)?.contains(where: { role($0) == kAXToolbarRole }) == true
+        else { return .mouse(.kind) }
+        let app = FrontApp(expected, keeps: false)
+        app.toolbar = picked.control
+        app.prepare = {
+            app.sure = try await checkAround(box, step, toolbar: picked.control)
+        }
+        defer { app.prepare = nil }
+        let outcome = try await DirectPress.run(picked.query, rows: false, in: app, lap: { stages.add($0, $1) })
+        if let refusal = app.refusal { throw refusal }
+        if case .pressed = outcome { pressedToolbar = true }
+        // Once checkAround replaced the full OCR with a strip, don't restart a mouse search on that strip.
+        if case .mouse = outcome, app.sure != nil { throw PressDecline.changed }
+        return outcome
     }
 
     /// `--said`: a click of the agent's on a name the user said. Every check of the agent's clicks runs, on the text of

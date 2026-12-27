@@ -17,6 +17,25 @@ module Wrangle
 
     private
 
+    def app_event(data)
+      case data["type"]
+      when "answer" then answered(data["id"], data["yes"] == true)
+      when "hold" then hold(true)
+      when "resume" then hold(false)
+      when "say" then steer(data["text"].to_s.strip)
+      when "stop" then stop("Stopped")
+      end
+    end
+
+    # A device request is not a correction. Release only the speech hold; don't pin an app or steer pi.
+    def steer(text)
+      target = DeviceRequest.read(text)
+      return correct(text) unless target
+
+      emit("step", text: target.message)
+      hold(false)
+    end
+
     def tool_request(data)
       args = tool_args(data["placeholder"])
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless

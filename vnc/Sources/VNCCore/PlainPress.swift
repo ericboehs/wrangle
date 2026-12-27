@@ -63,6 +63,17 @@ extension NamedTree {
         return nodes[index].shown == nil ? .failure(.covered) : .success(index)
     }
 
+    /// An icon the agent found by name, not by printed words. Only a native toolbar button with
+    /// that exact name on the button itself, never a row, its help, or a web page's toolbar.
+    public func toolbarButton(_ query: String) -> Result<Int, PressDecline> {
+        plain(query, rows: false).flatMap { index in
+            guard nodes[index].role == "AXButton", nodes[index].names.contains(where: {
+                $0.caseInsensitiveCompare(query) == .orderedSame
+            }), ancestors(of: index).contains(where: { nodes[$0].role == "AXToolbar" }) else { return .failure(.kind) }
+            return .success(index)
+        }
+    }
+
     /// The same for a click whose verb was misheard. `groups`: see `spokenNames`. Something with all the words heard in its
     /// name, such as Quick Look, may be what was meant.
     public func plain(_ click: MisheardClick, groups: Bool) -> Result<Int, PressDecline> {

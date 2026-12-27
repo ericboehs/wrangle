@@ -120,7 +120,11 @@ module Wrangle
     def session_event(data)
       return app_event(data) unless data["type"] == "request"
 
-      start(data["id"], data["text"].to_s.strip, data["app"].to_s, likely(data["sounds"]))
+      text = data["text"].to_s.strip
+      target = DeviceRequest.read(text)
+      return emit("failed", request: data["id"], text: target.message) if target
+
+      start(data["id"], text, data["app"].to_s, likely(data["sounds"]))
     end
 
     def likely(sounds)

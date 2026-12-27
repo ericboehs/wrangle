@@ -269,7 +269,7 @@ final class App: NSObject {
             guard let self, session.active, session.phase == .listening, !micOpening else { return }
             panel.level(value)
         }
-        ear.sentence = { [weak self] heard in self?.hear(heard) }
+        ear.sentence = { [weak self] heard in await self?.hear(heard) }
         ear.paused = { [weak self] text in self?.plan(ahead: text) }
         ear.resumed = { [weak self] in self?.planned.drop() }
         ear.lost = { [weak self] in
@@ -334,7 +334,7 @@ final class App: NSObject {
             }
         }
         if let heard {
-            hear(Heard(heard, started: .now, ended: .now))
+            Task { await hear(Heard(heard, started: .now, ended: .now)) }
             return
         }
         #if WRANGLE_VOICE_TEST
@@ -355,6 +355,7 @@ final class App: NSObject {
         let was = ticker != nil
         trace("session ends")
         session.end()
+        panel.device = nil
         ticker?.cancel(); ticker = nil
         ear.stop()
         ear.muted = false
@@ -383,7 +384,21 @@ final class App: NSObject {
         FileHandle.standardError.write(Data("[\(Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))] \(line())\n".utf8))
     }
 
-    private func hear(_ heard: Heard) {
+    private func device(_ heard: Heard) async -> DeviceReply? {
+        guard let query = session.device.query(heard, in: session) else { return nil }
+        planned.drop()
+        switch query {
+        case let .refuse(reply): return reply
+        case let .check(args, fallback):
+            return await DeviceReply.check(expecting: args.count > 1) { [runner] in
+                try await runner.ready(["__device"] + args)
+            } ?? fallback
+        }
+    }
+
+    private func hear(_ heard: Heard) async {
+        let reply = await device(heard)
+        guard !Task.isCancelled, session.active else { return }
         let before = session.phase
         var sound = Sound.unknown
         if case let .question(_, shown, _, _) = before {
@@ -394,7 +409,7 @@ final class App: NSObject {
             appNote = note
             apply(session.userInput())
         }
-        let effects = session.heard(heard, sound: sound)
+        let effects = session.heard(heard, sound: sound, device: reply)
         var timing = ""
         if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question, sound: \(sound))" }
         trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
@@ -407,6 +422,7 @@ final class App: NSObject {
     }
 
     private func apply(_ effects: [Session.Effect]) {
+        panel.device = session.device.label
         for effect in effects {
             trace("do \(effect)")
             switch effect {
@@ -420,6 +436,11 @@ final class App: NSObject {
             case .hold: tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
             case let .say(text): tell(.say(text, app: spokenIn)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
+            case let .device(reply):
+                if session.question != nil { questionNote = reply.message; showQuestion() }
+                else if session.phase == .working(.agent) { showAgent(reply.message) }
+                else if session.phase == .listening { done(reply.message, as: reply.mac ? .done : .failure, number: current) }
+                else { panel.show(.failure, reply.message) }
             case .sayAgain: questionNote = Hint.again; showQuestion()
             case let .refused(sound): questionNote = Hint.refused(sound); showQuestion()
             case let .skipped(text):

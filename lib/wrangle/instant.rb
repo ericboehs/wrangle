@@ -58,12 +58,7 @@ module Wrangle
     }.freeze
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
-    # How people start a spoken request, and what they say while thinking. Never part of a name: "uh.edu", "uh-oh".
-    # Praise and thanks only before a pause: "nice cut" is no request to cut.
-    LEAD_IN = /\A(?:(?:#{Spoken::SOUNDS.join("|").gsub(" ", "\\s")}|so|hey|now|please|wrangle|
-                    (?:can|could|would|will)\syou|
-                    (?:#{Spoken::POLITE.join("|").gsub(" ", "\\s")}|you['’]re\swelcome|awesome|perfect)(?=[,.!]))
-                    \b(?![.-]\w)[,.!]?\s*)+/ix
+    LEAD_IN = Spoken::LEAD_IN
     THE_APP = /\A((?:open|launch|switch\s+to)\b.*?),\s*the\s+(?:desktop\s+|mac\s+)?app[.?!]*\z/i
     HESITATION = /(?<![.-])\b(?:um+|uh+)\b(?![.-]\w),?\s*/i
     HOST = %r{\A(?:https?://)?(?:localhost|\d+(?:\.\d+){3}|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})

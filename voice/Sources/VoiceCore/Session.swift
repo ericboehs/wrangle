@@ -80,6 +80,7 @@ public struct Session: Equatable, Sendable {
         case refused(Sound)
         /// A sentence that was waiting its turn will not run: say so.
         case skipped(String)
+        case device(DeviceReply)
     }
 
     /// A yes must start this long after its question appeared.
@@ -95,6 +96,7 @@ public struct Session: Equatable, Sendable {
     public static let yeses: Set<String> = ["yes", "yes do it"]
 
     public private(set) var phase = Phase.idle
+    public internal(set) var device = Device()
     /// The agent's last reply asked the user something.
     public private(set) var asked = false
     /// When it did: a “yeah” begun before that is no answer to it.
@@ -126,6 +128,10 @@ public struct Session: Equatable, Sendable {
     }
     /// Nothing runs and nothing is asked: an agent session's answer may take the panel.
     public var quiet: Bool { phase == .idle || phase == .listening }
+    var agentInvolved: Bool {
+        if case .question(_, _, _, .agent) = phase { return true }
+        return phase == .working(.agent)
+    }
     public var question: Ask? {
         if case let .question(ask, _, _, _) = phase { return ask }
         return nil
@@ -170,16 +176,21 @@ public struct Session: Equatable, Sendable {
 
     /// A whole sentence. Returns what to do, in order. `sound`: what the Mac played from when the question that is
     /// up appeared until the sentence ended.
-    public mutating func heard(_ sentence: Heard, sound: Sound = .unknown,
+    public mutating func heard(_ sentence: Heard, sound: Sound = .unknown, device reply: DeviceReply? = nil,
                                now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
         if !speaking.isEmpty { speaking.removeFirst() }
-        let words = sentence.words
+        // Strip an explicit Mac address for commands, never for deciding whether a yes counts.
+        let request = reply?.mac == true ? reply?.request : nil
+        let words = request.map(Heard.words) ?? sentence.words
         if Session.isStopListening(words) { end(); return [.end] }
         // Leave both kinds of answer alone. Otherwise release only the hold for speech, not a user's pause.
         if question == nil, !asked || sentence.speech < askedAt, Session.filler(words) { return sync() }
         lastHeard = now
-        let text = clean(sentence.text)
+        device.received(reply, for: sentence, agent: agentInvolved)
+        // Not an answer, queued work or a correction. Release only the hold for this speech.
+        if let reply, request == nil { return sync() + [.device(reply)] }
+        let text = clean(request ?? sentence.text)
         switch phase {
         case .idle: return []
         case let .question(ask, shown, until, work):
@@ -235,7 +246,7 @@ public struct Session: Equatable, Sendable {
         if Session.leansYes(words) { return [.sayAgain] }
         // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
         guard sentence.speech >= shown else { return work == .local ? queue(text, words) : [] }
-        let corrects = !Session.leansYes(words) && !["no", "nope", "no thanks"].contains(words)
+        let corrects = !Session.leansYes(words) && !Session.isNo(words)
         var effects = resolve(ask, yes: false, work: work)
         if case .agent = ask, corrects {
             agentHeld = false
@@ -350,6 +361,7 @@ public struct Session: Equatable, Sendable {
 
     /// The time checks: a lapsed question is a no; two quiet minutes with nothing running end the session.
     public mutating func tick(now: ContinuousClock.Instant = .now) -> [Effect] {
+        if speaking.isEmpty { device.expire(at: now) }
         switch phase {
         case let .question(ask, _, until, work) where now >= until:
             // Half a minute old by now: what waited is not run out of the blue.
@@ -414,7 +426,8 @@ public struct Session: Equatable, Sendable {
                           "okay", "ok", "alright", "all right", "yeah",
                           "thank you very much", "thank you", "thanks", "you re welcome", "youre welcome", "you are welcome",
                           "bye", "goodbye", "good bye", "cool", "nice", "great", "wow"]
-    private static let onlyFiller = "^(?:(?:" + fillers.joined(separator: "|") + ")(?: |$))+$"
+    static let leadingFillers = "^(?:(?:" + fillers.joined(separator: "|") + ")(?: |$))+"
+    private static let onlyFiller = leadingFillers + "$"
 
     static func filler(_ words: String) -> Bool {
         words.isEmpty || words.range(of: onlyFiller, options: .regularExpression) != nil
@@ -443,18 +456,20 @@ public struct Session: Equatable, Sendable {
     }
 
     /// Bare “pause” is a playback request only when the agent isn't working.
-    private static func holdsAgent(_ words: String) -> Bool {
-        isWait(words) || words.wholeMatch(of: /(?:(?:no|oh|please|hey|ok|okay|now|just|um|uh|wait|hold on|hang on) )*pause(?: (?:pause|please|now|there|here|for|a|one|moment|second|sec|minute))*/) != nil
+    static func holdsAgent(_ words: String) -> Bool {
+        isWait(words) || words.wholeMatch(of: /(?:(?:and|then|no|oh|please|hey|ok|okay|now|just|um|uh|wait|hold on|hang on) )*pause(?: (?:pause|please|now|there|here|for|a|one|moment|second|sec|minute))*/) != nil
     }
 
     /// Nothing but "wait" or "hold on": neither a stop nor a correction.
     static func isWait(_ words: String) -> Bool {
-        words.wholeMatch(of: /(?:(?:no|oh|ok|okay|hey|please|just|now) )*(?:wait|hold on|hold it|hang on|(?:a|one) (?:moment|second|sec|minute))(?: (?:wait|hold on|hang on|no|please|now|just|a|one|moment|second|sec|minute))*/) != nil
+        words.wholeMatch(of: /(?:(?:and|then|no|oh|ok|okay|hey|please|just|now) )*(?:wait|hold on|hold it|hang on|(?:a|one) (?:moment|second|sec|minute))(?: (?:wait|hold on|hang on|no|please|now|just|a|one|moment|second|sec|minute))*/) != nil
     }
 
     public static func isStopListening(_ words: String) -> Bool {
         words.wholeMatch(of: /(?:(?:no|please|ok|okay|alright|all right|so|yeah|um|uh|oh|hey|now) )*stop listening(?: (?:please|now))*/) != nil
     }
+
+    static func isNo(_ words: String) -> Bool { ["no", "nope", "no thanks"].contains(words) }
 
     /// Nothing but a yes, in any wording.
     static func isYes(_ words: String) -> Bool {

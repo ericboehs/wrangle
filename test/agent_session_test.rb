@@ -77,6 +77,8 @@ class AgentSessionTest < Minitest::Test
                  *args) do |input, output, _, child|
       Timeout.timeout(20) do
         read = lines.filter_map do |line|
+          next JSON.parse(output.gets) if line == :read_step
+
           input.puts(JSON.generate(line))
           input.flush
           ends = line[:type] == "stop" || (line[:type] == "request" && !line[:text].include?("wait"))
@@ -90,6 +92,19 @@ class AgentSessionTest < Minitest::Test
 
   def types = File.readlines("#{@fake}.types", chomp: true)
   def seen = File.readlines("#{@fake}.seen").map { JSON.parse(_1) }
+
+  def test_no_device_request_or_correction_reaches_pi
+    replies, status = session({ type: "request", id: 1, text: "On my iPhone mini, tap Save", app: "Notes" },
+                              { type: "request", id: 2, text: "wait", app: "Notes" },
+                              { type: "hold" }, { type: "say", text: "Open Settings on my phone", app: "Notes" },
+                              :read_step, { type: "stop" })
+    assert_predicate status, :success?
+    assert_equal({ "request" => 1, "type" => "failed", "text" => "Wrangle can’t use the iPhone mini yet." },
+                 replies.first)
+    assert_equal({ "request" => 2, "type" => "step", "text" => 'Say "on my iPhone mini".' }, replies[1])
+    assert_equal ["Spoken request: wait"], seen.map(&:first)
+    refute_includes types, "steer"
+  end
 
   # One pi for every sentence; each request starts clean: pinned anew, only its own words, its own count.
   def test_one_pi_and_each_request_starts_clean

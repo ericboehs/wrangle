@@ -10,7 +10,7 @@ final class Ear {
     var started: () -> Void = {}
     /// What has been heard so far in the sentence (only while Parakeet is ready).
     var partial: (String) -> Void = { _ in }
-    var sentence: (Heard) -> Void = { _ in }
+    var sentence: (Heard) async -> Void = { _ in }
     /// The words said before a pause that may be the end. The sentence is not over: only for planning.
     var paused: (String) -> Void = { _ in }
     /// It was not the end, or what was said is dropped: whatever was planned from those words is void.
@@ -338,7 +338,7 @@ final class Ear {
                         // Even the filter's last partial frame must not cross a gap (e.g. sleep).
                         playback.listen(false)
                         updatePlayback()
-                        if sentences.speaking { self.lostSentence() }
+                        if sentences.speaking { await self.lostSentence() }
                     }
                     self.speaking = false
                     generation = self.generation
@@ -387,8 +387,8 @@ final class Ear {
     }
 
     /// A sentence cut off by a gap in the sound: it counts as one with no words.
-    private func lostSentence() {
-        sentence(Heard("", started: .now, ended: .now))
+    private func lostSentence() async {
+        await sentence(Heard("", started: .now, ended: .now))
     }
 
     /// The words before a pause, while it lasts. Not behind another sentence, which goes first.
@@ -427,11 +427,13 @@ final class Ear {
             guard !Task.isCancelled else { return }
             let text = samples.isEmpty ? "" : await Hearing.shared.transcribe(samples, known: known)
             guard let self, !Task.isCancelled, self.generation == generation else { return }
+            // Keep preflight in transcript order. No head start for the next sentence until the device is known.
+            await sentence(heard(text))
+            guard self.generation == generation else { return }
             waiting -= 1
             #if WRANGLE_VOICE_TEST
             heardCount += 1
             #endif
-            sentence(heard(text))
         }
     }
 

@@ -739,8 +739,11 @@ during a call too, and is taken only while a question is up (Control–Option–
 
 **Speaker echo.** While listening, Wrangle asks to hear the Mac's audio so it can filter it out of the microphone.
 The reference stays in memory, never goes to a recognizer or `--keep`, and stops with the session or during a call.
-`wrangle voice --no-echo-filter` skips it. If unavailable, the panel says so once and listening continues without it;
-quit and relaunch after granting access. Filtering is imperfect, especially at startup or when switching devices.
+`wrangle voice --no-echo-filter` skips it. While permission is pending or denied, the microphone still works.
+Filtering starts when audio arrives. macOS can supply silence after a refusal; even an app with its output running
+can be silent, so Wrangle cannot reliably detect refusal. Check System Settings → Privacy & Security → Screen & System
+Audio Recording. If the tap fails repeatedly, the panel says so once; the next session tries again.
+Wrangle skips known headphone outputs, but Bluetooth speakers can echo too. Filtering is imperfect, especially at startup or when switching devices.
 A video heard through the Mac's speakers can still give
 Wrangle a request, and only risky requests ask first. The silence check for a spoken “yes” does not protect other
 requests. Use headphones or pause playback before starting a session. “Listening…” shows only once sound arrives;

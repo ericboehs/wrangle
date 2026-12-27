@@ -7,6 +7,7 @@ struct VoiceMain {
     // Not async: NSApp.run() inside an async main holds the main queue, and then no task on the main actor
     // ever runs, so the shortcut would be heard and nothing would follow it.
     @MainActor static func main() {
+        PlaybackTap.handlePermissionRequest()
         SpeechModel.forgetVariables()
         do {
             var given = Array(CommandLine.arguments.dropFirst())

@@ -39,6 +39,13 @@ struct PlaybackTests {
     @MainActor private final class Fake {
         var reports = [PlaybackTap.Report]()
         var closes = 0, warnings = 0
+        func waitForOpen(_ count: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while reports.count < count && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try #require(reports.count == count)
+        }
         lazy var playback = Playback { [unowned self] report in
             reports.append(report)
             return { [unowned self] in closes += 1 }
@@ -67,7 +74,60 @@ struct PlaybackTests {
         fake.reports[1](.failed)
         playback.listen(false)
         playback.listen(true)
-        #expect(fake.closes == 2 && fake.reports.count == 2 && fake.warnings == 1)
+        #expect(fake.closes == 2 && fake.reports.count == 3 && fake.warnings == 0)
+        playback.listen(false)
+    }
+
+    @MainActor @Test func retriesAreBoundedPerSessionAndNoticeIsOnce() async throws {
+        let fake = Fake(), playback = fake.playback
+        playback.unavailable = { [unowned fake] in fake.warnings += 1 }
+        for session in 0..<2 {
+            playback.listen(true)
+            for attempt in 0...3 {
+                let expected = session * 4 + attempt + 1
+                try #require(fake.reports.count == expected)
+                fake.reports[expected - 1](.failed)
+                playback.listen(true)
+                #expect(fake.reports.count == expected)
+                if attempt < 3 {
+                    #expect(fake.warnings == session)
+                    try await fake.waitForOpen(expected + 1)
+                }
+            }
+            #expect(fake.warnings == 1)
+            playback.listen(false)
+        }
+    }
+
+    @MainActor @Test func lateReferenceDoesNotAccumulateLatency() async {
+        let fake = Fake(), playback = fake.playback
+        playback.listen(true)
+        let start = ContinuousClock.now
+        let mic = [Float](repeating: -0.0, count: 160)
+        for i in 0..<100 {
+            let at = start + .milliseconds(i * 10)
+            fake.reports[0](.audio(mic, at - .milliseconds(100)))
+            let raw = await playback.process(mic, at: at)
+            #expect(raw.detector.map(\.bitPattern) == mic.map(\.bitPattern))
+        }
+        let elapsed = ContinuousClock.now - start
+        print("Late reference: 100 × 10 ms in \(elapsed)")
+        #expect(elapsed < .milliseconds(1300))
+        playback.listen(false)
+    }
+
+    @MainActor @Test func silenceThenPermissionInSameSession() async {
+        let fake = Fake(), playback = fake.playback, start = ContinuousClock.now
+        playback.listen(true)
+        let mic = [Float](repeating: 0.1, count: 1024)
+        fake.reports[0](.audio(mic.map { _ in 0 }, start))
+        let raw = await playback.process(mic, at: start)
+        #expect(raw.transcription == mic)
+        let later = start + .seconds(45)
+        fake.reports[0](.audio(mic, later))
+        _ = await playback.process(mic, at: later)
+        #expect(playback.latency > 0)
+        playback.listen(false)
     }
 
     @MainActor @Test func bypassReturnsAfterTheSpeakerTail() async {
@@ -101,8 +161,7 @@ struct PlaybackTests {
         let b = await playback.process(samples, at: at + .milliseconds(64))
         #expect(a.detector.count + b.detector.count == 2048)
         #expect(b.transcription.suffix(1024) == samples[...])
-        try await Task.sleep(for: .milliseconds(450))
-        #expect(fake.reports.count == 2)
+        try await fake.waitForOpen(2)
         fake.reports[1](.changed)
         playback.listen(false)
         try await Task.sleep(for: .milliseconds(450))
@@ -129,6 +188,35 @@ struct PlaybackTests {
         #expect(audio.transcription.allSatisfy { abs($0) < 0.0001 })
         playback.listen(false)
         #expect(playback.latency == 0)
+    }
+
+    /// VM only: independent recordings on headphones or an isolated microphone.
+    @MainActor @Test func playbackWithoutEcho() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let voice = env["WRANGLE_NO_ECHO_MIC"], let player = env["WRANGLE_NO_ECHO_PLAYER"] else { return }
+        func read(_ path: String) throws -> [Float] {
+            let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: UInt32(file.length)))
+            try file.read(into: buffer)
+            return Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+        }
+        let mic = try read(voice), ref = try read(player)
+        let count = min(mic.count, ref.count)
+        let filter = PlaybackFilter()
+        var result = filter.process(microphone: Array(mic.prefix(count)), reference: Array(ref.prefix(count)))
+        result.append(filter.finish())
+        let vad = try await VadManager()
+        var raw = await SplitDetector(vad), clean = await SplitDetector(vad)
+        var original = 0, filtered = 0
+        for i in stride(from: 0, through: count - Sentences.chunk, by: Sentences.chunk) {
+            let input = Array(mic[i..<i+Sentences.chunk]), part = result.take(Sentences.chunk)
+            if try await raw.detect(input, input, [], speaking: true) >= Sentences.threshold { original += 1 }
+            if try await clean.detect(part.strong, part.speech, part.ratios, speaking: true) >= Sentences.threshold {
+                filtered += 1
+            }
+        }
+        print("No echo: voiced chunks raw \(original), filtered \(filtered)")
+        #expect(original > 0 && filtered * 10 >= original * 9 && clean.keep)
     }
 
     /// VM only: feed a 16 kHz mono file, with simulated 50 ms speaker delay, through

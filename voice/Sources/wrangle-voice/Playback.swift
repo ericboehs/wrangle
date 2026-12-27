@@ -8,13 +8,21 @@ struct PlaybackTimeline {
     private var blocks = [(samples: [Float], at: Instant)]()
 
     mutating func append(_ samples: [Float], at: Instant) {
-        blocks.removeAll { at - $0.at > .seconds(1) }
+        guard !samples.isEmpty, blocks.last.map({ $0.at < at }) ?? true else { return }
+        while let first = blocks.first, at - first.at > .seconds(1) { blocks.removeFirst() }
         blocks.append((samples, at))
     }
 
     func samples(at: Instant, count: Int) -> [Float]? {
+        // Find the last block starting at or before this chunk.
+        var low = 0, high = blocks.count
+        while low < high {
+            let mid = (low + high) / 2
+            if blocks[mid].at <= at { low = mid + 1 } else { high = mid }
+        }
         var result = [Float]()
-        for block in blocks {
+        result.reserveCapacity(count)
+        for block in blocks.dropFirst(max(0, low - 1)) {
             let d = (block.at - at).components
             let offset = Int(((Double(d.seconds) + Double(d.attoseconds) / 1e18) * 16_000).rounded())
             if offset + block.samples.count <= result.count { continue }
@@ -29,8 +37,8 @@ struct PlaybackTimeline {
     }
 }
 
-/// One tap per live, unmuted microphone. A failed opening disables further
-/// attempts until relaunch. Neither the reference nor a transcript leaves here.
+/// One tap per live, unmuted microphone. Retry transient failures within the
+/// session. Neither the reference nor a transcript leaves here.
 @MainActor final class Playback {
     typealias Open = (@escaping PlaybackTap.Report) -> () -> Void
     var enabled = true
@@ -38,7 +46,8 @@ struct PlaybackTimeline {
     private let open: Open
     private var close: (() -> Void)?
     private var generation = 0
-    private var failed = false
+    private var failures = 0, warned = false, listening = false
+    private var recoveredSince: ContinuousClock.Instant?
     private var timeline = PlaybackTimeline()
     private var filter: PlaybackFilter?
     private var silence = 0
@@ -52,8 +61,17 @@ struct PlaybackTimeline {
     }) { self.open = open }
 
     func listen(_ active: Bool) {
-        guard active, enabled, !failed else { return stop() }
-        guard close == nil else { return }
+        guard active, enabled else {
+            listening = false
+            failures = 0
+            return stop()
+        }
+        guard !listening else { return }
+        listening = true
+        begin()
+    }
+
+    private func begin() {
         generation += 1
         close = open { [weak self, generation] event in
             guard let self, generation == self.generation else { return }
@@ -61,23 +79,34 @@ struct PlaybackTimeline {
             case let .audio(samples, at):
                 timeline.append(samples, at: at)
                 running = true
+                if recoveredSince == nil { recoveredSince = at }
+                if let recoveredSince, at - recoveredSince > .seconds(5) { failures = 0 }
             case .failed:
-                failed = true
                 stop(flush: true)
-                unavailable()
+                guard failures < 3 else {
+                    if !warned { warned = true; unavailable() }
+                    return
+                }
+                retry(after: .milliseconds(300 << failures))
+                failures += 1
             case .changed:
                 stop(flush: true)
-                let next = self.generation
-                Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(300))
-                    guard let self, next == self.generation else { return }
-                    listen(true)
-                }
+                retry(after: .milliseconds(300))
             }
         }
     }
 
+    private func retry(after delay: Duration) {
+        let deadline = ContinuousClock.now + delay
+        Task { [weak self, generation] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard let self, generation == self.generation, enabled else { return }
+            begin()
+        }
+    }
+
     private func stop(flush: Bool = false) {
+        recoveredSince = nil
         generation += 1
         close?(); close = nil
         timeline = PlaybackTimeline()
@@ -97,7 +126,10 @@ struct PlaybackTimeline {
         if running, reference == nil {
             // The last output callback can trail the microphone by a device buffer.
             let current = generation
-            try? await Task.sleep(for: .milliseconds(24))
+            // Budget from the end of the captured chunk, never from dequeue time.
+            // A backlog (including short chunks around a gap) must not add more lag.
+            let deadline = at + .seconds(Double(samples.count) / 16_000) + .milliseconds(24)
+            try? await Task.sleep(until: min(deadline, .now + .milliseconds(24)), clock: .continuous)
             if generation == current {
                 reference = timeline.samples(at: at, count: samples.count)
             } else if tail.detector.isEmpty {

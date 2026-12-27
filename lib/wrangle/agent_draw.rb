@@ -153,7 +153,8 @@ module Wrangle
 
     def no_label?(mark) = self.class.label(mark["label"]).empty?
 
-    # x and y (and w, h) in the pixels of the last picture; x and y are the middle.
+    # In the pixels of the last picture: x, y, w, h are a box from its top-left corner, as the agent is told; x and y
+    # alone are the middle of a spot.
     def by_point(mark, display, request)
       image = request["image"]
       return "Not drawn: give text, or x and y in the picture." unless %w[x y].all? { mark[_1].is_a?(Numeric) }
@@ -166,11 +167,10 @@ module Wrangle
       return "Not drawn: that picture is outside the display." unless on_display?(area, display)
 
       scale = [image[0] / area[2].to_f, image[1] / area[3].to_f]
-      x, w = span(mark["x"], mark["w"], scale[0])
-      y, h = span(mark["y"], mark["h"], scale[1])
-      return "Not drawn: that point is outside the picture." unless inside?([x, y, w, h], image)
+      box = measured(mark, scale)
+      return "Not drawn: that point is outside the picture." unless inside?(box, image)
 
-      on_screen([x, y, w, h], area, scale)
+      on_screen(box, area, scale)
     end
 
     def on_display?(area, display)
@@ -194,11 +194,12 @@ module Wrangle
       [display[0] + (x / scale[0]), display[1] + (y / scale[1]), w / scale[0], h / scale[1]].map { _1.round(1) } + [1]
     end
 
-    # Where a box starts and how long it is, in picture pixels: the point is always its middle, of a SPOT if no
-    # length is given.
-    def span(middle, length, scale)
-      length = SPOT * scale unless length.is_a?(Numeric)
-      [middle - (length / 2.0), length]
+    def measured(mark, scale)
+      box = mark.values_at("x", "y", "w", "h")
+      return box if box.all?(Numeric)
+
+      w, h = scale.map { SPOT * _1 }
+      [box[0] - (w / 2.0), box[1] - (h / 2.0), w, h]
     end
 
     def said(mark, asked)

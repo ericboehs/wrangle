@@ -54,10 +54,10 @@ class AgentDrawTest < Minitest::Test
   end
 
   # The picture the model saw is 1400 pixels wide for 1440 points; a point alone marks a small spot around it.
-  # x and y are always the middle, with a size or without.
+  # With a size x and y are the top-left corner, alone they are the middle.
   def test_a_point_of_the_picture_maps_to_screen_points
     result, = draw({ image: [1400, 875], display: DISPLAY,
-                     marks: [{ shape: "box", x: 700, y: 437.5, w: 140, h: 35 },
+                     marks: [{ shape: "box", x: 630, y: 420, w: 140, h: 35 },
                              { shape: "label", x: 700, y: 437.5, label: "2" }] })
     assert_equal 0, result
     box, label = drawing
@@ -67,10 +67,18 @@ class AgentDrawTest < Minitest::Test
 
   def test_a_cropped_window_still_maps_to_the_same_display
     request = { image: [1280, 800], display: DISPLAY, crop: [-1200, 100, 640, 400],
-                marks: [{ shape: "box", x: 640, y: 400, w: 80, h: 40 }] }
+                marks: [{ shape: "box", x: 600, y: 380, w: 80, h: 40 }] }
     assert_equal 0, draw(request).first
     assert_equal [-900, 290, 40, 20], drawing.first.values_at("x", "y", "w", "h")
     assert_equal 1, draw(request.merge(crop: [-500, 100, 640, 400])).first
+  end
+
+  # Eric's note in Notes: the box sat half its size up and to the left, over the sidebar.
+  def test_a_box_goes_round_what_the_agent_measured
+    marks = [{ shape: "box", x: 350, y: 618, w: 204, h: 68 }, { shape: "circle", x: 350, y: 618, w: 204 }]
+    assert_equal 0, draw({ image: [1440, 900], display: DISPLAY, marks: }).first
+    assert_equal [-1090, 618, 204, 68], drawing[0].values_at("x", "y", "w", "h")
+    assert_equal [-1108, 600, 36, 36], drawing[1].values_at("x", "y", "w", "h")
   end
 
   def test_what_cannot_be_drawn_is_said_and_nothing_else_is_drawn

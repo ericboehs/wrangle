@@ -206,6 +206,33 @@ struct EchoBench {
         print("ECHO", String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
     }
 
+    private func score(_ trial: EchoTrial, filtered: Bool, vad: VadManager, asr: Parakeet) async throws {
+        var audio = PlaybackFilter.Audio(detector: trial.microphone, transcription: trial.microphone)
+        if filtered {
+            let filter = PlaybackFilter()
+            audio = filter.process(microphone: trial.microphone, reference: trial.reference)
+            audio.append(filter.finish())
+        }
+        _ = audio.take(trial.start)
+        var detector = await SplitDetector(vad), sentences = Sentences(), heard = [[Any]]()
+        if filtered {
+            audio.microphone = Array(trial.microphone.dropFirst(trial.start))
+            audio.render = Array(trial.reference.dropFirst(trial.start))
+        }
+        while audio.detector.count >= Sentences.chunk {
+            let (strong, speech, ratios) = audio.take(Sentences.chunk)
+            let p = try await detector.detect(strong, speech, ratios, speaking: sentences.speaking)
+            for event in sentences.feed(speech, probability: p, at: .now) {
+                if case let .ended(samples, _, _, _) = event {
+                    let text = try await asr.transcribe(samples, names: nil)
+                    heard.append([text, detector.keep, detector.votes])
+                }
+            }
+        }
+        let row: [Any] = [trial.index, trial.name, filtered ? "split" : "raw", trial.expected, heard]
+        print("SHORT", String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
+    }
+
     private func homemade(_ trial: EchoTrial) -> [Float] {
         var echo = Echo(), clean = [Float]()
         for j in stride(from: 0, to: trial.microphone.count, by: 1024) {
@@ -235,6 +262,20 @@ struct EchoBench {
         let config = MLModelConfiguration()
         config.computeUnits = VadConfig.default.computeUnits
         let vad = VadManager(vadModel: try MLModel(contentsOf: model, configuration: config))
+        if env["ECHO_SET"] == "short" {
+            let fixtures = EchoFixtures()
+            for second in [false, true] {
+                try await fixtures.generate(tune: false, second: second) { trial in
+                    guard ["warm", "cold"].contains(trial.name) else { return }
+                    print("HELD", second ? 2 : 1)
+                    try await score(trial, filtered: true, vad: vad, asr: asr)
+                }
+            }
+            try await fixtures.shortWords { trial in
+                for filtered in [false, true] { try await score(trial, filtered: filtered, vad: vad, asr: asr) }
+            }
+            return
+        }
         let second = env["ECHO_SET"] == "second"
         let baseline = try second ? env["ECHO_SPLIT"].map { try Adapter($0, delay: 128) } : nil
         if let baseline { filters.append(("aec3", baseline.clean)) }

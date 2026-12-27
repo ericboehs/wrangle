@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import wrangle_voice
 
@@ -13,6 +14,20 @@ struct PlaybackFilterTests {
             if n == 159 { #expect(output.evidence.first?.end == 159) }
         }
         #expect(filter.finish().detector.isEmpty)
+    }
+
+    @Test func tonalBypassUsesOnlyMicrophoneAndRequiresCompleteReference() {
+        let tone = (0..<4096).map { 0.1 * sin(Float($0) * 0.1) }
+        let mic = tone.map { $0 / 2 }
+        let clean = tone.map { _ in Float.zero }
+        var audio = PlaybackFilter.Audio(detector: clean, transcription: clean, microphone: mic, render: tone)
+        #expect(audio.take(4096).speech == mic)
+        var missing = tone
+        missing[3000] = .nan
+        #expect(!PlaybackFilter.tonal(missing[...]))
+        #expect(!PlaybackFilter.tonal(clean[...]))
+        var noise = Noise()
+        #expect(!PlaybackFilter.tonal(tone.map { _ in noise.next() }[...]))
     }
 
     @Test func partialFramesAndFlush() {

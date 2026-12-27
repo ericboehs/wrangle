@@ -173,6 +173,8 @@ struct PlaybackTimeline {
             audio.detector += samples
             audio.transcription += samples
         }
+        audio.microphone = samples
+        audio.render = reference ?? [Float](repeating: .nan, count: samples.count)
         latency += samples.count - audio.detector.count
         return audio
     }
@@ -184,11 +186,21 @@ extension PlaybackFilter.Audio {
         evidence += audio.evidence.map { ($0.end + base, $0.ratio) }
         detector += audio.detector
         transcription += audio.transcription
+        microphone += audio.microphone
+        render += audio.render
     }
 
     mutating func take(_ count: Int) -> (strong: [Float], speech: [Float], ratios: [Float]) {
-        let result = (Array(detector.prefix(count)), Array(transcription.prefix(count)),
+        var result = (Array(detector.prefix(count)), Array(transcription.prefix(count)),
                       evidence.prefix { $0.end <= count }.map(\.ratio))
+        if microphone.count >= count, render.count >= count {
+            if PlaybackFilter.tonal(render.prefix(count)) {
+                let raw = Array(microphone.prefix(count))
+                result = (raw, raw, [])
+            }
+            microphone.removeFirst(count)
+            render.removeFirst(count)
+        }
         detector.removeFirst(count)
         transcription.removeFirst(count)
         evidence = evidence.compactMap { $0.end > count ? ($0.end - count, $0.ratio) : nil }

@@ -1,3 +1,4 @@
+import Accelerate
 import CEcho
 
 /// One serial pair of 16 kHz mono streams. No audio device, session or permission.
@@ -9,6 +10,29 @@ final class PlaybackFilter {
         var transcription = [Float]()
         // End offsets (exclusive) of complete 10 ms evidence frames in this output.
         var evidence = [(end: Int, ratio: Float)]()
+        // Inputs queue ahead of the delayed outputs, in the same sample order.
+        var microphone = [Float]()
+        var render = [Float]()
+    }
+
+    // A sustained, nearly periodic tone is poor evidence of a competing voice.
+    // Look for a repeated 40 ms waveform 20–40 ms later, allowing gain decay.
+    // Require a closer match at shorter lags (more overlap between windows).
+    // Never infer a tone from silence, an incomplete reference or a short pitch cycle.
+    static func tonal(_ render: ArraySlice<Float>) -> Bool {
+        guard render.count >= 960, render.allSatisfy(\.isFinite) else { return false }
+        for i in stride(from: render.startIndex, through: render.endIndex - 960, by: 80) {
+            let x = render[i..<i+640]
+            let xx = vDSP.sumOfSquares(x)
+            guard xx > 0.00064 else { continue }
+            for lag in 320...min(640, render.endIndex - i - 640) {
+                let y = render[i+lag..<i+lag+640]
+                let xy = vDSP.dot(x, y)
+                let threshold: Float = lag < 480 ? 0.999 : 0.996
+                if xy > 0, xy * xy > threshold * xx * vDSP.sumOfSquares(y) { return true }
+            }
+        }
+        return false
     }
 
     static func vote(strong: Float, sensitive: Float, ratios: [Float]) -> (probability: Float, votes: Int) {

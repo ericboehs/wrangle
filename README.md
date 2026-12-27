@@ -743,7 +743,9 @@ The reference stays in memory, never goes to a recognizer or `--keep`, and stops
 Filtering starts when audio arrives. macOS can supply silence after a refusal; even an app with its output running
 can be silent, so Wrangle cannot reliably detect refusal. Check System Settings → Privacy & Security → Screen & System
 Audio Recording. If the tap fails repeatedly, the panel says so once; the next session tries again.
-Wrangle skips known headphone outputs, but Bluetooth speakers can echo too. Filtering is imperfect, especially at startup or when switching devices.
+Wrangle skips known headphone outputs, but Bluetooth speakers can echo too. To avoid losing short words over music,
+it uses the unfiltered microphone for chunks with a steady repeating tone. Filtering is imperfect, especially with
+speech over music, at startup or when switching devices.
 A video heard through the Mac's speakers can still give
 Wrangle a request, and only risky requests ask first. The silence check for a spoken “yes” does not protect other
 requests. Use headphones or pause playback before starting a session. “Listening…” shows only once sound arrives;

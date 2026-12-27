@@ -175,6 +175,40 @@ Synthetic rooms, voices and instrumental tracks do not establish live
 device latency, echo control across route changes, or real conversation
 accuracy. Stream leakage and jump false starts remain.
 
+### Short words (shipping filter, file-only)
+
+From `voice/`, with the model caches above (no adapters required):
+
+```sh
+WRANGLE_ECHO_BENCH=1 ECHO_SET=short nice -n 19 swift test -c release -j 2 --filter EchoBench > .build/short.log
+nice -n 19 ruby Tests/EchoBench/short.rb .build/short.log
+```
+
+Samantha, Rishi, Tara and Aman each say stop, wait, no, yes, cancel and hold on
+once per cell. Start = simultaneous file starts, warm = 10 s of the same kind
+of sound followed by 400 ms before the command. Levels follow the RMS convention
+above. Compare **nonempty / exact** out of 24, raw → filtered. Exact requires a
+kept sentence matching the entire command after case and punctuation removal.
+A nonempty transcript can be entirely the video, not the command. The gate is on
+exact counts, not the number of nonempty transcripts. This scores recognition
+of yes, not acceptance of a confirmation (still requires quiet).
+
+| Source | −10 dB | 0 dB | +10 dB |
+|---|---|---|---|
+| Video start | 24/0 → 4/2 | 24/0 → 17/12 | 24/1 → 22/19 |
+| Video warm | 24/0 → 5/4 | 24/0 → 23/22 | 24/1 → 24/24 |
+| Music start | 22/19 → 22/19 | 24/23 → 24/23 | 24/24 → 24/24 |
+| Music warm | 16/14 → 16/14 | 23/21 → 23/21 | 24/21 → 24/21 |
+
+Lowering the vote floor alone cannot recover words already distorted by the
+mask. For strongly periodic reference chunks, use the microphone for both
+VAD and ASR with normal raw votes; keep adapting the canceller. Rechecked
+both video-only sets with this rule: warm 0/20 and 0/20, cold 0/20 and 1/20.
+These are regression sets, not fresh validation: we inspected them during
+development. Synthesized tonal music is not representative of all music;
+periodic speech or music under speech could leak. Quiet words over video
+remain difficult. CPU numbers above predate this extra check.
+
 ### Shipping sources
 
 `Sources/CEcho/vendor` contains unmodified files from the two pinned

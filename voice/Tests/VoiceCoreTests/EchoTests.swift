@@ -134,6 +134,41 @@ struct EchoFixtures {
         }
     }
 
+    func shortWords(run: (EchoTrial) async throws -> Void) async throws {
+        let words = ["stop", "wait", "no", "yes", "cancel", "hold on"]
+        let clips = try stories.enumerated().map { try speech($0.element, voice: $0.offset % 2 == 0 ? "Daniel" : "Karen") }
+        for (v, voice) in ["Samantha", "Rishi", "Tara", "Aman"].enumerated() {
+            for (w, word) in words.enumerated() {
+                let i = v * words.count + w, roomIndex = i % clips.count
+                let user = try speech(word, voice: voice)
+                let video = clips[roomIndex]
+                for start in [0, 160000] {
+                    let onset = start + (start == 0 ? 0 : 6400)
+                    for source in ["video", "music"] {
+                        var prefix = [Float](), index = i + 1
+                        while prefix.count < start {
+                            prefix += clips[index % clips.count]
+                            index += 1
+                        }
+                        var ref = source == "video" ? Array(prefix.prefix(start)) + video : instrumental(i, length: start + video.count)
+                        ref += repeatElement(0, count: 36000)
+                        let path = room(ref, trial: roomIndex, modern: true)
+                        let rms = vDSP.rootMeanSquare(Array(path[start..<start+video.count]))
+                        var random = Noise(seed: UInt64(701 + i))
+                        let base = path.map { $0 + 0.0004 * random.next() }
+                        for db in [-10, 0, 10] {
+                            let gain = rms * pow(10, Float(db) / 20) / vDSP.rootMeanSquare(user)
+                            var mic = base
+                            for j in user.indices { mic[onset + j] += user[j] * gain }
+                            let name = "\(source)-\(start == 0 ? "start" : "warm")-\(db)"
+                            try await run(EchoTrial(i, name, mic, ref, word, start))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Calibration and test are separate invocations, including different room seeds.
     func generate(tune: Bool, expanded: Bool = false, second: Bool = false, run: (EchoTrial) async throws -> Void) async throws {
         let prompts = second ? freshCommands : tune ? ["Please bring up my appointments", "Look for a recipe for soup",

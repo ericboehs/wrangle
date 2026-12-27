@@ -28,21 +28,44 @@ final class PlaybackTests: XCTestCase {
         }
     }
 
+    func testMusicControlsMustOfferOneExactAction() {
+        XCTAssertEqual(Playback.transport("Play"), .play)
+        XCTAssertEqual(Playback.transport("Pause"), .pause)
+        for label in [nil, "Play/Pause", "Play Pause", "Pause All", "Replay", "play"] {
+            XCTAssertNil(Playback.transport(label))
+        }
+        XCTAssertEqual(Playback.Target.music.bundle, "com.apple.Music")
+        XCTAssertEqual(Playback.Target.spotify.bundle, "com.spotify.client")
+    }
+
     func testTheOnePlayingIsPausedAndOnlyALoneOneIsStarted() {
-        XCTAssertEqual(Playback.choose(.pause, among: [.play, .pause, .play]), 1)
-        XCTAssertNil(Playback.choose(.pause, among: [.pause, .pause]))
-        XCTAssertEqual(Playback.choose(.pause, among: [.play, .play]), 0)
-        XCTAssertNil(Playback.choose(.pause, among: []))
-        XCTAssertEqual(Playback.choose(.play, among: [.play]), 0)
-        XCTAssertEqual(Playback.choose(.play, among: [.pause]), 0)
-        XCTAssertNil(Playback.choose(.play, among: [.play, .play]))
-        XCTAssertNil(Playback.choose(.play, among: [.pause, .play]))
-        XCTAssertNil(Playback.choose(.play, among: []))
+        let video = Playback.Candidate(.youtube, .pause)
+        let music = Playback.Candidate(.music, .pause)
+        let paused = Playback.Candidate(.spotify, .play)
+        XCTAssertEqual(Playback.pause.decide([paused, music, paused]), .use(1))
+        XCTAssertEqual(Playback.pause.decide([video, music]), .explain("Playing: YouTube, Music. Which should I pause?"))
+        XCTAssertEqual(Playback.pause.decide([video, .init(.music, .pause, focused: true)]), .use(1))
+        XCTAssertEqual(Playback.pause.decide([music, .init(.youtube, .pause, focused: true)]), .use(1))
+        XCTAssertEqual(Playback.pause.decide([paused, paused]), .use(0))
+        XCTAssertEqual(Playback.pause.decide([]), .missing)
+        XCTAssertEqual(Playback.play.decide([paused]), .use(0))
+        XCTAssertEqual(Playback.play.decide([music]), .use(0))
+        XCTAssertEqual(Playback.play.decide([video, video]), .missing)
+        XCTAssertEqual(Playback.play.decide([music, video]), .use(1))
+        XCTAssertEqual(Playback.play.decide([music, paused]), .explain("Which app should play: Spotify or Music?"))
+        XCTAssertEqual(Playback.play.decide([]), .missing)
+        XCTAssertEqual(Playback.pause.decide([video, .init(.music, nil)]),
+                       .explain("Cannot tell whether Music is playing; nothing pressed"))
     }
 
     func testPlaybackIsASeparateStepEvenWhenGuarded() throws {
         XCTAssertEqual(try LocalBatch.parse(#"[{"action":"play"},{"action":"pause"}]"#, guarded: true),
                        [.playback(.play), .playback(.pause)])
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"pause","says":"Delete"}]"#))
+        XCTAssertEqual(try LocalBatch.parse(#"[{"action":"pause","app":"Spotify"}]"#, guarded: true),
+                       [.playback(.pause, app: .spotify)])
+        for value in [#""Notes""#, "false", "null", #""Spotify","wait":1"#] {
+            XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"play","app":\#(value)}]"#, guarded: true))
+        }
     }
 }

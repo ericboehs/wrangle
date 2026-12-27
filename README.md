@@ -798,6 +798,12 @@ why a step of the agent's failed. For a click it also says whether it was a pres
 milliseconds each stage took. Once the mouse takes over, that click and the steps after it share one line; steps that
 start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
 
+**Play and pause on this Mac.** “Pause it” pauses the player in front if it is playing, otherwise the only
+playing YouTube video, Music or Spotify. If several are playing in the background, say which: “pause YouTube”,
+“pause Music” or “pause Spotify”. “Hit play” prefers YouTube; “resume the music” chooses only between running
+music apps. Neither command opens an app, changes focus or uses the mouse. The player must expose an English
+Play or Pause control through Accessibility. While the agent works, “pause” alone still holds the agent.
+
 **Select, copy and paste.** Say “select all”, “select the word budget”, “select the second paragraph” (or sentence, or
 word), then “copy”, “cut” or “paste”; “select the word budget and copy it” works too. `wrangle do --here` also takes
 `select "Main Street"`, `select the second "budget"` and `select from "Dear" to "Yours"`. In a text field the text is

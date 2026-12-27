@@ -36,18 +36,25 @@ class ReplayStepsTest < Minitest::Test
     assert_empty result["left_out"]
   end
 
-  def test_unknown_fields_are_dropped_by_the_explicit_list_for_each_action
-    result = check([
-                     ran(click("Save", "evil" => 1, "number" => nil)),
-                     ran({ "action" => "key", "key" => "super+a", "wait" => 0.2, "other" => true }),
-                     ran({ "action" => "type", "text" => "hi", "junk" => 1 }, app: "Notes", bundle: "com.apple.Notes",
-                                                                              site: "")
-                   ])
-    steps = result["routine"]["steps"].map { _1["step"] }
-    assert_equal(%w[open click key type], steps.map { _1["action"] })
-    assert_equal({ "action" => "click", "says" => "Save", "wait" => 0.2 }, steps[1])
-    assert_equal({ "action" => "key", "key" => "super+a", "wait" => 0.2 }, steps[2])
-    assert_equal({ "action" => "type", "text" => "hi" }, steps[3])
+  def test_unknown_fields_are_refused_by_the_explicit_list_for_each_action
+    assert_match(/evil/, error([ran(click("Save", "evil" => 1))]))
+    assert_match(/other/, error([ran({ "action" => "key", "key" => "super+a", "other" => true })]))
+    type_step = { "action" => "type", "text" => "hi", "junk" => 1 }
+    typed = ran(type_step, app: "Notes", bundle: "com.apple.Notes", site: "")
+    assert_match(/junk/, error([typed]))
+    extra = ran(click("Save"))
+    extra["evil"] = 1
+    assert_match(/evil/, error([extra]))
+    assert_match(/evil/, assert_raises(Wrangle::ReplaySteps::Invalid) do
+      Wrangle::ReplaySteps.check("name" => "go to billing", "request" => "Open billing", "ran" => [ran(click("Save"))],
+                                 "end" => ending, "evil" => 1)
+    end.message)
+  end
+
+  def test_known_fields_stay_and_an_empty_optional_field_is_dropped
+    result = check([ran(click("Save", "number" => nil), app: "Notes", bundle: "com.apple.Notes", site: "")])
+    assert_equal({ "action" => "click", "says" => "Save", "wait" => 0.2 },
+                 result["routine"]["steps"][1]["step"])
   end
 
   def test_unchanged_steps_and_a_repeated_open_are_left_out
@@ -87,9 +94,47 @@ class ReplayStepsTest < Minitest::Test
       ran(click("Send"), app: "Mail", bundle: "com.apple.mail", site: "")
     ]
     result = check(steps)
-    assert_equal ["the agent wrote this"], result["left_out"]
+    assert_equal ["the text the agent wrote and the 1 steps after it"], result["left_out"]
     assert_equal(%w[open click], result["routine"]["steps"].map { _1["step"]["action"] })
     assert_equal "Compose", result["routine"]["steps"].last["step"]["says"]
+  end
+
+  def test_unsaid_typed_text_at_the_end_says_only_that
+    result = check([ran(click("Compose")),
+                    ran({ "action" => "type", "text" => "secret words" }, app: "Mail", bundle: "com.apple.mail",
+                                                                          site: "", said: false)])
+    assert_equal ["the text the agent wrote"], result["left_out"]
+  end
+
+  def test_an_unnamed_address_drops_steps_in_any_browser_and_an_open_of_one
+    steps = [
+      ran(click("Profile")),
+      ran(click("Overview")),
+      ran({ "action" => "open", "url" => "https://github.com/settings/billing" },
+          app: "browser", bundle: "", site: "")
+    ]
+    result = check(steps)
+    assert_equal [{ "step" => { "action" => "open", "url" => "https://github.com/settings/billing" },
+                    "app" => "browser", "bundle" => "", "site" => "" }], result["routine"]["steps"]
+    safari = [ran({ "action" => "open", "app" => "Safari" }),
+              ran({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                  app: "browser", bundle: "", site: "")]
+    urls = check(safari)["routine"]["steps"].map { _1["step"]["url"] }
+    assert_equal ["https://github.com/settings/billing"], urls
+  end
+
+  def test_an_entry_that_is_not_an_open_needs_an_app_when_saving_and_at_run_time
+    notes = { app: "Notes", bundle: "com.apple.Notes", site: "" }
+    steps = [ran({ "action" => "open", "app" => "Notes" }, **notes),
+             ran({ "action" => "click", "says" => "Save" }, app: "", bundle: "", site: "")]
+    assert_match(/no app/, error(steps))
+    good = check([ran({ "action" => "open", "app" => "Notes" }, **notes),
+                  ran({ "action" => "click", "says" => "Save" }, **notes)])["routine"]
+    bad = JSON.parse(JSON.generate(good))
+    bad["steps"][1]["app"] = ""
+    assert_match(/no app/, assert_raises(Wrangle::ReplaySteps::Invalid) do
+      Wrangle::ReplaySteps.validate(bad)
+    end.message)
   end
 
   def test_said_secrets_user_names_and_sensitive_queries_are_refused
@@ -157,6 +202,11 @@ class ReplayStepsTest < Minitest::Test
     bad_entry = JSON.parse(JSON.generate(good))
     bad_entry["steps"][0]["evil"] = 1
     assert_raises(Wrangle::ReplaySteps::Invalid) { Wrangle::ReplaySteps.validate(bad_entry) }
+    bad_position = JSON.parse(JSON.generate(good))
+    bad_position["steps"][0]["step"] = { "action" => "click", "says" => "Save", "x" => 1 }
+    assert_match(/position/, assert_raises(Wrangle::ReplaySteps::Invalid) do
+      Wrangle::ReplaySteps.validate(bad_position)
+    end.message)
   end
 
   def test_granted_are_the_exact_addresses_without_query_or_fragment

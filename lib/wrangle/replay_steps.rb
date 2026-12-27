@@ -18,6 +18,7 @@ module Wrangle
     MAX_STEPS = 12
     ROUTINE_FIELDS = %w[name request steps end].freeze
     ENTRY_FIELDS = %w[step app bundle site].freeze
+    RAN_ENTRY_FIELDS = %w[step app bundle site said changed].freeze
     END_FIELDS = %w[app bundle site].freeze
     NAME_CHARS = /\A[\p{L}\p{N} '’]+\z/
 
@@ -52,25 +53,41 @@ module Wrangle
     def self.validate_entry!(entry, number, steps, index)
       raise Invalid, "Step #{number} could not be read." unless entry.is_a?(Hash)
 
-      extra = entry.keys.map(&:to_s) - ENTRY_FIELDS
-      raise Invalid, "Step #{number} has a field that is not allowed: #{extra.first}." if extra.any?
-
+      validate_entry_fields!(entry, number)
       step = entry["step"]
       raise Invalid, "Step #{number} could not be read." unless step.is_a?(Hash)
 
-      action = step["action"]
-      raise Invalid, "Step #{number} has no action." unless action.is_a?(String)
-      raise Invalid, "Step #{number} is a #{action} step, which cannot be saved." unless ACTIONS.include?(action)
-
-      extra = step.keys.map(&:to_s) - FIELDS[action]
-      raise Invalid, "Step #{number} has a field that is not allowed: #{extra.first}." if extra.any?
-
+      action = validate_action!(step, number)
+      validate_step_fields!(step, entry, action, number)
       validate_click!(step, number, steps, index) if action == "click"
       validate_address!(step, number) if action == "open"
       validate_text!(step, number) if action == "type"
     end
 
+    def self.validate_entry_fields!(entry, number)
+      extra = entry.keys.map(&:to_s) - ENTRY_FIELDS
+      raise Invalid, "Step #{number} has a field that is not allowed: #{extra.first}." if extra.any?
+    end
+
+    def self.validate_action!(step, number)
+      action = step["action"]
+      raise Invalid, "Step #{number} has no action." unless action.is_a?(String)
+      raise Invalid, "Step #{number} is a #{action} step, which cannot be saved." unless ACTIONS.include?(action)
+
+      action
+    end
+
+    def self.validate_step_fields!(step, entry, action, number)
+      extra = step.keys.map(&:to_s) - FIELDS[action]
+      extra -= POSITION if action == "click"
+      raise Invalid, "Step #{number} has a field that is not allowed: #{extra.first}." if extra.any?
+      raise Invalid, "Step #{number} has no app." if action != "open" && entry["app"].to_s.strip.empty?
+    end
+
     def self.validate_click!(step, number, steps, index)
+      if step.keys.intersect?(POSITION)
+        raise Invalid, "Step #{number} clicks by position on the page, which can change."
+      end
       raise Invalid, "Step #{number} counts places on the page, which can change." if step["number"]
 
       return unless step["button"] == "right"
@@ -123,6 +140,9 @@ module Wrangle
     def check
       raise Invalid, "The saved steps could not be read." unless @data.is_a?(Hash)
 
+      extra = @data.keys.map(&:to_s) - %w[name request ran end]
+      raise Invalid, "The saved task has a field that is not allowed: #{extra.first}." if extra.any?
+
       validate_name!(@data["name"])
       @name = @data["name"]
       @request = @data["request"].to_s
@@ -172,10 +192,10 @@ module Wrangle
 
     def build_entries
       kept = []
-      entries = @data["ran"]
-      raise Invalid, "The saved steps could not be read." unless entries.is_a?(Array)
+      @entries = @data["ran"]
+      raise Invalid, "The saved steps could not be read." unless @entries.is_a?(Array)
 
-      entries.each_with_index { |entry, index| break unless append_entry?(kept, entry, index) }
+      @entries.each_with_index { |entry, index| break unless append_entry?(kept, entry, index) }
       kept
     end
 
@@ -185,7 +205,12 @@ module Wrangle
       action = step["action"]
       clean = clean_step(step, action)
       if action == "type" && entry["said"] == false
-        @left_out << clean["text"].to_s
+        following = @entries.size - index - 1
+        @left_out << if following.positive?
+                       "the text the agent wrote and the #{following} steps after it"
+                     else
+                       "the text the agent wrote"
+                     end
         return false
       end
       check_step_security!(clean, action, index + 1)
@@ -201,11 +226,30 @@ module Wrangle
       raise Invalid, "Step #{index + 1} could not be read." unless entry.is_a?(Hash) && entry["step"].is_a?(Hash)
 
       step = entry["step"]
+      validate_ran_entry!(entry, index)
+      action = validate_saved_action!(step, index)
+      validate_saved_step!(step, entry, action, index)
+      step
+    end
+
+    def validate_ran_entry!(entry, index)
+      extra = entry.keys.map(&:to_s) - RAN_ENTRY_FIELDS
+      raise Invalid, "Step #{index + 1} has a field that is not allowed: #{extra.first}." if extra.any?
+    end
+
+    def validate_saved_action!(step, index)
       action = step["action"]
       raise Invalid, "Step #{index + 1} has no action." unless action.is_a?(String)
       raise Invalid, "Step #{index + 1} is a #{action} step, which cannot be saved." unless ACTIONS.include?(action)
 
-      step
+      action
+    end
+
+    def validate_saved_step!(step, entry, action, index)
+      extra = step.keys.map(&:to_s) - FIELDS[action]
+      extra -= POSITION if action == "click"
+      raise Invalid, "Step #{index + 1} has a field that is not allowed: #{extra.first}." if extra.any?
+      raise Invalid, "Step #{index + 1} has no app." if action != "open" && entry["app"].to_s.strip.empty?
     end
 
     def clean_step(step, action)
@@ -230,11 +274,21 @@ module Wrangle
     def open_key(step) = step["url"] ? ["url", step["url"], step["app"].to_s] : ["app", step["app"].to_s]
 
     def drop_before_open!(kept, entry, step)
-      app = step["app"].to_s
-      app = entry["app"].to_s if app.empty?
-      bundle = app == step["app"].to_s ? "" : entry["bundle"].to_s
-      bundle = entry["bundle"].to_s if step["app"].to_s.empty?
-      kept.pop while kept.any? && same_browser?(kept.last, app, bundle)
+      if unnamed_open?(entry, step)
+        kept.pop while kept.any? && AgentSite.browser?(kept.last["app"], kept.last["bundle"])
+      else
+        app, bundle = named_open(entry, step)
+        kept.pop while kept.any? && same_browser?(kept.last, app, bundle)
+      end
+    end
+
+    def unnamed_open?(entry, step)
+      step["app"].to_s.empty? && entry["app"].to_s == "browser" && entry["bundle"].to_s.empty?
+    end
+
+    def named_open(entry, step)
+      app = step["app"].to_s.empty? ? entry["app"].to_s : step["app"].to_s
+      [app, entry["app"].to_s == app ? entry["bundle"].to_s : ""]
     end
 
     def same_browser?(entry, app, bundle)
@@ -281,6 +335,9 @@ module Wrangle
     def clean_end(last)
       ending = @data["end"]
       return { "app" => last["app"], "bundle" => last["bundle"], "site" => last["site"] } unless ending.is_a?(Hash)
+
+      extra = ending.keys.map(&:to_s) - END_FIELDS
+      raise Invalid, "The saved end has a field that is not allowed: #{extra.first}." if extra.any?
 
       { "app" => ending["app"].to_s, "bundle" => ending["bundle"].to_s, "site" => ending["site"].to_s }
     end

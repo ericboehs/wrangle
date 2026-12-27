@@ -69,6 +69,41 @@ enum ThisMac {
                 identifier: focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String } ?? ""))
             return 0
         }
+        // The host of the page in the front browser window: only the host, never the path, query or title.
+        if arguments == ["--front-site"] {
+            let pid = frontmost()
+            guard pid != 0 else { throw VNCTransportError("no front app") }
+            guard Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else {
+                print("")
+                return 0
+            }
+            limitAccessibility(to: 0.2)
+            defer { limitAccessibility(to: nil) }
+            let app = AXUIElementCreateApplication(pid)
+            guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else {
+                print("")
+                return 0
+            }
+            let deadline = Date().addingTimeInterval(0.4)
+            var queue = [window]
+            var next = 0
+            var seen = 0
+            var address = ""
+            // Breadth first, stopping at the first web area: that is the outermost one, never a frame's.
+            while next < queue.count, seen < 1500, Date() < deadline {
+                let node = queue[next]
+                next += 1
+                seen += 1
+                if role(node) == "AXWebArea" {
+                    if let url = attribute(node, kAXURLAttribute) as? URL { address = url.absoluteString }
+                    break
+                }
+                guard Date() < deadline else { break }
+                queue += children(node)
+            }
+            print(FrontSite.host(of: address))
+            return 0
+        }
         // For the agent's pin: the app an opened address lands in.
         if arguments == ["--browser-name"] {
             guard let url = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.invalid")!)

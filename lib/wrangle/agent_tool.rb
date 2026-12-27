@@ -188,12 +188,22 @@ module Wrangle
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
       said = said(guard, checked, waive)
-      out, err, status = tool(guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch)
+      args = guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch
+      out, err, status = dispatch(checked, args)
       $stdout.print(out)
       # The names of icons are the page's own words: never taken for what the tool says of a step.
       @out = out.gsub(/^icons .*$/, "")
       @run.unproven = name(checked) if said.any? && @out.include?(NOTHING_CHANGED)
       [err, status]
+    end
+
+    # A plan is checked several times. Spend a search only on dispatch, and remember only a successful Command-A.
+    def dispatch(checked, args)
+      @run.last_all = nil
+      @run.count_search if checked.asks.empty? && checked.step["url"]&.include?("?")
+      tool(args).tap do |_, _, status|
+        @run.last_all = [checked.app, checked.bundle] if status.success? && checked.step["key"] == "super+a"
+      end
     end
 
     def how_to_choose(step)
@@ -230,6 +240,7 @@ module Wrangle
     end
 
     def ask(guard, step, index, reasons)
+      reasons |= [AgentClipboard::REPLACE_ALL] if step.clear_text
       question, detail = AgentGuard.question(step, reasons)
       refuse("too long to show the user in full; tell them to do it by hand") unless question
       nonce = SecureRandom.hex(16)

@@ -135,6 +135,8 @@ class AgentSessionTest < Minitest::Test
     session.send(:fresh, %w[Notes com.apple.Notes], "write it")
     run = session.instance_variable_get(:@run)
     run.correct("the blue one")
+    run.count_search
+    run.last_all = %w[Notes com.apple.Notes]
     run.learn(%({"pin":["Mail",""]}\n{"selected":"all"}\n{"pending":{"from":0}}\n{"pend))
     run.approved = "abc"
     assert_equal ["write it\nthe blue one", [%w[Notes com.apple.Notes], ["Mail", ""]], "all", { "from" => 0 }],
@@ -143,7 +145,7 @@ class AgentSessionTest < Minitest::Test
     given = JSON.parse(session.instance_variable_get(:@run).hand_over(held: false))
     assert_equal({ "said" => "type hello", "pins" => [%w[Mail com.apple.mail]], "selected" => nil, "pending" => nil,
                    "approved" => nil, "asks" => true, "held" => false, "menu" => false, "unproven" => nil,
-                   "playback_pending" => false }, given)
+                   "playback_pending" => false, "searches" => 0, "last_all" => nil }, given)
   end
 
   # He clicked another window and spoke on: that is where he means now. With nothing said it stays out of bounds.

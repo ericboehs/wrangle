@@ -727,8 +727,8 @@ quits by itself within about five seconds. Options it cannot use are refused wit
 your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and spoken at least 1.2 s after
 the question appeared, so nothing said before it (a sentence already under way, a late transcript, an earlier
 answer, the half second kept before speech) can approve it. A yes that came too soon, or as “yeah” or “yes please”,
-allows nothing but leaves the question up, and the panel asks for a plain “yes” again. “No”, anything else, Esc, or 30 s
-of quiet is no. **The Mac's
+allows nothing but leaves the question up, and the panel asks for a plain “yes” again. For ten seconds, reading that
+reminder aloud or saying “what?” or “why not?” leaves the same question up. “No”, Esc, or 30 s without approval is no. **The Mac's
 own sound never says yes:** a spoken yes counts only if no app had its sound output on at any time from when the
 question appeared until the yes ended, and wrangle was reading nothing aloud. Otherwise, or if macOS does not say, the
 panel tells you which app it was and puts the question again: say yes once more when it is quiet. macOS does not tell
@@ -995,7 +995,10 @@ the selected file). In more detail:
   rule, but its menus cannot be told apart. An item with a submenu needs no click: macOS opens it for the mouse.
 - Return and typed newlines go without a question only in TextEdit and Notes. Pages are reached with
   `open ADDRESS`, never by typing into the address bar.
-- It opens only `http(s)` addresses. Without a question, only for the site you said: the name with its ending
+- When you ask for a web lookup, it can show and open up to three short searches on Google, DuckDuckGo or Bing
+  without asking. Each must share a word about the subject you named, with no links, email or apparent secrets.
+  Other addresses with `?` or `#` still need your approval.
+- It opens only `http(s)` addresses. Otherwise, without a question, only for the site you said: the name with its ending
   ("example.org", "example dot org"), or one of a few names alone ("github" for github.com, also GitLab, Google,
   YouTube, Wikipedia, Apple, Amazon, Reddit, BBC); no subdomain other than `www.`, and no path, unless you said it.
 - Typing into a browser's address field is refused (Safari, and Chromium and Firefox by its label).
@@ -1007,6 +1010,8 @@ the selected file). In more detail:
   about a risky one; Return also reads the window's default button. Delete, Backspace and typed text go only to a
   text field; if that can't be read, it refuses. It asks Chromium and Electron apps to build their accessibility
   tree first.
+- If you say “select all, delete” or “clear the whole note”, the agent can press Command–A and immediately Delete
+  or Backspace without asking in an editable text field. Not in Mail, Finder or Messages, or in a list.
 - Select All, or text it selected, stays marked until a click or an open, even across a key this-mac refused.
 - Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
 - It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System

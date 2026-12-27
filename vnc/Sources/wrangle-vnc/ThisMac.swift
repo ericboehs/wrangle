@@ -36,6 +36,7 @@ enum ThisMac {
     private static var afterRightClick = false
     /// With --said: the user's own words hold the name the agent clicks, so it may be a press.
     static var said = false
+    static var clearText = false
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
     /// The whole request is one plain click by its words.
@@ -92,6 +93,7 @@ enum ThisMac {
             if flag == "--check-only" { checkOnly = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
             if flag == "--said" { said = true; continue }
+            if flag == "--clear-text" { clearText = true; continue }
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
             if flag == "--no-groups" { NamedElements.groups = false; continue }
             guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard"].contains(flag), !args.isEmpty else {
@@ -1463,6 +1465,17 @@ enum ThisMac {
         }
     }
 
+    private static func canClear(_ focused: AXUIElement?) -> Bool {
+        guard let focused else { return false }
+        var writable = DarwinBoolean(false)
+        let editable = AXUIElementIsAttributeSettable(focused, kAXValueAttribute as CFString, &writable) == .success
+            && writable.boolValue && (attribute(focused, kAXEnabledAttribute) as? Bool != false) // Notes omits AXEnabled.
+        let names = fieldNames(focused)
+        return !AgentPointer.namesSecret(names) && !FocusGuard.isTerminal(names) && FocusGuard.canClear(
+            role: role(focused), editable: editable, password: isPassword(focused),
+            bundle: NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
+    }
+
     /// What has the keyboard: a never-allowed refusal throws; the reasons to ask are returned, with whether it is
     /// still the element checked first.
     private static func focusReasons(_ input: FocusGuard.Input, enter: Bool, activates: Bool = false,
@@ -1475,6 +1488,10 @@ enum ThisMac {
         limitAccessibility()
         let focused = highlightedMenuItem(in: app) ?? element(attribute(app, kAXFocusedUIElementAttribute))
         let identifier = focused.flatMap { attribute($0, kAXIdentifierAttribute) as? String }
+        // A yes only waives the selection question, never the normal Delete refusals below.
+        if clearText, input == .erase, !allowedAsks.contains(FocusGuard.clearReason), !canClear(focused) {
+            throw AskFirst(FocusGuard.clearReason)
+        }
         if let reason = FocusGuard.refusal(input, role: focused.flatMap(role), texts: focused.map { texts(of: $0) } ?? [],
                                            refused: refused, identifier: identifier, risky: false) {
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")

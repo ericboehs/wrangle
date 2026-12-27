@@ -14,6 +14,14 @@ public enum FocusGuard {
         case type
     }
 
+    public static let clearReason = "this key or typing after select all replaces everything"
+
+    public static func canClear(role: String?, editable: Bool, password: Bool, bundle: String?) -> Bool {
+        guard let bundle, !bundle.isEmpty, editable, !password,
+              role == "AXTextArea" || role == "AXTextField" else { return false }
+        return !["com.apple.mail", "com.apple.finder", "com.apple.ichat", "com.apple.messages"].contains(bundle.lowercased())
+    }
+
     public static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
 
     /// What a key needs checked. Nil with Command or Control held: that is a shortcut, which the agent's guard

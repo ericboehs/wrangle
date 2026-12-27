@@ -183,13 +183,22 @@ public enum ClickEffect {
     /// From the leftmost to the rightmost changed pixel.
     static func changedWidth(_ one: Framebuffer, _ other: Framebuffer) -> Int {
         guard one.width == other.width, one.height == other.height, one.width > 0 else { return .max }
-        var (left, right) = (Int.max, -1)
+        return differences(one, other)?.width ?? 0
+    }
+
+    /// The smallest box containing *every* pixel that fails `alike`. No box for incomparable pictures.
+    public static func differences(_ one: Framebuffer, _ other: Framebuffer) -> Framebuffer.Rect? {
+        guard one.width == other.width, one.height == other.height, one.width > 0 else { return nil }
+        var (left, right, top, bottom) = (Int.max, -1, Int.max, -1)
         for index in one.pixels.indices where one.pixels[index] != other.pixels[index]
             && differs(one.pixels[index], other.pixels[index]) {
             left = min(left, index % one.width)
             right = max(right, index % one.width)
+            top = min(top, index / one.width)
+            bottom = index / one.width
         }
-        return right < 0 ? 0 : right - left + 1
+        guard right >= 0 else { return nil }
+        return .init(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
     }
 
     /// Whether two pictures of the same place look the same.

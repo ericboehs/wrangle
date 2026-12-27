@@ -2017,6 +2017,30 @@ enum ThisMac {
     /// alike was for that: a hover must not make it another question.
     private static var arrived: ClickPlace?
 
+    /// A title and a separate preview can be two links to the same destination. Never infer a
+    /// preview from an image role or a name: Safari exposes the playing video as a blob-backed
+    /// empty group. The video must be clear of both the title and its matched ink.
+    private static func link(around hit: AXUIElement, heading: Bool) -> URL? {
+        var current = hit
+        for _ in 0..<6 {
+            guard let parent = element(attribute(current, kAXParentAttribute)) else { return nil }
+            if role(current) == "AXLink" {
+                guard !heading || role(parent) == "AXHeading" else { return nil }
+                return attribute(current, kAXURLAttribute) as? URL
+            }
+            current = parent
+        }
+        return nil
+    }
+
+    private static func playing(at point: CGPoint, beside title: CGRect, url: URL) -> CGRect? {
+        guard let hit = hitElement(at: point), role(hit) == "AXGroup",
+            attribute(hit, kAXSubroleAttribute) as? String == "AXEmptyGroup",
+            (attribute(hit, kAXURLAttribute) as? URL)?.scheme == "blob", let video = frame(of: hit),
+            !video.intersects(title), video.contains(point), link(around: hit, heading: false) == url else { return nil }
+        return video
+    }
+
     /// For the agent the hidden mouse settles while the blue pointer travels. The page may change on the way, or while its picture was
     /// being read: then nothing is clicked. What is there is compared before the mouse comes. With the mouse there,
     /// which may light it up or lift it, it is recorded anew: the words must still be there in a new picture, it must
@@ -2045,6 +2069,14 @@ enum ThisMac {
             guard direct.reachesWebText(query, placeholder: placeholder, enclosing: { enclosingLabels(hit) }) else { throw refusal }
         }
         try checkHit(before, hit: under)
+        let titleURL: URL? = {
+            guard browser, agent || webClick, let query, !numbered, !joinedRow, allowedAsks.isEmpty, let under,
+                before.role == "AXStaticText", before.frame?.contains(point) == true,
+                let url = link(around: under, heading: true), ClickPlace.unique(query, at: target, in: was) != nil else { return nil }
+            var direct = before
+            direct.said = Self.texts(of: under)
+            return direct.reachesWebText(query) ? url : nil
+        }()
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
         func sample() throws -> (ClickPlace, Bool) {
@@ -2072,7 +2104,9 @@ enum ThisMac {
         hasArrived = true
         move(to: point)
         lap("place")
-        try await pause(0.15)
+        // A linked card's highlight can still be fading at 150 ms. Reading it then costs two
+        // more reads (and can run into the title tooltip). Don't delay unrelated clicks.
+        try await pause(titleURL == nil ? 0.15 : 0.22)
         var picture: Framebuffer
         if let named {
             picture = try await compare(with: named)
@@ -2111,7 +2145,31 @@ enum ThisMac {
         let level = VNCBatchPoint(x: target.x, y: target.y - area.y)
         let first = picture.cropped(to: area)
         let arrival = self.hovered
+        func title(in lines: [OCRLine]) -> CGRect? {
+            guard titleURL != nil, same, still, !joinedRow, let frame = before.frame, hovered.frame == frame,
+                let query, let box = ClickPlace.unique(query, at: target, in: lines),
+                CGRect(x: area.x, y: area.y, width: area.width, height: area.height).contains(box) else { return nil }
+            // Protect both the hit and all the ink OCR matched, even if it extends beyond the hit.
+            return frame.union(CGRect(x: origin.x + box.minX / scale, y: origin.y + box.minY / scale,
+                                      width: box.width / scale, height: box.height / scale))
+        }
+        var protectedTitle = title(in: onScreen)
         var known = first
+        var usedPreview = false
+        func preview(_ strip: Framebuffer) -> (video: CGRect, changes: CGRect)? {
+            guard let protectedTitle, let titleURL, let delta = ClickEffect.differences(known, strip) else { return nil }
+            let box = CGRect(x: origin.x + Double(area.x + delta.x) / scale, y: origin.y + Double(area.y + delta.y) / scale,
+                             width: Double(delta.width) / scale, height: Double(delta.height) / scale)
+            guard let video = playing(at: CGPoint(x: box.midX, y: box.midY), beside: protectedTitle, url: titleURL) else { return nil }
+            return (video, box)
+        }
+        func unchanged(_ strip: Framebuffer) -> Bool {
+            if ClickEffect.alike(strip, known) { return true }
+            // Every pixel outside the video must match the last picture actually read.
+            guard let match = preview(strip), match.video.contains(match.changes) else { return false }
+            usedPreview = true
+            return true
+        }
         var texts: [OCRLine]?
         var reads = 0
         var renewed = false
@@ -2127,13 +2185,14 @@ enum ThisMac {
                     lastLook = (whole, lastLook?.picture ?? arrival.picture)
                     strip = whole.cropped(to: area)
                     // That takes a while, and a drawing may change unseen by accessibility: the strip once more, last.
-                    if ClickEffect.alike(strip, known) {
+                    if unchanged(strip) {
                         strip = try await capture(only: area)
                         lap("last strip")
                     }
                 } else {
                     strip = try await capture(only: area)
                 }
+                if unchanged(strip) { break }
                 if agent {
                     let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: {
                         try await capture(only: area)
@@ -2147,7 +2206,7 @@ enum ThisMac {
                         lastLook = nil
                         return false
                     }
-                } else if ClickEffect.alike(strip, known) { break }
+                }
                 lap("strip changed")
                 // Re-reading a strip alone cannot prove the two fragments still belong to that row.
                 guard !joinedRow, reads < 2 else { throw changed }
@@ -2163,8 +2222,23 @@ enum ThisMac {
                 texts = old
                 let fresh = try await WrangleVNC.recognizeText(strip)
                 lap("strip checked")
-                if ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
-                                         now: agent ? Close.placed(fresh, in: area) : fresh) {
+                let placed = Close.placed(fresh, in: area)
+                var agrees = ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
+                                                  now: agent ? placed : fresh)
+                // A tooltip can arrive at the same time. Keep the full row check, leaving out only
+                // entire lines inside the video. Neither picture may borrow a word from it.
+                if !agrees, let query, let current = title(in: placed), let match = preview(strip),
+                    !current.intersects(match.video) {
+                    let pixels = CGRect(x: (match.video.minX - origin.x) * scale, y: (match.video.minY - origin.y) * scale,
+                                        width: match.video.width * scale, height: match.video.height * scale)
+                    agrees = ClickPlace.sameCaption(query, at: target, outside: pixels,
+                                                    was: agent ? old : Close.placed(old, in: area), now: placed)
+                    if agrees { usedPreview = true }
+                }
+                if agrees {
+                    // A tooltip may have appeared too. Only after the ordinary row comparison
+                    // succeeds, and only if this reading still finds the words just here.
+                    if protectedTitle != nil { protectedTitle = title(in: placed) }
                     known = strip
                     reads += 1
                     return false
@@ -2174,7 +2248,11 @@ enum ThisMac {
             }
             // Last, as it is the quickest: a row may have come while that picture was taken.
             try checkFront()
+            if usedPreview {
+                guard let under, link(around: under, heading: true) == titleURL else { throw changed }
+            }
             let (now, element) = try sample()
+            if usedPreview, !element || now.frame != before.frame || now.said != before.said { throw changed }
             // Also with the first record, so that small changes do not add up.
             guard now.hovered(from: hovered, element: element, alike: alike, at: point),
                 now.hovered(from: before, element: element, alike: alike, at: point), now.provable(element: element)

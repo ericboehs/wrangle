@@ -82,11 +82,19 @@ final class App: NSObject {
     private let agent: String?
     /// Questions to the user's named agent sessions (AgentDesk.swift).
     private let desk: AgentDesk
+    /// Saved routines and button names, signed and kept in ~/.wrangle.
+    private let keptStore: KeptStore
+    /// What the last good request was, and whether a card may save it.
+    private var replayState = ReplayMemory()
+    private var nextCard = 0
+    /// The words of a click that went to the agent after nothing matched them.
+    private var pendingClick: String?
 
     private struct Request {
         let number: Int
         let text, app: String
         var sounds = [String]()
+        var replayName: String? = nil
         /// The agent has said something about it, so it was read.
         var known = false
         var again = false
@@ -101,6 +109,7 @@ final class App: NSObject {
         self.feed = feed
         #endif
         desk = AgentDesk(runner, chord: chord, dry: dry, speak: launch.speak)
+        keptStore = KeptStore(file: KeptStore.defaultFile(), key: KeychainKeptKey())
         super.init()
         ear.playback.enabled = launch.echoFilter
         #if WRANGLE_VOICE_TEST
@@ -312,6 +321,8 @@ final class App: NSObject {
         panel.unsay()
         appNote = ""
         lastSaid = nil
+        replayState.ended()
+        pendingClick = nil
         pasted = false
         otherMic = nil
         ear.checkedForCall = false
@@ -368,6 +379,8 @@ final class App: NSObject {
         endAgent()
         leaving = Task { await work?.value }
         deskQuestions = [:]
+        replayState.ended()
+        pendingClick = nil
         overlay.clear()
         refreshEscape()
         guard was else { return }
@@ -682,6 +695,8 @@ final class App: NSObject {
         await leaving?.value
         do {
             try Task.checkCancellation()
+            if try await replay(request, number: number) { return }
+            try Task.checkCancellation()
             switch try await desk.take(request) {
             case .notMine: break
             case let .shown(style, text): done(text, as: style, number: number); return
@@ -726,10 +741,226 @@ final class App: NSObject {
             guard status == 0 else { throw Problem(batch) }
             let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
-            await runOrAsk(plan, number: number)
+            _ = await runOrAsk(plan, number: number)
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
+    }
+
+    // MARK: Replay
+
+    /// Saved names and the phrases around them come before the local plan and the agent. False when the request
+    /// is none of these, or when a saved button name was not on the page and the sentence goes its usual way.
+    private func replay(_ request: String, number: Int) async throws -> Bool {
+        let kept: Kept
+        do { kept = try keptStore.load() } catch {
+            done(error.localizedDescription, as: .failure, number: number)
+            return true
+        }
+        if let command = Replay.command(request, knows: { kept.routine(named: $0) != nil }) {
+            switch command {
+            case let .rememberAs(name):
+                return await remember(name: name, number: number)
+            case .remember:
+                return await remember(name: nil, number: number)
+            case .list:
+                replayState.requestStarted(remember: false)
+                done(Replay.listText(kept), as: .done, number: number)
+            case let .show(name):
+                replayState.requestStarted(remember: false)
+                guard let routine = kept.routine(named: name) else {
+                    done("There is nothing saved as “\(name)”.", as: .failure, number: number)
+                    return true
+                }
+                done(Replay.showText(routine), as: .done, number: number)
+            case let .forget(name):
+                replayState.requestStarted(remember: false)
+                var copy = kept
+                guard copy.removeRoutine(named: name) else {
+                    done("There is nothing saved as “\(name)”.", as: .failure, number: number)
+                    return true
+                }
+                do {
+                    try keptStore.save(copy)
+                    done("Forgot “\(name)”.", as: .done, number: number)
+                } catch {
+                    done(error.localizedDescription, as: .failure, number: number)
+                }
+            }
+            return true
+        }
+        if let routine = kept.routine(named: request) {
+            replayState.requestStarted(remember: false)
+            planned.drop()
+            startReplay(routine, number: number)
+            return true
+        }
+        if Replay.clickTarget(request) != nil {
+            let front = NSWorkspace.shared.frontmostApplication
+            let bundle = front?.bundleIdentifier ?? ""
+            let site = await frontSite()
+            if let button = Replay.button(for: request, bundle: bundle, site: site, in: kept.buttons),
+               let app = front?.localizedName, !app.isEmpty {
+                replayState.requestStarted(remember: false)
+                planned.drop()
+                let handled = await runSavedButton(button, request: request, app: app, bundle: bundle, number: number)
+                if handled { return true }
+                return false
+            }
+        }
+        replayState.requestStarted(remember: false)
+        return false
+    }
+
+    private func nextCardID() -> Int {
+        nextCard += 1
+        return nextCard
+    }
+
+    private func remember(name: String?, number: Int) async -> Bool {
+        replayState.requestStarted(remember: true)
+        defer { replayState.usedRemember() }
+        if let name {
+            if let problem = Replay.nameProblem(name) {
+                done(problem, as: .failure, number: number)
+                return true
+            }
+            return await rememberRoutine(name: name, number: number)
+        }
+        if let button = replayState.buttonCandidate {
+            return askCard(Replay.makeButtonCard(button, id: nextCardID()), number: number)
+        }
+        if let repaired = replayState.repairedName, replayState.that != nil {
+            return await rememberRoutine(name: repaired, number: number)
+        }
+        done("Say “remember that as” and a name.", as: .failure, number: number)
+        return true
+    }
+
+    private func rememberRoutine(name: String, number: Int) async -> Bool {
+        guard let last = replayState.that else {
+            done("There is nothing finished to remember yet.", as: .failure, number: number)
+            return true
+        }
+        do {
+            let result = try await replayCheck(name: name, request: last.request, ran: last.ran, end: last.end)
+            return askCard(Replay.makeCard(result, id: nextCardID()), number: number)
+        } catch {
+            done(error.localizedDescription, as: .failure, number: number)
+            return true
+        }
+    }
+
+    private func askCard(_ result: Result<ReplayCard, ReplayFailure>, number: Int) -> Bool {
+        switch result {
+        case let .failure(error):
+            done(error.localizedDescription, as: .failure, number: number)
+        case let .success(card):
+            guard session.ask(.save(card)) else {
+                done("Not now.", as: .failure, number: number)
+                return true
+            }
+            putQuestion(card.words, detail: card.more)
+        }
+        return true
+    }
+
+    private func save(_ card: ReplayCard, number: Int) async {
+        do {
+            var kept = try keptStore.load()
+            switch card.kind {
+            case let .routine(routine, _, _):
+                try kept.put(routine)
+                try keptStore.save(kept)
+                done("Saved “\(routine.name)”.", as: .done, number: number)
+            case let .button(button):
+                try kept.put(button)
+                try keptStore.save(kept)
+                done("Saved “\(button.words)”.", as: .done, number: number)
+            }
+        } catch {
+            done(error.localizedDescription, as: .failure, number: number)
+        }
+    }
+
+    private func startReplay(_ routine: ReplayRoutine, number: Int) {
+        guard !dry else {
+            done("Dry run, would replay “\(routine.name)”.", as: .done, number: number)
+            return
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        guard let app = front?.localizedName, !app.isEmpty else {
+            done("Cannot tell which app is in front.", as: .failure, number: number)
+            return
+        }
+        guard session.delegate() else { return }
+        steps = []
+        panel.show(.agent, "Replay “\(routine.name)”…")
+        do {
+            try sendReplay(routine, app: app, number: number)
+            apply(session.agentStarted())
+        } catch {
+            done(error.localizedDescription, as: .failure, number: number)
+        }
+    }
+
+    private func sendReplay(_ routine: ReplayRoutine, app: String, number: Int) throws {
+        if agentProcess?.isRunning != true { try launchAgent(agent ?? "") }
+        agentRequest = Request(number: number, text: routine.request, app: app, replayName: routine.name)
+        tell(.replay(number, name: routine.name, app: app, routine: routine))
+    }
+
+    private func runSavedButton(_ button: ButtonName, request: String, app: String, bundle: String, number: Int) async -> Bool {
+        do {
+            let plan = try Replay.buttonPlan(button, app: app, said: request)
+            let result = await runOrAsk(plan, number: number, fallbackOnNotFound: true)
+            return result != .notFound
+        } catch {
+            return false
+        }
+    }
+
+    private func replayCheck(name: String, request: String, ran: RawJSON, end: RawJSON) async throws -> ReplayCheck {
+        let object: [String: Any] = ["name": name, "request": request, "ran": ran.any, "end": end.any]
+        let input = try JSONSerialization.data(withJSONObject: object)
+        let (output, status) = try await runSealed(["replay-check"], input: input)
+        if status != 0, output.isEmpty { throw ReplayFailure("replay-check exited with \(status).") }
+        switch Replay.parseCheck(output) {
+        case let .success(result): return result
+        case let .failure(failure): throw failure
+        }
+    }
+
+    private func frontSite() async -> String {
+        do {
+            let (output, status) = try await runSealed(["vnc", "this-mac", "--front-site"])
+            return status == 0 ? output.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        } catch {
+            return ""
+        }
+    }
+
+    private func runSealed(_ args: [String], input: Data? = nil) async throws -> (String, Int32) {
+        let child = try await runner.ready(args)
+        let output = Pipe(), stdin = Pipe()
+        child.standardOutput = output
+        child.standardError = output
+        child.standardInput = input == nil ? FileHandle.nullDevice : stdin
+        try child.run()
+        if let input {
+            stdin.fileHandleForWriting.write(input)
+            try? stdin.fileHandleForWriting.close()
+        }
+        defer { if child.isRunning { Self.end(child) } }
+        let data = await withTaskCancellationHandler {
+            await Task.detached { output.fileHandleForReading.readDataToEndOfFile() }.value
+        } onCancel: {
+            Task { @MainActor in Self.end(child) }
+        }
+        await Task.detached { child.waitUntilExit() }.value
+        try Task.checkCancellation()
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (text, child.terminationStatus)
     }
 
     /// Presses the control whose name is all but the first word, when that word may be a misheard “click”. False when
@@ -771,59 +1002,77 @@ final class App: NSObject {
         }
     }
 
-    private func runOrAsk(_ plan: Plan, number: Int) async {
+    private enum RunResult { case finished, notFound }
+
+    @discardableResult
+    private func runOrAsk(_ plan: Plan, number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
         // Only the kinds of data on the clipboard are looked at, never what it holds.
         let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
-        guard plan.asks(secretClipboard: secret, pasted: pasted) else { return await run(plan, number: number) }
-        guard session.ask(.plan(plan)) else { return }
+        guard plan.asks(secretClipboard: secret, pasted: pasted) else {
+            return await run(plan, number: number, fallbackOnNotFound: fallbackOnNotFound)
+        }
+        guard session.ask(.plan(plan)) else { return .finished }
         putQuestion(plan.summary, detail: secret ? "In \(plan.app). The clipboard holds something marked secret, such as a password." : "In \(plan.app)")
+        return .finished
     }
 
-    private func run(_ plan: Plan, allowing: [String] = [], number: Int) async {
+    @discardableResult
+    private func run(_ plan: Plan, allowing: [String] = [], number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
         // Never in the way of a click.
         panel.unsay()
         panel.show(.working, plan.request)
         do {
+            let beforeSite = dry ? "" : await frontSite()
             let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing)
             unproven = nil
             let (said, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
             let (output, ways) = Plan.traced(said)
             ways.forEach { trace($0) }
             if Plan.unproven(output) { unproven = plan }
+            if status == Plan.unfound, fallbackOnNotFound, allowing.isEmpty { return .notFound }
             if status == Plan.asks, let reasons = Plan.reasons(output) {
-                guard session.ask(.waive(plan, reasons)) else { return }
+                guard session.ask(.waive(plan, reasons)) else { return .finished }
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))
-                return
+                return .finished
             }
             if status == Plan.noApp, !dry, allowing.isEmpty {
                 if let click = plan.clickInstead {
                     trace("no app has that name, so looking on the screen")
                     try await clickInstead(click, of: plan, number: number)
-                    return
+                    return .finished
                 }
                 if agent != nil, direct, session.delegate() {
                     trace("no app has that name, so to the agent")
                     startAgent(plan.said, app: plan.app, number: number)
-                    return
+                    return .finished
                 }
             }
             // As for a request without a local plan, offer the agent only when no press was attempted.
             if status == Plan.unfound, plan.offersAgent, agent != nil, !direct, !dry, allowing.isEmpty,
                plan.said == brief(plan.said, lines: 3, characters: 300), session.ask(.offer(plan.said, app: plan.app)) {
                 putQuestion("Ask the agent?", detail: "“\(plan.said)”\nIt looks at \(plan.app) and acts there.")
-                return
+                return .finished
             }
             // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
             if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
+                if let target = Replay.clickTarget(plan.request) { pendingClick = Replay.nameKey(target) }
                 startAgent(plan.said, app: plan.app, number: number, sounds: Plan.sounds(output))
-                return
+                return .finished
             }
             guard status == 0 else { throw Problem(Plan.failure(output)) }
             pasted = plan.leavesPaste(pasted)
+            if !dry {
+                let front = NSWorkspace.shared.frontmostApplication
+                let end = ReplayEnd(app: front?.localizedName ?? plan.app,
+                                    bundle: front?.bundleIdentifier ?? plan.bundle, site: await frontSite())
+                replayState.finished(Replay.lastGood(from: plan, output: output, beforeSite: beforeSite, end: end))
+            }
             done(plan.report(output), as: .done, number: number)
+            return .finished
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
+            return .finished
         }
     }
 
@@ -833,7 +1082,7 @@ final class App: NSObject {
         try Task.checkCancellation()
         guard status == 0 else { throw Problem(batch) }
         let click = try Plan(request: request, batch: batch, app: opening.app, bundle: opening.bundle, said: opening.said)
-        await runOrAsk(click, number: number)
+        _ = await runOrAsk(click, number: number)
     }
 
     private func resolve(_ ask: Ask, yes: Bool) {
@@ -843,15 +1092,21 @@ final class App: NSObject {
             tell(.answer(id, yes: yes))
             showAgent(yes ? "Allowed: that one step" : "Not allowed")
         case let .plan(plan):
-            if yes { jobs.start { [weak self] in await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
+            if yes { jobs.start { [weak self] in _ = await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .waive(plan, reasons):
-            if yes { jobs.start { [weak self] in await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
+            if yes { jobs.start { [weak self] in _ = await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .offer(request, app):
             if yes { startAgent(request, app: app, number: number) } else { done("Not sent to the agent.", as: .done, number: number) }
         case let .desk(id):
             let question = deskQuestions.removeValue(forKey: id)
             let waiting = yes ? question.map(desk.send) : nil
             if session.phase == .listening { done(waiting ?? "Nothing was sent.", as: .done, number: number) }
+        case let .save(card):
+            if yes {
+                jobs.start { [weak self] in await self?.save(card, number: number) }
+            } else {
+                done("Not saved.", as: .done, number: number)
+            }
         }
     }
 
@@ -915,8 +1170,17 @@ final class App: NSObject {
                     return
                 }
             }
-            self.agentFinished(self.agentProblem ?? "The agent stopped", status: 1)
+            self.agentFinished(AgentEnd(text: self.agentProblem ?? "The agent stopped", status: 1))
         }
+    }
+
+    private struct AgentEnd {
+        let text: String
+        let status: Int32
+        var ran: RawJSON? = nil
+        var end: RawJSON? = nil
+        var replayed = false
+        var repaired = false
     }
 
     /// Only what is about the request at work counts; a question for an older one is a no.
@@ -929,26 +1193,44 @@ final class App: NSObject {
             return
         }
         agentRequest?.known = true
-        if let (text, status) = hear(line.message) { agentFinished(text, status: status) }
+        if let ended = hear(line.message) { agentFinished(ended) }
     }
 
     /// The agent's request has ended. An empty answer: the sentence was not for it, and nothing is shown.
-    private func agentFinished(_ text: String, status: Int32) {
+    private func agentFinished(_ ended: AgentEnd) {
         guard let number = agentRequest?.number else { return }
+        let request = agentRequest
         agentRequest = nil
+        let text = ended.text, status = ended.status
+        let asked = pendingClick
+        pendingClick = nil
         // What it drew stays for the user to look at while they read the answer that points to it.
         if !Drawing.stays(after: session.phase, failed: status != 0, answer: text) { overlay.clear() }
         if case .stopping = session.phase {
             if status == 0, !text.isEmpty { finishedAnyway = text }
             return
         }
-        if status == 0, text.isEmpty { done(nil, number: number, reply: ""); return }
-        let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        var shown = text
+        if status == 0, let ran = ended.ran, let end = ended.end, let request {
+            replayState.finished(LastGood(request: request.text, ran: ran, end: end))
+            if ended.repaired, let name = request.replayName {
+                replayState.repaired(name)
+                shown += "\n" + Replay.saveNewWayHint
+            } else if !ended.replayed, request.replayName == nil, let asked,
+                      let button = Replay.buttonCandidate(asked: asked, ran: ran) {
+                replayState.foundButton(button)
+                shown += "\n" + Replay.buttonHint(asked)
+            }
+        } else if status != 0 {
+            replayState.failed()
+        }
+        if status == 0, shown.isEmpty { done(nil, number: number, reply: ""); return }
+        let said = shown.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
         done(Said(agent: said, failed: status != 0), number: number, reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
-    private func hear(_ message: AgentMessage) -> (String, Int32)? {
+    private func hear(_ message: AgentMessage) -> AgentEnd? {
         trace("agent says \(message)")
         switch message {
         case .step(let text), .other(let text):
@@ -967,8 +1249,9 @@ final class App: NSObject {
                 trace("drew \(drawn) of \(marks.count)")
             }
         case .problem: break
-        case .done(let text): return (text, 0)
-        case .failed(let text): return (text, 1)
+        case let .done(text, ran, end, replayed, repaired):
+            return AgentEnd(text: text, status: 0, ran: ran, end: end, replayed: replayed, repaired: repaired)
+        case let .failed(text): return AgentEnd(text: text, status: 1)
         }
         return nil
     }

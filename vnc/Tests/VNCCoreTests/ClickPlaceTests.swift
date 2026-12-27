@@ -263,6 +263,38 @@ final class ClickPlaceTests: XCTestCase {
     }
     private let middle = VNCBatchPoint(x: 380, y: 40)
 
+    func testUniqueRequiresTheWordsUnderThePointerAndNowhereElse() {
+        XCTAssertNotNil(ClickPlace.unique("View", at: middle, in: strip([("View", 300)])))
+        XCTAssertNil(ClickPlace.unique("View", at: middle, in: strip([("View", 100)])))
+        XCTAssertNil(ClickPlace.unique("View", at: middle, in: strip([("View", 100), ("View", 300)])))
+        XCTAssertNil(ClickPlace.unique("View", at: middle, in: []))
+    }
+
+    func testCaptionComparisonNeverBorrowsWordsFromThePreview() {
+        let video = CGRect(x: 0, y: 0, width: 260, height: 80)
+        func agrees(_ old: [(String, Int)], _ new: [(String, Int)]) -> Bool {
+            ClickPlace.sameCaption("View", at: middle, outside: video, was: strip(old), now: strip(new))
+        }
+        let row = [("Intro", 100), ("View", 300), ("Alice", 600)]
+        XCTAssertTrue(agrees(row, [("Film", 100), ("View", 300), ("Alice", 600)]))
+        XCTAssertFalse(agrees(row, [("Film", 101), ("View", 300), ("Alice", 600)]))
+        XCTAssertFalse(agrees(row, [("Film", 100), ("View", 300), ("Bob", 600)]))
+        XCTAssertFalse(agrees(row, [("View", 100), ("Delete", 300), ("Alice", 600)]))
+        XCTAssertFalse(agrees(row, [("View", 100), ("View", 300), ("Alice", 600)]))
+    }
+
+    func testAllChangedPixelsMustFitInsideThePreview() {
+        let before = Framebuffer(width: 500, height: 80)
+        var now = before
+        now.set(x: 20, y: 5, color: 0xFF0000)
+        now.set(x: 95, y: 70, color: 0x00FF00)
+        XCTAssertEqual(ClickEffect.differences(before, now), .init(x: 20, y: 5, width: 76, height: 66))
+        now.set(x: 300, y: 40, color: 0x000009)
+        XCTAssertEqual(ClickEffect.differences(before, now), .init(x: 20, y: 5, width: 281, height: 66))
+        XCTAssertNil(ClickEffect.differences(before, before))
+        XCTAssertNil(ClickEffect.differences(before, Framebuffer(width: 1, height: 1)))
+    }
+
     func testTheStripTellsRowsApartWithoutAccessibility() {
         func still(_ query: String?, alike: Bool, _ was: String, _ now: String) -> Bool {
             ClickPlace.stillLevel(query, alike: alike, at: middle, was: strip([(was, 100), ("View", 300)]), now: strip([(now, 100), ("View", 300)]))
@@ -364,5 +396,15 @@ final class ClickPlaceTests: XCTestCase {
              OCRLine(text: time, confidence: 1, x: 500, y: 200, w: 160, h: 30)]
         }
         XCTAssertTrue(ClickPlace.stillSays("pause", numbered: true, at: second, was: player("0:12 / 3:40"), now: player("0:15 / 3:40")))
+    }
+
+    func testAnAddressManyLinksShareSaysNothingOfWhereOneLeads() {
+        let page = URL(string: "https://www.youtube.com/results?search_query=batteries#top")
+        func leads(_ url: String) -> Bool { ClickPlace.leads(URL(string: url)!, from: page) }
+        XCTAssertTrue(leads("https://www.youtube.com/watch?v=abc"))
+        XCTAssertFalse(leads("https://www.youtube.com/results?search_query=batteries#"))
+        XCTAssertFalse(leads("https://www.youtube.com/results?search_query=batteries"))
+        XCTAssertFalse(leads("javascript:void(0)"))
+        XCTAssertFalse(ClickPlace.leads(URL(string: "https://www.youtube.com/watch?v=abc")!, from: nil))
     }
 }

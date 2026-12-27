@@ -14,6 +14,7 @@ public struct KeptError: LocalizedError, Equatable, Sendable {
 
     public static let changed = KeptError("The saved steps were changed by something else, so they are not used.")
     public static let tooMany = KeptError("Only 100 saved things can be kept. Forget one first.")
+    public static let moveFailed = KeptError("The saved steps could not be moved aside.")
 }
 
 /// Everything the app keeps: named routines, and the user's names for buttons on one site.
@@ -60,6 +61,21 @@ public struct Kept: Codable, Equatable, Sendable {
         routines.remove(at: index)
         return true
     }
+
+    public func buttons(named name: String) -> [ButtonName] {
+        let wanted = Replay.nameKey(name)
+        guard !wanted.isEmpty else { return [] }
+        return buttons.filter { Replay.targetKey($0.words) == wanted }
+    }
+
+    @discardableResult
+    public mutating func removeButtons(named name: String) -> [ButtonName] {
+        let wanted = Replay.nameKey(name)
+        guard !wanted.isEmpty else { return [] }
+        let removed = buttons.filter { Replay.targetKey($0.words) == wanted }
+        buttons.removeAll { Replay.targetKey($0.words) == wanted }
+        return removed
+    }
 }
 
 /// `~/.wrangle/voice-kept.json`: a header, an HMAC-SHA256 over the exact payload bytes, then the payload.
@@ -67,6 +83,7 @@ public struct Kept: Codable, Equatable, Sendable {
 public struct KeptStore: Sendable {
     public static let header = "wrangle-kept-v1"
     public static let maximumBytes = 1_000_000
+    public static let forgetQuestion = "Forget everything saved?"
 
     public let file: URL
     public let key: KeptKey
@@ -92,6 +109,15 @@ public struct KeptStore: Sendable {
             throw KeptError.changed
         }
         return try Self.open(data, key: key)
+    }
+
+    /// Moves the file aside only after a yes, and works even when the file is refused.
+    public func forgetEverything(confirmed: Bool) throws -> Bool {
+        guard confirmed else { return false }
+        guard FileManager.default.fileExists(atPath: file.path) else { return true }
+        let old = file.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent + ".old")
+        guard rename(file.path, old.path) == 0 else { throw KeptError.moveFailed }
+        return true
     }
 
     public func save(_ kept: Kept) throws {

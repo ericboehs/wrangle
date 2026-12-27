@@ -156,14 +156,15 @@ public struct ReplayMemory: Equatable, Sendable {
 
     public init() {}
 
-    /// A newer request makes the old "that" unusable, except for the sentence asking to remember it.
-    public mutating func requestStarted(remember: Bool) {
-        if !remember { clear() }
+    /// A newer request makes the old "that" unusable, except for remember, list, show and forget.
+    public mutating func requestStarted(savedPhrase: Bool) {
+        if !savedPhrase { clear() }
     }
 
     public mutating func failed() { clear() }
     public mutating func ended() { clear() }
-    public mutating func usedRemember() { clear() }
+    /// Something was saved from "that", so it is no longer waiting to be saved.
+    public mutating func saved() { clear() }
 
     public mutating func finished(_ good: LastGood) { that = good }
     public mutating func repaired(_ name: String) { repairedName = name }
@@ -179,7 +180,12 @@ public struct ReplayMemory: Equatable, Sendable {
 /// Phrases, names, matching and the words for buttons. Pure, so the rules can be tested without the app.
 public enum Replay {
     public enum Command: Equatable, Sendable {
-        case rememberAs(String), remember, list, show(String), forget(String)
+        case rememberAs(String), remember, list, show(String), forget(String), forgetEverything
+    }
+
+    /// What a sentence means when the saved steps cannot be read.
+    public enum WithoutStore: Equatable, Sendable {
+        case usual, forgetEverything, say(String)
     }
 
     public enum Route: Equatable, Sendable {
@@ -247,8 +253,9 @@ public enum Replay {
             let name = nameKey(String(found.output.1))
             return name.isEmpty ? nil : .rememberAs(name)
         }
-        if s == "remember that" { return .remember }
+        if s == "remember that" || s == "remember this" { return .remember }
         if s == "what do you remember" { return .list }
+        if s == "forget everything" { return .forgetEverything }
         if let found = s.wholeMatch(of: /show (.+)/) {
             let name = nameKey(String(found.output.1))
             return !name.isEmpty && knows(name) ? .show(name) : nil
@@ -260,11 +267,22 @@ public enum Replay {
         return nil
     }
 
+    public static func command(_ text: String, kept: Kept) -> Command? {
+        command(text, knows: { kept.routine(named: $0) != nil || !kept.buttons(named: $0).isEmpty })
+    }
+
+    /// Only remember, list, show and forget talk about the saved steps; everything else goes its usual way.
+    public static func withoutStore(_ text: String, error: String) -> WithoutStore {
+        guard let command = command(text, knows: { _ in true }) else { return .usual }
+        if case .forgetEverything = command { return .forgetEverything }
+        return .say(error)
+    }
+
     static let reservedNames: Set<String> = [
         "yes", "yes do it", "no", "nope", "no thanks", "stop", "cancel", "stop listening", "wait", "hold on",
         "hold it", "hang on", "continue", "resume", "pause", "play", "ok", "okay", "alright", "yeah", "sure",
         "do it", "go ahead", "never mind", "forget it", "what", "huh", "why not", "remember that", "remember this",
-        "what do you remember",
+        "what do you remember", "forget everything",
     ]
 
     /// Why a name cannot be used, or nil. Swift refuses the session's own words; Ruby refuses the rest.
@@ -302,6 +320,11 @@ public enum Replay {
 
     static func targetKey(_ target: String) -> String { nameKey(target) }
 
+    /// The words of a click he asked for, as they are kept with that request.
+    public static func askedClick(_ request: String) -> String? {
+        clickTarget(request).map { nameKey($0) }
+    }
+
     public static func siteKey(_ site: String) -> String {
         var s = site.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if s.hasPrefix("www.") { s.removeFirst(4) }
@@ -311,12 +334,16 @@ public enum Replay {
 
     public static func isBrowser(_ bundle: String) -> Bool { browsers.contains(bundle.lowercased()) }
 
+    public static func buttons(for request: String, bundle: String, in buttons: [ButtonName]) -> [ButtonName] {
+        guard let target = clickTarget(request) else { return [] }
+        let wanted = targetKey(target), b = bundle.lowercased()
+        return buttons.filter { targetKey($0.words) == wanted && $0.bundle.lowercased() == b }
+    }
+
     public static func button(for request: String, bundle: String, site: String, in buttons: [ButtonName]) -> ButtonName? {
-        guard let target = clickTarget(request) else { return nil }
-        let wanted = targetKey(target), b = bundle.lowercased(), s = siteKey(site)
-        return buttons.first { button in
-            targetKey(button.words) == wanted && button.bundle.lowercased() == b && siteKey(button.site) == s
-                && (!isBrowser(b) || (!s.isEmpty && !siteKey(button.site).isEmpty))
+        let b = bundle.lowercased(), s = siteKey(site)
+        return self.buttons(for: request, bundle: bundle, in: buttons).first { button in
+            siteKey(button.site) == s && (!isBrowser(b) || (!s.isEmpty && !siteKey(button.site).isEmpty))
         }
     }
 
@@ -328,8 +355,12 @@ public enum Replay {
     /// One successful, unnumbered, left click with another name, after the click he asked for went to the agent.
     public static func buttonCandidate(asked: String, ran: RawJSON) -> ButtonName? {
         guard let list = ran.arrayValue else { return nil }
-        let clicks = list.compactMap(\.objectValue).filter { $0["step"]?["action"]?.stringValue == "click" }
+        let entries = list.compactMap(\.objectValue)
+        guard entries.count == list.count,
+              entries.allSatisfy({ ["click", "wheel"].contains($0["step"]?["action"]?.stringValue ?? "") }) else { return nil }
+        let clicks = entries.filter { $0["step"]?["action"]?.stringValue == "click" }
         guard clicks.count == 1, let entry = clicks.first, let step = entry["step"]?.objectValue,
+              entry["changed"]?.boolValue != false,
               step["number"].map({ $0.isAbsent }) ?? true,
               step["button"].map({ $0.isAbsent || $0.stringValue == "left" }) ?? true,
               step["count"].map({ $0.isAbsent || $0.numberValue == 1 }) ?? true,
@@ -412,9 +443,40 @@ public enum Replay {
         "Say “remember that” and “\(words)” will work here at once."
     }
 
+    static func buttonWhere(_ button: ButtonName) -> String {
+        let site = siteKey(button.site)
+        let bundle = button.bundle
+        if !site.isEmpty, !bundle.isEmpty { return "on \(site) in \(bundle)" }
+        if !site.isEmpty { return "on \(site)" }
+        return bundle.isEmpty ? "" : "in \(bundle)"
+    }
+
     public static func listText(_ kept: Kept) -> String {
-        let names = kept.routines.map(\.name) + kept.buttons.map { "click “\($0.words)”" }
+        let routines = kept.routines.map(\.name)
+        let buttons = kept.buttons.map { button -> String in
+            let place = buttonWhere(button)
+            return "click “\(button.words)”" + (place.isEmpty ? "" : " \(place)")
+        }
+        let names = routines + buttons
         return names.isEmpty ? "Nothing is saved yet." : names.joined(separator: "\n")
+    }
+
+    public static func showButtonsText(_ buttons: [ButtonName]) -> String {
+        buttons.map { button in
+            let label = Agents.visible(button.label)
+            let place = buttonWhere(button)
+            return "Click “\(button.words)” clicks “\(label)”" + (place.isEmpty ? "." : " \(place).")
+        }.joined(separator: "\n")
+    }
+
+    public static func forgotText(name: String, routine: Bool, buttons: [ButtonName]) -> String {
+        var lines = [String]()
+        if routine { lines.append("Forgot “\(name)”.") }
+        for button in buttons {
+            let place = buttonWhere(button)
+            lines.append("Forgot “\(button.words)”" + (place.isEmpty ? "." : " \(place)."))
+        }
+        return lines.joined(separator: "\n")
     }
 
     static func stepWords(_ step: RawJSON) -> String {
@@ -445,25 +507,48 @@ public enum Replay {
     public static func lastGood(from plan: Plan, output: String, beforeSite: String, end: ReplayEnd) -> LastGood {
         let steps = (try? JSONDecoder().decode([RawJSON].self, from: Data(plan.batch.utf8))) ?? []
         let lines = output.split(separator: "\n").map(String.init)
+        let actions = steps.map { $0["action"]?.stringValue ?? "" }
+        let firstOpen = actions.firstIndex(of: "open")
+        let lastOpen = actions.lastIndex(of: "open")
         var site = beforeSite.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var app = plan.app, bundle = plan.bundle
         var ran = [RawJSON]()
         for (index, step) in steps.enumerated() {
-            let action = step["action"]?.stringValue ?? ""
+            let action = actions[index]
+            let stepApp: String
+            let stepBundle: String
             let stepSite: String
             if action == "open" {
                 stepSite = ""
                 if let opened = step["app"]?.stringValue {
+                    // Opening an app: only the name he said is known.
+                    stepApp = opened
+                    stepBundle = ""
                     app = opened
-                    bundle = opened == plan.app ? plan.bundle : ""
+                    bundle = ""
+                    site = ""
                 } else {
+                    // Opening an address stays in the app that was in front.
+                    stepApp = app
+                    stepBundle = bundle
                     site = step["url"]?.stringValue.map(host) ?? ""
                 }
+            } else if let lastOpen, index > lastOpen {
+                stepApp = end.app
+                stepBundle = end.bundle
+                stepSite = site.isEmpty && isBrowser(end.bundle) ? end.site : site
+            } else if let firstOpen, let lastOpen, index > firstOpen, index < lastOpen {
+                // Between two opens nothing says which app it acted in.
+                stepApp = ""
+                stepBundle = ""
+                stepSite = site
             } else {
+                stepApp = plan.app
+                stepBundle = plan.bundle
                 stepSite = site
             }
             ran.append(.object([
-                "step": step, "app": .string(app), "bundle": .string(bundle), "site": .string(stepSite),
+                "step": step, "app": .string(stepApp), "bundle": .string(stepBundle), "site": .string(stepSite),
                 "said": .bool(true), "changed": .bool(changed(step: index, lines: lines)),
             ]))
         }

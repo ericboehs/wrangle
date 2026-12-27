@@ -36,6 +36,8 @@ public enum Ask: Equatable, Sendable {
     case desk(Int)
     /// One yes or no to save exactly the card shown.
     case save(ReplayCard)
+    /// One yes or no to move the saved steps aside and start empty.
+    case forgetEverything
 }
 
 /// The voice session: ⌃⌥Space starts it, each sentence is acted on when the user stops talking, ⌃⌥Space or
@@ -287,7 +289,7 @@ public struct Session: Equatable, Sendable {
     private func after(_ ask: Ask, yes: Bool, work: Work) -> Phase {
         switch ask {
         case .agent: .working(.agent)
-        case .plan, .waive, .save: yes ? .working(.local) : .listening
+        case .plan, .waive, .save, .forgetEverything: yes ? .working(.local) : .listening
         case .offer: yes ? .working(.agent) : .listening
         case .desk: work == .agent ? .working(.agent) : .listening
         }

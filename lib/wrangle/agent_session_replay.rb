@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "agent_session_replay_api"
+require_relative "agent_session_replay_control"
 
 module Wrangle
   # Replay in AgentSession: starts a replay request, carries its tool runs and questions, and takes over with pi.
   # Prepended to AgentSession.
   module AgentSessionReplay
     include AgentSessionReplayApi
+    include AgentSessionReplayControl
 
     private
 
@@ -40,58 +42,6 @@ module Wrangle
       @replay.start
     end
 
-    def fresh(front, text)
-      @replay = nil
-      @repaired = false
-      super
-    end
-
-    def fresh_replay(front, name, granted)
-      fresh(front, name)
-      @run.granted = granted
-      @run.replay!
-    end
-
-    def tool_done(id, run, stdout, stderr, report, code, tell = nil)
-      if id.is_a?(AgentReplay::ToolToken)
-        if @replay && @replay.tool_token.equal?(id)
-          run.learn(report)
-          forget_tool(tell)
-          @replay.tool_finished(stdout, stderr, code)
-        else
-          forget_tool(tell)
-        end
-      else
-        super
-      end
-    end
-
-    def answered(id, yes)
-      if @replay && @asked && @asked[:id] == id && @asked[:replay]
-        @run.approved = yes ? @asked[:digest] : nil
-        @asked = nil
-        return if @correcting || @request&.dig(:halted) || @failure
-
-        @replay.answered(yes)
-      else
-        super
-      end
-    end
-
-    def correct(text)
-      @correcting = !text.empty?
-      super
-    ensure
-      @correcting = false
-      @replay&.corrected unless text.empty?
-    end
-
-    def finish
-      @replay = nil
-      @asked = nil if @asked && @asked[:replay]
-      super
-    end
-
     def reply
       message = @message || {}
       text = Array(message["content"]).filter_map { |part| part["text"] if part["type"] == "text" }.join("\n").strip
@@ -118,10 +68,14 @@ module Wrangle
 
       app = last["app"].to_s
       bundle = last["bundle"].to_s
-      front = replay_front
+      front, site = @last_read || begin
+        read = replay_read_once(1)
+        read ? [read[:front], read[:site]] : [[], ""]
+      end
       app = front[0] if front[0] && !front[0].empty?
       bundle = front[1] if front[1] && !front[1].empty?
-      { "app" => app, "bundle" => bundle, "site" => AgentSite.browser?(app, bundle) ? replay_site : "" }
+      site = "" unless AgentSite.browser?(app, bundle)
+      { "app" => app, "bundle" => bundle, "site" => site.to_s }
     end
   end
 end

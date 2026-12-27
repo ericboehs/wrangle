@@ -1,0 +1,88 @@
+# frozen_string_literal: true
+
+module Wrangle
+  # Stop, tool end and correction for a replay: no pi until the replay has surely ended, and pi left alone on a stop.
+  module AgentSessionReplayControl
+    private
+
+    def fresh(front, text)
+      @replay = nil
+      @repaired = false
+      @last_read = nil
+      super
+    end
+
+    def fresh_replay(front, name, granted)
+      fresh(front, name)
+      @run.granted = granted
+      @run.replay!
+    end
+
+    def answered(id, yes)
+      if @replay && @asked && @asked[:id] == id && @asked[:replay]
+        @run.approved = yes ? @asked[:digest] : nil
+        @asked = nil
+        return if @correcting || @request&.dig(:halted) || @failure
+
+        @replay.answered(yes)
+      else
+        super
+      end
+    end
+
+    def finish
+      @replay = nil
+      @asked = nil if @asked && @asked[:replay]
+      super
+    end
+
+    def tool_done(id, run, stdout, stderr, report, code, tell = nil)
+      if id.is_a?(AgentReplay::ToolToken)
+        run.learn(report)
+        forget_tool(tell)
+        if @request&.dig(:halted) && @replay
+          finish
+        elsif @replay && @replay.tool_token.equal?(id)
+          @replay.tool_finished(stdout, stderr, code)
+        end
+      else
+        super
+      end
+    end
+
+    def halt(reason)
+      return super unless @replay
+
+      @failure ||= reason
+      @request[:halted] = true
+      hold(true)
+      id = tool_group
+      group("TERM", id)
+      answered(@asked[:id], false) if @asked
+      if id
+        Thread.new(id) do |tool|
+          sleep AgentGroups::GRACE
+          group("KILL", tool) if @tool&.pid == tool
+        end
+      else
+        finish
+      end
+    end
+
+    def correct(text)
+      @correcting = !text.empty?
+      return super unless @replay && !text.empty?
+
+      @run.approved = nil
+      answered(@asked[:id], false) if @asked
+      @run.correct(text)
+      @corrections = @corrections.to_i + 1
+      File.write(path("corrections"), @corrections.to_s)
+      tell_tool("corrected")
+      hold(false)
+      @replay&.corrected(text)
+    ensure
+      @correcting = false
+    end
+  end
+end

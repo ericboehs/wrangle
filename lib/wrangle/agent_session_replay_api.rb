@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "agent_session_replay_reads"
+
 module Wrangle
   # What AgentReplay asks of the session: its front, its tool runs, questions, and how the request ends.
   module AgentSessionReplayApi
+    include AgentSessionReplayReads
+
     def initialize(settle: AgentSession::SETTLE, replay_wait: AgentReplay::WAIT, replay_poll: AgentReplay::POLL, **rest)
       @replay_wait = replay_wait
       @replay_poll = replay_poll
@@ -74,6 +78,7 @@ module Wrangle
       @failure = nil
       hold(false)
       emit("step", text: "The way has changed, so the agent goes on")
+      to_pi(type: "clear_queue")
       to_pi(type: "prompt", message: prompt)
     end
   end

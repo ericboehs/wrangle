@@ -106,6 +106,7 @@ module Wrangle
         when :tool then tool_done(*value)
         when :timeout then answered(value, false)
         when :replay then @replay&.tick(value)
+        when :replay_read then replay_read_done(*value)
         when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
         when :wedged then return give_up("The agent did not stop") if @request.equal?(value)
         end

@@ -29,6 +29,7 @@ class AgentSessionReplayTest < Minitest::Test
     require 'json'
     dir = ENV.fetch('WRANGLE_TEST_DIR')
     args = ARGV
+    File.open(File.join(dir, 'args_log'), 'a') { |file| file.puts(JSON.generate(args)) }
     if args == ['this-mac', '--keep-pointer']
       $stdout.puts 'ready'
       $stdout.flush
@@ -36,6 +37,7 @@ class AgentSessionReplayTest < Minitest::Test
       exit 0
     end
     if args == ['this-mac', '--front-name']
+      sleep 1.2 if File.exist?(File.join(dir, 'slow_front'))
       print File.exist?(File.join(dir, 'front')) ? File.read(File.join(dir, 'front')) : "Safari\ncom.apple.Safari\n"
       exit 0
     end
@@ -44,6 +46,7 @@ class AgentSessionReplayTest < Minitest::Test
       exit 0
     end
     if args == ['this-mac', '--front-site']
+      sleep 1.5 if File.exist?(File.join(dir, 'slow_site'))
       print File.exist?(File.join(dir, 'site')) ? File.read(File.join(dir, 'site')) : ''
       exit 0
     end
@@ -56,6 +59,7 @@ class AgentSessionReplayTest < Minitest::Test
       list = File.exist?(path) ? JSON.parse(File.read(path)) : []
       resp = list.shift || { 'code' => 0, 'out' => "ok\n", 'err' => '' }
       File.write(path, JSON.generate(list))
+      sleep resp['sleep'] if resp['sleep']
       $stdout.print(resp['out'].to_s)
       $stderr.print(resp['err'].to_s)
       exit(resp['code'] || 0)
@@ -67,6 +71,7 @@ class AgentSessionReplayTest < Minitest::Test
     require 'json'
     $stdout.sync = true
     dir = ENV.fetch('WRANGLE_TEST_DIR')
+    File.open(File.join(dir, 'pi_starts'), 'a') { |file| file.puts(Process.pid) }
     log = File.join(dir, 'pi_log')
     while (line = $stdin.gets)
       msg = JSON.parse(line)
@@ -120,6 +125,12 @@ class AgentSessionReplayTest < Minitest::Test
   def pi_log
     File.exist?(File.join(@dir, "pi_log")) ? File.readlines(File.join(@dir, "pi_log")).map { JSON.parse(_1) } : []
   end
+
+  def args_log
+    File.exist?(File.join(@dir, "args_log")) ? File.readlines(File.join(@dir, "args_log")).map { JSON.parse(_1) } : []
+  end
+
+  def pi_starts = File.exist?(File.join(@dir, "pi_starts")) ? File.readlines(File.join(@dir, "pi_starts")).size : 0
 
   def entry(step, app: "Safari", bundle: "com.apple.Safari", site: "github.com")
     { "step" => step, "app" => app, "bundle" => bundle, "site" => site }
@@ -283,8 +294,105 @@ class AgentSessionReplayTest < Minitest::Test
       assert_equal true, done["repaired"]
       assert_equal "Done by agent", done["text"]
     end
-    assert(pi_log.any? { _1["type"] == "steer" && _1["message"].include?("no, the other one") })
-    assert(pi_log.any? { _1["type"] == "prompt" && _1["message"].include?("Why the next step did not fit") })
+    refute(pi_log.any? { _1["type"] == "steer" })
+    prompt_at = pi_log.index { _1["type"] == "prompt" && _1["message"].include?("Why the next step did not fit") }
+    refute_nil prompt_at
+    assert_equal "clear_queue", pi_log[prompt_at - 1]["type"]
+    assert_includes pi_log[prompt_at]["message"],
+                    "The user then said (spoken, may be misheard): no, the other one  Follow that first."
+  end
+
+  def test_a_stop_during_a_replay_step_ends_when_the_tool_has_gone_and_leaves_pi_alone
+    responses([{ "code" => 0, "out" => "ok\n", "sleep" => 5 }])
+    data = { "type" => "replay", "id" => 16, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      sleep 0.05 until File.exist?(File.join(@dir, "tool_log"))
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      send_line(input, { "type" => "stop" })
+      failed = collect(output) { %w[failed done].include?(_1["type"]) }.last
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_equal "failed", failed["type"]
+      assert_equal "Stopped", failed["text"]
+      assert_operator elapsed, :<, 2
+      refute(pi_log.any? { %w[abort clear_queue].include?(_1["type"]) })
+      send_line(input, { "type" => "request", "id" => 17, "text" => "hello", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"]
+      assert_equal "Did Spoken request: hello", done["text"]
+    end
+    assert_equal 1, pi_starts
+    refute(pi_log.any? { _1["type"] == "abort" })
+  end
+
+  def test_a_stop_is_heard_at_once_while_a_front_read_hangs_and_pi_alone_stays
+    responses([{ "code" => 0, "out" => "ok\n", "sleep" => 0.2 }])
+    steps = [entry({ "action" => "open", "url" => "https://github.com/settings/billing" }, site: ""),
+             entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]
+    data = { "type" => "replay", "id" => 18, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine(steps) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      sleep 0.02 until File.exist?(File.join(@dir, "tool_log"))
+      File.write(File.join(@dir, "slow_front"), "")
+      sleep 0.5
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      send_line(input, { "type" => "stop" })
+      failed = collect(output) { %w[failed done].include?(_1["type"]) }.last
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_equal "failed", failed["type"]
+      assert_equal "Stopped", failed["text"]
+      assert_operator elapsed, :<, 1
+      refute(pi_log.any? { %w[abort clear_queue].include?(_1["type"]) })
+      FileUtils.rm_f(File.join(@dir, "slow_front"))
+      send_line(input, { "type" => "request", "id" => 19, "text" => "hello", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"]
+    end
+    assert_equal 1, pi_starts
+    refute(pi_log.any? { _1["type"] == "abort" })
+  end
+
+  def test_request_end_does_not_read_for_an_answer_with_no_step_and_is_late_site_empty
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 20, "text" => "hello", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"]
+      refute done.key?("end")
+    end
+    sites = args_log.count { _1 == ["this-mac", "--front-site"] }
+    assert_equal 0, sites
+
+    File.write(File.join(@dir, "slow_site"), "")
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    with_session do |input, output, _, _|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      send_line(input, { "type" => "request", "id" => 21, "text" => "AGENT_STEP_TEST", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_equal "done", done["type"]
+      assert_operator elapsed, :<, 1.8
+      assert_equal "", done.dig("end", "site")
+      assert_equal "Notes", done.dig("end", "app")
+    end
+  ensure
+    FileUtils.rm_f(File.join(@dir, "slow_site")) if @dir
+  end
+
+  def test_a_replay_step_runs_without_a_shot
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    data = { "type" => "replay", "id" => 22, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      collect(output) { %w[done failed].include?(_1["type"]) }
+    end
+    batch = args_log.find { _1.include?("--batch") }
+    refute_nil batch
+    refute_includes batch, "--shot"
   end
 
   def test_a_failure_after_exit_9_never_retries_and_never_reaches_pi

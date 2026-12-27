@@ -12,7 +12,7 @@ class AgentReplayTest < Minitest::Test
 
   class Session
     attr_accessor :front, :site, :held, :stopping, :pending, :run, :tool_runs, :steps, :asks, :done, :failed,
-                  :handover, :pinned, :last_tick
+                  :handover, :pinned, :last_tick, :blocked
 
     def initialize(name:)
       @front = %w[Safari com.apple.Safari]
@@ -31,6 +31,7 @@ class AgentReplayTest < Minitest::Test
     def replay_pending = @pending
     def replay_held? = @held
     def replay_stopping? = @stopping
+    def replay_takeover_blocked = @blocked
     def replay_front = @front
     def replay_site = @site
     def replay_emit_step(text) = @steps << text
@@ -102,6 +103,10 @@ class AgentReplayTest < Minitest::Test
     assert_nil @session.handover
   end
 
+  def test_polling_is_two_tenths_of_a_second
+    assert_in_delta 0.2, Wrangle::AgentReplay::POLL
+  end
+
   def test_exit_7_retries_within_its_time_and_then_does_not_fit
     replay([entry(click("Save"))])
     @replay.tool_finished("", "not found", 7)
@@ -139,12 +144,79 @@ class AgentReplayTest < Minitest::Test
   end
 
   def test_exit_5_and_8_hand_over_when_nothing_was_pressed
-    [5, 8].each do |code|
+    replay([entry(open("https://github.com"))])
+    @replay.tool_finished("", "nothing was clicked", 8)
+    assert_nil @session.failed
+    assert_match(/did not fit/, @session.handover)
+    ["what is under the pointer changed; nothing was clicked",
+     "a menu or prompt is open; nothing was chosen",
+     "No single player to play; nothing pressed",
+     "Bring one YouTube video to the front; nothing pressed.",
+     "the system dialog you said yes to is gone; nothing was sent",
+     "that text is not on the screen; nothing was selected",
+     "nothing was copied: no text is selected, or the app does not copy it",
+     "nothing was pressed: a menu is open, and keys would pick in it unseen",
+     "the system dialog changed or went away; nothing more was clicked"].each do |line|
       replay([entry(open("https://github.com"))])
-      @replay.tool_finished("", "nothing was clicked", code)
-      assert_nil @session.failed, "code #{code}"
-      assert_match(/did not fit/, @session.handover, "code #{code}")
+      @replay.tool_finished("", line, 5)
+      assert_nil @session.failed, line
+      assert_match(/did not fit/, @session.handover, line)
     end
+  end
+
+  def test_exit_5_stops_unless_the_last_stderr_line_plainly_says_nothing_was_done
+    ["no picture: disk full", "clicked, but what is there changed meanwhile",
+     "clicked once, then stopped: moved; nothing was clicked",
+     "Blocked: a password field has the keyboard; wrangle does not type there"].each do |line|
+      replay([entry(open("https://github.com"))])
+      @replay.tool_finished("", line, 5)
+      assert_nil @session.handover, line
+      assert_match(/Stopped/, @session.failed, line)
+    end
+    replay([entry(open("https://github.com"))])
+    @replay.tool_finished("step 1 ok\n  1. \"nothing was clicked\" at 1,2\n",
+                          "icons [[\"nothing was clicked\",1,2]]\nno picture: disk full\n", 5)
+    assert_nil @session.handover
+    assert_match(/Stopped/, @session.failed)
+  end
+
+  def test_summary_returns_only_the_first_useful_line_shortened_and_visible
+    replay([entry(click("Save"))])
+    assert_equal "step 1 click ok", @replay.send(:summary, "", "step 1 click ok\n  1. \"Delete\" at 1,2\n")
+    assert_equal "step failed", @replay.send(:summary, "", "  1. \"Delete\"\n  2. \"Save\"\n", "step failed")
+    long = @replay.send(:summary, "#{"x" * 300}\n", "")
+    assert_equal 200, long.length
+    assert_equal "bad \\u{7} line", @replay.send(:summary, "bad \u0007 line\n", "")
+  end
+
+  def test_a_takeover_blocked_by_time_or_a_gone_agent_fails_with_the_reason
+    ["Agent timed out after 30 seconds", "The agent stopped"].each do |reason|
+      replay([entry(click("Save"))], front: %w[Notes com.apple.Notes])
+      @session.blocked = reason
+      @replay.corrected
+      assert_equal reason, @session.failed
+      assert_nil @session.handover
+      assert_equal ["https://github.com/settings/billing"], @session.run.granted
+    end
+  end
+
+  def test_a_correction_with_words_goes_into_the_handover_prompt
+    replay([entry(click("Save"))], front: %w[Notes com.apple.Notes])
+    @replay.corrected("no, the other one")
+    assert_includes @session.handover,
+                    "The user then said (spoken, may be misheard): no, the other one  Follow that first."
+  end
+
+  def test_an_unknown_read_does_not_fit_until_the_deadline
+    replay([entry(click("Save"))], front: %w[Notes com.apple.Notes])
+    token = Object.new
+    @replay.instance_variable_set(:@reading, :step)
+    @replay.instance_variable_set(:@read_token, token)
+    @replay.read_finished(token, nil)
+    assert_empty @session.tool_runs
+    @clock.advance(8)
+    @replay.tick(@session.last_tick)
+    assert_match(/did not fit/, @session.handover)
   end
 
   def test_a_no_fails_and_never_hands_over

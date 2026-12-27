@@ -49,6 +49,11 @@ private func risky() throws -> Plan {
     var agent = working()
     let effects = agent.heard(said("Pause, please.", from: 1))
     #expect(effects == [.hold])
+    for words in ["No, pause.", "Wait, pause.", "Hold on, pause", "pause now", "Pause, pause!", "Pause for a second."] {
+        var held = working()
+        let effects = held.heard(said(words, from: 1))
+        #expect(effects == [.hold], "\(words)")
+    }
     let correction = agent.heard(said("pause the video", from: 2))
     #expect(correction == [.say("pause the video")])
     // Said while the agent was only being started: it is held, and gets no correction.

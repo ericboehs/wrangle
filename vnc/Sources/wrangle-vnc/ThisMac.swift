@@ -232,7 +232,11 @@ enum ThisMac {
         }
         if let shot {
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
-            try await save(to: shot)
+            do { try await save(to: shot) } catch {
+                // The press is done and seen: a failure here would read as if it were not.
+                guard case .playback = parts.last else { throw error }
+                WrangleVNC.output.err("no picture: \(error)")
+            }
         }
         return 0
     }

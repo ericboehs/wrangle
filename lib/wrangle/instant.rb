@@ -125,6 +125,7 @@ module Wrangle
       raise NotUnderstood, "nothing to do" if parts.empty?
 
       @now = @front
+      @alone = parts.one?
       steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
 
@@ -164,16 +165,20 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      playback(phrase) || tab(phrase) || named_key(phrase) || placed(phrase) || pressed(phrase) || typed(part) ||
-        clicked(part) || selected(part) || hidden(part) || opened(part.delete_suffix(".")) || unknown(part)
+      playback(phrase.sub(/[.?!]+\z/, "")) || tab(phrase) || named_key(phrase) || placed(phrase) ||
+        pressed(phrase) || typed(part) || clicked(part) || selected(part) || hidden(part) ||
+        opened(part.delete_suffix(".")) || unknown(part)
     end
 
+    # In a longer request a bare "pause" may mean a wait ("scroll, pause, scroll"): there it takes "the video".
     def playback(phrase)
       return unless @here && @mac
 
       case phrase
-      when /\A(?:pause(?: it| the video)?|hit pause)\z/ then [{ "action" => "pause" }]
-      when /\A(?:play(?: it| the video)?|hit play|resume the video)\z/ then [{ "action" => "play" }]
+      when "pause the video" then [{ "action" => "pause" }]
+      when "play the video", "resume the video" then [{ "action" => "play" }]
+      when "pause", "pause it", "hit pause" then [{ "action" => "pause" }] if @alone
+      when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
       end
     end
 

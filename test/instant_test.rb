@@ -27,6 +27,19 @@ class InstantTest < Minitest::Test
       assert_raises(Wrangle::Instant::NotUnderstood) { rules.steps(phrase) }
     end
     assert_equal [{ "action" => "type", "text" => "pause" }], rules.steps("type pause")
+    assert_equal [{ "action" => "pause" }], rules.steps("Can you pause it?")
+    assert_equal [{ "action" => "play" }], rules.steps("Hit play!")
+    # Between other steps it may be a wait.
+    ["scroll down, pause, scroll down", "type hello, then hit pause", "scroll up and play it"].each do |phrase|
+      steps = begin
+        rules.steps(phrase)
+      rescue Wrangle::Instant::NotUnderstood
+        []
+      end
+      assert_empty steps.map { _1["action"] } & %w[play pause], phrase
+    end
+    steps = rules.steps("scroll up, then pause the video")
+    assert_equal(%w[wheel pause], steps.map { _1["action"] })
     assert_raises(Wrangle::Instant::NotUnderstood) { Wrangle::Instant.new(here: true, linux: true).steps("play") }
   end
 

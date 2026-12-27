@@ -444,7 +444,7 @@ public struct Session: Equatable, Sendable {
 
     /// Bare “pause” is a playback request only when the agent isn't working.
     private static func holdsAgent(_ words: String) -> Bool {
-        isWait(words) || words.wholeMatch(of: /(?:(?:please|hey|ok|okay|now|just|um|uh) )*pause(?: please)?/) != nil
+        isWait(words) || words.wholeMatch(of: /(?:(?:no|oh|please|hey|ok|okay|now|just|um|uh|wait|hold on|hang on) )*pause(?: (?:pause|please|now|there|here|for|a|one|moment|second|sec|minute))*/) != nil
     }
 
     /// Nothing but "wait" or "hold on": neither a stop nor a correction.

@@ -23,7 +23,7 @@ class AgentGuardTest < Minitest::Test
   end
 
   def test_playback_stays_strict_and_pinned_to_a_browser
-    args = arguments("play then pause", %w[Safari com.apple.Safari])
+    args = arguments("play the video then pause the video", %w[Safari com.apple.Safari])
     assert_includes args, "--require-front"
     assert_includes args, "--refuse-text"
     assert_equal [{ "action" => "play" }, { "action" => "pause" }], JSON.parse(args.last)

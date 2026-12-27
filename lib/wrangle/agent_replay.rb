@@ -11,8 +11,8 @@ module Wrangle
     WAIT = 8
     POLL = 0.2
     TAKEOVER_CODES = [6, 8].freeze
-    NOTHING_DONE = /(?:\A|;\s*)nothing\s+(?:was\s+(?:clicked|chosen|sent|selected|copied|pressed)|
-                    pressed|more\s+was\s+clicked)\b/ix
+    # "Nothing more was clicked" is not among them: something may have been.
+    NOTHING_DONE = /(?:\A|;\s*)nothing\s+(?:was\s+(?:clicked|chosen|sent|selected|copied|pressed)|pressed)\b/i
 
     attr_reader :tool_token, :read_token
 
@@ -261,9 +261,10 @@ module Wrangle
       !@ending["site"].to_s.empty? || AgentSite.browser?(front[0], front[1])
     end
 
+    # No site saved: there was none, or the page was too slow to say.
     def end_fits?(front, site)
       AgentSite.same_app?(@ending["app"], @ending["bundle"], front[0], front[1]) &&
-        AgentSite.same_site?(@ending["site"], site)
+        (@ending["site"].to_s.empty? || AgentSite.same_site?(@ending["site"], site))
     end
 
     def unconfirmed_text(front, site)

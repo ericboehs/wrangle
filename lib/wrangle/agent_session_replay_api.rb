@@ -74,6 +74,7 @@ module Wrangle
       @replay = nil
       @asked = nil
       @repaired = true
+      @last_read = nil # The agent goes on elsewhere.
       @message = nil
       @failure = nil
       hold(false)

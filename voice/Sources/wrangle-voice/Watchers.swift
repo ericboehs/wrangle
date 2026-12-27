@@ -10,6 +10,7 @@ final class MicWatch {
     var changed: (_ other: String?) -> Void = { _ in }
     private var task: Task<Void, Never>?
     private var last: String?
+    private var checked = false
     private var devices = Microphone.Devices()
 
     func start() {
@@ -24,7 +25,8 @@ final class MicWatch {
                 }.value
                 guard let self, !Task.isCancelled else { return }
                 self.devices = devices
-                if other != self.last {
+                if !self.checked || other != self.last {
+                    self.checked = true
                     self.last = other
                     self.changed(other)
                 }
@@ -37,6 +39,7 @@ final class MicWatch {
         task?.cancel()
         task = nil
         last = nil
+        checked = false
         devices = Microphone.Devices()
     }
 

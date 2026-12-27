@@ -1,7 +1,7 @@
 # File-only playback benchmark
 
 The test harness is not a SwiftPM product dependency. The split filter now
-lives in `Sources/CEcho` and is not connected to the live app. `build.sh` downloads **source**
+lives in `Sources/CEcho` and is also used by the live app. `build.sh` downloads **source**
 archives, checks SHA-256 before extraction and builds only the linked subset
 with the Apple silicon CLT. No brew, configure, CMake or Meson needed. Run from
 `voice/` with the app's Parakeet Ultra and Silero caches already populated:
@@ -184,5 +184,5 @@ archives in `build.sh`: the union of relative WebRTC and Abseil paths in
 Apple silicon (`DEVELOPER_DIR=/Library/Developer/CommandLineTools nice -n 19
 swift build -c release -j 2 --target CEcho`), not an end-to-end install time.
 `PlaybackFilter` owns the native state and aligns both streams by buffering
-the faster one. Its chunk and vote API is available for tests; no live
-capture, reference source, or app routing is added.
+the faster one. The live ear uses the same chunk and vote API;
+these file benchmarks do not test the tap or the devices.

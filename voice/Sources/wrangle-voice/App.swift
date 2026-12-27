@@ -59,6 +59,7 @@ final class App: NSObject {
     private var yesKey: String?
     /// The app's own note ("Skipped: …"), shown small while it listens.
     private var appNote = ""
+    private var playbackNotice = false
     /// Fed words end their session by themselves: what came of them stays in view.
     private var lastSaid: Said?
     private var deskQuestions = [Int: Agents.Question]()
@@ -101,6 +102,7 @@ final class App: NSObject {
         #endif
         desk = AgentDesk(runner, chord: chord, dry: dry, speak: launch.speak)
         super.init()
+        ear.playback.enabled = launch.echoFilter
         #if WRANGLE_VOICE_TEST
         // Read once, now: a file changed or swapped later is never heard.
         for case let .file(path) in feed ?? [] where audio[path] == nil {
@@ -224,6 +226,7 @@ final class App: NSObject {
             trace("other microphone user: \(other ?? "none")")
             otherMic = other
             ear.muted = other != nil
+            ear.checkedForCall = true
             apply(session.microphone(busy: other != nil))
             refreshPanel()
         }
@@ -245,6 +248,11 @@ final class App: NSObject {
     private var spokenIn = ""
 
     private func connectEar() {
+        ear.playback.unavailable = { [weak self] in
+            guard let self, session.active else { return }
+            playbackNotice = true
+            if session.phase == .listening { showListening() }
+        }
         ear.started = { [weak self] in
             guard let self else { return }
             nameWatch.refresh()
@@ -305,6 +313,7 @@ final class App: NSObject {
         lastSaid = nil
         pasted = false
         otherMic = nil
+        ear.checkedForCall = false
         ear.muted = false
         // Fed words and files need no microphone.
         #if WRANGLE_VOICE_TEST
@@ -543,6 +552,10 @@ final class App: NSObject {
         if micOpening, !session.micBusy {
             panel.show(.working, "Opening the microphone…", more: appNote)
             return
+        }
+        if playbackNotice, !session.micBusy {
+            playbackNotice = false
+            appNote = "Can’t filter Mac audio. Listening with the microphone alone."
         }
         guard session.micBusy else { return panel.show(.listening, more: appNote) }
         panel.show(.paused, callHeading, more: [appNote, Hint.paused(chord, esc: false)].filter { !$0.isEmpty }.joined(separator: "\n"))

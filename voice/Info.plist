@@ -9,6 +9,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSAudioCaptureUsageDescription</key><string>Hear what this Mac plays while you talk to Wrangle, so your words can be told apart from it. Nothing it plays is saved or sent.</string>
     <key>NSMicrophoneUsageDescription</key><string>Listen while a voice session is on.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Recognize spoken Wrangle requests on this Mac.</string>
 </dict>

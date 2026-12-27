@@ -13,7 +13,7 @@ public enum Permission {
 /// run from (see Seal), and only a dry run or a test build takes words to act on.
 public struct Launch: Equatable, Sendable {
     public private(set) var chord = "", heard: String?, audio: String?
-    public private(set) var speak = true, dry = false, direct = false, mouse = false
+    public private(set) var speak = true, echoFilter = true, dry = false, direct = false, mouse = false
     /// The model for the agent, empty for pi's own choice; nil without --agent.
     public private(set) var agent: String?
 
@@ -22,6 +22,7 @@ public struct Launch: Equatable, Sendable {
         while let flag = rest.popFirst() {
             switch flag {
             case "--no-speak": speak = false
+            case "--no-echo-filter": echoFilter = false
             case "--dry-run": dry = true
             case "--agent-direct": direct = true
             case "--mouse": mouse = true

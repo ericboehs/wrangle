@@ -5,7 +5,7 @@
 public enum LastOptions {
     public static let key = "LastOptions"
     static let plain = ["--key", "ctrl+option+space"]
-    private static let alone: Set<String> = ["--no-vocabulary", "--no-speak", "--agent-direct", "--mouse"]
+    private static let alone: Set<String> = ["--no-vocabulary", "--no-speak", "--no-echo-filter", "--agent-direct", "--mouse"]
     private static let valued: Set<String> = ["--speech", "--key", "--agent"]
 
     /// What to remember of a start that was accepted; nil for one that was only to try something.

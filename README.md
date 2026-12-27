@@ -720,7 +720,7 @@ arrives for two seconds (four after a change), it is opened again, and a questio
 
 **Opened without `wrangle voice`.** When macOS reopens the app (“Quit & Reopen” after a permission change) or you open
 it from Finder, it starts with the options `wrangle voice` last used: `--key`, `--speech`, `--no-vocabulary`,
-`--no-speak`, `--mouse` and the agent's. It never remembers `--keep`, or anything of a dry run. If it already runs, the second copy
+`--no-speak`, `--no-echo-filter`, `--mouse` and the agent's. It never remembers `--keep`, or anything of a dry run. If it already runs, the second copy
 quits by itself within about five seconds. Options it cannot use are refused with a message, not replaced.
 
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
@@ -737,8 +737,11 @@ as long as it does. **Control–Option–Y** then answers yes; it works for ever
 during a call too, and is taken only while a question is up (Control–Option–Command–Y if Control–Option–Y is your
 `--key`).
 
-Only the input device is opened, without macOS's voice processing, which tied it to the sound output and could take
-many seconds with USB devices. **Playback is not canceled.** A video heard through the Mac's speakers can give
+**Speaker echo.** While listening, Wrangle asks to hear the Mac's audio so it can filter it out of the microphone.
+The reference stays in memory, never goes to a recognizer or `--keep`, and stops with the session or during a call.
+`wrangle voice --no-echo-filter` skips it. If unavailable, the panel says so once and listening continues without it;
+quit and relaunch after granting access. Filtering is imperfect, especially at startup or when switching devices.
+A video heard through the Mac's speakers can still give
 Wrangle a request, and only risky requests ask first. The silence check for a spoken “yes” does not protect other
 requests. Use headphones or pause playback before starting a session. “Listening…” shows only once sound arrives;
 until then the panel says “Opening microphone…”, and the shortcut cancels. macOS asks for the microphone when the app

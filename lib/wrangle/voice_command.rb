@@ -102,7 +102,8 @@ module Wrangle
 
     def source_key
       digest = Digest::SHA256.new
-      sources = "{*.icns,*.png,*.entitlements,Info.plist,Package.swift,Package.resolved,Sources/**/*.swift}"
+      sources = "{*.icns,*.png,*.entitlements,Info.plist,Package.swift,Package.resolved," \
+                "Sources/**/*.swift,Sources/CEcho/**/*.{h,cc,c,inc,ipp}}"
       Dir.glob(sources, base: ROOT).sort.each do |file|
         digest << file << "\0" << File.binread(File.join(ROOT, file)) << "\0"
       end
@@ -173,6 +174,13 @@ module Wrangle
       parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
     end
 
+    def voice_switches(options)
+      switches = []
+      switches << "--no-speak" if options[:quiet]
+      switches << "--no-echo-filter" if options[:no_echo]
+      switches
+    end
+
     # Ahead of the app's own arguments.
     def hearing(options, keep: false)
       args = ["--speech", options.fetch(:speech, "parakeet")]
@@ -204,6 +212,7 @@ module Wrangle
         p.on("--key CHORD", "Start or end a voice session (default ctrl+option+space)") { |v| options[:key] = v }
         input_options(p, options)
         agent_options(p, options)
+        p.on("--no-echo-filter", "Do not capture Mac audio to remove speaker echo") { options[:no_echo] = true }
         p.on("--mouse", "Click with the mouse only, never by accessibility") { options[:mouse] = true }
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
@@ -297,7 +306,7 @@ module Wrangle
 
       # Never what to run: that is sealed in the app (VoiceSealing), since any program can start it like this.
       args = [*hearing(options, keep: true), "--key", options.fetch(:key, "ctrl+option+space")]
-      args << "--no-speak" if options[:quiet]
+      args.concat(voice_switches(options))
       # Said once more as an option: what a program started by `open` gets of the environment is macOS's affair.
       args << "--mouse" if options[:mouse] || ENV["WRANGLE_DIRECT_PRESS"] == "0"
       args.concat(options[:dry] ? ["--dry-run"] : agent(options))

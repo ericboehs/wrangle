@@ -23,11 +23,24 @@ final class Ear {
     /// Sound arrives, from a microphone just opened.
     var opened: () -> Void = {}
 
+    let playback = Playback()
+    /// Do not open the tap until the first check for an existing call finishes.
+    var checkedForCall = false {
+        didSet { if checkedForCall != oldValue { updatePlayback() } }
+    }
+
+    private func updatePlayback() {
+        playback.listen(checkedForCall && !muted && current != nil && current != 0)
+    }
+
     /// While another app has the microphone: sound is dropped before the voice detector, so nothing of a call is
     /// transcribed, shown or kept, and what was half heard goes too. Opening or closing the microphone leaves it
     /// alone, as a call may already be on: only the session clears it.
     var muted = false {
-        didSet { if muted, !oldValue { forget() } }
+        didSet {
+            guard muted != oldValue else { return }
+            if muted { forget() } else { updatePlayback() }
+        }
     }
 
     /// The microphone being opened, or open.
@@ -156,6 +169,7 @@ final class Ear {
         // Nothing half heard through one microphone is joined to what another hears.
         forget()
         current = slot.mic.id
+        updatePlayback()
         sounded = true
         health.started()
         opened()
@@ -265,6 +279,7 @@ final class Ear {
 
     /// Drops what is half heard or not yet transcribed.
     private func forget() {
+        playback.listen(false)
         generation += 1
         transcribing?.cancel(); guessing?.cancel()
         transcribing = nil; guessing = nil
@@ -305,9 +320,9 @@ final class Ear {
                 self?.failed("The voice detector could not load: \(error.localizedDescription)")
                 return
             }
-            var state = await vad.makeStreamState()
+            var detector = await SplitDetector(vad)
             var sentences = Sentences()
-            var pending = [Float]()
+            var pending = PlaybackFilter.Audio()
             var pendingAt = ContinuousClock.now
             var lastGuess = ContinuousClock.now
             var generation = self?.generation
@@ -316,42 +331,52 @@ final class Ear {
                 // From a microphone not yet, or no longer, in use.
                 guard mic == current else { continue }
                 // After a mute, a new microphone or a gap in the sound, nothing from before is joined to what comes.
-                let gap = at - (pendingAt + .seconds(Double(pending.count) / Double(Sentences.rate)))
+                let buffered = pending.detector.count + playback.latency
+                let gap = at - (pendingAt + .seconds(Double(buffered) / Double(Sentences.rate)))
                 if generation != self.generation || gap > .seconds(1) {
-                    if sentences.speaking, generation == self.generation { self.lostSentence() }
+                    if generation == self.generation {
+                        // Even the filter's last partial frame must not cross a gap (e.g. sleep).
+                        playback.listen(false)
+                        updatePlayback()
+                        if sentences.speaking { self.lostSentence() }
+                    }
                     self.speaking = false
                     generation = self.generation
-                    pending = []
+                    pending = PlaybackFilter.Audio()
                     sentences.reset()
-                    state = await vad.makeStreamState()
+                    detector = await SplitDetector(vad)
                 }
                 if self.muted { pendingAt = at; continue }
                 // Timed by the newest audio: what is left over came just before it.
-                pendingAt = at - .seconds(Double(pending.count) / Double(Sentences.rate))
-                pending += samples
-                while pending.count >= Sentences.chunk {
-                    let chunk = Array(pending.prefix(Sentences.chunk))
+                guard generation == self.generation, !Task.isCancelled else { continue }
+                let lag = pending.detector.count + playback.latency
+                pendingAt = at - .seconds(Double(lag) / Double(Sentences.rate))
+                let audio = await playback.process(samples, at: at)
+                guard generation == self.generation, !Task.isCancelled else { continue }
+                pending.append(audio)
+                while pending.detector.count >= Sentences.chunk {
+                    let (strong, speech, ratios) = pending.take(Sentences.chunk)
                     let chunkAt = pendingAt
-                    pending.removeFirst(Sentences.chunk)
                     pendingAt = chunkAt + .seconds(Double(Sentences.chunk) / Double(Sentences.rate))
-                    guard let result = try? await vad.processStreamingChunk(chunk, state: state) else { continue }
-                    state = result.state
+                    guard let probability = try? await detector.detect(strong, speech, ratios, speaking: sentences.speaking)
+                    else { continue }
                     // Muted, stopped or reopened while the detector ran.
                     guard generation == self.generation, !Task.isCancelled else { break }
-                    for event in sentences.feed(chunk, probability: result.probability, at: chunkAt) {
+                    let keep = detector.keep
+                    for event in sentences.feed(speech, probability: probability, at: chunkAt) {
                         switch event {
                         case .started:
                             lastGuess = .now
                             self.speaking = true
                             self.started()
-                        case let .paused(samples): self.hearAhead(samples)
+                        case let .paused(samples): if keep { self.hearAhead(samples) }
                         case .resumed: self.goesOn()
                         case let .ended(samples, started, speech, ended):
                             self.speaking = false
-                            self.transcribe(samples, ended: self.pause) { Heard($0, started: started, speech: speech, ended: ended) }
+                            self.transcribe(keep ? samples : [], ended: self.pause) { Heard($0, started: started, speech: speech, ended: ended) }
                         }
                     }
-                    if sentences.speaking, ContinuousClock.now - lastGuess > .seconds(1) {
+                    if keep, sentences.speaking, ContinuousClock.now - lastGuess > .seconds(1) {
                         lastGuess = .now
                         self.guess(sentences.sofar)
                     }
@@ -400,7 +425,7 @@ final class Ear {
             guard !Task.isCancelled else { return }
             let known: String? = if let pause { await self?.early.take(pause) } else { nil }
             guard !Task.isCancelled else { return }
-            let text = await Hearing.shared.transcribe(samples, known: known)
+            let text = samples.isEmpty ? "" : await Hearing.shared.transcribe(samples, known: known)
             guard let self, !Task.isCancelled, self.generation == generation else { return }
             waiting -= 1
             #if WRANGLE_VOICE_TEST
@@ -421,6 +446,36 @@ final class Ear {
                   self.generation == generation, !text.isEmpty else { return }
             partial(text)
         }
+    }
+}
+
+/// Separate Silero histories share the model. No second inference or veto on raw audio.
+struct SplitDetector {
+    private let vad: VadManager
+    private var state, sensitive: VadStreamState
+    private var votes = 0
+    var keep: Bool { PlaybackFilter.keep(votes: votes) }
+
+    init(_ vad: VadManager) async {
+        self.vad = vad
+        state = await vad.makeStreamState()
+        sensitive = state
+    }
+
+    mutating func detect(_ strong: [Float], _ speech: [Float], _ ratios: [Float], speaking: Bool) async throws -> Float {
+        let result = try await vad.processStreamingChunk(strong, state: state)
+        state = result.state
+        if !speaking { votes = 0 }
+        guard !ratios.isEmpty else {
+            sensitive = state
+            if result.probability >= Sentences.threshold { votes += Sentences.chunk / 160 }
+            return result.probability
+        }
+        let second = try? await vad.processStreamingChunk(speech, state: sensitive)
+        if let second { sensitive = second.state }
+        let vote = PlaybackFilter.vote(strong: result.probability, sensitive: second?.probability ?? 0, ratios: ratios)
+        votes += vote.votes
+        return vote.probability
     }
 }
 

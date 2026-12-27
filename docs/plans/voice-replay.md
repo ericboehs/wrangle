@@ -18,7 +18,7 @@ saved steps directly, without a model. Every step is still checked, and anything
 
 So recording everything and hoping for repeats would have saved little. What did come back:
 
-- **A place you want to get to.** "Go to billing" failed three times (no app has that name). Later the agent got there
+- **A place you want to get to.** "Go to billing" failed twice (no app has that name). Later the agent got there
   in 36 s, with one question.
 - **Your own name for a button.** "Click my avatar" went to the agent on three occasions, 6 to 10 s of agent work each
   time, to find the button GitHub calls "Open user navigation menu".

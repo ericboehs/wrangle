@@ -1593,7 +1593,7 @@ enum ThisMac {
     }
 
     /// A plain paste never goes into a password field either.
-    private static func checkPasteTarget() throws {
+    static func checkPasteTarget() throws {
         try checkNoPassword()
         let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute))
         if focused.map(isPassword) == true {

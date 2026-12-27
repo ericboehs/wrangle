@@ -25,6 +25,13 @@ final class MenuChoiceTests: XCTestCase {
         }
     }
 
+    func testPasteIsKnownByTheItemsOwnName() {
+        for name in ["Paste", "Paste…", "PASTE", "Paste and Match Style"] { XCTAssertEqual(ClipboardKey(menuItem: name), .paste, name) }
+        XCTAssertEqual(ClipboardKey(menuItem: "Copy Link"), .copy)
+        XCTAssertEqual(ClipboardKey(menuItem: "Cut"), .cut)
+        for name in ["Pasteboard", "New Note", "…", ""] { XCTAssertNil(ClipboardKey(menuItem: name), name) }
+    }
+
     func testOnlyOneAllowedMenuInOneLocalStep() throws {
         let step = #"{"action":"choose","menu":"File","says":"New Note"}"#
         XCTAssertEqual(try LocalBatch.parse("[\(step)]"), [.choose(choice)])

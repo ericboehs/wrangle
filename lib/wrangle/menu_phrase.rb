@@ -5,13 +5,16 @@ module Wrangle
   module MenuPhrase
     FORBIDDEN = /\b(?:services|quit|log[ -]?out|sign[ -]?out|shut down|restart|terminal)\b/i
 
+    # "Choose blue from the menu" names none.
+    NO_NAME = /\A(?:the|a|an|this|that|its|my|his|her|their|context|pop-?up|drop-?down)\z/i
+
     module_function
 
     def steps(part, alone:)
       words = part.sub(/(?<!\.)\.\z/, "")[/\Achoose\s+(.+)\z/i, 1] or return
       menu, item = words.match(/\A([^>]+?)\s*>\s*([^>]+)\z/)&.captures ||
                    words.match(/\A([^>]+?)\s+from (?:the )?([^>]+?) menu\z/i)&.captures&.reverse
-      return unless item
+      return if item.nil? || menu.match?(NO_NAME)
 
       menu, item = [menu, item].map { _1.strip.sub(/\A["“](.+)["”]\z/, '\1') }
       raise Instant::Never, "choose a menu item by itself" unless alone

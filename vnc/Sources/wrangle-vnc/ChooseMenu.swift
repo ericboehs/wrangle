@@ -38,12 +38,15 @@ extension ThisMac {
             return LocalBatch.unfound
         }
         let reason = OpenMenu.reason(first.path)
+        // By the item's own name, which may have an ellipsis that was not said.
+        let clip = ClipboardKey(menuItem: first.path[1])
         if strict {
             var reasons: [String?] = [pasteMenuReason(first.item)]
             if refuses(first.path) { reasons.append(reason) }
-            if let clip = ClipboardKey.menu(choice.item) { reasons += try clipboardReasons(clip) }
+            if let clip { reasons += try clipboardReasons(clip) }
             try askAll(reasons.compactMap { $0 })
         }
+        if clip == .paste { try checkPasteTarget() }
         if checkOnly { return 0 }
         guard let last = try command(choice), CFEqual(first.head, last.head), CFEqual(first.item, last.item),
               choice.unchanged(first.heads, last.heads, bar: true), choice.unchanged(first.items, last.items, bar: false),
@@ -51,6 +54,7 @@ extension ThisMac {
               attribute(last.item, kAXTitleAttribute) as? String == first.path.last else {
             throw VNCTransportError("the menu changed; nothing was chosen")
         }
+        if clip == .paste { try checkPasteTarget() }
         try checkFront()
         // A timeout may mean that the command ran. Never press again or suggest a retry.
         guard AXUIElementPerformAction(last.item, kAXPressAction as CFString) == .success else {
@@ -58,17 +62,8 @@ extension ThisMac {
             return LocalBatch.unconfirmed
         }
         print("step 1 chose \(first.path.map(FocusGuard.quoteLine).joined(separator: " > ")) ok")
+        // Accessibility only says that the press arrived.
+        if strict { print("look to see what it did") }
         return 0
-    }
-}
-
-private extension ClipboardKey {
-    static func menu(_ title: String) -> ClipboardKey? {
-        switch title.lowercased().split(separator: " ").first {
-        case "copy": .copy
-        case "cut": .cut
-        case "paste": .paste
-        default: nil
-        }
     }
 }

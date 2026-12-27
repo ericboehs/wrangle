@@ -128,7 +128,8 @@ public struct Plan: Equatable, Sendable {
     public let said, bundle: String
     /// The one app to open, when that is all there is to do.
     private let appAlone: String?
-    public let startsWithPlayback: Bool
+    /// Playback or a menu command: when it is not there, nothing was pressed and the agent may be offered.
+    public let offersAgent: Bool
     public let risky: Bool
     /// It pastes, so what is on the clipboard matters.
     public let pastes: Bool
@@ -259,7 +260,7 @@ public struct Plan: Equatable, Sendable {
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
-        startsWithPlayback = ["play", "pause"].contains(steps[0].action)
+        offersAgent = ["play", "pause", "choose"].contains(steps[0].action)
         var front = Risk.App(name: app, bundle: bundle)
         var risky = false, pasting = false, unpasted = false
         for step in steps {

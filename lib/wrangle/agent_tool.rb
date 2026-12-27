@@ -170,17 +170,17 @@ module Wrangle
     end
 
     def mac(guard, checked, approved)
-      playback = %w[play pause].include?(checked.step["action"])
-      @run.playback_pending = true if playback
+      once = %w[play pause choose].include?(checked.step["action"])
+      @run.playback_pending = true if once
       begin
         err, status = send_step(guard, checked, approved)
       rescue SystemCallError
-        @run.playback_pending = false if playback # It never started.
+        @run.playback_pending = false if once # It never started.
         raise
       end
       # Killed (128 and up, or no status) it may have pressed too. Any other failure came before the press.
       code = status.exitstatus
-      @run.playback_pending = false if playback && code && code != UNCONFIRMED && code < 128
+      @run.playback_pending = false if once && code && code != UNCONFIRMED && code < 128
       [err, status]
     end
 
@@ -204,7 +204,7 @@ module Wrangle
 
     # A question and its yes last for one call only: whatever happens, both are gone afterwards.
     def take_pending(from)
-      refuse("the last player press was not confirmed; report it and stop") if @run.playback_pending
+      refuse("the last press was not confirmed; report it and stop") if @run.playback_pending
       pending = @run.take_pending
       return unless from
       return pending if pending && pending["from"] == from

@@ -30,8 +30,26 @@ class MenuPhraseTest < Minitest::Test
 
   def test_shortcut_is_allowed_in_notes_not_the_browser
     assert_empty check("press cmd+n").asks
-    ["press cmd+n", "choose File > New Window", "choose File > New Tab", "choose File > Open Location…"].each do |words|
+    ["press cmd+n", "choose File > New Window", "choose File > New Tab",
+     "choose History > Reopen Last Closed Window", "choose File > Open Location…"].each do |words|
       assert_raises(Wrangle::AgentGuard::Refused) { check(words, "Safari", "com.apple.Safari") }
+    end
+  end
+
+  def test_a_menu_without_a_name_is_no_menu_command
+    ["choose blue from the menu", "choose blue from a menu", "choose blue from the drop-down menu"].each do |words|
+      assert_nil Wrangle::MenuPhrase.steps(words, alone: true), words
+    end
+    assert_equal [{ "action" => "choose", "menu" => "File", "says" => "New Note" }],
+                 Wrangle::MenuPhrase.steps("choose New Note from the File menu", alone: true)
+  end
+
+  def test_an_ellipsis_does_not_hide_select_all
+    ["Select All", "Select All…"].each do |item|
+      run = Wrangle::AgentRun.new(said: "", pins: [%w[Notes com.apple.Notes]], asks: true)
+      Wrangle::AgentGuard.new(front: %w[Notes com.apple.Notes], run:, spoken: "", asks: true)
+                         .checked("choose Edit > #{item}")
+      assert_equal "all", run.selected, item
     end
   end
 

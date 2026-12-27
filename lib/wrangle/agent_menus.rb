@@ -61,7 +61,7 @@ module Wrangle
     def browser_command?(label, app, bundle)
       browser = self.class::BROWSERS.include?(normalize(bundle)) ||
                 app.match?(/safari|chrome|firefox|browser|chromium/i)
-      browser && label.match?(/\b(?:new .*?(?:tab|window)|open location|address bar|reopen .*tab)\b/i)
+      browser && label.match?(/\b(?:new .*?(?:tab|window)|open location|address bar|reopen .*(?:tab|window)s?)\b/i)
     end
 
     def risky_item?(name, checked)

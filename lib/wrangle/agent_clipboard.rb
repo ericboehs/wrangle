@@ -37,7 +37,7 @@ module Wrangle
       @selected ||= "text" if step["action"] == "select"
     end
 
-    def chooses_all?(step) = step["action"] == "choose" && step["says"].casecmp?("Select All")
+    def chooses_all?(step) = step["action"] == "choose" && step["says"].match?(/\A\W*select\s+all\W*\z/i)
 
     # By its key, or by the item of a menu.
     def cuts_or_pastes?(step)

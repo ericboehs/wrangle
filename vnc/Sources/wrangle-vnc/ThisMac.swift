@@ -730,7 +730,7 @@ enum ThisMac {
         let lines: [OCRLine]
         if !picturedMenus.isEmpty {
             lines = try await readMenu(frame)
-        } else if agentClick, SystemDialogs.shown == nil, let old = seen.first,
+        } else if agentClick, !keepPictureBounds, SystemDialogs.shown == nil, let old = seen.first,
                   let band = AgentPicture.changedBand(old.frame, frame, lines: old.lines, margin: Int(40 * scale)) {
             let same = old.lines.filter { $0.y + $0.h <= band.y || $0.y >= band.y + band.height }
             let fresh = try await WrangleVNC.recognizeText(frame.cropped(to: band))
@@ -1256,7 +1256,7 @@ enum ThisMac {
         attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
 
-    private static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
+    static func role(_ element: AXUIElement) -> String? { attribute(element, kAXRoleAttribute) as? String }
 
     /// What an element says of itself. A text field's value is the user's own text, not a command.
     /// In a dialog a text role's value is read too: a read-only text area may hold the message.
@@ -1698,7 +1698,7 @@ enum ThisMac {
     /// For a press of the agent's on the control in `box`: all that is checked before a click of its, by the text of the
     /// screen level with the control. A reason to ask leaves it to the mouse way, which asks; what is refused throws, as
     /// there. Reading took a moment, so the screen must still look the same there. Returns the check for right before.
-    static func checkAround(_ box: CGRect, _ step: VNCBatchStep) async throws -> () throws -> Void {
+    static func checkAround(_ box: CGRect, _ step: VNCBatchStep, toolbar: AXUIElement? = nil) async throws -> () throws -> Void {
         let picture = try await capture()
         guard display.contains(box), let area = PressRules.surroundings(
             of: box.offsetBy(dx: -origin.x, dy: -origin.y), scale: scale, width: picture.width, height: picture.height)
@@ -1722,16 +1722,22 @@ enum ThisMac {
         let inside = box.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: -2, dy: -2)
         guard case .click(.says(let words), _, _) = step.action, VNCSays.places(query: words, in: onScreen).contains(where: {
             inside.contains(CGPoint(x: (Double($0.x) + Double($0.w) / 2) / scale, y: (Double($0.y) + Double($0.h) / 2) / scale))
-        }) else { throw PressDecline.notWritten }
+        }) || (toolbar != nil && VNCSays.places(query: words, in: onScreen).isEmpty) else { throw PressDecline.notWritten }
         guard try await preInput(step, to: target).isEmpty else { throw PressDecline.asks }
         // A cursor that blinks level with it is no other text: read again, twice and no more.
         for last in [false, true] {
-            let now = try await capture(only: area)
+            let now = try await keepPictureBounds ? capture(only: wholeScreen).cropped(to: area) : capture(only: area)
             if ClickEffect.alike(known, now) { break }
             guard !last, try await read(now).map(\.text) == lines.map(\.text) else { throw PressDecline.changed }
             known = now
         }
-        return { try checkControl(at: point, askable: true) }
+        return {
+            try checkControl(at: point, askable: true)
+            if let toolbar {
+                guard let hit = hitElement(at: point), CFEqual(hit, toolbar), frame(of: toolbar) == box,
+                      attribute(toolbar, kAXEnabledAttribute) as? Bool == true else { throw PressDecline.changed }
+            }
+        }
     }
 
     // MARK: Open menus
@@ -1946,6 +1952,16 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
+            if strict, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
+               picturedMenus.isEmpty, let picked = NamedElements.picked {
+                do {
+                    switch try await pressToolbar(picked, step: step) {
+                    case .pressed(let note, _): remark = note; lap("toolbar press"); return
+                    case .turnedOff, .mouse(.changed), .mouse(.covered): throw changed
+                    case .mouse(let why): lap("not a toolbar press: \(why.rawValue)")
+                    }
+                } catch is PressDecline { throw changed }
+            }
             showingTarget = false
             if strict { isDown = false }
             defer { if showingTarget && !isDown { pointer.rest() } }
@@ -2111,6 +2127,14 @@ enum ThisMac {
         let level = VNCBatchPoint(x: target.x, y: target.y - area.y)
         let first = picture.cropped(to: area)
         let arrival = self.hovered
+        let full = agent && keepPictureBounds && picturedMenus.isEmpty
+        var sampled: Framebuffer?
+        func takeStrip() async throws -> Framebuffer {
+            guard full else { return try await capture(only: area) }
+            let whole = try await capture(only: wholeScreen)
+            sampled = whole
+            return whole.cropped(to: area)
+        }
         var known = first
         var texts: [OCRLine]?
         var reads = 0
@@ -2125,19 +2149,18 @@ enum ThisMac {
                     let whole = try await capture(only: wholeScreen)
                     lap("last look")
                     lastLook = (whole, lastLook?.picture ?? arrival.picture)
+                    if full { sampled = whole }
                     strip = whole.cropped(to: area)
                     // That takes a while, and a drawing may change unseen by accessibility: the strip once more, last.
                     if ClickEffect.alike(strip, known) {
-                        strip = try await capture(only: area)
+                        strip = try await takeStrip()
                         lap("last strip")
                     }
                 } else {
-                    strip = try await capture(only: area)
+                    strip = try await takeStrip()
                 }
                 if agent {
-                    let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: {
-                        try await capture(only: area)
-                    })
+                    let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: takeStrip)
                     if now.isSame { break }
                     if let unread = now.toRead { strip = unread }
                     if now.hasReturned {
@@ -2161,10 +2184,10 @@ enum ThisMac {
                 // not the old picture again while an insertion point blinks on and off.
                 let old = if agent { onScreen } else if let texts { texts } else { try await WrangleVNC.recognizeText(first) }
                 texts = old
-                let fresh = try await WrangleVNC.recognizeText(strip)
+                let fresh = try await WrangleVNC.recognizeText(sampled ?? strip)
                 lap("strip checked")
                 if ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
-                                         now: agent ? Close.placed(fresh, in: area) : fresh) {
+                                         now: agent && sampled == nil ? Close.placed(fresh, in: area) : fresh) {
                     known = strip
                     reads += 1
                     return false
@@ -2784,6 +2807,13 @@ enum ThisMac {
     }
 
     static func capture() async throws -> Framebuffer { try frame(of: try await picture()) }
+
+    /// Notes composites its translucent sidebar differently for a short sourceRect, even in a still window.
+    /// Vision also reads its trash icon as an extra letter on a crop. Keep both capture and OCR bounds
+    /// unchanged between looks, including when the only change is the insertion point in the editor.
+    private static var keepPictureBounds: Bool {
+        strict && NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.Notes"
+    }
 
     /// A part of what the last picture showed, as it is now.
     private static func capture(only area: Framebuffer.Rect) async throws -> Framebuffer {

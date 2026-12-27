@@ -77,7 +77,7 @@ module Wrangle
       return before_asking(guard, checked, index) if checked.asks.any? && !approved
 
       err, status, asked = answered(guard, checked, approved)
-      follow_menu(checked.step, status.exitstatus)
+      follow_menu(checked.step, status.exitstatus, err)
       # Nothing was sent when it asks, and what the user is saying may change the request.
       return paused(index) if asked && @run.held?
       return ask(guard, checked, index, (checked.asks + still_open(approved, asked) + asked).uniq) if asked
@@ -111,11 +111,14 @@ module Wrangle
 
     # After a right click the next click may pick in a menu that a page draws, which nothing but this tells the Mac
     # tool. One that failed may have been sent all the same.
-    def follow_menu(step, code)
+    def follow_menu(step, code, err)
       return @run.menu = false if step["key"] == "Escape" && @out.to_s.include?("the menu is closed")
       return unless %w[click open].include?(step["action"])
 
       if step["button"] == "right"
+        # This refusal is before mouse-down. Keep any earlier menu, but don't invent one for the next click.
+        return if code == 5 && err.chomp == "what is under the pointer changed; nothing was clicked"
+
         @run.menu = true unless [ASK, UNFOUND].include?(code)
       elsif code&.zero?
         @run.menu = false

@@ -597,6 +597,17 @@ final class PressChoiceTests: XCTestCase {
         try await declines(.covered, late)
     }
 
+    func testToolbarButtonReusedOrCoveredByTheMenuBarWhileChecking() async throws {
+        let note = Item("AXButton", ["New Note"])
+        let renamed = World([note])
+        renamed.meanwhile = { note.node.names = ["Delete"] }
+        try await declines(.changed, renamed, "New Note")
+        let covered = World([Item("AXButton", ["New Note"])])
+        covered.meanwhile = { covered.cover = Item("AXMenuBarItem", ["New Note"]) }
+        try await declines(.covered, covered, "New Note")
+        XCTAssertEqual(renamed.presses + covered.presses, 0)
+    }
+
     func testWhateverComesUpOrMovesMeanwhileStopsThePress() async throws {
         let button = rose()
         for change in [{ button.node.names = ["Lily"] }, { button.node.frame.origin.y += 1 }, { button.node.value = "2" }] {

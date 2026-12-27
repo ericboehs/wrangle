@@ -285,7 +285,7 @@ module Wrangle
     def done(index)
       return "" if index.zero?
 
-      steps = Instant.new(here: true).steps(@request).first(index).map { AgentGuard.visible(AgentGuard.words(_1)) }
+      steps = Instant.new(here: true, watch: AgentGuard::WATCH).steps(@request).first(index).map { AgentGuard.visible(AgentGuard.words(_1)) }
       "Already done, do not do again: #{steps.join("; ")}."
     end
 

@@ -77,6 +77,10 @@ class AgentToolTest < Minitest::Test
     assert @run.playback_pending
     @run.playback_pending = false
     @calls.clear
+    @answers << ["", "", Status.new(0)]
+    assert_equal 0, run_tool("skip forward 45 seconds", front:).first
+    refute @run.playback_pending
+    @calls.clear
     @answers << ["", "not confirmed", Status.new(9)]
     assert_equal 9, run_tool("pause Spotify", front:).first
     assert_equal 2, run_tool("skip forward 45 seconds", front:).first

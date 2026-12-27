@@ -142,11 +142,14 @@ module Wrangle
 
     Checked = Struct.new(:step, :asks, :app, :bundle, :selected, :clear_text, keyword_init: true)
 
+    # "Skip forward 45 seconds" means a video: the Mac tool refuses it unless a watch page is in front.
+    WATCH = -> { true }
+
     # Each step from `from` on, with what about it needs the user's yes (empty when nothing), the app it acts in,
     # and whether Select All was in effect before it. Anything never allowed refuses the whole rest at once.
     def checked(request, from: 0, selected: nil)
       look
-      steps = Instant.new(here: true, front: from.zero? ? @front : nil).steps(request)
+      steps = Instant.new(here: true, front: from.zero? ? @front : nil, watch: WATCH).steps(request)
       refuse("no step #{from + 1}") unless from.between?(0, steps.size - 1)
       rest = steps.drop(from)
       result = check_all(rest, selected)

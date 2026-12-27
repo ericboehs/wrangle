@@ -277,9 +277,8 @@ enum ThisMac {
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
-                if !choosing { guard case .playback = parts.last else { throw error } }
                 switch parts.last {
-                case .playback, .seek, .seekTo, .videoSound: break
+                case .playback, .seek, .seekTo, .videoSound, .choose: break
                 default: if !playerClick { throw error }
                 }
                 WrangleVNC.output.err("no picture: \(error)")

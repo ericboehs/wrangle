@@ -118,7 +118,7 @@ extension YouTube {
             do {
                 try await ThisMac.click(at: point, right: false, count: 1) {
                     guard let current = timeline.position(), (checked...checked + (playing ? 1 : 0)).contains(current),
-                        player.isFront, let live = ThisMac.frame(of: timeline.slider), live.contains(point),
+                        player.isFront, !MacCursor.pressed, let live = ThisMac.frame(of: timeline.slider), live.contains(point),
                         abs((point.x - live.minX) * timeline.end / live.width - landing) <= 3,
                         let hit = ThisMac.hitElement(at: point), CFEqual(hit, timeline.slider)
                     else { throw VNCTransportError("The slider moved.") }

@@ -65,7 +65,7 @@ module Wrangle
         end
         return
       end
-      if @stale_aborted_settles.to_i > 0 && data["type"] == "agent_settled" && data["aborted"]
+      if @stale_aborted_settles.to_i.positive? && data["type"] == "agent_settled" && data["aborted"]
         @stale_aborted_settles -= 1
         return
       end

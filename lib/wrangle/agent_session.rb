@@ -140,14 +140,15 @@ module Wrangle
         when :timeout then answered(value, false)
         when :replay then @replay&.tick(value)
         when :replay_read then replay_read_done(*value)
-        when :handover then handover_timeout(value)
         when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
-        when :wedged then return give_up("The agent did not stop") if value && @request.equal?(value)
+        when :wedged then return give_up("The agent did not stop") if wedged?(value)
         end
       end
     rescue JSON::ParserError
       give_up("Invalid JSON from pi")
     end
+
+    def wedged?(value) = !value.nil? && @request.equal?(value)
 
     def give_up(reason)
       @failure = reason

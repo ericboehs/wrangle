@@ -126,4 +126,39 @@ import Testing
         try kept.put(routine("name number 0"))
         #expect(kept.count == 100)
     }
+
+    @Test func forgetEverythingMovesNothingWithoutTheYes() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "voice-kept.json")
+        let store = KeptStore(file: file, key: MemoryKey(Data(repeating: 1, count: 32)))
+        var kept = Kept()
+        try kept.put(routine("go to billing"))
+        try store.save(kept)
+        let before = try Data(contentsOf: file)
+        #expect(try store.forgetEverything(confirmed: false) == false)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(try Data(contentsOf: file) == before)
+        #expect(try store.load() == kept)
+        #expect(try store.forgetEverything(confirmed: true) == true)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let old = dir.appending(path: "voice-kept.json.old")
+        #expect(try Data(contentsOf: old) == before)
+        #expect(try store.load() == Kept())
+    }
+
+    @Test func forgetEverythingWorksWhenTheFileIsRefused() throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "voice-kept.json")
+        let store = KeptStore(file: file, key: MemoryKey(Data(repeating: 1, count: 32)))
+        let refused = Data("changed by someone else".utf8)
+        try refused.write(to: file)
+        #expect(throws: KeptError.changed) { try store.load() }
+        #expect(try store.forgetEverything(confirmed: false) == false)
+        #expect(try Data(contentsOf: file) == refused)
+        #expect(try store.forgetEverything(confirmed: true) == true)
+        #expect(try Data(contentsOf: dir.appending(path: "voice-kept.json.old")) == refused)
+        #expect(try store.load() == Kept())
+    }
 }

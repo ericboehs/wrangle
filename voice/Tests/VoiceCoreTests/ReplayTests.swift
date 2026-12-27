@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import VoiceCore
+@testable import wrangle_voice
 
 @Suite struct ReplayTests {
     @Test func everyPhraseAndTheOnesThatAreNotPhrases() {
@@ -58,13 +59,13 @@ import Testing
         #expect(memory.that == nil)
 
         memory.finished(good())
-        memory.requestStarted(remember: false)
+        memory.requestStarted(savedPhrase: false)
         #expect(memory.that == nil)
 
         memory.finished(good())
-        memory.requestStarted(remember: true)
+        memory.requestStarted(savedPhrase: true)
         #expect(memory.that != nil)
-        memory.usedRemember()
+        memory.saved()
         #expect(memory.that == nil)
 
         memory.finished(good())
@@ -156,7 +157,8 @@ import Testing
             "step": .object(["action": .string("open"), "url": .string("https://github.com")]),
             "app": .string("Safari"), "bundle": .string("com.apple.Safari"), "site": .string(""),
             "said": .bool(true), "changed": .bool(true)]), ran.arrayValue![0]])
-        #expect(Replay.buttonCandidate(asked: "my avatar", ran: openedThenClicked) != nil)
+        // An open is not a scroll, so only that one click may stand beside scrolls.
+        #expect(Replay.buttonCandidate(asked: "my avatar", ran: openedThenClicked) == nil)
         // Two clicks, or a click with the same name, are not one clean new name.
         let two = RawJSON.array([ran.arrayValue![0], ran.arrayValue![0]])
         #expect(Replay.buttonCandidate(asked: "my avatar", ran: two) == nil)
@@ -185,5 +187,120 @@ import Testing
         let routineObject = try #require(object["routine"] as? [String: Any])
         #expect(routineObject["name"] as? String == "go to billing")
         #expect((routineObject["steps"] as? [[String: Any]])?.first?["site"] as? String == "")
+    }
+
+    @Test func aRefusedFileLeavesOtherSentencesAlone() {
+        let error = KeptError.changed.errorDescription ?? ""
+        #expect(Replay.withoutStore("open notes", error: error) == .usual)
+        #expect(Replay.withoutStore("click my avatar", error: error) == .usual)
+        for phrase in ["remember that as go to billing", "remember that", "remember this",
+                       "what do you remember", "show go to billing", "forget go to billing", "show my avatar"] {
+            #expect(Replay.withoutStore(phrase, error: error) == .say(error), "\(phrase)")
+        }
+        #expect(Replay.withoutStore("forget everything", error: error) == .forgetEverything)
+    }
+
+    @Test func thatStaysUntilSavedOrANewerRequest() {
+        var memory = ReplayMemory()
+        memory.finished(good())
+        for phrase in ["remember that as go to billing", "remember that", "remember this",
+                       "what do you remember", "show go to billing", "forget go to billing"] {
+            memory.requestStarted(savedPhrase: true)
+            #expect(memory.that != nil, "\(phrase)")
+        }
+        memory.saved()
+        #expect(memory.that == nil)
+
+        memory.finished(good())
+        memory.requestStarted(savedPhrase: false)
+        #expect(memory.that == nil)
+    }
+
+    @MainActor @Test func aClickBelongsToItsOwnRequest() {
+        #expect(Replay.askedClick("click my avatar") == "my avatar")
+        #expect(Replay.askedClick("open notes") == nil)
+        let one = App.Request(number: 1, text: "click my avatar", app: "Safari")
+        let two = App.Request(number: 2, text: "open notes", app: "Notes")
+        #expect(one.click == "my avatar")
+        #expect(two.click == nil)
+    }
+
+    @Test func aButtonCandidateAllowsOnlyScrollsAndAChangedClick() {
+        func entry(_ action: String, changed: Bool = true) -> RawJSON {
+            .object([
+                "step": .object(["action": .string(action), "says": .string("Open user navigation menu")]),
+                "app": .string("Safari"), "bundle": .string("com.apple.Safari"), "site": .string("github.com"),
+                "said": .bool(true), "changed": .bool(changed),
+            ])
+        }
+        let scroll = RawJSON.object([
+            "step": .object(["action": .string("wheel")]),
+            "app": .string("Safari"), "bundle": .string("com.apple.Safari"), "site": .string("github.com"),
+            "said": .bool(true), "changed": .bool(false),
+        ])
+        #expect(Replay.buttonCandidate(asked: "my avatar", ran: .array([scroll, entry("click")])) != nil)
+        #expect(Replay.buttonCandidate(asked: "my avatar", ran: .array([entry("click", changed: false)])) == nil)
+        #expect(Replay.buttonCandidate(asked: "my avatar", ran: .array([entry("type"), entry("click")])) == nil)
+    }
+
+    @Test func lastGoodUsesEndAfterTheLastOpenAndLeavesStepsBetweenOpensEmpty() throws {
+        func plan(_ steps: [[String: Any]], app: String = "Safari", bundle: String = "com.apple.Safari") throws -> Plan {
+            let data = try JSONSerialization.data(withJSONObject: steps, options: [.sortedKeys])
+            return try Plan(request: "do it", batch: String(decoding: data, as: UTF8.self), app: app, bundle: bundle)
+        }
+        let openedApp = try plan([["action": "open", "app": "chrome"], ["action": "click", "says": "Foo"]])
+        let endApp = ReplayEnd(app: "Google Chrome", bundle: "com.google.Chrome", site: "github.com")
+        let ranApp = try #require(Replay.lastGood(from: openedApp, output: "step 1 open \"chrome\" ok\nstep 2 click \"Foo\" ok",
+                                                  beforeSite: "", end: endApp).ran.arrayValue)
+        #expect(ranApp[0]["app"]?.stringValue == "chrome")
+        #expect(ranApp[0]["bundle"]?.stringValue == "")
+        #expect(ranApp[1]["app"]?.stringValue == "Google Chrome")
+        #expect(ranApp[1]["bundle"]?.stringValue == "com.google.Chrome")
+        #expect(ranApp[1]["site"]?.stringValue == "github.com")
+
+        let openedAddress = try plan([["action": "open", "url": "https://github.com/settings"],
+                                      ["action": "click", "says": "Billing"]])
+        let endAddress = ReplayEnd(app: "Safari", bundle: "com.apple.Safari", site: "github.com")
+        let ranAddress = try #require(Replay.lastGood(from: openedAddress, output: "step 1 open ok\nstep 2 click ok",
+                                                      beforeSite: "", end: endAddress).ran.arrayValue)
+        #expect(ranAddress[0]["app"]?.stringValue == "Safari")
+        #expect(ranAddress[0]["bundle"]?.stringValue == "com.apple.Safari")
+        #expect(ranAddress[0]["site"]?.stringValue == "")
+        #expect(ranAddress[1]["app"]?.stringValue == "Safari")
+        #expect(ranAddress[1]["site"]?.stringValue == "github.com")
+
+        let between = try plan([["action": "open", "app": "Notes"], ["action": "type", "text": "x"],
+                                ["action": "open", "app": "TextEdit"], ["action": "type", "text": "y"]],
+                               app: "Finder", bundle: "com.apple.finder")
+        let endBetween = ReplayEnd(app: "TextEdit", bundle: "com.apple.TextEdit", site: "")
+        let ranBetween = try #require(Replay.lastGood(from: between, output: "step 1 ok\nstep 2 ok\nstep 3 ok\nstep 4 ok",
+                                                      beforeSite: "", end: endBetween).ran.arrayValue)
+        #expect(ranBetween[1]["app"]?.stringValue == "")
+        #expect(ranBetween[1]["bundle"]?.stringValue == "")
+        #expect(ranBetween[3]["app"]?.stringValue == "TextEdit")
+        #expect(ranBetween[3]["bundle"]?.stringValue == "com.apple.TextEdit")
+    }
+
+    @Test func buttonNamesCanBeShownForgottenAndListedWithWhereTheyCount() {
+        let safari = ButtonName(words: "my avatar", label: "Open user navigation menu",
+                                bundle: "com.apple.Safari", site: "github.com")
+        let chrome = ButtonName(words: "my avatar", label: "Open user navigation menu",
+                                bundle: "com.google.Chrome", site: "gitlab.com")
+        let kept = Kept(buttons: [safari, chrome])
+        #expect(Replay.command("show my avatar", kept: kept) == .show("my avatar"))
+        #expect(Replay.command("forget my avatar", kept: kept) == .forget("my avatar"))
+        #expect(Replay.command("show nobody", kept: kept) == nil)
+        #expect(Replay.command("remember this", kept: kept) == .remember)
+        #expect(Replay.command("forget everything", kept: kept) == .forgetEverything)
+        let list = Replay.listText(kept)
+        #expect(list.contains("github.com") && list.contains("gitlab.com"))
+        #expect(list.contains("com.apple.Safari") && list.contains("com.google.Chrome"))
+        let shown = Replay.showButtonsText(kept.buttons(named: "my avatar"))
+        #expect(shown.contains("github.com") && shown.contains("gitlab.com"))
+        var copy = kept
+        let removed = copy.removeButtons(named: "my avatar")
+        #expect(removed == [safari, chrome])
+        #expect(copy.buttons.isEmpty)
+        #expect(Replay.forgotText(name: "my avatar", routine: false, buttons: removed).contains("github.com"))
     }
 }

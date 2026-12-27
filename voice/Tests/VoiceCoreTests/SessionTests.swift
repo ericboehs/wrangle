@@ -395,6 +395,24 @@ private func risky() throws -> Plan {
     }
 }
 
+@Test func readingTheReminderDoesNotAnswer() {
+    for words in ["not counted", "not counted yet", "what", "huh", "why not", "say yes again", "just yes again",
+                  "Not counted yet: say just “yes” again.", "no", "no don't", "stop", "never mind", "the other one"] {
+        var session = working()
+        _ = session.ask(.agent(1), now: at(1))
+        _ = session.heard(spoken("yes", at: 1.13), now: at(2))
+        let effects = session.heard(spoken(words, at: 4), now: at(5))
+        if ["no", "no don't", "stop", "never mind", "the other one"].contains(words) {
+            #expect(effects.contains(.answer(.agent(1), yes: false)))
+        } else {
+            #expect(effects == [.sayAgain])
+            #expect(session.question == .agent(1))
+            let late = session.heard(spoken("not counted", at: 16), now: at(17))
+            #expect(late.contains(.answer(.agent(1), yes: false)))
+        }
+    }
+}
+
 @Test func aYesAfterTheQuestionLapsedDoesNothing() throws {
     var session = started()
     _ = session.heard(said("click send", from: 0))

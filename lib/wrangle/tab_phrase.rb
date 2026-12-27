@@ -7,11 +7,13 @@ module Wrangle
     WORDS = [%w[one first 1st], %w[two second 2nd], %w[three third 3rd], %w[four fourth 4th], %w[five fifth 5th],
              %w[six sixth 6th], %w[seven seventh 7th], %w[eight eighth 8th]]
             .each.with_index(1).flat_map { |words, number| [*words, number.to_s].map { [_1, number] } }.to_h.freeze
-    GO = /(?:(?:go|switch|change|jump|move)\s+(?:back\s+|over\s+)?to|open|click(?:\s+on)?)\s+/
+    GO = /(?:(?:go|switch|change|jump|move)(?:\s+(?:back|over))?(?:\s+to)?|open|click(?:\s+on)?)\s+/
+    # "Can you go to ..." often arrives without its first word.
+    CUT_OFF = /(?:you\s+(?=go|switch|change|jump|move))/
     WHICH = /(?:the\s+)?(?:(?<which>#{WORDS.keys.join("|")}|next|previous|prev|last)\s+tab|
                            tab\s+(?:number\s+)?(?<number>#{WORDS.keys.join("|")}))/x
     CLOSE = /(?<close>close)\s+(?:(?:the|this|that)\s+)?(?:current\s+)?tab/
-    PHRASE = /\A(?:please\s+)?(?:(?<go>#{GO})?#{WHICH}|#{CLOSE})
+    PHRASE = /\A(?:please\s+)?(?:#{CUT_OFF}?(?<go>#{GO})?#{WHICH}|#{CLOSE})
               (?:\s+(?:in|on|of)\s+(?:the\s+)?(?<app>.+?)(?:\s+(?:app|browser))?)?\z/x
     # Apps where Command and a digit is a tab. In others it is something else, such as a Finder view.
     TABBED = ["safari", "safari technology preview", "google chrome", "chromium", "firefox", "microsoft edge",

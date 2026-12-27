@@ -30,6 +30,21 @@ final class AgentPictureTests: XCTestCase {
         XCTAssertEqual(AgentPicture.result(display: screen, front: nil, menus: []), screen)
     }
 
+    /// Safari, with the address of the link under the mouse in a strip at the bottom left.
+    func testAnAddressStripIsNotTheWindow() {
+        let strip = CGRect(x: front.minX + 4, y: front.maxY - 24, width: 320, height: 20)
+        for focused in [front, nil] {
+            XCTAssertEqual(AgentPicture.front(of: [strip, front], focused: focused), front)
+            XCTAssertEqual(AgentPicture.shown([strip, front], focused: focused), front)
+        }
+        // A popover that hangs out of the window is seen in full, the window behind is not.
+        let popover = CGRect(x: front.maxX - 100, y: front.minY, width: 300, height: 200)
+        let behind = front.offsetBy(dx: -300, dy: 600)
+        XCTAssertEqual(AgentPicture.shown([popover, front, behind], focused: front), front.union(popover))
+        XCTAssertEqual(AgentPicture.front(of: [strip], focused: nil), strip)
+        XCTAssertNil(AgentPicture.shown([], focused: front))
+    }
+
     func testMenuSearchNeverIncludesDocumentInstead() {
         let area = AgentPicture.search(display: screen, windows: [front], menus: [menu], bar: 24)
         XCTAssertEqual(area, menu)

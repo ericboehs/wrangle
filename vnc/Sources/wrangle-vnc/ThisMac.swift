@@ -640,14 +640,21 @@ enum ThisMac {
         expected = pid
     }
 
-    private static func hasWindow(_ pid: pid_t) -> Bool {
-        frontWindow(of: pid) != nil
+    private static func hasWindow(_ pid: pid_t) -> Bool { !ownWindows(of: pid).isEmpty }
+
+    private static func ownWindows(of pid: pid_t) -> [CGRect] {
+        windows().filter {
+            $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
+        }.map(bounds)
     }
 
     private static func frontWindow(of pid: pid_t) -> CGRect? {
-        windows().first {
-            $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
-        }.map(bounds)
+        AgentPicture.front(of: ownWindows(of: pid), focused: focusedFrame(of: pid))
+    }
+
+    private static func focusedFrame(of pid: pid_t) -> CGRect? {
+        limitAccessibility()
+        return element(attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)).flatMap(frame(of:))
     }
 
     // MARK: Steps
@@ -2823,7 +2830,8 @@ enum ThisMac {
         SystemDialogs.end()
         let model = pinned && ProcessInfo.processInfo.environment["WRANGLE_AGENT_SHOT"] == path
         let filter = try look(at: try await Shareable.now().content).filter
-        let box = model ? AgentPicture.result(display: display, front: SystemDialogs.shown?.bounds ?? frontWindow(of: expected),
+        let box = model ? AgentPicture.result(display: display, front: SystemDialogs.shown?.bounds
+                                                   ?? AgentPicture.shown(ownWindows(of: expected), focused: focusedFrame(of: expected)),
                                                menus: menuWindows().map(\.box)) : display
         let image = try await picture(filter, of: box.offsetBy(dx: -origin.x, dy: -origin.y), model: model)
         if pinned { try checkFront() }

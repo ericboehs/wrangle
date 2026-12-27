@@ -429,7 +429,8 @@ class InstantTest < Minitest::Test
     assert_equal [%w[key super+1]], here.call("first tab")
     assert_equal [%w[key super+8]], here.call("go to the eighth tab")
     ["go to the last tab", "switch to the last tab"].each { assert_equal [%w[key super+9]], here.call(_1), _1 }
-    ["last tab", "previous tab", "go to the previous tab"].each do |request|
+    ["last tab", "previous tab", "go to the previous tab", "You go to the previous tab.", "go the previous tab",
+     "You go back to the previous tab", "Can you go to the previous tab?"].each do |request|
       assert_equal [%w[key ctrl+shift+Tab]], here.call(request), request
     end
     ["close this tab", "close the tab", "Close the current tab."].each do |request|

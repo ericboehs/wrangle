@@ -9,6 +9,19 @@ public enum AgentPicture {
         return app.union(CGRect(x: display.minX, y: display.minY, width: display.width, height: bar)).intersection(display)
     }
 
+    /// The window the user works in, of an app's windows from front to back. The front one may be a strip of its own:
+    /// Safari and Chrome show a link's address in a window over the page while the mouse is on the link.
+    public static func front(of windows: [CGRect], focused: CGRect?) -> CGRect? {
+        if let focused, let window = windows.first(where: { WindowFrames.same($0, focused) }) { return window }
+        return windows.first { $0.width >= 200 && $0.height >= 100 } ?? windows.first
+    }
+
+    /// That window with whatever of the app's lies in front of it.
+    public static func shown(_ windows: [CGRect], focused: CGRect?) -> CGRect? {
+        guard let front = front(of: windows, focused: focused), let index = windows.firstIndex(of: front) else { return nil }
+        return windows[...index].reduce(front) { $0.union($1) }
+    }
+
     public static func result(display: CGRect, front: CGRect?, menus: [CGRect]) -> CGRect {
         guard let front, !front.intersection(display).isEmpty else { return display }
         return enclosing([front] + menus, on: display) ?? display

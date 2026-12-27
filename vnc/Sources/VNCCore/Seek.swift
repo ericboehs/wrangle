@@ -29,7 +29,7 @@ public struct Seek: Sendable {
     }
 
     public func report(_ position: Double) -> String {
-        let limit = target == 0 ? " (start)" : target == end ? " (end)" : ""
+        let limit = target == 0 ? " (limited by start)" : target == end ? " (limited by end)" : ""
         let direction = seconds < 0 ? "back" : "forward"
         return "YouTube: \(direction) \(Int(abs(target - start).rounded())) seconds\(limit), \(Int(start)) → \(Int(position))s"
     }

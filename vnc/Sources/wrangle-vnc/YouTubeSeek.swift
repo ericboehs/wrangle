@@ -12,7 +12,7 @@ extension YouTube {
 
         init?(_ player: Player, forward: Bool) {
             let copy = NamedElements.copy
-            guard let slider = Self.find(player.page), player.belongs(slider),
+            guard let slider = player.unique("Seek slider", key: "AXSliderSearchKey"), player.belongs(slider),
                 let container = NamedElements.element(copy(slider, kAXParentAttribute)),
                 let movie = NamedElements.element(copy(container, kAXParentAttribute)),
                 let end = copy(slider, kAXMaxValueAttribute) as? Double, end > 0, end < Double(Int32.max)
@@ -29,16 +29,6 @@ extension YouTube {
             self.action = action as CFString
         }
 
-        static func find(_ page: AXUIElement) -> AXUIElement? {
-            let query: [String: Any] = ["AXSearchKey": "AXSliderSearchKey", "AXDirection": "AXDirectionNext",
-                                        "AXSearchText": "Seek slider", "AXResultsLimit": 2]
-            var result: CFTypeRef?
-            guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString,
-                                                             query as CFDictionary, &result) == .success,
-                let matches = result as? [AXUIElement], matches.count == 1 else { return nil }
-            return matches[0]
-        }
-
         private static let attributes = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
                                          kAXEnabledAttribute, kAXMinValueAttribute, kAXMaxValueAttribute, kAXValueAttribute]
 
@@ -46,12 +36,10 @@ extension YouTube {
         func position() -> Double? {
             let copy = NamedElements.copy
             var result: CFArray?
-            guard let live = Self.find(player.page), CFEqual(live, slider),
+            guard let live = player.unique("Seek slider", key: "AXSliderSearchKey"), CFEqual(live, slider),
                 let container = NamedElements.element(copy(slider, kAXParentAttribute)),
                 let root = NamedElements.element(copy(container, kAXParentAttribute)), CFEqual(root, movie),
-                copy(movie, "AXDOMIdentifier") as? String == "movie_player",
-                let classes = copy(movie, "AXDOMClassList") as? [String], classes.contains("html5-video-player"),
-                !classes.contains("ad-showing"), !classes.contains("ad-interrupting"),
+                player.isMovie(movie),
                 player.belongs(slider),
                 AXUIElementCopyMultipleAttributeValues(slider, Self.attributes as CFArray, [], &result) == .success,
                 let values = result as? [AnyObject], values.count == Self.attributes.count,
@@ -96,8 +84,11 @@ extension YouTube {
             guard AXUIElementPerformAction(timeline.slider, timeline.action) == .success, read() else { return uncertain() }
             if plan.atLimit(position) { break }
         }
-        let deadline = ContinuousClock.now + .milliseconds(800)
-        while abs(position - plan.target) >= 5 || position == start {
+        // When paused, the first read can still show the penultimate keyframe. Give larger jumps
+        // time to buffer, without sending any additional actions.
+        let deadline = ContinuousClock.now + .milliseconds(plan.steps > 9 ? 3000 : 900)
+        let tolerance = player.offered == .play ? 1.0 : 4.0
+        while abs(position - plan.target) > tolerance || position == start {
             if ContinuousClock.now >= deadline { break }
             try? await ThisMac.pause(0.015)
             guard read() else { return uncertain() }

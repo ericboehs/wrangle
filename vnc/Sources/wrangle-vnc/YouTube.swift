@@ -44,15 +44,32 @@ enum YouTube {
             belongs(button) ? Node(button)?.offered : nil
         }
 
-        func belongs(_ control: AXUIElement) -> Bool {
+        func unique(_ text: String, key: String) -> AXUIElement? {
+            let query: [String: Any] = ["AXSearchKey": key, "AXDirection": "AXDirectionNext",
+                                        "AXSearchText": text, "AXResultsLimit": 2]
+            var result: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString,
+                                                             query as CFDictionary, &result) == .success,
+                let matches = result as? [AXUIElement], matches.count == 1 else { return nil }
+            return matches[0]
+        }
+
+        func isMovie(_ root: AXUIElement) -> Bool {
+            guard NamedElements.copy(root, "AXDOMIdentifier") as? String == "movie_player",
+                let classes = NamedElements.copy(root, "AXDOMClassList") as? [String] else { return false }
+            return classes.contains("html5-video-player") && !classes.contains("ad-showing") && !classes.contains("ad-interrupting")
+        }
+
+        func belongs(_ control: AXUIElement, inMovie: Bool = false) -> Bool {
             let copy = NamedElements.copy
             var child = control
-            var found = false
+            var found = false, movie = !inMovie
             for _ in 0..<64 {
                 guard let parent = NamedElements.element(copy(child, kAXParentAttribute)),
                     let role = copy(parent, kAXRoleAttribute) as? String else { return false }
+                if !movie { movie = isMovie(parent) }
                 if role == "AXWebArea" {
-                    guard !found, CFEqual(parent, page) else { return false }
+                    guard movie, !found, CFEqual(parent, page) else { return false }
                     found = true
                 }
                 if CFEqual(parent, window) {

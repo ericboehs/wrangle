@@ -3,6 +3,7 @@
 require "json"
 require "tmpdir"
 require "fileutils"
+require_relative "agent_command_replay"
 
 module Wrangle
   # Stops reach every process of a run. The tool run for pi (AgentBroker) leads a group of its own, so that a stop
@@ -439,3 +440,5 @@ module Wrangle
     end
   end
 end
+
+Wrangle::AgentCommand.singleton_class.prepend(Wrangle::AgentCommandReplay)

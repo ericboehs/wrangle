@@ -180,6 +180,21 @@ class AgentCommandTest < Minitest::Test
     assert_match(/Nothing was done/, act["stderr"])
   end
 
+  # The replay verb is started by AgentSession alone: pi's input request cannot reach it.
+  def test_pi_cannot_ask_for_the_replay_step_verb
+    fake(<<~RUBY)
+      $stdin.gets
+      puts JSON.generate(type: 'extension_ui_request', id: 'r', method: 'input', title: 'wrangle-tool',
+                         placeholder: JSON.generate(['replay-step', '{"action":"open","app":"Notes"}']))
+      File.write(__FILE__ + '.reply', $stdin.gets)
+      puts JSON.generate(type: 'message_end', message: {role: 'assistant', content: [{type: 'text', text: 'ok'}]})
+    RUBY
+    output, status = Open3.capture2e(*@command, "test")
+    assert_predicate status, :success?, output
+    reply = JSON.parse(File.read("#{@fake}.reply"))
+    assert_equal({ "type" => "extension_ui_response", "id" => "r", "cancelled" => true }, reply)
+  end
+
   # pi aborts a tool with TERM, which the Mac tool uses to let go of keys; KILL comes only after a grace.
   def test_stop_sends_term_first_then_kill
     fake(<<~RUBY)

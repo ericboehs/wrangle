@@ -1,0 +1,334 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require "open3"
+require "timeout"
+
+class AgentSessionReplayTest < Minitest::Test
+  def setup
+    super
+    skip "macOS only" unless Wrangle::VoiceCommand.mac?
+    @dir = Dir.mktmpdir
+    home = File.join(@dir, "home")
+    @tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))
+    FileUtils.mkdir_p(File.dirname(@tool))
+    write_tool
+    @fake = File.join(@dir, "fake pi")
+    write_pi
+    @env = { "WRANGLE_PI" => @fake, "WRANGLE_HOME" => home, "WRANGLE_TEST_DIR" => @dir }
+    front("Safari", "com.apple.Safari")
+    site("github.com")
+  end
+
+  def teardown
+    FileUtils.remove_entry(@dir) if @dir
+    super
+  end
+
+  TOOL_SCRIPT = <<~'RUBY'
+    require 'json'
+    dir = ENV.fetch('WRANGLE_TEST_DIR')
+    args = ARGV
+    if args == ['this-mac', '--keep-pointer']
+      $stdout.puts 'ready'
+      $stdout.flush
+      $stdin.read
+      exit 0
+    end
+    if args == ['this-mac', '--front-name']
+      print File.exist?(File.join(dir, 'front')) ? File.read(File.join(dir, 'front')) : "Safari\ncom.apple.Safari\n"
+      exit 0
+    end
+    if args == ['this-mac', '--browser-name']
+      print "Safari\ncom.apple.Safari\n"
+      exit 0
+    end
+    if args == ['this-mac', '--front-site']
+      print File.exist?(File.join(dir, 'site')) ? File.read(File.join(dir, 'site')) : ''
+      exit 0
+    end
+    if args.include?('--batch') || args.include?('--check-only')
+      batch = args.include?('--batch') ? JSON.parse(args[args.index('--batch') + 1]) : nil
+      entry = args.include?('--check-only') ? { 'check_only' => true, 'batch' => batch } : { 'batch' => batch }
+      File.open(File.join(dir, 'tool_log'), 'a') { |file| file.puts(JSON.generate(entry)) }
+      exit 0 if args.include?('--check-only')
+      path = File.join(dir, 'responses.json')
+      list = File.exist?(path) ? JSON.parse(File.read(path)) : []
+      resp = list.shift || { 'code' => 0, 'out' => "ok\n", 'err' => '' }
+      File.write(path, JSON.generate(list))
+      $stdout.print(resp['out'].to_s)
+      $stderr.print(resp['err'].to_s)
+      exit(resp['code'] || 0)
+    end
+    exit 9
+  RUBY
+
+  PI_SCRIPT = <<~'RUBY'
+    require 'json'
+    $stdout.sync = true
+    dir = ENV.fetch('WRANGLE_TEST_DIR')
+    log = File.join(dir, 'pi_log')
+    while (line = $stdin.gets)
+      msg = JSON.parse(line)
+      File.open(log, 'a') { |file| file.puts(JSON.generate(msg)) }
+      case msg['type']
+      when 'prompt'
+        text = msg['message'].to_s
+        if text.include?('Saved task name:')
+          puts JSON.generate(type: 'extension_ui_request', id: 'p1', method: 'input', title: 'wrangle-tool',
+                             placeholder: JSON.generate(['act', 'open https://github.com/settings/billing']))
+          resp = $stdin.gets
+          File.open(log, 'a') { |file| file.puts(JSON.generate('type' => 'tool_response', 'raw' => resp)) }
+          reply = 'Done by agent'
+        elsif text.include?('AGENT_STEP_TEST')
+          puts JSON.generate(type: 'extension_ui_request', id: 'p2', method: 'input', title: 'wrangle-tool',
+                             placeholder: JSON.generate(['act', 'open Notes']))
+          resp = $stdin.gets
+          File.open(log, 'a') { |file| file.puts(JSON.generate('type' => 'tool_response', 'raw' => resp)) }
+          reply = 'Did it'
+        else
+          reply = "Did #{text}"
+        end
+        puts JSON.generate(type: 'message_end',
+                           message: { role: 'assistant', stopReason: 'stop',
+                                      content: [{ type: 'text', text: reply }] })
+        puts JSON.generate(type: 'agent_settled', aborted: false)
+      when 'abort'
+        puts JSON.generate(type: 'agent_settled', aborted: true)
+      end
+    end
+  RUBY
+
+  def write_tool
+    File.write(@tool, "#!#{RbConfig.ruby}\n" + TOOL_SCRIPT)
+    File.chmod(0o700, @tool)
+  end
+
+  def write_pi
+    File.write(@fake, "#!#{RbConfig.ruby}\n" + PI_SCRIPT)
+    File.chmod(0o700, @fake)
+  end
+
+  def front(name, bundle) = File.write(File.join(@dir, "front"), "#{name}\n#{bundle}\n")
+  def site(host) = File.write(File.join(@dir, "site"), host.to_s)
+  def responses(list) = File.write(File.join(@dir, "responses.json"), JSON.generate(list))
+
+  def tool_log
+    File.exist?(File.join(@dir, "tool_log")) ? File.readlines(File.join(@dir, "tool_log")).map { JSON.parse(_1) } : []
+  end
+
+  def pi_log
+    File.exist?(File.join(@dir, "pi_log")) ? File.readlines(File.join(@dir, "pi_log")).map { JSON.parse(_1) } : []
+  end
+
+  def entry(step, app: "Safari", bundle: "com.apple.Safari", site: "github.com")
+    { "step" => step, "app" => app, "bundle" => bundle, "site" => site }
+  end
+
+  def routine(steps, app: "Safari", bundle: "com.apple.Safari", site: "github.com", name: "go to billing")
+    { "name" => name, "request" => "Open billing", "steps" => steps,
+      "end" => { "app" => app, "bundle" => bundle, "site" => site } }
+  end
+
+  def with_session
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, err, child|
+      Timeout.timeout(20) { yield input, output, err, child }
+    ensure
+      input.close unless input.closed?
+      Timeout.timeout(10) { child.value }
+    end
+  end
+
+  def read_line(output)
+    Timeout.timeout(15) do
+      line = output.gets or raise "session ended"
+      JSON.parse(line)
+    end
+  end
+
+  def collect(output, &stop)
+    lines = []
+    loop do
+      line = read_line(output)
+      lines << line
+      break if stop.call(line)
+    end
+    lines
+  end
+
+  def send_line(input, line)
+    input.puts(JSON.generate(line))
+    input.flush
+  end
+
+  def test_a_replay_runs_without_pi_and_its_granted_address_does_not_ask
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    data = { "type" => "replay", "id" => 7, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      lines = collect(output) { %w[done failed].include?(_1["type"]) }
+      step = lines.find { _1["type"] == "step" }
+      assert_equal "Replay: Open https://github.com/settings/billing", step["text"]
+      done = lines.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal 7, done["request"]
+      assert_equal true, done["replayed"]
+      assert_equal "Done.", done["text"]
+      assert_equal(["https://github.com/settings/billing"], done["ran"].map { _1.dig("step", "url") })
+      assert_equal({ "app" => "Safari", "bundle" => "com.apple.Safari", "site" => "github.com" }, done["end"])
+      refute(lines.any? { _1["type"] == "ask" })
+    end
+    assert_empty pi_log
+    assert_equal(["https://github.com/settings/billing"], tool_log.last["batch"].map { _1["url"] })
+  end
+
+  def notes_send_routine
+    routine([entry({ "action" => "open", "app" => "Notes" }, app: "Notes", bundle: "com.apple.Notes", site: ""),
+             entry({ "action" => "click", "says" => "Send", "wait" => 0.2 }, app: "Notes",
+                                                                             bundle: "com.apple.Notes", site: ""),
+             entry({ "action" => "click", "says" => "Delete", "wait" => 0.2 }, app: "Notes",
+                                                                               bundle: "com.apple.Notes", site: "")],
+            app: "Notes", bundle: "com.apple.Notes", site: "")
+  end
+
+  def test_a_risky_label_asks_every_time_and_a_yes_does_not_cover_the_next_step
+    front("Notes", "com.apple.Notes")
+    site("")
+    responses(Array.new(6) { { "code" => 0, "out" => "ok\n" } })
+    data = { "type" => "replay", "id" => 8, "name" => "go to billing", "app" => "Notes",
+             "routine" => notes_send_routine }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      first = collect(output) { _1["type"] == "ask" }.last
+      assert_match(/Send/, first["detail"])
+      send_line(input, { "type" => "answer", "id" => first["id"], "yes" => true })
+      second = collect(output) { _1["type"] == "ask" }.last
+      refute_equal first["id"], second["id"]
+      assert_match(/Delete/, second["detail"], second.inspect)
+      send_line(input, { "type" => "answer", "id" => second["id"], "yes" => true })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"]
+      assert_equal 3, done["ran"].size
+
+      send_line(input, data.merge("id" => 13))
+      again = collect(output) { _1["type"] == "ask" }.last
+      assert_match(/Send/, again["detail"])
+      send_line(input, { "type" => "answer", "id" => again["id"], "yes" => false })
+      failed = collect(output) { %w[failed done].include?(_1["type"]) }.last
+      assert_equal "failed", failed["type"]
+      assert_match(/said no/, failed["text"])
+    end
+  end
+
+  def test_a_stop_during_a_replay_question_ends_it_and_never_hands_over
+    front("Notes", "com.apple.Notes")
+    site("")
+    responses(Array.new(2) { { "code" => 0, "out" => "ok\n" } })
+    steps = [entry({ "action" => "open", "app" => "Notes" }, app: "Notes", bundle: "com.apple.Notes", site: ""),
+             entry({ "action" => "click", "says" => "Send", "wait" => 0.2 }, app: "Notes",
+                                                                             bundle: "com.apple.Notes", site: "")]
+    data = { "type" => "replay", "id" => 14, "name" => "go to billing", "app" => "Notes",
+             "routine" => routine(steps, app: "Notes", bundle: "com.apple.Notes", site: "") }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      collect(output) { _1["type"] == "ask" }
+      send_line(input, { "type" => "stop" })
+      failed = collect(output) { %w[failed done].include?(_1["type"]) }.last
+      assert_equal "failed", failed["type"]
+      assert_equal "Stopped", failed["text"]
+    end
+    assert_empty(pi_log.select { _1["type"] == "prompt" })
+    assert_equal(1, tool_log.count { !_1["check_only"] })
+  end
+
+  def test_takeover_gives_pi_the_saved_data_and_granted_is_gone
+    responses([{ "code" => 5, "out" => "", "err" => "what is under the pointer changed; nothing was clicked\n" }])
+    data = { "type" => "replay", "id" => 9, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      lines = collect(output) { %w[done failed].include?(_1["type"]) }
+      assert(lines.any? { _1["type"] == "step" && _1["text"] == "The way has changed, so the agent goes on" })
+      done = lines.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal true, done["repaired"]
+      assert_equal "Done by agent", done["text"]
+    end
+    prompts = pi_log.select { _1["type"] == "prompt" }
+    prompt = prompts.last["message"]
+    assert_includes prompt, "go to billing"
+    assert_includes prompt, "Open billing"
+    assert_includes prompt, "do not do again"
+    assert_includes prompt, "https://github.com/settings/billing"
+    assert_includes prompt, "did not fit"
+    response = pi_log.find { _1["type"] == "tool_response" }
+    answer = JSON.parse(JSON.parse(response["raw"])["value"])
+    assert_equal 4, answer["code"]
+    assert_includes answer.dig("pending", "detail"), "did not name github.com"
+  end
+
+  def test_a_correction_in_the_middle_hands_over_to_pi
+    site("gitlab.com")
+    responses([])
+    data = { "type" => "replay", "id" => 15, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      send_line(input, { "type" => "say", "text" => "no, the other one", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal true, done["repaired"]
+      assert_equal "Done by agent", done["text"]
+    end
+    assert(pi_log.any? { _1["type"] == "steer" && _1["message"].include?("no, the other one") })
+    assert(pi_log.any? { _1["type"] == "prompt" && _1["message"].include?("Why the next step did not fit") })
+  end
+
+  def test_a_failure_after_exit_9_never_retries_and_never_reaches_pi
+    responses([{ "code" => 0, "out" => "ok\n" }, { "code" => 9, "out" => "", "err" => "not confirmed\n" },
+               { "code" => 0, "out" => "ok\n" }])
+    data = { "type" => "replay", "id" => 10, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com" }, site: ""),
+                                   entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "failed", done["type"], done.inspect
+      assert_match(/Stopped/, done["text"])
+    end
+    assert_empty pi_log
+    assert_equal(2, tool_log.count { !_1["check_only"] })
+  end
+
+  def test_a_routine_with_an_action_or_field_not_on_the_list_is_refused_at_run_time
+    responses([])
+    bad = routine([entry({ "action" => "hide", "app" => "Notes" }, app: "Notes", bundle: "com.apple.Notes", site: "")],
+                  app: "Notes", bundle: "com.apple.Notes", site: "")
+    data = { "type" => "replay", "id" => 11, "name" => "go to billing", "app" => "Safari", "routine" => bad }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "failed", done["type"]
+      assert_match(/hide/, done["text"])
+    end
+    assert_empty tool_log
+    assert_empty pi_log
+  end
+
+  def test_an_existing_agent_run_still_works_and_done_carries_ran_and_end
+    front("Notes", "com.apple.Notes")
+    site("")
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 12, "text" => "AGENT_STEP_TEST", "app" => "Notes" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"]
+      assert_equal "Did it", done["text"]
+      assert_equal(["open"], done["ran"].map { _1.dig("step", "action") })
+      assert_equal({ "app" => "Notes", "bundle" => "com.apple.Notes", "site" => "" }, done["end"])
+    end
+  end
+end

@@ -3,6 +3,7 @@
 require "json"
 require "tmpdir"
 require "fileutils"
+require_relative "agent_session_replay"
 
 module Wrangle
   # `wrangle agent --session`: one pi for a whole voice session, so a later sentence can refer to an earlier one
@@ -104,6 +105,7 @@ module Wrangle
         when :app then session_event(parse_line(value))
         when :tool then tool_done(*value)
         when :timeout then answered(value, false)
+        when :replay then @replay&.tick(value)
         when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
         when :wedged then return give_up("The agent did not stop") if @request.equal?(value)
         end
@@ -278,3 +280,5 @@ module Wrangle
     end
   end
 end
+
+Wrangle::AgentSession.prepend(Wrangle::AgentSessionReplay)

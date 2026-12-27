@@ -51,7 +51,7 @@ module Wrangle
     end
 
     def start_tool(args)
-      keep_pointer if args.first == "act"
+      keep_pointer if %w[act replay-step].include?(args.first)
       report, its_end = IO.pipe
       env = @pi_env.merge(AgentRun::PIPES => "1", AgentPointer::KEPT => (@pointer ? "1" : nil))
       @tell_tool, *outputs, @tool = Open3.popen3(env, RbConfig.ruby, AgentCommand::EXE,

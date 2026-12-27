@@ -56,8 +56,9 @@ module Wrangle
     def halt(reason)
       return super unless @replay
 
+      request = @request
       @failure ||= reason
-      @request[:halted] = true
+      request[:halted] = true
       hold(true)
       id = tool_group
       group("TERM", id)
@@ -67,12 +68,12 @@ module Wrangle
           sleep AgentGroups::GRACE
           group("KILL", tool) if @tool&.pid == tool
         end
+        Thread.new(request) do |waiting|
+          sleep @settle
+          @queue << [:wedged, waiting]
+        end
       else
         finish
-      end
-      Thread.new(@request) do |request|
-        sleep @settle
-        @queue << [:wedged, request]
       end
     end
 

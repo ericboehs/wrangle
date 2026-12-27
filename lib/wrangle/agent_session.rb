@@ -140,8 +140,9 @@ module Wrangle
         when :timeout then answered(value, false)
         when :replay then @replay&.tick(value)
         when :replay_read then replay_read_done(*value)
+        when :handover then handover_timeout(value)
         when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
-        when :wedged then return give_up("The agent did not stop") if @request.equal?(value)
+        when :wedged then return give_up("The agent did not stop") if value && @request.equal?(value)
         end
       end
     rescue JSON::ParserError
@@ -231,6 +232,7 @@ module Wrangle
       # A correction that arrived just as pi finished would otherwise be read after this request.
       to_pi(type: "clear_queue")
       to_pi(type: "prompt", message: "Spoken request: #{text}#{sounds}")
+      @pi_turn = true
     end
 
     # Nothing of the last request carries over: its apps, its words, its answers, its counts.
@@ -265,6 +267,7 @@ module Wrangle
     # The request is over: pi has nothing more to do for it.
     def settle(data)
       @failure ||= "Stopped" if data["aborted"]
+      @pi_turn = false
       finish
     end
 
@@ -308,9 +311,11 @@ module Wrangle
 
     # A prompt pi refused ends that request only. One stopped before pi began it is stopped again when it begins.
     def pi_event(data)
+      @pi_turn = true if %w[agent_start tool_execution_start].include?(data["type"])
       abort_pi if @request&.dig(:halted) && %w[agent_start tool_execution_start].include?(data["type"])
       if data["type"] == "response" && data["command"] == "prompt" && !data["success"]
         @failure ||= data["error"] || "pi refused the request"
+        @pi_turn = false
         return finish
       end
       super

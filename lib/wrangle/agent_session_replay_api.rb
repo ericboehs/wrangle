@@ -88,8 +88,38 @@ module Wrangle
       @failure = nil
       hold(false)
       emit("step", text: "The way has changed, so the agent goes on")
+      @handover_prompt = prompt
+      if @pi_abort_pending
+        @handover_token = Object.new
+        Thread.new(@handover_token) do |token|
+          sleep 2
+          @queue << [:handover, token]
+        end
+      else
+        send_handover_prompt
+      end
+    end
+
+    def handover_timeout(token)
+      return unless @handover_prompt && @handover_token.equal?(token)
+
+      @handover_token = nil
+      if @pi_abort_pending
+        @pi_abort_pending = false
+        @stale_aborted_settles = @stale_aborted_settles.to_i + 1
+      end
+      send_handover_prompt
+    end
+
+    def send_handover_prompt
+      prompt = @handover_prompt
+      @handover_prompt = nil
+      @handover_token = nil
+      return unless prompt
+
       to_pi(type: "clear_queue")
       to_pi(type: "prompt", message: prompt)
+      @pi_turn = true
     end
   end
 end

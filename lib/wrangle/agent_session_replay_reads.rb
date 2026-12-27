@@ -38,8 +38,8 @@ module Wrangle
       thread.join(timeout) ? thread.value : nil
     end
 
-    def replay_takeover_blocked
-      return "The agent is not turned on" if @replay_agent == false
+    def replay_takeover_blocked(reason = nil)
+      return reason ? "The agent is not turned on: #{reason}" : "The agent is not turned on" if @replay_agent == false
       return "Agent timed out after #{@limit} seconds" if @request &&
                                                           (@request[:over] || @request[:used].to_f > @limit)
       return "The agent stopped" if @pi_gone

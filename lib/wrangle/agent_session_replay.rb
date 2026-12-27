@@ -40,12 +40,35 @@ module Wrangle
       fresh_replay(front, name, ReplaySteps.granted(routine), agent_on:)
       @request = { id:, used: 0.0, held: 0.0 }
       to_pi(type: "clear_queue")
+      abort_replay_turn
       @replay = AgentReplay.new(self, id:, name:, routine:, wait: @replay_wait, poll: @replay_poll)
       @replay.start
     end
 
+    def abort_replay_turn
+      return unless @pi_turn && !@pi_abort_pending
+
+      to_pi(type: "abort")
+      @pi_abort_pending = true
+    end
+
     # While a replay owns the request, pi has no say: its UI requests are cancelled and its events ignored.
+    # The settle of a turn aborted before the replay is consumed here, never handed to the replay or a handover.
     def pi_event(data)
+      if @pi_abort_pending
+        if data["type"] == "agent_settled"
+          @pi_abort_pending = false
+          @pi_turn = false
+          send_handover_prompt if @handover_prompt
+        elsif data["type"] == "extension_ui_request"
+          to_pi(type: "extension_ui_response", id: data["id"], cancelled: true)
+        end
+        return
+      end
+      if @stale_aborted_settles.to_i > 0 && data["type"] == "agent_settled" && data["aborted"]
+        @stale_aborted_settles -= 1
+        return
+      end
       return super unless @replay
 
       to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) if data["type"] == "extension_ui_request"

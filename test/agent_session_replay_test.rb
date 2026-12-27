@@ -90,6 +90,7 @@ class AgentSessionReplayTest < Minitest::Test
           resp = $stdin.gets
           File.open(log, 'a') { |file| file.puts(JSON.generate('type' => 'tool_response', 'raw' => resp)) }
           reply = 'Done by agent'
+          reply += ' after abort' if File.exist?(File.join(dir, 'abort_settled'))
         elsif text.include?('AGENT_STEP_TEST')
           puts JSON.generate(type: 'extension_ui_request', id: 'p2', method: 'input', title: 'wrangle-tool',
                              placeholder: JSON.generate(['act', 'open Notes']))
@@ -103,8 +104,23 @@ class AgentSessionReplayTest < Minitest::Test
                            message: { role: 'assistant', stopReason: 'stop',
                                       content: [{ type: 'text', text: reply }] })
         puts JSON.generate(type: 'agent_settled', aborted: false)
+        if !text.include?('Saved task name:') && File.exist?(File.join(dir, 'running'))
+          puts JSON.generate(type: 'agent_start')
+        end
       when 'abort'
-        puts JSON.generate(type: 'agent_settled', aborted: true)
+        if File.exist?(File.join(dir, 'late_abort'))
+          sleep 0.3
+          puts JSON.generate(type: 'tool_execution_start', toolName: 'act', args: { request: 'late' })
+          puts JSON.generate(type: 'message_end',
+                             message: { role: 'assistant', stopReason: 'stop',
+                                        content: [{ type: 'text', text: 'Late message' }] })
+          File.write(File.join(dir, 'abort_settled'), '')
+          puts JSON.generate(type: 'agent_settled', aborted: true)
+        elsif File.exist?(File.join(dir, 'no_settle_abort'))
+          next
+        else
+          puts JSON.generate(type: 'agent_settled', aborted: true)
+        end
       when 'clear_queue'
         next unless File.exist?(File.join(dir, 'stray'))
         puts JSON.generate(type: 'extension_ui_request', id: 'stray1', method: 'input', title: 'wrangle-tool',
@@ -493,6 +509,7 @@ class AgentSessionReplayTest < Minitest::Test
       failed = collect(output) { %w[done failed].include?(_1["type"]) }.last
       assert_equal "failed", failed["type"], failed.inspect
       assert_includes failed["text"], "not turned on"
+      assert_includes failed["text"], "expected Safari at github.com"
     end
     assert_equal 0, pi_starts
     assert_empty pi_log
@@ -550,6 +567,118 @@ class AgentSessionReplayTest < Minitest::Test
     line = JSON.parse(out.lines.last)
     assert_equal 1, line["ran"].size
     assert_equal "Notes", line.dig("end", "app")
+  end
+
+  def test_a_stop_between_steps_leaves_the_session_and_pi_alive_after_settle
+    File.write(File.join(@dir, "slow_front"), "")
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    steps = [entry({ "action" => "open", "url" => "https://github.com/settings/billing" }, site: ""),
+             entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]
+    data = { "type" => "replay", "id" => 30, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine(steps) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      sleep 0.05 until File.exist?(File.join(@dir, "tool_log"))
+      sleep 0.25
+      send_line(input, { "type" => "stop" })
+      failed = collect(output) { %w[failed done].include?(_1["type"]) }.last
+      assert_equal "failed", failed["type"]
+      assert_equal "Stopped", failed["text"]
+      sleep 5.2
+      FileUtils.rm_f(File.join(@dir, "slow_front"))
+      send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal "Did Spoken request: hello", done["text"]
+    end
+    assert_equal 1, pi_starts
+  end
+
+  def test_a_replay_aborts_a_running_pi_turn_and_ignores_its_late_events
+    File.write(File.join(@dir, "running"), "")
+    File.write(File.join(@dir, "late_abort"), "")
+    responses([{ "code" => 0, "out" => "ok\n", "sleep" => 0.6 }])
+    data = { "type" => "replay", "id" => 32, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"]
+      sleep 0.2
+      send_line(input, data)
+      lines = collect(output) { %w[done failed].include?(_1["type"]) }
+      done = lines.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal "Done.", done["text"]
+      refute(lines.any? { _1["type"] == "step" && _1["text"].to_s.include?("late") })
+    end
+    types = pi_log.map { _1["type"] }
+    assert_includes types, "abort"
+    refute_includes JSON.generate(pi_log), "Late message"
+  end
+
+  def test_a_handover_prompt_waits_for_the_aborted_turn_and_its_settle_does_not_end_the_request
+    File.write(File.join(@dir, "running"), "")
+    File.write(File.join(@dir, "late_abort"), "")
+    responses([{ "code" => 5, "out" => "", "err" => "a menu or prompt is open; nothing was chosen\n" }])
+    data = { "type" => "replay", "id" => 33, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
+      assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
+      sleep 0.2
+      send_line(input, data)
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal "Done by agent after abort", done["text"]
+      assert_equal true, done["repaired"]
+    end
+    types = pi_log.map { _1["type"] }
+    assert_operator types.index("abort"), :<, types.rindex("prompt")
+    refute_includes JSON.generate(pi_log), "Late message"
+  end
+
+  def test_a_handover_prompt_goes_after_two_seconds_if_the_aborted_turn_never_settles
+    File.write(File.join(@dir, "running"), "")
+    File.write(File.join(@dir, "no_settle_abort"), "")
+    responses([{ "code" => 5, "out" => "", "err" => "a menu or prompt is open; nothing was chosen\n" }])
+    data = { "type" => "replay", "id" => 34, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
+      assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
+      sleep 0.2
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      send_line(input, data)
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_equal "done", done["type"], done.inspect
+      assert_equal "Done by agent", done["text"]
+      assert_operator elapsed, :>=, 1.8
+    end
+    assert_includes pi_log.map { _1["type"] }, "abort"
+  end
+
+  def test_a_handover_with_no_pi_turn_sends_no_abort_and_waits_for_nothing
+    responses([{ "code" => 5, "out" => "", "err" => "a menu or prompt is open; nothing was chosen\n" }])
+    data = { "type" => "replay", "id" => 35, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
+      assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      send_line(input, data)
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      assert_equal "done", done["type"], done.inspect
+      assert_equal "Done by agent", done["text"]
+      assert_operator elapsed, :<, 1.5
+    end
+    refute_includes pi_log.map { _1["type"] }, "abort"
   end
 
   def test_an_existing_agent_run_still_works_and_done_carries_ran_and_end

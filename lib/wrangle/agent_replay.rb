@@ -222,7 +222,7 @@ module Wrangle
     end
 
     def five_failed(stdout, stderr)
-      if !type_step? && last_line(stderr) == MOVING
+      if !type_step? && moving?(last_line(stderr))
         return takeover("the user corrected the request") if @corrected
 
         retry_or_takeover(stdout, stderr)
@@ -231,6 +231,10 @@ module Wrangle
       else
         fail_step(5, stdout, stderr)
       end
+    end
+
+    def moving?(line)
+      line == MOVING || line.match?(/\Athe page is not on .+ any more; nothing was clicked\z/i)
     end
 
     def type_step? = @steps[@index]["step"]["action"] == "type"
@@ -287,7 +291,7 @@ module Wrangle
     def takeover(reason)
       return if stopping?
 
-      blocked = @session.replay_takeover_blocked
+      blocked = @session.replay_takeover_blocked(reason)
       @state = :taken_over
       @tool_running = false
       @read_token = nil

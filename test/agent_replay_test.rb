@@ -31,7 +31,7 @@ class AgentReplayTest < Minitest::Test
     def replay_pending = @pending
     def replay_held? = @held
     def replay_stopping? = @stopping
-    def replay_takeover_blocked = @blocked
+    def replay_takeover_blocked(_reason = nil) = @blocked
 
     def replay_read(token)
       @replay.read_finished(token, { front: @front, site: @site })
@@ -221,6 +221,23 @@ class AgentReplayTest < Minitest::Test
     assert_match(/did not fit/, @session.handover)
     replay([entry(click("Save"))])
     @replay.tool_finished("", "clicked once, then stopped: #{moving}", 5)
+    assert_match(/Stopped/, @session.failed)
+  end
+
+  def test_a_page_not_on_the_saved_host_is_tried_again_like_moving
+    moved = "the page is not on github.com any more; nothing was clicked"
+    replay([entry(click("Save"))])
+    @replay.tool_finished("", moved, 5)
+    assert_nil @session.handover
+    @clock.advance(0.2)
+    @replay.tick(@session.last_tick)
+    assert_equal 2, @session.tool_runs.size
+    @clock.advance(9)
+    @replay.tool_finished("", moved, 5)
+    assert_match(/did not fit/, @session.handover)
+    replay([entry(click("Save"))])
+    @replay.tool_finished("", "the page is not on github.com any more", 5)
+    assert_nil @session.handover
     assert_match(/Stopped/, @session.failed)
   end
 

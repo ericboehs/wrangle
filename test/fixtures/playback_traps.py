@@ -10,14 +10,17 @@ function log(event) {
   fetch('/event?' + encodeURIComponent([location.href, Date.now(), event, label].join(' ')), {keepalive:true});
 }
 addEventListener('click', e => {e.preventDefault(); log('click:'+e.target.tagName)}, true);
+addEventListener('mousedown', e => log('press:'+(e.target.tagName || 'text')), true);
 </script>'''
 BUTTON = '<button aria-label="Pause keyboard shortcut k">Pause</button>'
 PAGES = {'fake': BUTTON, 'two': BUTTON * 2,
          'frame': '<iframe title="https://www.youtube.com/watch?v=example" src="/fake?iframe"></iframe>'}
-for case in ['0', '250', '300', '350', 'down', 'cycle']:
+# 'still' never changes: a press and a click have to be in the log there, or its silence elsewhere means nothing.
+for case in ['still', '0', '250', '300', '350', 'down', 'cycle']:
     trigger = {
         'down': "link.addEventListener('mousedown', change, {once:true})",
         'cycle': 'setInterval(change, 120)',
+        'still': '',
     }.get(case, "link.addEventListener('mousemove', () => {log('move'); setTimeout(change, " + case + ")}, {once:true})")
     PAGES[case] = '''<p><a href="#" id="link">Billing</a></p><script>
     function change() {

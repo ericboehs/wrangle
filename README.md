@@ -738,8 +738,9 @@ during a call too, and is taken only while a question is up (Control–Option–
 `--key`).
 
 Only the input device is opened, without macOS's voice processing, which tied it to the sound output and could take
-many seconds with USB devices. So the microphone does hear the Mac's speakers: speech from a video can be taken for a
-request, and only the risky ones ask first. Use headphones, or pause it. “Listening…” shows only once sound arrives;
+many seconds with USB devices. **Playback is not canceled.** A video heard through the Mac's speakers can give
+Wrangle a request, and only risky requests ask first. The silence check for a spoken “yes” does not protect other
+requests. Use headphones or pause playback before starting a session. “Listening…” shows only once sound arrives;
 until then the panel says “Opening microphone…”, and the shortcut cancels. macOS asks for the microphone when the app
 starts, not at the first session. Someone else in the room saying “yes” while a
 question is up is not ruled out. Answers from your agent sessions are only shown, not read aloud, during a session.

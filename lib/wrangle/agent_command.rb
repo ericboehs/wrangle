@@ -78,7 +78,7 @@ module Wrangle
       use open ADDRESS (then in Safari, if they name a browser) for the site the user said (github.com, or the name plus
       its ending), with no subdomain, path, ? or # they did not say. Only for a page of it they asked for (GitHub billing),
       whose address you know, open that whole (https://github.com/settings/billing): they are shown it first.
-      Never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
+      In browsers never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
       For browser tabs that are open use go to the second tab (up to the eighth), go to the last tab, next tab or
       previous tab, with in Safari (or another browser) after it when that is not in front.
       For a YouTube video use the play or pause step, never the player's button; it finds a video in any browser window.

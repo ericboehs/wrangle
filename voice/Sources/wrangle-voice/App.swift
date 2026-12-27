@@ -807,7 +807,7 @@ final class App: NSObject {
                 }
             }
             // As for a request without a local plan, offer the agent only when no press was attempted.
-            if status == Plan.unfound, plan.startsWithPlayback, agent != nil, !direct, !dry, allowing.isEmpty,
+            if status == Plan.unfound, plan.offersAgent, agent != nil, !direct, !dry, allowing.isEmpty,
                plan.said == brief(plan.said, lines: 3, characters: 300), session.ask(.offer(plan.said, app: plan.app)) {
                 putQuestion("Ask the agent?", detail: "“\(plan.said)”\nIt looks at \(plan.app) and acts there.")
                 return

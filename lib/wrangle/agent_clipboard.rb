@@ -23,7 +23,7 @@ module Wrangle
     # "text": only what a select step chose, which the user asked to cut or paste over when they asked for that.
     def check_selection(step)
       key = step["key"].to_s
-      all = key.split("+").sort == %w[a super]
+      all = key.split("+").sort == %w[a super] || chooses_all?(step)
       if @selected && (step["action"] == "type" || replaces?(key))
         over = @selected == "text" ? "replaces the selected text" : "after select all replaces everything"
         ask("this key or typing #{over}")
@@ -37,9 +37,11 @@ module Wrangle
       @selected ||= "text" if step["action"] == "select"
     end
 
+    def chooses_all?(step) = step["action"] == "choose" && step["says"].match?(/\A\W*select\s+all\W*\z/i)
+
     # By its key, or by the item of a menu.
     def cuts_or_pastes?(step)
-      return step["says"].to_s.match?(/\A\W*(?:cut|paste)\b/i) if step["action"] == "click"
+      return step["says"].to_s.match?(/\A\W*(?:cut|paste)\b/i) if %w[click choose].include?(step["action"])
 
       %i[cut paste].include?(clipboard_verb(step["key"].to_s))
     end

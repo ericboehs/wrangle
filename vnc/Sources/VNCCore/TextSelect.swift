@@ -203,6 +203,16 @@ public enum ClipboardKey: Equatable, Sendable {
         }
     }
 
+    /// By the first word of a menu item: "Paste…" and "Paste and Match Style" paste as well.
+    public init?(menuItem title: String) {
+        switch title.lowercased().split(whereSeparator: { !$0.isLetter }).first {
+        case "copy": self = .copy
+        case "cut": self = .cut
+        case "paste": self = .paste
+        default: return nil
+        }
+    }
+
     /// What password managers mark a copied secret with. Only the kinds on the clipboard are read, never what it holds.
     public static func concealed(_ types: [String]) -> Bool {
         types.contains { ["org.nspasteboard.concealedtype", "com.agilebits.onepassword"].contains($0.lowercased()) }

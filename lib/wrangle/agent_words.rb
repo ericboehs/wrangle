@@ -10,6 +10,7 @@ module Wrangle
       when "type" then "Type exactly “#{step["text"].to_s.gsub(/\r\n|[\r\n]/, "⏎").gsub("\\n", "⏎")}”"
       when "open" then "Open #{[step["url"], step["app"]].compact.join(" in ")}"
       when "wheel" then ScrollPhrase.words(step)
+      when "seek" then "Skip #{step["seconds"].negative? ? "back" : "forward"} #{step["seconds"].abs} seconds"
       when "place" then WindowWords.describe(step["to"])
       when "select" then "Select #{selection(step)}"
       else step["action"].to_s

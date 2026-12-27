@@ -167,7 +167,7 @@ module Wrangle
     end
 
     def mac(guard, checked, approved)
-      playback = %w[play pause].include?(checked.step["action"])
+      playback = %w[play pause seek].include?(checked.step["action"])
       @run.playback_pending = true if playback
       begin
         err, status = send_step(guard, checked, approved)

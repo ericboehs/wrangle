@@ -6,6 +6,7 @@ require "json"
 require_relative "errors"
 require_relative "request_split"
 require_relative "scroll_phrase"
+require_relative "seek_phrase"
 require_relative "select_phrase"
 require_relative "spoken"
 require_relative "tab_phrase"
@@ -129,6 +130,8 @@ module Wrangle
       steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
 
+      raise Never, "skip at most 10 minutes per request" if steps.sum { _1.fetch("seconds", 0).abs } > 600
+
       steps
     end
 
@@ -179,6 +182,7 @@ module Wrangle
       when "play the video", "resume the video", "play the youtube video" then [{ "action" => "play" }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
+      else SeekPhrase.read(phrase)
       end
     end
 

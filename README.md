@@ -1784,6 +1784,11 @@ closed, for a page whose state the task would lose.
 
 ## YouTube
 
+On this Mac, say “skip forward 45 seconds”, “rewind a minute and a half” or “skip ahead” (10 seconds).
+Voice, `wrangle do --here` and the voice agent use the watch page's seek slider, even behind another app.
+The only playing video wins; otherwise there must be just one. Skips round to five seconds, up to ten minutes
+per request. An unconfirmed skip is never retried.
+
 The `youtube` pi tool searches by keyword and duration, reads video details and
 chapters, searches timestamped captions, and grabs up to 16 labeled frames as a
 contact sheet without opening a browser. It needs `yt-dlp` and `ffmpeg` on PATH

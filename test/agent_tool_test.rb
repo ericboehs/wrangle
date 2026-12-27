@@ -69,10 +69,11 @@ class AgentToolTest < Minitest::Test
     @run.playback_pending = false
     @calls.clear
     @answers << ["", "not confirmed", Status.new(9)]
-    assert_equal 9, run_tool("pause", front:).first
+    assert_equal 9, run_tool("skip forward 45 seconds", front:).first
     assert @run.playback_pending
     assert JSON.parse(@run.hand_over(held: false))["playback_pending"]
     assert_equal 2, run_tool("pause", front:).first
+    assert_equal 2, run_tool("rewind", front:).first
     assert_equal 2, run_tool("click Pause", front:).first
     assert_equal 1, @calls.size
     assert(@calls.all? { strict?(_1) && _1.include?("--require-front") })

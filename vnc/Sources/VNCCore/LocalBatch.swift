@@ -12,6 +12,7 @@ public enum LocalPart: Equatable, Sendable {
     case select(TextSelection, number: Int)
     case place(Placement, number: Int)
     case playback(Playback)
+    case seek(seconds: Int)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -103,6 +104,7 @@ public enum LocalBatch {
             throw VNCUsageError("--batch takes 1 to \(VNCBatch.maxSteps) steps")
         }
         var parts: [LocalPart] = []
+        var secondsLeft = 600
         var pending: [[String: Any]] = []
         func flush(before number: Int) throws {
             guard !pending.isEmpty else { return }
@@ -123,6 +125,17 @@ public enum LocalBatch {
                 guard item.count == 1 else { throw VNCUsageError("play and pause take no arguments") }
                 try flush(before: index + 1)
                 parts.append(.playback(action))
+                continue
+            }
+            if item["action"] as? String == "seek" {
+                guard item.count == 2, let number = item["seconds"] as? NSNumber,
+                    CFGetTypeID(number) != CFBooleanGetTypeID(), let seconds = number as? Int,
+                    seconds != 0, (-secondsLeft...secondsLeft).contains(seconds) else {
+                    throw VNCUsageError("seek takes signed whole seconds, up to 10 minutes per request")
+                }
+                try flush(before: index + 1)
+                secondsLeft -= abs(seconds)
+                parts.append(.seek(seconds: seconds))
                 continue
             }
             if item["action"] as? String == "wheel" {

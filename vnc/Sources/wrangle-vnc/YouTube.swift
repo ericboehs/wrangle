@@ -34,34 +34,37 @@ enum YouTube {
         }
     }
 
-    @MainActor private struct Player {
+    @MainActor struct Player {
         let app, window, page, button: AXUIElement
         let url: URL
         let offered: Playback
 
         /// Check the live parent chain too: a page can move a control during a walk.
         func current() -> Playback? {
+            belongs(button) ? Node(button)?.offered : nil
+        }
+
+        func belongs(_ control: AXUIElement) -> Bool {
             let copy = NamedElements.copy
-            guard let action = Node(button)?.offered else { return nil }
-            var child = button
+            var child = control
             var found = false
             for _ in 0..<64 {
                 guard let parent = NamedElements.element(copy(child, kAXParentAttribute)),
-                    let role = copy(parent, kAXRoleAttribute) as? String else { return nil }
+                    let role = copy(parent, kAXRoleAttribute) as? String else { return false }
                 if role == "AXWebArea" {
-                    guard !found, CFEqual(parent, page) else { return nil }
+                    guard !found, CFEqual(parent, page) else { return false }
                     found = true
                 }
                 if CFEqual(parent, window) {
                     guard found, copy(page, kAXURLAttribute) as? URL == url,
                         (copy(app, kAXWindowsAttribute) as? [AXUIElement])?.contains(where: { CFEqual(window, $0) }) == true,
                         let box = ThisMac.frame(of: page), let frame = ThisMac.frame(of: window), box.intersects(frame)
-                    else { return nil }
-                    return action
+                    else { return false }
+                    return true
                 }
                 child = parent
             }
-            return nil
+            return false
         }
     }
 
@@ -88,7 +91,7 @@ enum YouTube {
 
     /// The browser's own search, as VoiceOver uses it: a page with its comments has thousands of elements to walk.
     /// It looks into embedded documents too, so a second player anywhere is seen, and `current` tells whose it is.
-    private static func find(in window: AXUIElement, of app: AXUIElement) throws -> Player? {
+    private static func find(in window: AXUIElement, of app: AXUIElement, requirePlayer: Bool = false) throws -> Player? {
         guard NamedElements.copy(window, kAXRoleAttribute) as? String == kAXWindowRole,
             let (page, url) = try page(in: window) else { return nil }
         let limit = 20
@@ -106,12 +109,13 @@ enum YouTube {
                 player = Player(app: app, window: window, page: page, button: button, url: url, offered: offered)
             }
         }
+        if requirePlayer && player == nil { throw Unread() }
         return player
     }
 
     /// The players in all windows of the browsers that run. A tab that is not shown has none.
     /// `all`: every window was read, so nothing plays that is not among them.
-    private static func everywhere() -> (players: [Player], all: Bool) {
+    private static func everywhere(requirePlayer: Bool = false) -> (players: [Player], all: Bool) {
         let deadline = ContinuousClock.now + .seconds(1)
         var players: [Player] = []
         var all = true
@@ -121,10 +125,22 @@ enum YouTube {
             guard let windows = NamedElements.copy(app, kAXWindowsAttribute) as? [AXUIElement] else { all = false; continue }
             for window in windows {
                 guard ContinuousClock.now < deadline else { return (players, false) }
-                do { if let player = try find(in: window, of: app) { players.append(player) } } catch { all = false }
+                do {
+                    if let player = try find(in: window, of: app, requirePlayer: requirePlayer) { players.append(player) }
+                } catch { all = false }
             }
         }
         return (players, all)
+    }
+
+    /// Unlike pause, a seek must never pick the first of several paused videos.
+    static func singlePlayer() -> Player? {
+        ThisMac.limitAccessibility()
+        guard !ThisMac.checkOnly, SystemDialogs.find(front: ThisMac.expected) == nil, ThisMac.menuWindows().isEmpty else { return nil }
+        let found = everywhere(requirePlayer: true)
+        guard found.all, let index = Seek.choose(found.players.map(\.offered)) else { return nil }
+        let player = found.players[index]
+        return player.current() == player.offered ? player : nil
     }
 
     enum Outcome { case done, nothingPressed, unconfirmed }

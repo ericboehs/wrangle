@@ -160,7 +160,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place, .playback:
+        case .steps, .wheel, .select, .place, .playback, .seek:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -206,6 +206,10 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
+            case .seek(let seconds):
+                if expected == 0 { expected = frontmost() }
+                let status = try await YouTube.seek(seconds)
+                if status != 0 { return status == LocalBatch.unfound && index > 0 ? 1 : status }
             case .playback(let action):
                 if expected == 0 { expected = frontmost() }
                 switch nativeMenu().open ? .nothingPressed : try await YouTube.perform(action) {
@@ -234,7 +238,10 @@ enum ThisMac {
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
-                guard case .playback = parts.last else { throw error }
+                switch parts.last {
+                case .playback, .seek: break
+                default: throw error
+                }
                 WrangleVNC.output.err("no picture: \(error)")
             }
         }
@@ -1782,7 +1789,7 @@ enum ThisMac {
 
     /// Whether a native menu of the app in front is open, and the outermost one. One that cannot be read counts as
     /// open; a window that floats as high and holds something else, such as a list that completes what is typed, does not.
-    private static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
+    static func nativeMenu() -> (open: Bool, root: AXUIElement?) {
         var open = false
         limitAccessibility()
         for (_, box) in menuWindows() {

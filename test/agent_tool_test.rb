@@ -18,6 +18,7 @@ class AgentToolTest < Minitest::Test
     @site = ""
     @site_calls = 0
     @site_status = Status.new(0)
+    @tell = true
   end
 
   def teardown
@@ -41,7 +42,9 @@ class AgentToolTest < Minitest::Test
       end
 
       @calls << args
-      @answers.shift || ["step 1 ok\n", "", Status.new(0)]
+      out, err, status = @answers.shift || ["step 1 ok\n", "", Status.new(0)]
+      out = "site #{@site}\n#{out}" if @tell && args.include?("--tell-site") && status.exitstatus.zero?
+      [out, err, status]
     })
   end
 
@@ -449,7 +452,8 @@ class AgentToolTest < Minitest::Test
     @site = "github.com"
     status, = run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save")
     assert_equal 0, status
-    assert_equal 1, @site_calls
+    assert_equal 0, @site_calls
+    assert_includes @calls.last, "--tell-site"
     assert_equal [{ "step" => { "action" => "click", "says" => "Save", "wait" => 0.2 },
                     "app" => "Safari", "bundle" => "com.apple.Safari", "site" => "github.com",
                     "said" => true, "changed" => true }], @run.ran
@@ -457,7 +461,7 @@ class AgentToolTest < Minitest::Test
     @run.pin(*%w[Notes com.apple.Notes])
     status, = run_tool('type "hello"', front: %w[Notes com.apple.Notes], spoken: "write it")
     assert_equal 0, status
-    assert_equal 1, @site_calls
+    assert_equal 0, @site_calls
     assert_equal false, @run.ran.last["said"]
     assert_equal "", @run.ran.last["site"]
   end
@@ -474,17 +478,41 @@ class AgentToolTest < Minitest::Test
     assert_equal "", @run.ran.last["site"]
   end
 
-  def test_an_unknown_front_site_flag_or_failure_is_empty_and_a_failed_step_is_not_recorded
+  def test_the_site_line_is_taken_only_from_the_first_line_and_removed_from_output
     @run.pin(*%w[Safari com.apple.Safari])
-    @site = "github.com"
-    @site_status = Status.new(9)
-    assert_equal 0, run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save").first
-    assert_equal "", @run.ran.last["site"]
+    @tell = false
+    @answers << ["site github.com\nstep 1 ok\n", "", Status.new(0)]
+    status, out = run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save")
+    assert_equal 0, status
+    assert_equal "github.com", @run.ran.last["site"]
+    refute_includes out, "site github.com"
+    assert_includes out, "step 1 ok"
+
     @run = run_with
     @run.pin(*%w[Safari com.apple.Safari])
+    @answers << ["step 1 ok\nsite evil.com\n", "", Status.new(0)]
+    status, out = run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save")
+    assert_equal 0, status
+    assert_equal "", @run.ran.last["site"]
+    assert_includes out, "site evil.com"
+
+    @run = run_with
+    @run.pin(*%w[Safari com.apple.Safari])
+    @tell = true
+    @site = "github.com"
     @answers << ["", "Blocked: no\n", Status.new(5)]
     assert_equal 5, run_tool('click "Save"', front: %w[Safari com.apple.Safari], spoken: "click save").first
     assert_empty @run.ran
+  end
+
+  def test_a_replay_step_with_a_site_passes_require_site_to_the_tool
+    @run.pin(*%w[Safari com.apple.Safari])
+    @run.replay!
+    mac = tool(front: %w[Safari com.apple.Safari], spoken: "go to billing")
+    capture_io { mac.run_step({ "action" => "click", "says" => "Save", "wait" => 0.2 }, site: "github.com") }
+    call = @calls.last
+    assert_includes call, "--require-site"
+    assert_equal "github.com", call[call.index("--require-site") + 1]
   end
 
   def test_a_replay_step_runs_without_a_picture_while_an_act_step_takes_one

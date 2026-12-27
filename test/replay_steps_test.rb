@@ -203,10 +203,62 @@ class ReplayStepsTest < Minitest::Test
     bad_entry["steps"][0]["evil"] = 1
     assert_raises(Wrangle::ReplaySteps::Invalid) { Wrangle::ReplaySteps.validate(bad_entry) }
     bad_position = JSON.parse(JSON.generate(good))
-    bad_position["steps"][0]["step"] = { "action" => "click", "says" => "Save", "x" => 1 }
+    bad_position["steps"][0] = { "step" => { "action" => "click", "says" => "Save", "x" => 1 },
+                                 "app" => "Safari", "bundle" => "com.apple.Safari", "site" => "github.com" }
     assert_match(/position/, assert_raises(Wrangle::ReplaySteps::Invalid) do
       Wrangle::ReplaySteps.validate(bad_position)
     end.message)
+  end
+
+  def test_a_browser_step_without_a_site_is_refused_when_checking_and_validating
+    message = "The page's address could not be read, so this was not saved."
+    assert_equal message, error([ran(click("Save"), site: "")])
+    good = check([ran({ "action" => "open", "url" => "https://github.com" }, site: "")])["routine"]
+    bad = JSON.parse(JSON.generate(good))
+    bad["steps"] << { "step" => { "action" => "click", "says" => "Save", "wait" => 0.2 },
+                      "app" => "Safari", "bundle" => "com.apple.Safari", "site" => "" }
+    raised = assert_raises(Wrangle::ReplaySteps::Invalid) { Wrangle::ReplaySteps.validate(bad) }
+    assert_equal message, raised.message
+    check([ran(click("Save"), app: "Notes", bundle: "com.apple.Notes", site: "")])
+  end
+
+  def test_card_lines_are_visible_and_say_where_they_act_when_it_changes
+    label = "Save\u202Eevil\u200B\nline"
+    steps = [
+      ran({ "action" => "open", "url" => "https://github.com" }, app: "Safari", bundle: "com.apple.Safari", site: ""),
+      ran(click("Save"), app: "Notes", bundle: "com.apple.Notes", site: ""),
+      ran(click(label), app: "Safari", bundle: "com.apple.Safari", site: "github.com"),
+      ran(click("Next"), app: "Safari", bundle: "com.apple.Safari", site: "github.com")
+    ]
+    card = check(steps, end_at: ending(app: "Notes", bundle: "com.apple.Notes", site: ""))["card"]
+    assert_equal "Open https://github.com", card[0]
+    assert_equal "Click “Save” in Notes", card[1]
+    assert_equal "Click “#{Wrangle::AgentGuard.visible(label)}” on github.com", card[2]
+    assert_equal "Click “Next”", card[3]
+    assert_equal "Ends in Notes", card[4]
+    card.each { |line| refute_match(/[\u202E\u200B\n]/, line) }
+    assert_includes card[2], "\\u{202E}"
+    assert_includes card[2], "⏎"
+  end
+
+  def test_clicks_allow_only_left_right_and_one_or_two_and_wait_at_most_two_seconds
+    notes = { app: "Notes", bundle: "com.apple.Notes", site: "" }
+    %w[middle back].each do |button|
+      assert_match(/button/, error([ran(click("Save", "button" => button), **notes)]))
+    end
+    [3, 0, "2"].each do |count|
+      assert_match(/click count|twice/, error([ran(click("Save", "count" => count), **notes)]))
+    end
+    assert check([ran(click("Save", "count" => 2, "button" => "left", "wait" => 2), **notes)])
+    [2.1, 3, -1, "2"].each do |wait|
+      assert_match(/wait/, error([ran(click("Save", "wait" => wait), **notes)]))
+    end
+    good = check([ran(click("Save", "wait" => 2), **notes)])["routine"]
+    [%w[wait 3], %w[count 3], %w[button middle]].each do |field, value|
+      bad = JSON.parse(JSON.generate(good))
+      bad["steps"][1]["step"][field] = value
+      assert_raises(Wrangle::ReplaySteps::Invalid) { Wrangle::ReplaySteps.validate(bad) }
+    end
   end
 
   def test_granted_are_the_exact_addresses_without_query_or_fragment

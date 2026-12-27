@@ -2,6 +2,7 @@
 
 require "json"
 require "uri"
+require_relative "replay_steps_card"
 
 module Wrangle
   # What may be saved from an agent run, and how a saved routine is read at replay time.
@@ -59,6 +60,9 @@ module Wrangle
 
       action = validate_action!(step, number)
       validate_step_fields!(step, entry, action, number)
+      validate_wait!(step, number)
+      validate_site!(entry, action)
+      validate_click_limits!(step, number) if action == "click"
       validate_click!(step, number, steps, index) if action == "click"
       validate_address!(step, number) if action == "open"
       validate_text!(step, number) if action == "type"
@@ -82,6 +86,38 @@ module Wrangle
       extra -= POSITION if action == "click"
       raise Invalid, "Step #{number} has a field that is not allowed: #{extra.first}." if extra.any?
       raise Invalid, "Step #{number} has no app." if action != "open" && entry["app"].to_s.strip.empty?
+    end
+
+    def self.validate_wait!(step, number)
+      return unless step.key?("wait")
+
+      wait = step["wait"]
+      raise Invalid, "Step #{number} has a wait that cannot be saved." if !wait.is_a?(Numeric) || wait.negative?
+      raise Invalid, "Step #{number} waits more than 2 seconds, which cannot be saved." if wait > 2
+    end
+
+    def self.validate_site!(entry, action)
+      return if action == "open"
+      return unless AgentSite.browser?(entry["app"], entry["bundle"])
+      return unless entry["site"].to_s.strip.empty?
+
+      raise Invalid, "The page's address could not be read, so this was not saved."
+    end
+
+    def self.validate_click_limits!(step, number)
+      button = step["button"]
+      unless button.nil? || %w[left right].include?(button)
+        raise Invalid, "Step #{number} clicks with a button that cannot be saved; only left and right can."
+      end
+
+      count = step["count"]
+      return if count.nil?
+      if count.is_a?(Integer) && count > 2
+        raise Invalid, "Step #{number} clicks more than twice, which cannot be saved."
+      end
+      return if count.is_a?(Integer) && [1, 2].include?(count)
+
+      raise Invalid, "Step #{number} has a click count that cannot be saved; one or two clicks only."
     end
 
     def self.validate_click!(step, number, steps, index)
@@ -156,7 +192,7 @@ module Wrangle
       check_kept_clicks!(kept)
       ending = clean_end(kept.last)
       routine = { "name" => @name, "request" => @request, "steps" => kept.map { output_entry(_1) }, "end" => ending }
-      { "routine" => routine, "card" => kept.map { AgentGuard.words(_1["step"]) }, "left_out" => @left_out }
+      { "routine" => routine, "card" => ReplayStepsCard.lines(kept, ending), "left_out" => @left_out }
     end
 
     private
@@ -213,7 +249,7 @@ module Wrangle
                      end
         return false
       end
-      check_step_security!(clean, action, index + 1)
+      check_step_security!(clean, action, index + 1, entry)
       return true if entry["changed"] == false && action != "open"
       return true if action == "open" && repeats_open?(kept, clean)
 
@@ -256,7 +292,10 @@ module Wrangle
       step.slice(*FIELDS.fetch(action)).compact
     end
 
-    def check_step_security!(step, action, number)
+    def check_step_security!(step, action, number, entry)
+      self.class.validate_wait!(step, number)
+      self.class.validate_site!(entry, action)
+      self.class.validate_click_limits!(step, number) if action == "click"
       if action == "open"
         self.class.validate_address!(step, number)
       elsif action == "type"

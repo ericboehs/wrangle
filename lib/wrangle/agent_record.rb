@@ -6,16 +6,33 @@ module Wrangle
     private
 
     def step(guard, checked, index, approved)
-      site = record_site(checked)
+      @record_site = nil
       result = super
-      record_ran(guard, checked, site) if result.zero?
+      record_ran(guard, checked, record_site(checked)) if result.zero?
       result
+    end
+
+    # The tool prints the site first, before anything from the page; only that first line counts.
+    def dispatch(checked, args)
+      return super unless tell_site?(checked)
+
+      out, err, status = super(checked, args + ["--tell-site"])
+      if out.start_with?("site ")
+        line, rest = out.split("\n", 2)
+        @record_site = line.delete_prefix("site ").strip
+        out = rest.to_s
+      end
+      [out, err, status]
+    end
+
+    def tell_site?(checked)
+      checked.step["action"] != "open" && AgentSite.browser?(checked.app, checked.bundle)
     end
 
     def record_site(checked)
       return "" if checked.step["action"] == "open" || !AgentSite.browser?(checked.app, checked.bundle)
 
-      AgentSite.front_site(mac: @mac)
+      @record_site.to_s
     end
 
     def record_ran(guard, checked, site)

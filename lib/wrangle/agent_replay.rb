@@ -14,7 +14,7 @@ module Wrangle
     # Refused before the button goes down: a page that still settles is given its time.
     MOVING = "what is under the pointer changed; nothing was clicked"
     # "Nothing more was clicked" is not among them: something may have been.
-    NOTHING_DONE = /(?:\A|;\s*)nothing\s+(?:was\s+(?:clicked|chosen|sent|selected|copied|pressed)|pressed)\b/i
+    NOTHING_DONE = /(?:\A|;\s*)nothing\s+(?:was\s+(?:clicked|chosen|sent|pressed)|pressed)\b/i
 
     attr_reader :tool_token, :read_token
 
@@ -71,20 +71,13 @@ module Wrangle
     def tool_finished(stdout, stderr, code)
       @tool_running = false
       return if stopping?
-      return takeover("the user corrected the request") if @corrected && [0, 4, 5, 6, 7, 8].include?(code)
+      return takeover("the user corrected the request") if @corrected && [0, 4, 6, 7, 8].include?(code)
 
       case code
       when 0 then step_ok
       when 4 then ask_pending(stdout, stderr)
       when 7 then retry_or_takeover(stdout, stderr)
-      when 5
-        if last_line(stderr) == MOVING
-          retry_or_takeover(stdout, stderr)
-        elsif nothing_done?(stderr)
-          takeover("step #{@index + 1} did not fit: #{summary(stderr, stdout)}")
-        else
-          fail_step(code, stdout, stderr)
-        end
+      when 5 then five_failed(stdout, stderr)
       when *TAKEOVER_CODES then takeover("step #{@index + 1} did not fit: #{summary(stderr, stdout)}")
       else fail_step(code, stdout, stderr)
       end
@@ -117,7 +110,7 @@ module Wrangle
       @ask_pending = nil
       if yes
         @deadline += now - @ask_started
-        start_tool(@steps[@index]["step"])
+        start_tool(@steps[@index]["step"], @steps[@index]["site"].to_s)
       else
         first = pending["detail"].to_s.lines.first.to_s.strip
         @session.replay_failed("The user said no to: #{first}. That step and the rest were not done.")
@@ -126,12 +119,13 @@ module Wrangle
 
     def self.tool(argv)
       return 5 unless VoiceCommand.mac?
-      return 2 unless argv.size == 2 && argv.first == "replay-step"
+      return 2 unless [2, 4].include?(argv.size) && argv.first == "replay-step"
+      return 2 if argv.size == 4 && argv[2] != "--require-site"
 
       step = JSON.parse(argv[1])
       return 2 unless step.is_a?(Hash)
 
-      AgentTool.new.run_step(step)
+      AgentTool.new.run_step(step, site: argv[3].to_s)
     rescue JSON::ParserError
       2
     rescue AgentGuard::Refused => e
@@ -157,12 +151,9 @@ module Wrangle
 
       entry = @steps[@index]
       step = entry["step"]
-      return start_tool(step) if step["action"] == "open"
-      return request_read(:step) if @session.respond_to?(:replay_read)
+      return start_tool(step, entry["site"].to_s) if step["action"] == "open"
 
-      front = @session.replay_front
-      site = entry["site"].to_s.empty? ? "" : @session.replay_site
-      check_step_front(entry, front, site)
+      request_read(:step)
     end
 
     def request_read(state)
@@ -173,7 +164,7 @@ module Wrangle
 
     def check_step_front(entry, front, site, known: true)
       site = "" if entry["site"].to_s.empty?
-      return start_tool(entry["step"]) if known && fits?(entry, front, site)
+      return start_tool(entry["step"], entry["site"].to_s) if known && fits?(entry, front, site)
       return schedule if now < @deadline
 
       takeover("step #{@index + 1} did not fit: expected #{describe_entry(entry)}, saw #{describe_front(front, site)}")
@@ -184,7 +175,7 @@ module Wrangle
         (entry["site"].to_s.empty? || AgentSite.same_site?(entry["site"], site))
     end
 
-    def start_tool(step)
+    def start_tool(step, site = "")
       @state = :running
       @tool_running = true
       @tried = true
@@ -192,7 +183,9 @@ module Wrangle
         @session.replay_emit_step("Replay: #{AgentGuard.words(step)}")
         @emitted = @index + 1
       end
-      @session.replay_start_tool(@tool_token, ["replay-step", JSON.generate(step)])
+      args = ["replay-step", JSON.generate(step)]
+      args += ["--require-site", site] unless site.to_s.empty?
+      @session.replay_start_tool(@tool_token, args)
     end
 
     def step_ok
@@ -228,6 +221,20 @@ module Wrangle
       end
     end
 
+    def five_failed(stdout, stderr)
+      if !type_step? && last_line(stderr) == MOVING
+        return takeover("the user corrected the request") if @corrected
+
+        retry_or_takeover(stdout, stderr)
+      elsif !type_step? && nothing_done?(stderr)
+        takeover("step #{@index + 1} did not fit: #{summary(stderr, stdout)}")
+      else
+        fail_step(5, stdout, stderr)
+      end
+    end
+
+    def type_step? = @steps[@index]["step"]["action"] == "type"
+
     def fail_step(code, stdout, stderr)
       reason = case code
                when 9 then "the press could not be confirmed; it was not tried again"
@@ -243,11 +250,7 @@ module Wrangle
     end
 
     def check_end
-      return request_read(:end) if @session.respond_to?(:replay_read)
-
-      front = @session.replay_front
-      site = ending_site_needed?(front) ? @session.replay_site : ""
-      check_end_front(front, site)
+      request_read(:end)
     end
 
     def check_end_front(front, site, known: true)
@@ -255,7 +258,7 @@ module Wrangle
       if known && end_fits?(front, site)
         @session.replay_done(text: "Done.")
       elsif now >= @deadline
-        @session.replay_done(text: unconfirmed_text(front, site))
+        @session.replay_done(text: unconfirmed_text(front, site), confirmed: false)
       else
         schedule
       end
@@ -284,7 +287,7 @@ module Wrangle
     def takeover(reason)
       return if stopping?
 
-      blocked = @session.respond_to?(:replay_takeover_blocked) ? @session.replay_takeover_blocked : nil
+      blocked = @session.replay_takeover_blocked
       @state = :taken_over
       @tool_running = false
       @read_token = nil

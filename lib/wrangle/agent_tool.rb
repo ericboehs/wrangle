@@ -194,6 +194,7 @@ module Wrangle
       batch += ["--shot", @shot] if @shot && !@shot.empty?
       said = said(guard, checked, waive)
       args = guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch
+      args += ["--require-site", @require_site] if @require_site
       out, err, status = dispatch(checked, args)
       $stdout.print(out)
       # The names of icons are the page's own words: never taken for what the tool says of a step.

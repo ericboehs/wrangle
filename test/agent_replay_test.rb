@@ -11,8 +11,8 @@ class AgentReplayTest < Minitest::Test
   end
 
   class Session
-    attr_accessor :front, :site, :held, :stopping, :pending, :run, :tool_runs, :steps, :asks, :done, :failed,
-                  :handover, :pinned, :last_tick, :blocked
+    attr_accessor :front, :site, :held, :stopping, :pending, :run, :tool_runs, :steps, :asks, :done, :done_confirmed,
+                  :failed, :handover, :pinned, :last_tick, :blocked, :replay
 
     def initialize(name:)
       @front = %w[Safari com.apple.Safari]
@@ -32,8 +32,11 @@ class AgentReplayTest < Minitest::Test
     def replay_held? = @held
     def replay_stopping? = @stopping
     def replay_takeover_blocked = @blocked
-    def replay_front = @front
-    def replay_site = @site
+
+    def replay_read(token)
+      @replay.read_finished(token, { front: @front, site: @site })
+    end
+
     def replay_emit_step(text) = @steps << text
     def replay_ask(pending, _replay) = @asks << pending
     def replay_pin_front = @pinned = true
@@ -46,7 +49,11 @@ class AgentReplayTest < Minitest::Test
       @last_tick = token
     end
 
-    def replay_done(text:) = @done = text
+    def replay_done(text:, confirmed: true)
+      @done = text
+      @done_confirmed = confirmed
+    end
+
     def replay_failed(reason) = @failed = reason
     def replay_handover(prompt) = @handover = prompt
   end
@@ -72,6 +79,7 @@ class AgentReplayTest < Minitest::Test
     data = ending ? routine(steps, ending:) : routine(steps)
     @replay = Wrangle::AgentReplay.new(@session, id: 7, name:, routine: data, wait: 8, poll: 0.05,
                                                  clock: -> { @clock.now })
+    @session.replay = @replay
     @replay.start
     @replay
   end
@@ -151,14 +159,52 @@ class AgentReplayTest < Minitest::Test
     ["a menu or prompt is open; nothing was chosen",
      "No single player to play; nothing pressed",
      "Bring one YouTube video to the front; nothing pressed.",
-     "the system dialog you said yes to is gone; nothing was sent",
-     "that text is not on the screen; nothing was selected",
-     "nothing was copied: no text is selected, or the app does not copy it",
-     "nothing was pressed: a menu is open, and keys would pick in it unseen"].each do |line|
+     "the system dialog you said yes to is gone; nothing was sent"].each do |line|
       replay([entry(open("https://github.com"))])
       @replay.tool_finished("", line, 5)
       assert_nil @session.failed, line
       assert_match(/did not fit/, @session.handover, line)
+    end
+  end
+
+  def test_a_correction_does_not_turn_a_failed_press_into_a_handover
+    ["clicked once, then stopped: moved; nothing was clicked",
+     "clicked, but what is there changed meanwhile"].each do |line|
+      replay([entry(click("Save"))])
+      @replay.corrected("no, the other one")
+      @replay.tool_finished("", line, 5)
+      assert_nil @session.handover, line
+      assert_match(/Stopped/, @session.failed, line)
+    end
+    replay([entry(click("Save"))])
+    @replay.corrected
+    @replay.tool_finished("", "a menu or prompt is open; nothing was chosen", 5)
+    assert_match(/did not fit/, @session.handover)
+    replay([entry(click("Save"))])
+    @replay.corrected
+    @replay.tool_finished("", Wrangle::AgentReplay::MOVING, 5)
+    assert_match(/corrected/, @session.handover)
+  end
+
+  def test_a_type_step_never_hands_over_on_exit_five
+    type = entry({ "action" => "type", "text" => "hello" }, app: "Notes", bundle: "com.apple.Notes", site: "")
+    [false, true].each do |corrected|
+      replay([type], front: %w[Notes com.apple.Notes], site: "")
+      @replay.corrected if corrected
+      @replay.tool_finished("", "nothing was pressed: a menu is open, and keys would pick in it unseen", 5)
+      assert_nil @session.handover
+      assert_match(/Stopped/, @session.failed)
+    end
+  end
+
+  def test_copied_and_selected_do_not_count_as_nothing_done
+    ["nothing was copied: no text is selected, or the app does not copy it",
+     "that text is not on the screen; nothing was selected",
+     "that text is on a link, a button or something unreadable; nothing was selected"].each do |line|
+      replay([entry(click("Save"))])
+      @replay.tool_finished("", line, 5)
+      assert_nil @session.handover, line
+      assert_match(/Stopped/, @session.failed, line)
     end
   end
 
@@ -300,6 +346,7 @@ class AgentReplayTest < Minitest::Test
     @clock.advance(8)
     @replay.tick(@session.last_tick)
     assert_match(/could not confirm/, @session.done)
+    assert_equal false, @session.done_confirmed
     assert_includes @session.done, "gitlab.com"
     assert_nil @session.failed
     assert_nil @session.handover

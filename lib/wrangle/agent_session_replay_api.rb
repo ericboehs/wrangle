@@ -52,14 +52,19 @@ module Wrangle
       @run.pin(*here) if !here.first.empty? && !@run.pins.include?(here) && allowed?(here)
     end
 
-    def replay_done(text:)
+    def replay_done(text:, confirmed: true)
       @replay = nil
       @asked = nil
       end_tool
       release_pointer
       hold(false)
       ran = @run.ran
-      emit("done", text:, replayed: true, ran:, end: request_end(ran))
+      fields = { text:, replayed: true }
+      if confirmed && !@run.refused? && ran.any?
+        fields[:ran] = ran
+        fields[:end] = request_end(ran)
+      end
+      emit("done", **fields)
       @request = nil
     end
 
@@ -71,6 +76,10 @@ module Wrangle
     end
 
     def replay_handover(prompt)
+      unless ensure_pi
+        replay_failed(@pi_problem)
+        return
+      end
       @replay = nil
       @asked = nil
       @repaired = true

@@ -39,7 +39,7 @@ module Wrangle
     def tool_request(data)
       args = tool_args(data["placeholder"])
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless
-        args && working? && !group(0, tool_group)
+        args && working? && !@replay && !group(0, tool_group)
 
       Sealed.unchanged!
       outputs = start_tool(args)

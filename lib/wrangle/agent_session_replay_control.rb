@@ -7,19 +7,22 @@ module Wrangle
 
     def fresh(front, text)
       @replay = nil
+      @replay_agent = nil
       @repaired = false
       @last_read = nil
       super
     end
 
-    def fresh_replay(front, name, granted)
+    def fresh_replay(front, name, granted, agent_on: true)
       fresh(front, name)
+      @replay_agent = agent_on
       @run.granted = granted
       @run.replay!
     end
 
     def answered(id, yes)
       if @replay && @asked && @asked[:id] == id && @asked[:replay]
+        @run.no! unless yes
         @run.approved = yes ? @asked[:digest] : nil
         @asked = nil
         return if @correcting || @request&.dig(:halted) || @failure
@@ -66,6 +69,10 @@ module Wrangle
         end
       else
         finish
+      end
+      Thread.new(@request) do |request|
+        sleep @settle
+        @queue << [:wedged, request]
       end
     end
 

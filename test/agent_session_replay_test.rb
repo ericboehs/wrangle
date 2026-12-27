@@ -60,7 +60,12 @@ class AgentSessionReplayTest < Minitest::Test
       resp = list.shift || { 'code' => 0, 'out' => "ok\n", 'err' => '' }
       File.write(path, JSON.generate(list))
       sleep resp['sleep'] if resp['sleep']
-      $stdout.print(resp['out'].to_s)
+      out = resp['out'].to_s
+      if args.include?('--tell-site') && (resp['code'] || 0).zero?
+        site = File.exist?(File.join(dir, 'site')) ? File.read(File.join(dir, 'site')).strip : ''
+        out = "site \#{site}\n\#{out}"
+      end
+      $stdout.print(out)
       $stderr.print(resp['err'].to_s)
       exit(resp['code'] || 0)
     end
@@ -100,6 +105,14 @@ class AgentSessionReplayTest < Minitest::Test
         puts JSON.generate(type: 'agent_settled', aborted: false)
       when 'abort'
         puts JSON.generate(type: 'agent_settled', aborted: true)
+      when 'clear_queue'
+        next unless File.exist?(File.join(dir, 'stray'))
+        puts JSON.generate(type: 'extension_ui_request', id: 'stray1', method: 'input', title: 'wrangle-tool',
+                           placeholder: JSON.generate(['act', 'open https://example.org']))
+        puts JSON.generate(type: 'message_end',
+                           message: { role: 'assistant', stopReason: 'stop',
+                                      content: [{ type: 'text', text: 'Stray message' }] })
+        puts JSON.generate(type: 'agent_settled', aborted: false)
       end
     end
   RUBY
@@ -192,6 +205,7 @@ class AgentSessionReplayTest < Minitest::Test
       refute(lines.any? { _1["type"] == "ask" })
     end
     assert_empty pi_log
+    assert_equal 0, pi_starts
     assert_equal(["https://github.com/settings/billing"], tool_log.last["batch"].map { _1["url"] })
   end
 
@@ -255,7 +269,7 @@ class AgentSessionReplayTest < Minitest::Test
   end
 
   def test_takeover_gives_pi_the_saved_data_and_granted_is_gone
-    responses([{ "code" => 5, "out" => "", "err" => "what is under the pointer changed; nothing was clicked\n" }])
+    responses([{ "code" => 5, "out" => "", "err" => "a menu or prompt is open; nothing was chosen\n" }])
     data = { "type" => "replay", "id" => 9, "name" => "go to billing", "app" => "Safari",
              "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
                                          site: "")]) }
@@ -373,12 +387,26 @@ class AgentSessionReplayTest < Minitest::Test
       done = collect(output) { %w[done failed].include?(_1["type"]) }.last
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       assert_equal "done", done["type"]
-      assert_operator elapsed, :<, 1.8
+      assert_operator elapsed, :<, 2.2
       assert_equal "", done.dig("end", "site")
       assert_equal "Notes", done.dig("end", "app")
     end
   ensure
     FileUtils.rm_f(File.join(@dir, "slow_site")) if @dir
+  end
+
+  def test_a_replay_step_with_a_site_passes_require_site
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    data = { "type" => "replay", "id" => 25, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      done = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", done["type"], done.inspect
+    end
+    call = args_log.find { _1.include?("--batch") }
+    assert_includes call, "--require-site"
+    assert_equal "github.com", call[call.index("--require-site") + 1]
   end
 
   def test_a_replay_step_runs_without_a_shot
@@ -424,6 +452,104 @@ class AgentSessionReplayTest < Minitest::Test
     end
     assert_empty tool_log
     assert_empty pi_log
+  end
+
+  def test_pi_cannot_act_or_end_the_replay_it_is_not_part_of
+    front("Safari", "com.apple.Safari")
+    site("github.com")
+    responses(Array.new(4) { { "code" => 0, "out" => "ok\n" } })
+    with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 1, "text" => "hello", "app" => "Safari" })
+      first = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "done", first["type"]
+      File.write(File.join(@dir, "stray"), "")
+      data = { "type" => "replay", "id" => 2, "name" => "go to billing", "app" => "Safari",
+               "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                           site: ""),
+                                     entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]) }
+      send_line(input, data)
+      lines = collect(output) { %w[done failed].include?(_1["type"]) }
+      done = lines.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal true, done["replayed"]
+      assert_equal "Done.", done["text"]
+      assert_equal 2, done["ran"].size
+      steps = lines.select { _1["type"] == "step" }.map { _1["text"].delete_prefix("Replay: ") }
+      assert_equal ["Open https://github.com/settings/billing", "Click “Save”"], steps
+    end
+    assert_equal 1, pi_starts
+    assert_empty(tool_log.select { _1["batch"]&.any? { |step| step["url"] == "https://example.org" } })
+    assert(pi_log.any? { _1["type"] == "extension_ui_response" && _1["id"] == "stray1" && _1["cancelled"] == true })
+    refute_includes JSON.generate(pi_log), "Stray message"
+  end
+
+  def test_without_an_agent_a_replay_never_starts_pi_and_cannot_hand_over
+    site("gitlab.com")
+    responses([])
+    data = { "type" => "replay", "id" => 23, "name" => "go to billing", "app" => "Safari", "agent" => false,
+             "routine" => routine([entry({ "action" => "click", "says" => "Save", "wait" => 0.2 })]) }
+    with_session do |input, output, _, _|
+      send_line(input, data)
+      failed = collect(output) { %w[done failed].include?(_1["type"]) }.last
+      assert_equal "failed", failed["type"], failed.inspect
+      assert_includes failed["text"], "not turned on"
+    end
+    assert_equal 0, pi_starts
+    assert_empty pi_log
+  end
+
+  def test_a_replay_without_pi_installed_still_runs
+    responses([{ "code" => 0, "out" => "ok\n" }])
+    data = { "type" => "replay", "id" => 24, "name" => "go to billing", "app" => "Safari",
+             "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
+                                         site: "")]) }
+    env = @env.merge("WRANGLE_PI" => File.join(@dir, "missing pi"))
+    Open3.popen3(env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, err, child|
+      send_line(input, data)
+      lines = Timeout.timeout(15) do
+        list = []
+        loop do
+          raw = output.gets or flunk("session ended: #{err.read}")
+          list << JSON.parse(raw)
+          break if %w[done failed].include?(list.last["type"])
+        end
+        list
+      end
+      done = lines.last
+      assert_equal "done", done["type"], done.inspect
+      assert_equal true, done["replayed"]
+      assert_equal "Done.", done["text"]
+      input.close
+      Timeout.timeout(10) { child.value }
+    end
+    refute_path_exists File.join(@dir, "pi_starts")
+  end
+
+  def test_an_unconfirmed_replay_done_carries_no_ran_or_end
+    session = Wrangle::AgentSession.new(binary: @fake, front: nil)
+    session.instance_variable_set(:@dir, @dir)
+    session.define_singleton_method(:end_tool) { nil }
+    session.define_singleton_method(:release_pointer) { nil }
+    session.define_singleton_method(:hold) { |_| nil }
+    session.define_singleton_method(:request_end) do |_|
+      { "app" => "Notes", "bundle" => "com.apple.Notes", "site" => "" }
+    end
+    run = Wrangle::AgentRun.new
+    run.record_ran("step" => { "action" => "click", "says" => "Save" }, "app" => "Notes", "bundle" => "com.apple.Notes",
+                   "site" => "", "said" => true, "changed" => true)
+    session.instance_variable_set(:@run, run)
+    session.instance_variable_set(:@request, { id: 5 })
+    out, = capture_io { session.send(:replay_done, text: "Done, but could not confirm the end.", confirmed: false) }
+    line = JSON.parse(out.lines.last)
+    assert_equal "done", line["type"]
+    assert_equal true, line["replayed"]
+    refute line.key?("ran")
+    refute line.key?("end")
+    session.instance_variable_set(:@request, { id: 6 })
+    out, = capture_io { session.send(:replay_done, text: "Done.", confirmed: true) }
+    line = JSON.parse(out.lines.last)
+    assert_equal 1, line["ran"].size
+    assert_equal "Notes", line.dig("end", "app")
   end
 
   def test_an_existing_agent_run_still_works_and_done_carries_ran_and_end

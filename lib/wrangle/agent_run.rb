@@ -24,6 +24,7 @@ module Wrangle
                    menu: false, unproven: nil, playback_pending: false, searches: 0, last_all: nil, cleared: nil,
                    input: nil, report: nil, granted: [], replay: false) # rubocop:disable Metrics/ParameterLists
       @ran = []
+      @refused = false
       @granted = granted
       @replay = replay
       @searches = searches
@@ -88,6 +89,10 @@ module Wrangle
     def correct(text) = @said += "\n#{text}"
 
     def replay? = @replay
+
+    # The user said no to a question in this request.
+    def refused? = @refused
+    def no! = @refused = true
 
     def replay!
       @replay = true

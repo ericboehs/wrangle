@@ -287,6 +287,8 @@ module Wrangle
     end
 
     def to_pi(message)
+      return unless @to_pi
+
       @to_pi.puts(JSON.generate(message))
       @to_pi.flush
     rescue IOError, Errno::EPIPE
@@ -400,6 +402,7 @@ module Wrangle
     def answered(id, yes)
       return unless @asked && @asked[:id] == id
 
+      @run.no! unless yes
       @run.approved = yes ? @asked[:digest] : nil
       to_pi(type: "extension_ui_response", id: @asked[:pi], confirmed: yes)
       @asked = nil

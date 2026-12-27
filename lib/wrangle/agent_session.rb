@@ -79,19 +79,50 @@ module Wrangle
     def working? = @request && !@request[:halted]
 
     def session(args)
-      input, @to_pi = IO.pipe
-      reader, writer = IO.pipe(Encoding::UTF_8)
+      @pi_args = args
+      @pi_started = false
+      @pi_threads = []
+      @pi_reader = @to_pi = nil
+      @saw_event = false
+      @pi_problem = nil
+      @pi_problem = "Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI." unless pi_available?
       traps = %w[TERM INT].to_h { |sig| [sig, Signal.trap(sig) { @queue << [:quit] }] }
-      start_pi(args, input, writer)
-      [input, writer].each(&:close)
-      threads = [Thread.new { watch_requests }, Thread.new { relay(reader, :pi) },
+      threads = [Thread.new { watch_requests },
                  Thread.new { relay(@input, :app) and @queue << [:quit] }]
       status = serve
       # Said only now: until pi and its tools have gone, something may still be typing.
-      clean_up(threads, traps, [reader, writer, @to_pi])
-      @request ? failed(@failure || "The agent stopped") : status
+      clean_up(threads, traps)
+      if !@pi_started && !@saw_event && @pi_problem
+        failed(@pi_problem) || 5
+      else
+        @request ? failed(@failure || "The agent stopped") : status
+      end
     ensure
-      clean_up(threads, traps, [reader, writer, @to_pi])
+      clean_up(threads, traps)
+    end
+
+    def pi_available?
+      File.file?(@pi) && File.executable?(@pi)
+    end
+
+    # Pi starts the first time a request or a handover needs it, so a replay alone never starts it.
+    def ensure_pi
+      return true if @pi_started
+      return false if @pi_problem
+
+      input, @to_pi = IO.pipe
+      reader, writer = IO.pipe(Encoding::UTF_8)
+      start_pi(@pi_args, input, writer)
+      @pi_started = true
+      @pi_reader = reader
+      [input, writer].each(&:close)
+      @pi_threads << Thread.new { relay(reader, :pi) }
+      true
+    rescue Errno::ENOENT, Errno::EACCES
+      @pi_problem = "Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI."
+      [input, writer, reader, @to_pi].compact.each { _1.close unless _1.closed? }
+      @pi_reader = @to_pi = nil
+      false
     end
 
     # Until the app goes, pi ends, or a request has to be ended by ending pi. 0 when the app ended the session.
@@ -102,7 +133,9 @@ module Wrangle
         when :end then return 1
         when :quit then return 0
         when :pi then pi_event(JSON.parse(value))
-        when :app then session_event(parse_line(value))
+        when :app
+          @saw_event = true
+          session_event(parse_line(value))
         when :tool then tool_done(*value)
         when :timeout then answered(value, false)
         when :replay then @replay&.tick(value)
@@ -191,6 +224,7 @@ module Wrangle
 
       front = pinned_front(app)
       return refused.call("#{app} is no longer in front; nothing was sent") unless front
+      return refused.call(@pi_problem) unless ensure_pi
 
       fresh(front, text)
       @request = { id:, used: 0.0, held: 0.0 }
@@ -256,7 +290,7 @@ module Wrangle
     end
 
     # TERM to the whole group, so the Mac tool lets go of any key or button; KILL whatever is left after GRACE.
-    def clean_up(threads, traps, pipes)
+    def clean_up(threads, traps, pipes = [])
       if @pid
         signal("TERM")
         deadline = clock + GRACE + 1
@@ -267,7 +301,9 @@ module Wrangle
         end
         @pid = nil
       end
-      super
+      super(threads + @pi_threads.to_a, traps, [*pipes, @pi_reader, @to_pi].compact)
+      @pi_threads = []
+      @pi_reader = @to_pi = nil
     end
 
     # A prompt pi refused ends that request only. One stopped before pi began it is stopped again when it begins.

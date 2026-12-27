@@ -36,10 +36,19 @@ module Wrangle
       front = pinned_front(app)
       return refused.call("#{app} is no longer in front; nothing was sent") unless front
 
-      fresh_replay(front, name, ReplaySteps.granted(routine))
+      agent_on = data.key?("agent") ? data["agent"] == true : true
+      fresh_replay(front, name, ReplaySteps.granted(routine), agent_on:)
       @request = { id:, used: 0.0, held: 0.0 }
+      to_pi(type: "clear_queue")
       @replay = AgentReplay.new(self, id:, name:, routine:, wait: @replay_wait, poll: @replay_poll)
       @replay.start
+    end
+
+    # While a replay owns the request, pi has no say: its UI requests are cancelled and its events ignored.
+    def pi_event(data)
+      return super unless @replay
+
+      to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) if data["type"] == "extension_ui_request"
     end
 
     def reply
@@ -55,7 +64,7 @@ module Wrangle
     def done_fields(text)
       fields = { text: }
       fields[:repaired] = true if @repaired
-      if @run.ran.any?
+      if @run.ran.any? && !@run.refused?
         fields[:ran] = @run.ran
         fields[:end] = request_end(@run.ran)
       end

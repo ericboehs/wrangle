@@ -39,9 +39,11 @@ module Wrangle
     end
 
     def replay_takeover_blocked
+      return "The agent is not turned on" if @replay_agent == false
       return "Agent timed out after #{@limit} seconds" if @request &&
                                                           (@request[:over] || @request[:used].to_f > @limit)
       return "The agent stopped" if @pi_gone
+      return @pi_problem unless ensure_pi
 
       nil
     end

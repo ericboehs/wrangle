@@ -366,6 +366,38 @@ class AgentSessionTest < Minitest::Test
                  out.lines.map { JSON.parse(_1) })
   end
 
+  def test_a_no_is_noted_and_done_carries_no_ran
+    session = Wrangle::AgentSession.new(binary: @fake, front: nil)
+    session.instance_variable_set(:@dir, @dir)
+    run = Wrangle::AgentRun.new
+    session.instance_variable_set(:@run, run)
+    session.instance_variable_set(:@last_read, [%w[Notes com.apple.Notes], ""])
+    run.record_ran("step" => { "action" => "click", "says" => "Save" }, "app" => "Notes", "bundle" => "com.apple.Notes",
+                   "site" => "", "said" => true, "changed" => true)
+    session.instance_variable_set(:@asked, { id: 1, pi: "p", digest: "d" })
+    session.define_singleton_method(:to_pi) { |**| nil }
+    session.send(:answered, 1, false)
+    assert run.refused?
+    fields = session.send(:done_fields, "x")
+    refute fields.key?(:ran)
+    refute fields.key?(:end)
+  end
+
+  def test_a_replay_stop_sets_the_wedged_timer
+    session = Wrangle::AgentSession.new(binary: @fake, settle: 0.05, front: nil)
+    session.instance_variable_set(:@dir, @dir)
+    request = { id: 1 }
+    session.instance_variable_set(:@request, request)
+    session.instance_variable_set(:@replay, Object.new)
+    session.define_singleton_method(:hold) { |_| nil }
+    session.define_singleton_method(:tool_group) { nil }
+    session.define_singleton_method(:finish) { nil }
+    session.send(:halt, "Stopped")
+    kind, value = Timeout.timeout(2) { session.instance_variable_get(:@queue).pop }
+    assert_equal :wedged, kind
+    assert_same request, value
+  end
+
   def test_usage
     _, err, status = Open3.capture3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session", "x")
     assert_equal 2, status.exitstatus

@@ -42,27 +42,47 @@ enum YouTube {
 
         /// Check the live parent chain too: a page can move a control during a walk.
         func current() -> Playback? {
+            belongs(button) ? Node(button)?.offered : nil
+        }
+
+        func unique(_ text: String, key: String) -> AXUIElement? {
+            let query: [String: Any] = ["AXSearchKey": key, "AXDirection": "AXDirectionNext",
+                                        "AXSearchText": text, "AXResultsLimit": 2]
+            var result: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString,
+                                                             query as CFDictionary, &result) == .success,
+                let matches = result as? [AXUIElement], matches.count == 1 else { return nil }
+            return matches[0]
+        }
+
+        func isMovie(_ root: AXUIElement) -> Bool {
+            guard NamedElements.copy(root, "AXDOMIdentifier") as? String == "movie_player",
+                let classes = NamedElements.copy(root, "AXDOMClassList") as? [String] else { return false }
+            return classes.contains("html5-video-player") && !classes.contains("ad-showing") && !classes.contains("ad-interrupting")
+        }
+
+        func belongs(_ control: AXUIElement, inMovie: Bool = false) -> Bool {
             let copy = NamedElements.copy
-            guard let action = Node(button)?.offered else { return nil }
-            var child = button
-            var found = false
+            var child = control
+            var found = false, movie = !inMovie
             for _ in 0..<64 {
                 guard let parent = NamedElements.element(copy(child, kAXParentAttribute)),
-                    let role = copy(parent, kAXRoleAttribute) as? String else { return nil }
+                    let role = copy(parent, kAXRoleAttribute) as? String else { return false }
+                if !movie { movie = isMovie(parent) }
                 if role == "AXWebArea" {
-                    guard !found, CFEqual(parent, page) else { return nil }
+                    guard movie, !found, CFEqual(parent, page) else { return false }
                     found = true
                 }
                 if CFEqual(parent, window) {
                     guard found, copy(page, kAXURLAttribute) as? URL == url,
                         (copy(app, kAXWindowsAttribute) as? [AXUIElement])?.contains(where: { CFEqual(window, $0) }) == true,
                         let box = ThisMac.frame(of: page), let frame = ThisMac.frame(of: window), box.intersects(frame)
-                    else { return nil }
-                    return action
+                    else { return false }
+                    return true
                 }
                 child = parent
             }
-            return nil
+            return false
         }
     }
 
@@ -109,6 +129,7 @@ enum YouTube {
                 player = Player(app: app, window: window, page: page, button: button, url: url, offered: offered)
             }
         }
+        if player == nil { throw Unread() }
         return player
     }
 
@@ -123,6 +144,10 @@ enum YouTube {
                 return [here]
             }
         }
+        return everywhere(until: deadline)
+    }
+
+    private static func everywhere(until deadline: ContinuousClock.Instant) -> [Player]? {
         var players: [Player] = []
         for browser in NSWorkspace.shared.runningApplications where Browsers.isKnown(browser.bundleIdentifier) {
             let app = AXUIElementCreateApplication(browser.processIdentifier)
@@ -135,5 +160,15 @@ enum YouTube {
             }
         }
         return ContinuousClock.now < deadline ? players : nil
+    }
+
+    /// Unlike pause, a seek must never pick the first of several paused videos.
+    static func singlePlayer() -> Player? {
+        ThisMac.limitAccessibility()
+        guard !ThisMac.checkOnly, SystemDialogs.find(front: ThisMac.expected) == nil, ThisMac.menuWindows().isEmpty else { return nil }
+        guard let found = everywhere(until: .now + .seconds(1)), let index = Seek.choose(found.map(\.offered)) else { return nil }
+        let player = found[index]
+        return player.current() == player.offered ? player : nil
+
     }
 }

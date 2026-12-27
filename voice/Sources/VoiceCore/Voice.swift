@@ -45,7 +45,7 @@ public struct Plan: Equatable, Sendable {
     struct Step: Decodable {
         let action: String
         let says, key, text, app, url, to, button, unit: String?
-        let count, number: Int?
+        let count, number, seconds, points: Int?
         let by: Double?
 
         // The step in words: what the panel shows before it happens.
@@ -56,6 +56,13 @@ public struct Plan: Equatable, Sendable {
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
                 return "\(verb) \(which)“\(says ?? "")”"
             case "play", "pause": return [action.capitalized, app].compactMap { $0 }.joined(separator: " ")
+            case "mute", "unmute": return "\(action.capitalized) the video"
+            case "volume":
+                let change = points ?? 0
+                return "YouTube volume \(change < 0 ? "down" : "up") \(change.magnitude) points"
+            case "seek":
+                let amount = seconds ?? 0
+                return "Skip \(amount < 0 ? "back" : "forward") \(amount.magnitude) seconds"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
             case "place":
@@ -257,7 +264,7 @@ public struct Plan: Equatable, Sendable {
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
-        startsWithPlayback = ["play", "pause"].contains(steps[0].action)
+        startsWithPlayback = ["play", "pause", "seek", "mute", "unmute", "volume"].contains(steps[0].action)
         var front = Risk.App(name: app, bundle: bundle)
         var risky = false, pasting = false, unpasted = false
         for step in steps {

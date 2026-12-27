@@ -24,7 +24,8 @@ enum FrontSiteRead {
     }
 
     private nonisolated static func host(pid: pid_t) -> String {
-        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.2)
+        // The same limit as NameWatch: it holds for the whole app.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.1)
         let app = AXUIElementCreateApplication(pid)
         guard let window = element(attribute(app, kAXFocusedWindowAttribute)) else { return "" }
         let deadline = Date().addingTimeInterval(0.4)

@@ -101,9 +101,9 @@ focused window, never a frame's.
   button name counts.
 - `Kept.swift` (VoiceCore, tested): the file `~/.wrangle/voice-kept.json` (0600, written whole, then renamed) with an
   HMAC-SHA256 over its exact contents, at most 100 entries. The key comes from a protocol `KeptKey`; the real one is a random 32
-  bytes in the login keychain, made and read by the app with `kSecUseAuthenticationUI: kSecUseAuthenticationUIFail`, so no
+  bytes in the login keychain, made and read by the app with `SecKeychainSetUserInteractionAllowed(false)`, so no
   prompt ever shows. A key that cannot be read without a prompt counts as a wrong one. A file that does not match is refused:
-  "The saved steps were changed by something else, so they are not used." It is never overwritten without a yes. "Forget
+  "The saved steps cannot be trusted, so they are not used: the keychain is locked, or something else changed them." It is never overwritten without a yes. "Forget
   everything" asks "Forget everything saved?" and only a yes moves the file aside to `voice-kept.json.old`, starting empty;
   this works also when the file is refused.
 - What "that" is: the last request that finished well, by the agent (`ran`) or by Wrangle itself (its Plan's batch as RAN). It is

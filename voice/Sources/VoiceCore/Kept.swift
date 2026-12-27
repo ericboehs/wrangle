@@ -12,7 +12,7 @@ public struct KeptError: LocalizedError, Equatable, Sendable {
     public let errorDescription: String?
     public init(_ message: String) { errorDescription = message }
 
-    public static let changed = KeptError("The saved steps were changed by something else, so they are not used.")
+    public static let changed = KeptError("The saved steps cannot be trusted, so they are not used: the keychain is locked, or something else changed them.")
     public static let tooMany = KeptError("Only 100 saved things can be kept. Forget one first.")
     public static let moveFailed = KeptError("The saved steps could not be moved aside.")
 }

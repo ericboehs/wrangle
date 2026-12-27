@@ -2,13 +2,16 @@ import Foundation
 import Security
 import VoiceCore
 
-/// The saved steps' key: 32 random bytes in the login keychain, made and read by this app alone. Reading with
-/// kSecUseAuthenticationUIFail means a key that would need a password prompt counts as a wrong one.
+/// The saved steps' key: 32 random bytes in the login keychain, made and read by this app alone. A key that
+/// would need a password prompt (another program made it, or the keychain is locked) counts as a wrong one.
 struct KeychainKeptKey: KeptKey {
     private let service = "com.ericboehs.wrangle.voice.kept"
     private let account = "signing-key"
 
     func key(create: Bool) throws -> Data? {
+        // kSecUseAuthenticationUIFail does not stop the login keychain's password window, and the read waits behind it. This
+        // does, for the whole app, which reads nothing else there.
+        guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return nil }
         var item: CFTypeRef?
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,

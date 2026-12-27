@@ -193,7 +193,11 @@ import Testing
         let error = KeptError.changed.errorDescription ?? ""
         #expect(Replay.withoutStore("open notes", error: error) == .usual)
         #expect(Replay.withoutStore("click my avatar", error: error) == .usual)
-        for phrase in ["remember that as go to billing", "remember that", "remember this",
+        // Without the names, “show …” and “forget …” may mean anything else.
+        for phrase in ["show me the downloads", "forget the last one"] {
+            #expect(Replay.withoutStore(phrase, error: error) == .usual, "\(phrase)")
+        }
+        for phrase in ["remember that as go to billing", "remember that", "what do you remember"] {
                        "what do you remember", "show go to billing", "forget go to billing", "show my avatar"] {
             #expect(Replay.withoutStore(phrase, error: error) == .say(error), "\(phrase)")
         }

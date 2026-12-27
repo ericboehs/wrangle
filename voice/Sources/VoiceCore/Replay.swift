@@ -271,9 +271,9 @@ public enum Replay {
         command(text, knows: { kept.routine(named: $0) != nil || !kept.buttons(named: $0).isEmpty })
     }
 
-    /// Only remember, list, show and forget talk about the saved steps; everything else goes its usual way.
+    /// Only sentences that can mean nothing else say why. “Show the downloads” may be anything while the names are not known.
     public static func withoutStore(_ text: String, error: String) -> WithoutStore {
-        guard let command = command(text, knows: { _ in true }) else { return .usual }
+        guard let command = command(text, knows: { _ in false }) else { return .usual }
         if case .forgetEverything = command { return .forgetEverything }
         return .say(error)
     }

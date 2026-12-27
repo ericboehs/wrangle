@@ -228,6 +228,14 @@ public struct ClickPlace: Equatable, Sendable {
         return whole(level(target, lines: now).map(\.text), level(target, lines: was).map(\.text), hover: true)
     }
 
+    /// Positive evidence from the whole picture, not merely the absence of a second match.
+    public static func unique(_ query: String, at target: VNCBatchPoint, in lines: [OCRLine]) -> CGRect? {
+        let places = VNCSays.places(query: query, in: lines)
+        guard places.count == 1, let one = places.first else { return nil }
+        let box = CGRect(x: one.x, y: one.y, width: one.w, height: one.h)
+        return box.contains(CGPoint(x: target.x, y: target.y)) ? box : nil
+    }
+
     private static func here(_ query: String, _ target: VNCBatchPoint, _ lines: [OCRLine]) -> VNCSaysMatch? {
         VNCSays.places(query: query, in: lines).first {
             ($0.x...$0.x + $0.w).contains(target.x) && ($0.y...$0.y + $0.h).contains(target.y)

@@ -263,6 +263,25 @@ final class ClickPlaceTests: XCTestCase {
     }
     private let middle = VNCBatchPoint(x: 380, y: 40)
 
+    func testUniqueRequiresTheWordsUnderThePointerAndNowhereElse() {
+        XCTAssertNotNil(ClickPlace.unique("View", at: middle, in: strip([("View", 300)])))
+        XCTAssertNil(ClickPlace.unique("View", at: middle, in: strip([("View", 100)])))
+        XCTAssertNil(ClickPlace.unique("View", at: middle, in: strip([("View", 100), ("View", 300)])))
+        XCTAssertNil(ClickPlace.unique("View", at: middle, in: []))
+    }
+
+    func testAllChangedPixelsMustFitInsideThePreview() {
+        let before = Framebuffer(width: 500, height: 80)
+        var now = before
+        now.set(x: 20, y: 5, color: 0xFF0000)
+        now.set(x: 95, y: 70, color: 0x00FF00)
+        XCTAssertEqual(ClickEffect.differences(before, now), .init(x: 20, y: 5, width: 76, height: 66))
+        now.set(x: 300, y: 40, color: 0x000009)
+        XCTAssertEqual(ClickEffect.differences(before, now), .init(x: 20, y: 5, width: 281, height: 66))
+        XCTAssertNil(ClickEffect.differences(before, before))
+        XCTAssertNil(ClickEffect.differences(before, Framebuffer(width: 1, height: 1)))
+    }
+
     func testTheStripTellsRowsApartWithoutAccessibility() {
         func still(_ query: String?, alike: Bool, _ was: String, _ now: String) -> Bool {
             ClickPlace.stillLevel(query, alike: alike, at: middle, was: strip([(was, 100), ("View", 300)]), now: strip([(now, 100), ("View", 300)]))

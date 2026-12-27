@@ -40,8 +40,26 @@ private func risky() throws -> Plan {
     do { let r = session.heard(said("open safari", from: 2)); #expect(r.isEmpty) }
 }
 
+@Test func muteDuringWorkCorrectsTheAgent() {
+    var agent = working()
+    let effects = agent.heard(said("mute", from: 1))
+    #expect(effects == [.say("mute")])
+    let correction = agent.heard(said("start over", from: 2))
+    #expect(correction == [.say("start over")])
+}
+
+@Test func seekPlanShowsDirectionAndReportsActualDistance() throws {
+    let plan = try Plan(request: "rewind", batch: #"[{"action":"seek","seconds":-10}]"#, app: "Notes")
+    #expect(plan.startsWithPlayback)
+    #expect(plan.summary == "Skip back 10 seconds")
+    let restart = try Plan(request: "start over", batch: #"[{"action":"seek","at":0}]"#, app: "Notes")
+    #expect(restart.summary == "Seek to 0 seconds")
+    #expect(plan.report("YouTube: at start") == "YouTube: at start")
+    #expect(!Plan.handsOver(9, direct: true))
+}
+
 @Test func playbackIsLocalButPauseStillHoldsAnAgent() {
-    for word in ["pause", "play"] {
+    for word in ["pause", "play", "rewind", "skip forward 45 seconds", "mute", "unmute"] {
         var session = started()
         let effects = session.heard(said(word, from: 1))
         #expect(effects == [.act(word, answering: false)])

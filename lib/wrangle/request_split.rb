@@ -39,6 +39,9 @@ module Wrangle
       parts = gaps.zip(ends).filter_map do |(from, to, after), following|
         part = request[start...from]
         next if part.match?(TYPING) && text?(request[to...following], after)
+        next if part.match?(/\A\s*(?:skip|rewind|fast[ -]forward|go)\b.* (?:minutes?|hundred)\z/i) &&
+                request[from...to].strip.casecmp?("and") &&
+                request[to...following].match?(/\A(?:a half|.+ seconds?)[.?!]*\z/i)
 
         start = to
         part

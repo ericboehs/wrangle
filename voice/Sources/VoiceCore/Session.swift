@@ -434,7 +434,7 @@ public struct Session: Equatable, Sendable {
     }
 
     /// Whole requests of one word; any other single word is more likely noise.
-    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize", "play", "pause"]
+    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize", "play", "pause", "rewind", "mute", "unmute"]
 
     /// Two words or more, or one of `single`, and not a leftover yes or a "hold on".
     private static func request(_ words: String) -> Bool {

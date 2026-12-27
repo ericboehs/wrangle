@@ -55,6 +55,15 @@ class AgentToolTest < Minitest::Test
     [result, out, err]
   end
 
+  def test_unconfirmed_transport_click_does_not_fall_back_to_another_click
+    front = %w[Safari com.apple.Safari]
+    @run.pin(*front)
+    @answers << ["", "not confirmed", Status.new(9)]
+    assert_equal 9, run_tool("click Play", front:).first
+    assert @run.playback_pending
+    assert_equal 2, run_tool("play", front:).first
+  end
+
   def test_an_uncertain_player_press_stops_retries_even_by_click
     front = %w[Safari com.apple.Safari]
     @run.pin(*front)
@@ -69,10 +78,12 @@ class AgentToolTest < Minitest::Test
     @run.playback_pending = false
     @calls.clear
     @answers << ["", "not confirmed", Status.new(9)]
-    assert_equal 9, run_tool("pause", front:).first
+    assert_equal 9, run_tool("pause Spotify", front:).first
+    assert_equal 2, run_tool("skip forward 45 seconds", front:).first
     assert @run.playback_pending
     assert JSON.parse(@run.hand_over(held: false))["playback_pending"]
     assert_equal 2, run_tool("pause", front:).first
+    assert_equal 2, run_tool("rewind", front:).first
     assert_equal 2, run_tool("click Pause", front:).first
     assert_equal 1, @calls.size
     assert(@calls.all? { strict?(_1) && _1.include?("--require-front") })

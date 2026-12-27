@@ -798,6 +798,13 @@ why a step of the agent's failed. For a click it also says whether it was a pres
 milliseconds each stage took. Once the mouse takes over, that click and the steps after it share one line; steps that
 start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
 
+**Play and pause on this Mac.** “Pause it” pauses the player in front if it is playing, otherwise the only
+playing YouTube video, Music or Spotify. If several are playing in the background, say which: “pause YouTube”,
+“pause Music” or “pause Spotify”. “Hit play” prefers YouTube; “resume the music” chooses only between running
+music apps. Neither command opens an app, changes focus or uses the mouse. Accessibility must show an English
+Play or Pause control in the Music window or Spotify’s Playback menu. While the agent works, “pause” alone
+still holds the agent.
+
 **Select, copy and paste.** Say “select all”, “select the word budget”, “select the second paragraph” (or sentence, or
 word), then “copy”, “cut” or “paste”; “select the word budget and copy it” works too. `wrangle do --here` also takes
 `select "Main Street"`, `select the second "budget"` and `select from "Dear" to "Yours"`. In a text field the text is
@@ -1783,6 +1790,17 @@ of text with one selection. A session named in `WRANGLE_PINNED_SESSIONS` can be 
 closed, for a page whose state the task would lose.
 
 ## YouTube
+
+On this Mac, say “skip forward 45 seconds”, “rewind a minute and a half” or “skip ahead” (10 seconds).
+Voice, `wrangle do --here` and the voice agent use the watch page's seek slider, even behind another app.
+The only playing video wins; otherwise there must be just one. Relative skips round to five seconds.
+As a whole request, say “skip to 2:30”, “jump to 1:02:03”, “go to minute five” or “start over”.
+Seeking preserves playback; “play it from the beginning” also starts it. A jump too far for the bounded
+slider loop is handed off without pressing anything. An unconfirmed skip is never retried.
+
+“Mute”, “unmute” and “turn it up” or “turn it down” as single requests control that video's sound, not the
+Mac or microphone. Volume changes by 20 points, 10 for “a little” and 40 for “a lot”. Turning it up while
+muted restores the previous level.
 
 The `youtube` pi tool searches by keyword and duration, reads video details and
 chapters, searches timestamped captions, and grabs up to 16 labeled frames as a

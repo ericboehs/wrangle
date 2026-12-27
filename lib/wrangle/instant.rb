@@ -6,9 +6,11 @@ require "json"
 require_relative "errors"
 require_relative "request_split"
 require_relative "scroll_phrase"
+require_relative "seek_phrase"
 require_relative "select_phrase"
 require_relative "spoken"
 require_relative "tab_phrase"
+require_relative "video_sound"
 
 module Wrangle
   # Plain requests that need no model: "next tab", "press ctrl+s", "click Save", "type \"hi\" then press
@@ -124,6 +126,8 @@ module Wrangle
       steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
 
+      raise Never, "skip at most 10 minutes per request" if steps.sum { _1.fetch("seconds", 0).abs } > 600
+
       steps
     end
 
@@ -170,11 +174,28 @@ module Wrangle
       return unless @here && @mac
 
       case phrase
-      when "pause the video", "pause the youtube video", "pause youtube" then [{ "action" => "pause" }]
-      when "play the video", "resume the video", "play the youtube video" then [{ "action" => "play" }]
+      when "press play", "press pause", "play the youtube video" then transport_click(phrase)
+      when /\A(pause|play|resume) (the video|the youtube video|youtube|spotify|apple music|music|the music|the song)\z/
+        verb, target = Regexp.last_match.captures
+        app = case target
+              when "the video", "the youtube video", "youtube" then "YouTube"
+              when "spotify" then "Spotify"
+              when "music", "apple music" then "Music"
+              else "the music"
+              end
+        [{ "action" => verb == "pause" ? "pause" : "play", "app" => app }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
+      else SeekPhrase.read(phrase) || (video_request(phrase) if @alone)
       end
+    end
+
+    def transport_click(phrase)
+      clicked(phrase == "press pause" ? "click pause" : "click play") if @alone
+    end
+
+    def video_request(phrase)
+      SeekPhrase.absolute(phrase) || VideoSound.read(phrase)
     end
 
     def unknown(part)

@@ -292,8 +292,8 @@ module Wrangle
       when "key" then check_key(step["key"], app, bundle)
       when "type" then check_typing(step["text"], app, bundle)
       when "open" then check_open(step)
-      # The Mac tool presses nothing but the player of a YouTube page, in whichever browser window shows it.
-      when "wheel", "select", "place", "play", "pause" then nil
+      # Playback only acts on a verified YouTube player or running music app, without changing the front app.
+      when "wheel", "select", "place", "play", "pause", "seek", "mute", "unmute", "volume" then nil
       else refuse("unknown action")
       end
     end

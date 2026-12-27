@@ -99,7 +99,7 @@ private struct MusicPlayer {
         let pid = process.processIdentifier
         guard !process.isTerminated, process.bundleIdentifier == target.bundle else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        let control = menuControl(app)
+        let control = target == .music ? transport(app) : menuControl(app)
         var owner: pid_t = 0
         guard let (button, offered) = control, AXUIElementGetPid(button, &owner) == .success, owner == pid,
             NamedElements.copy(button, kAXEnabledAttribute) as? Bool == true, !process.isTerminated,
@@ -107,14 +107,32 @@ private struct MusicPlayer {
         return (button, offered)
     }
 
+    /// Music's menu can lag behind playback. The transport in its window updates immediately, even in the background.
+    private func transport(_ app: AXUIElement) -> (AXUIElement, Playback)? {
+        let copy = NamedElements.copy
+        var nodes = copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let deadline = ContinuousClock.now + .milliseconds(75)
+        for _ in 0..<300 {
+            guard let node = nodes.popLast(), ContinuousClock.now < deadline else { return nil }
+            switch copy(node, kAXRoleAttribute) as? String {
+            case kAXButtonRole:
+                guard copy(node, kAXIdentifierAttribute) as? String == "Music.miniPlayer.playbackTransportControl",
+                    let offered = Playback.transport(copy(node, kAXDescriptionAttribute) as? String) else { continue }
+                return (node, offered)
+            case "AXWebArea", kAXScrollAreaRole, kAXTableRole, kAXOutlineRole, kAXListRole, kAXSheetRole: continue
+            default: nodes += (copy(node, kAXChildrenAttribute) as? [AXUIElement] ?? []).reversed()
+            }
+        }
+        return nil
+    }
+
     private func menuControl(_ app: AXUIElement) -> (AXUIElement, Playback)? {
         let copy = NamedElements.copy
         func children(_ element: AXUIElement) -> [AXUIElement] {
             copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
         }
-        let menuName = target == .music ? "Controls" : "Playback"
         guard let bar = NamedElements.element(copy(app, kAXMenuBarAttribute)),
-            let item = children(bar).first(where: { copy($0, kAXTitleAttribute) as? String == menuName }),
+            let item = children(bar).first(where: { copy($0, kAXTitleAttribute) as? String == "Playback" }),
             let menu = children(item).first else { return nil }
         var found: (AXUIElement, Playback)?
         for entry in children(menu) {

@@ -293,7 +293,7 @@ module Wrangle
       when "type" then check_typing(step["text"], app, bundle)
       when "open" then check_open(step)
       # The Mac tool presses nothing but the player of a YouTube page, in whichever browser window shows it.
-      when "wheel", "select", "place", "play", "pause", "seek" then nil
+      when "wheel", "select", "place", "play", "pause", "seek", "mute", "unmute", "volume" then nil
       else refuse("unknown action")
       end
     end

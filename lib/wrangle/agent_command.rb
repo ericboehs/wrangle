@@ -81,8 +81,8 @@ module Wrangle
       Never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
       For browser tabs that are open use go to the second tab (up to the eighth), go to the last tab, next tab or
       previous tab, with in Safari (or another browser) after it when that is not in front.
-      For YouTube in any window use play, pause, skip forward 45 seconds or rewind 10 seconds (use their time, max 10m).
-      Never click the player or send keys. On failure or uncertainty, report and stop; never try again.
+      YouTube in any window: play, pause, skip forward 45 seconds, rewind 10 seconds (their time, max 10m), mute,
+      unmute, turn it up/down. Never click or key the player. If uncertain or failed, report and stop; never retry.
       Scroll as far as the user meant: scroll up a little, scroll down (most of the window), scroll down half a page,
       two pages or a lot, scroll to the top or bottom.
       Click only by text: click "exact words" as the picture shows them; a few of them on one line are enough. The user

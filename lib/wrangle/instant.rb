@@ -10,6 +10,7 @@ require_relative "seek_phrase"
 require_relative "select_phrase"
 require_relative "spoken"
 require_relative "tab_phrase"
+require_relative "video_sound"
 
 module Wrangle
   # Plain requests that need no model: "next tab", "press ctrl+s", "click Save", "type \"hi\" then press
@@ -182,7 +183,7 @@ module Wrangle
       when "play the video", "resume the video", "play the youtube video" then [{ "action" => "play" }]
       when "pause", "pause it", "pause that", "pause this", "hit pause" then [{ "action" => "pause" }] if @alone
       when "play", "play it", "hit play" then [{ "action" => "play" }] if @alone
-      else SeekPhrase.read(phrase)
+      else SeekPhrase.read(phrase) || (VideoSound.read(phrase) if @alone)
       end
     end
 

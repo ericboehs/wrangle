@@ -1789,6 +1789,10 @@ Voice, `wrangle do --here` and the voice agent use the watch page's seek slider,
 The only playing video wins; otherwise there must be just one. Skips round to five seconds, up to ten minutes
 per request. An unconfirmed skip is never retried.
 
+“Mute”, “unmute” and “turn it up” or “turn it down” as single requests control that video's sound, not the
+Mac or microphone. Volume changes by 20 points, 10 for “a little” and 40 for “a lot”. Turning it up while
+muted restores the previous level.
+
 The `youtube` pi tool searches by keyword and duration, reads video details and
 chapters, searches timestamped captions, and grabs up to 16 labeled frames as a
 contact sheet without opening a browser. It needs `yt-dlp` and `ffmpeg` on PATH

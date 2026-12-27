@@ -13,6 +13,7 @@ public enum LocalPart: Equatable, Sendable {
     case place(Placement, number: Int)
     case playback(Playback)
     case seek(seconds: Int)
+    case videoSound(VideoSound)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -125,6 +126,11 @@ public enum LocalBatch {
                 guard item.count == 1 else { throw VNCUsageError("play and pause take no arguments") }
                 try flush(before: index + 1)
                 parts.append(.playback(action))
+                continue
+            }
+            if let sound = try VideoSound.parse(item) {
+                guard list.count == 1 else { throw VNCUsageError("video sound must be a single step") }
+                parts.append(.videoSound(sound))
                 continue
             }
             if item["action"] as? String == "seek" {

@@ -160,7 +160,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place, .playback, .seek:
+        case .steps, .wheel, .select, .place, .playback, .seek, .videoSound:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -206,6 +206,10 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
+            case .videoSound(let sound):
+                if expected == 0 { expected = frontmost() }
+                let status = try await YouTube.sound(sound)
+                if status != 0 { return status }
             case .seek(let seconds):
                 if expected == 0 { expected = frontmost() }
                 let status = try await YouTube.seek(seconds)
@@ -239,7 +243,7 @@ enum ThisMac {
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
                 switch parts.last {
-                case .playback, .seek: break
+                case .playback, .seek, .videoSound: break
                 default: throw error
                 }
                 WrangleVNC.output.err("no picture: \(error)")

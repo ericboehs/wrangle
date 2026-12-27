@@ -429,6 +429,10 @@ class InstantTest < Minitest::Test
     assert_equal [%w[key super+1]], here.call("first tab")
     assert_equal [%w[key super+8]], here.call("go to the eighth tab")
     ["go to the last tab", "switch to the last tab"].each { assert_equal [%w[key super+9]], here.call(_1), _1 }
+    ["go back one tab", "jump over one tab", "go two tab", "you close this tab",
+     "did you go to the next tab"].each do |request|
+      assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new(here: true).steps(request) }
+    end
     ["last tab", "previous tab", "go to the previous tab", "You go to the previous tab.", "go the previous tab",
      "You go back to the previous tab", "Can you go to the previous tab?"].each do |request|
       assert_equal [%w[key ctrl+shift+Tab]], here.call(request), request

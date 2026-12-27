@@ -142,6 +142,14 @@ module Wrangle
       halt("Stopped")
     end
 
+    # What the user says while it works is about the window they look at by then, as a new request would be: the run may
+    # act there too. An app that comes to the front by itself, with nothing said, still ends the step.
+    def correct(text)
+      name, bundle = @front.call
+      @run.pin(name, bundle.to_s) unless name.to_s.empty? || @run.pins.include?([name, bundle.to_s])
+      super
+    end
+
     def halt(reason)
       @failure ||= reason
       @request[:halted] = true

@@ -22,10 +22,11 @@ public enum Playback: String, Sendable {
     /// Which of the players found is meant, by what each offers. One that plays is what "pause" is about, however many
     /// others are paused; which of several to start, or of several that play to pause, nobody said. The choice may
     /// already be as wanted: then there is nothing to press.
-    public static func choose(_ action: Playback, among offered: [Playback]) -> Int? {
-        guard action == .pause else { return offered.count == 1 ? 0 : nil }
+    /// `all`: there are no others. Without that only a video that is seen to play can be meant.
+    public static func choose(_ action: Playback, among offered: [Playback], all: Bool = true) -> Int? {
+        guard action == .pause else { return all && offered.count == 1 ? 0 : nil }
         let playing = offered.indices.filter { offered[$0] == .pause }
-        return playing.isEmpty ? offered.indices.first : playing.count == 1 ? playing[0] : nil
+        return playing.isEmpty ? (all ? offered.indices.first : nil) : playing.count == 1 ? playing[0] : nil
     }
 
     public static func watchPage(_ url: URL) -> Bool {

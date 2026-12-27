@@ -38,6 +38,9 @@ final class PlaybackTests: XCTestCase {
         XCTAssertNil(Playback.choose(.play, among: [.play, .play]))
         XCTAssertNil(Playback.choose(.play, among: [.pause, .play]))
         XCTAssertNil(Playback.choose(.play, among: []))
+        XCTAssertNil(Playback.choose(.play, among: [.play], all: false))
+        XCTAssertNil(Playback.choose(.pause, among: [.play], all: false))
+        XCTAssertEqual(Playback.choose(.pause, among: [.play, .pause], all: false), 1)
     }
 
     func testPlaybackIsASeparateStepEvenWhenGuarded() throws {

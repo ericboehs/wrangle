@@ -131,6 +131,23 @@ class AgentSessionTest < Minitest::Test
                    "playback_pending" => false }, given)
   end
 
+  # He clicked another window and spoke on: that is where he means now. With nothing said it stays out of bounds.
+  def test_what_is_said_on_the_way_may_be_about_another_window
+    front = %w[Safari com.apple.Safari]
+    session = Wrangle::AgentSession.new(binary: @fake, front: -> { front })
+    session.instance_variable_set(:@dir, @dir)
+    session.define_singleton_method(:to_pi) { |**| nil }
+    session.send(:fresh, %w[Botsun com.ericboehs.botsun], "hit play")
+    run = session.instance_variable_get(:@run)
+    guard = -> { Wrangle::AgentGuard.new(front:, spoken: run.said, run:, asks: true) }
+    assert_raises(Wrangle::AgentGuard::Refused) { guard.call.look }
+    2.times { session.send(:correct, "hit play") }
+    assert_equal [%w[Botsun com.ericboehs.botsun], front], run.pins
+    assert_includes guard.call.look, "Safari"
+    front = %w[Mail com.apple.mail]
+    assert_raises(Wrangle::AgentGuard::Refused) { guard.call.look }
+  end
+
   # The names that sound like the words are the agent's to weigh; the user never said them.
   def test_names_that_sound_alike_go_along_as_data
     session({ type: "request", text: "click rows", app: "Notes", sounds: ["Rose", "Rh\nos", 3, "x" * 90] },

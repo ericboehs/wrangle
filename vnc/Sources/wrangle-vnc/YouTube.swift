@@ -65,19 +65,22 @@ enum YouTube {
         }
     }
 
-    /// The one page a window shows. Only what is around it is walked, so this is quick on any page.
-    private static func page(in window: AXUIElement) -> (AXUIElement, URL)? {
+    /// A window that did not answer in time, or shows a sheet or two players: who knows what plays in it.
+    private struct Unread: Error {}
+
+    /// The watch page a window shows, nil when it shows none. Only what is around it is walked, so this is quick on any page.
+    private static func page(in window: AXUIElement) throws -> (AXUIElement, URL)? {
         let deadline = ContinuousClock.now + .milliseconds(250)
         var found: (AXUIElement, URL)?
         var stack = [window]
         var remaining = 1500
         while let element = stack.popLast() {
             guard remaining > 0, ContinuousClock.now < deadline, let node = Node(element),
-                node.role != kAXSheetRole, node.role != "AXDialog" else { return nil }
+                node.role != kAXSheetRole, node.role != "AXDialog" else { throw Unread() }
             remaining -= 1
             guard node.role == "AXWebArea" else { stack += node.children; continue }
-            guard found == nil, let url = NamedElements.copy(element, kAXURLAttribute) as? URL, Playback.watchPage(url)
-            else { return nil }
+            guard let url = NamedElements.copy(element, kAXURLAttribute) as? URL, Playback.watchPage(url) else { continue }
+            guard found == nil else { throw Unread() }
             found = (element, url)
         }
         return found
@@ -85,9 +88,9 @@ enum YouTube {
 
     /// The browser's own search, as VoiceOver uses it: a page with its comments has thousands of elements to walk.
     /// It looks into embedded documents too, so a second player anywhere is seen, and `current` tells whose it is.
-    private static func find(in window: AXUIElement, of app: AXUIElement) -> Player? {
+    private static func find(in window: AXUIElement, of app: AXUIElement) throws -> Player? {
         guard NamedElements.copy(window, kAXRoleAttribute) as? String == kAXWindowRole,
-            let (page, url) = page(in: window) else { return nil }
+            let (page, url) = try page(in: window) else { return nil }
         let limit = 20
         var player: Player?
         for text in Playback.searches {
@@ -96,10 +99,10 @@ enum YouTube {
                                         "AXSearchText": text, "AXResultsLimit": limit]
             guard AXUIElementCopyParameterizedAttributeValue(page, "AXUIElementsForSearchPredicate" as CFString,
                                                              query as CFDictionary, &value) == .success,
-                let buttons = value as? [AXUIElement], buttons.count < limit else { return nil }
+                let buttons = value as? [AXUIElement], buttons.count < limit else { throw Unread() }
             for button in buttons {
                 guard let offered = Node(button)?.offered, player.map({ !CFEqual($0.button, button) }) ?? true else { continue }
-                guard player == nil else { return nil }
+                guard player == nil else { throw Unread() }
                 player = Player(app: app, window: window, page: page, button: button, url: url, offered: offered)
             }
         }
@@ -107,17 +110,21 @@ enum YouTube {
     }
 
     /// The players in all windows of the browsers that run. A tab that is not shown has none.
-    private static func everywhere() -> [Player] {
+    /// `all`: every window was read, so nothing plays that is not among them.
+    private static func everywhere() -> (players: [Player], all: Bool) {
         let deadline = ContinuousClock.now + .seconds(1)
         var players: [Player] = []
+        var all = true
         for browser in NSWorkspace.shared.runningApplications where Browsers.isKnown(browser.bundleIdentifier) {
             let app = AXUIElementCreateApplication(browser.processIdentifier)
-            for window in NamedElements.copy(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
-                guard ContinuousClock.now < deadline else { return players }
-                if let player = find(in: window, of: app) { players.append(player) }
+            guard ContinuousClock.now < deadline else { return (players, false) }
+            guard let windows = NamedElements.copy(app, kAXWindowsAttribute) as? [AXUIElement] else { all = false; continue }
+            for window in windows {
+                guard ContinuousClock.now < deadline else { return (players, false) }
+                do { if let player = try find(in: window, of: app) { players.append(player) } } catch { all = false }
             }
         }
-        return players
+        return (players, all)
     }
 
     enum Outcome { case done, nothingPressed, unconfirmed }
@@ -129,13 +136,14 @@ enum YouTube {
         guard !ThisMac.checkOnly, SystemDialogs.find(front: pid) == nil, ThisMac.menuWindows().isEmpty else { return .nothingPressed }
         let app = AXUIElementCreateApplication(pid)
         let here = Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
-            ? NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)).flatMap { find(in: $0, of: app) } : nil
+            ? NamedElements.element(NamedElements.copy(app, kAXFocusedWindowAttribute)).flatMap { try? find(in: $0, of: app) } : nil
         var players = here.map { [$0] } ?? []
         var chosen = Playback.choose(action, among: players.map(\.offered))
         // Not in the window in front, or paused there already: another one may be the one that is heard.
         if here == nil || (action == .pause && here?.offered == .play) {
-            players = everywhere()
-            chosen = Playback.choose(action, among: players.map(\.offered))
+            let found = everywhere()
+            players = found.players
+            chosen = Playback.choose(action, among: players.map(\.offered), all: found.all)
         }
         guard let chosen else { return .nothingPressed }
         let player = players[chosen]

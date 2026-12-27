@@ -127,7 +127,8 @@ class AgentSessionTest < Minitest::Test
     session.send(:fresh, %w[Mail com.apple.mail], "type hello")
     given = JSON.parse(session.instance_variable_get(:@run).hand_over(held: false))
     assert_equal({ "said" => "type hello", "pins" => [%w[Mail com.apple.mail]], "selected" => nil, "pending" => nil,
-                   "approved" => nil, "asks" => true, "held" => false, "menu" => false, "unproven" => nil }, given)
+                   "approved" => nil, "asks" => true, "held" => false, "menu" => false, "unproven" => nil,
+                   "playback_pending" => false }, given)
   end
 
   # The names that sound like the words are the agent's to weigh; the user never said them.

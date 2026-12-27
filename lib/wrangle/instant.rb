@@ -164,8 +164,17 @@ module Wrangle
 
     def part_steps(part)
       phrase = part.downcase.delete_suffix(".").squeeze(" ")
-      tab(phrase) || named_key(phrase) || placed(phrase) || pressed(phrase) || typed(part) || clicked(part) ||
-        selected(part) || hidden(part) || opened(part.delete_suffix(".")) || unknown(part)
+      playback(phrase) || tab(phrase) || named_key(phrase) || placed(phrase) || pressed(phrase) || typed(part) ||
+        clicked(part) || selected(part) || hidden(part) || opened(part.delete_suffix(".")) || unknown(part)
+    end
+
+    def playback(phrase)
+      return unless @here && @mac
+
+      case phrase
+      when /\A(?:pause(?: it| the video)?|hit pause)\z/ then [{ "action" => "pause" }]
+      when /\A(?:play(?: it| the video)?|hit play|resume the video)\z/ then [{ "action" => "play" }]
+      end
     end
 
     def unknown(part)

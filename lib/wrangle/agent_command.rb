@@ -81,6 +81,8 @@ module Wrangle
       Never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
       For browser tabs that are open use go to the second tab (up to the eighth), go to the last tab, next tab or
       previous tab, with in Safari (or another browser) after it when that is not in front.
+      On a YouTube watch page prefer the play or pause step to clicking the player's button. If a press could not
+      be confirmed, report that and stop; never try again, even by clicking or using a shortcut.
       Scroll as far as the user meant: scroll up a little, scroll down (most of the window), scroll down half a page,
       two pages or a lot, scroll to the top or bottom.
       Click only by text: click "exact words" as the picture shows them; a few of them on one line are enough. The user

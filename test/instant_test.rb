@@ -14,6 +14,22 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_playback_is_a_whole_local_mac_phrase
+    rules = Wrangle::Instant.new(here: true)
+    { "pause" => ["pause", "pause it", "pause the video", "hit pause"],
+      "play" => ["play", "hit play", "play it", "play the video", "resume the video"] }.each do |action, phrases|
+      phrases.each do |phrase|
+        assert_equal [{ "action" => action }], rules.steps("Okay, could you #{phrase.capitalize}, please?")
+        refused(phrase)
+      end
+    end
+    ["play some jazz", "play the next video", "play Hackintosh", "pause the agent", "resume"].each do |phrase|
+      assert_raises(Wrangle::Instant::NotUnderstood) { rules.steps(phrase) }
+    end
+    assert_equal [{ "action" => "type", "text" => "pause" }], rules.steps("type pause")
+    assert_raises(Wrangle::Instant::NotUnderstood) { Wrangle::Instant.new(here: true, linux: true).steps("play") }
+  end
+
   def test_the_front_window_is_placed_by_plain_words
     rules = Wrangle::Instant.new(here: true)
     { "Awesome. Can you put that as the top half of my screen?" => "top-half", "left half" => "left-half",

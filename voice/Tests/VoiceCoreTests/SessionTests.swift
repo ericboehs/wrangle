@@ -40,6 +40,19 @@ private func risky() throws -> Plan {
     do { let r = session.heard(said("open safari", from: 2)); #expect(r.isEmpty) }
 }
 
+@Test func playbackIsLocalButPauseStillHoldsAnAgent() {
+    for word in ["pause", "play"] {
+        var session = started()
+        let effects = session.heard(said(word, from: 1))
+        #expect(effects == [.act(word, answering: false)])
+    }
+    var agent = working()
+    let effects = agent.heard(said("Pause, please.", from: 1))
+    #expect(effects == [.hold])
+    let correction = agent.heard(said("pause the video", from: 2))
+    #expect(correction == [.say("pause the video")])
+}
+
 @Test func eachSentenceIsActedOnAndStrayWordsAreDropped() {
     var session = started()
     do { let r = session.heard(said("Safari.", from: 1)); #expect(r.isEmpty) }

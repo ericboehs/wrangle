@@ -153,7 +153,7 @@ module Wrangle
     # The Mac tool failed or refused: say why, and give the call's exit status, never zero.
     def not_done(step, err, code)
       warn(err)
-      how_to_choose(step) if code == UNFOUND
+      how_to_choose(step) if code == UNFOUND && step["action"] == "click"
       # 4 means a question is waiting; with no Ask line there is none, so it is a plain failure.
       code.nil? || code == ASK ? 1 : code
     end
@@ -165,6 +165,14 @@ module Wrangle
     end
 
     def mac(guard, checked, approved)
+      playback = %w[play pause].include?(checked.step["action"])
+      @run.playback_pending = true if playback
+      err, status = send_step(guard, checked, approved)
+      @run.playback_pending = false if playback && (status.success? || status.exitstatus == UNFOUND)
+      [err, status]
+    end
+
+    def send_step(guard, checked, approved)
       waive = Array(approved).flat_map { ["--allow-ask", _1] }
       batch = ["--batch", JSON.generate([checked.step]), "--shot", @shot]
       said = said(guard, checked, waive)
@@ -184,6 +192,7 @@ module Wrangle
 
     # A question and its yes last for one call only: whatever happens, both are gone afterwards.
     def take_pending(from)
+      refuse("the last player press was not confirmed; report it and stop") if @run.playback_pending
       pending = @run.take_pending
       return unless from
       return pending if pending && pending["from"] == from

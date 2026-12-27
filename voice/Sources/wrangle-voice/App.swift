@@ -768,6 +768,12 @@ final class App: NSObject {
                     return
                 }
             }
+            // As for a request without a local plan, offer the agent only when no press was attempted.
+            if status == Plan.unfound, plan.startsWithPlayback, agent != nil, !direct, !dry, allowing.isEmpty,
+               plan.said == brief(plan.said, lines: 3, characters: 300), session.ask(.offer(plan.said, app: plan.app)) {
+                putQuestion("Ask the agent?", detail: "“\(plan.said)”\nIt looks at \(plan.app) and acts there.")
+                return
+            }
             // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
             if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")

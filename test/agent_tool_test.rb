@@ -55,6 +55,21 @@ class AgentToolTest < Minitest::Test
     [result, out, err]
   end
 
+  def test_an_uncertain_player_press_stops_retries_even_by_click
+    front = %w[Safari com.apple.Safari]
+    @run.pin(*front)
+    @answers << ["", "no player", Status.new(7)] << ["", "not confirmed", Status.new(5)]
+    assert_equal 7, run_tool("play", front:).first
+    refute @run.playback_pending
+    assert_equal 5, run_tool("pause", front:).first
+    assert @run.playback_pending
+    assert JSON.parse(@run.hand_over(held: false))["playback_pending"]
+    assert_equal 2, run_tool("pause", front:).first
+    assert_equal 2, run_tool("click Pause", front:).first
+    assert_equal 2, @calls.size
+    assert(@calls.all? { strict?(_1) && _1.include?("--require-front") })
+  end
+
   # this-mac has no check-only for an address: it is asked about on the guard's word, and still runs after a yes.
   def test_an_address_is_asked_about_without_a_check_only_run_and_runs_after_a_yes
     request = "open https://example.org/?q=1"

@@ -187,7 +187,7 @@ public struct Session: Equatable, Sendable {
         case .working(.agent):
             if Session.stops(words) { return stop(.agent) }
             // "Wait" keeps the agent held until the next sentence.
-            userPaused = Session.isWait(words)
+            userPaused = Session.holdsAgent(words)
             if userPaused { return sync() }
             // A yes to a question that is gone is never passed on as a correction.
             guard !Session.isYes(words) else { return sync() }
@@ -223,7 +223,7 @@ public struct Session: Equatable, Sendable {
         }
         guard !words.isEmpty else { return [] }
         // "Wait" is no answer: the question stays, and if it lapses the agent is still held.
-        userPaused = Session.isWait(words)
+        userPaused = work == .agent ? Session.holdsAgent(words) : Session.isWait(words)
         if userPaused { return [] }
         if approves(sentence, shown: shown, until: until) {
             if echoFree || sound == .quiet { return resolve(ask, yes: true, work: work) }
@@ -416,7 +416,7 @@ public struct Session: Equatable, Sendable {
     }
 
     /// Whole requests of one word; any other single word is more likely noise.
-    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize"]
+    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize", "play", "pause"]
 
     /// Two words or more, or one of `single`, and not a leftover yes or a "hold on".
     private static func request(_ words: String) -> Bool {
@@ -435,6 +435,11 @@ public struct Session: Equatable, Sendable {
         guard words.split(separator: " ").count <= 10 else { return false }
         let media = /\bstop (?:(?:the|my|this|that|all|current|screen|voice|video|audio|playing|recording|listening to) )*(?:music|songs?|tracks?|playlist|album|podcast|radio|audio|sound|videos?|movie|film|episode|playback|playing|recording|stream|streaming|timers?|alarms?|stopwatch|countdown|spotify|youtube)\b/
         return words.replacing(media, with: " ").split(separator: " ").contains("stop")
+    }
+
+    /// Bare “pause” is a playback request only when the agent isn't working.
+    private static func holdsAgent(_ words: String) -> Bool {
+        isWait(words) || words.wholeMatch(of: /(?:(?:please|hey|ok|okay|now|just|um|uh) )*pause(?: please)?/) != nil
     }
 
     /// Nothing but "wait" or "hold on": neither a stop nor a correction.

@@ -22,6 +22,14 @@ class AgentGuardTest < Minitest::Test
     assert_match(/\ANothing was done: .*Say it as one of/, error.message)
   end
 
+  def test_playback_stays_strict_and_pinned_to_a_browser
+    args = arguments("play then pause", %w[Safari com.apple.Safari])
+    assert_includes args, "--require-front"
+    assert_includes args, "--refuse-text"
+    assert_equal [{ "action" => "play" }, { "action" => "pause" }], JSON.parse(args.last)
+    blocked("play", %w[Safari com.example.other])
+  end
+
   def test_a_click_on_one_of_several_is_judged_by_its_own_words
     batch = JSON.parse(arguments('click the second "Add to cart"').last)
     assert_equal({ "action" => "click", "says" => "Add to cart", "number" => 2, "wait" => 0.2 }, batch.first)

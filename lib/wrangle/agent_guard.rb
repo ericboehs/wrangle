@@ -290,12 +290,10 @@ module Wrangle
         check_click(step, finder?(app, bundle))
         check_ai_click(step, app, bundle)
       when "key" then check_key(step["key"], app, bundle)
-      when "type"
-        ask("a newline may send in #{app}") if newline?(step["text"]) && !return_ok?(app, bundle)
-        ask("a tab may change focus or submit") if step["text"].include?("\t")
-        ask("this looks like a secret you did not say") if unsaid_secret?(step["text"])
-        ask("typing may pick in the menu a right click opened") if @run&.menu
+      when "type" then check_typing(step["text"], app, bundle)
       when "open" then check_open(step)
+      when "play", "pause"
+        refuse("playback requires a browser") unless bundle.to_s.empty? || BROWSERS.include?(normalize(bundle))
       when "wheel", "select", "place" then nil
       else refuse("unknown action")
       end

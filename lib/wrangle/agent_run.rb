@@ -12,14 +12,15 @@ module Wrangle
     # Set for a tool that was started with both pipes.
     PIPES = "WRANGLE_AGENT_PIPES"
 
-    attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven
+    attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven, :playback_pending
     attr_writer :approved
 
     # pins: [name, bundle id] pairs. selected: "all", "text" or nil. asks: someone is there to say yes.
     # menu: the last click was a right click, so the next one may pick in a menu that a page draws.
     # unproven: the name last pressed without the mouse with nothing to show for it.
     def initialize(said: "", pins: [], selected: nil, pending: nil, approved: nil, asks: false, held: false,
-                   menu: false, unproven: nil, input: nil, report: nil) # rubocop:disable Metrics/ParameterLists
+                   menu: false, unproven: nil, playback_pending: false,
+                   input: nil, report: nil) # rubocop:disable Metrics/ParameterLists
       @said = said
       @pins = pins
       @selected = selected
@@ -29,6 +30,7 @@ module Wrangle
       @held = held
       @menu = menu
       @unproven = unproven
+      @playback_pending = playback_pending
       @input = input
       @report = report
     end
@@ -49,7 +51,8 @@ module Wrangle
 
     # For the tool about to start. A question and its yes are for one call only, so both are gone afterwards.
     def hand_over(held:)
-      line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:, menu:, unproven:)
+      line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:, menu:, unproven:,
+                           playback_pending:)
       @pending = @approved = nil
       line
     end
@@ -64,6 +67,7 @@ module Wrangle
         @drawing = change["drawing"] if change.key?("drawing")
         @menu = change["menu"] if change.key?("menu")
         @unproven = change["unproven"] if change.key?("unproven")
+        @playback_pending = change["playback_pending"] if change.key?("playback_pending")
       rescue JSON::ParserError
         next
       end
@@ -120,6 +124,12 @@ module Wrangle
     def unproven=(name)
       @unproven = name
       tell(unproven: name)
+    end
+
+    # A player press toggles. Until confirmed (or known not sent), even a new tool call must not retry it.
+    def playback_pending=(pending)
+      @playback_pending = pending
+      tell(playback_pending: pending)
     end
 
     def ask(pending)

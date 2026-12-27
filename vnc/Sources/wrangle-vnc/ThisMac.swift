@@ -160,7 +160,7 @@ enum ThisMac {
             if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
         }
         switch parts[0] {
-        case .steps, .wheel, .select, .place:
+        case .steps, .wheel, .select, .place, .playback:
             guard app != nil || front else {
                 throw VNCUsageError("say which app: --app NAME, or --front for the one in front")
             }
@@ -206,6 +206,12 @@ enum ThisMac {
                     return 1
                 }
             case .hideApp(let name): try await hide(app: name)
+            case .playback(let action):
+                if expected == 0 { expected = frontmost() }
+                guard !nativeMenu().open, try await YouTube.perform(action) else {
+                    WrangleVNC.output.err("No unique YouTube player in the front page; nothing pressed")
+                    return index == 0 ? LocalBatch.unfound : 1
+                }
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }
                 try await place(to)

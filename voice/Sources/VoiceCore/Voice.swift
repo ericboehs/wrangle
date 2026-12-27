@@ -55,6 +55,7 @@ public struct Plan: Equatable, Sendable {
                 let verb = button == "right" ? "Right-click" : count == 2 ? "Double-click" : "Click"
                 let which = number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
                 return "\(verb) \(which)“\(says ?? "")”"
+            case "play", "pause": return "\(action.capitalized) the video"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
             case "place":
@@ -125,6 +126,7 @@ public struct Plan: Equatable, Sendable {
     public let said, bundle: String
     /// The one app to open, when that is all there is to do.
     private let appAlone: String?
+    public let startsWithPlayback: Bool
     public let risky: Bool
     /// It pastes, so what is on the clipboard matters.
     public let pastes: Bool
@@ -255,6 +257,7 @@ public struct Plan: Equatable, Sendable {
         self.batch = batch
         self.app = app
         summary = steps.map(\.words).joined(separator: "\n")
+        startsWithPlayback = ["play", "pause"].contains(steps[0].action)
         var front = Risk.App(name: app, bundle: bundle)
         var risky = false, pasting = false, unpasted = false
         for step in steps {

@@ -11,6 +11,7 @@ public enum LocalPart: Equatable, Sendable {
     case wheel(WheelMove, by: Double?, number: Int)
     case select(TextSelection, number: Int)
     case place(Placement, number: Int)
+    case playback(Playback)
     /// Steps up to the next opening, and the number of the first one in the whole request.
     case steps([VNCBatchStep], first: Int)
 }
@@ -115,6 +116,12 @@ public enum LocalBatch {
             pending = []
         }
         for (index, item) in list.enumerated() {
+            if let action = (item["action"] as? String).flatMap(Playback.init) {
+                guard item.count == 1 else { throw VNCUsageError("play and pause take no arguments") }
+                try flush(before: index + 1)
+                parts.append(.playback(action))
+                continue
+            }
             if item["action"] as? String == "wheel" {
                 try flush(before: index + 1)
                 guard let to = (item["to"] as? String).flatMap(WheelMove.init) else {

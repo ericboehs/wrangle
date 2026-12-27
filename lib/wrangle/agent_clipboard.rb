@@ -12,6 +12,13 @@ module Wrangle
       selection or right after select all, unless they asked for it (they are shown it first).
     TEXT
 
+    def check_typing(text, app, bundle)
+      ask("a newline may send in #{app}") if newline?(text) && !return_ok?(app, bundle)
+      ask("a tab may change focus or submit") if text.include?("\t")
+      ask("this looks like a secret you did not say") if unsaid_secret?(text)
+      ask("typing may pick in the menu a right click opened") if @run&.menu
+    end
+
     # Select all, then Delete or typed text, replaces a whole document, and Notes saves it at once. Across calls too.
     # "text": only what a select step chose, which the user asked to cut or paste over when they asked for that.
     def check_selection(step)

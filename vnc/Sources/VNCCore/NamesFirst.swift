@@ -312,7 +312,8 @@ public enum NamesFirst {
     /// Why what is drawn on the control does not settle it, or nil. The name does not prove what it shows: a link called
     /// "Next" may read "Delete account". `lines`: the text of `picture`; `box`: the control in it, in pixels.
     public static func doubts(_ query: String, lines: [OCRLine], picture: Framebuffer, box: CGRect, scale: Double,
-                              wordless: Bool, labelPoint: CGPoint? = nil, requiresWhole: Bool = false) -> NamesDecline? {
+                              wordless: Bool, labelPoint: CGPoint? = nil, requiresWhole: Bool = false,
+                              numberedLink: Bool = false) -> NamesDecline? {
         guard !ClickEffect.isBlank(box, in: picture) else { return .covered }
         if let point = labelPoint {
             guard NamedTree.unsaid(query, in: visible(lines, on: box), strict: false) == nil else { return .risky }
@@ -322,7 +323,7 @@ public enum NamesFirst {
             else { return .unread }
         }
         let icon = !requiresWhole && wordless && max(box.width, box.height) <= 64 * scale && box.width <= box.height * 1.5
-        guard let read = text(of: lines, on: box, slack: 3 * scale, icon: icon) else { return .unread }
+        guard let read = text(of: lines, on: box, slack: 3 * scale, icon: icon, linkNumber: numberedLink ? query : nil) else { return .unread }
         guard !read.isEmpty else { return icon ? nil : .unread }
         let texts = read.map(\.text)
         guard NamedTree.unsaid(query, in: texts + [texts.joined(separator: " ")], strict: false) == nil else { return .risky }
@@ -388,7 +389,8 @@ public enum NamesFirst {
 
     /// The words on the control. One line may go on to what is beside it. Nil when it is not clear whether a word is on it,
     /// or what it is.
-    static func text(of lines: [OCRLine], on box: CGRect, slack: Double, icon: Bool = false) -> [OCRLine]? {
+    static func text(of lines: [OCRLine], on box: CGRect, slack: Double, icon: Bool = false,
+                     linkNumber: String? = nil) -> [OCRLine]? {
         let on = box.insetBy(dx: -slack, dy: -slack)
         var found: [OCRLine] = []
         for line in lines {
@@ -411,7 +413,15 @@ public enum NamesFirst {
             }
             let tokens = line.text.split(whereSeparator: \.isWhitespace).map(String.init)
             var words: [(text: String, boxes: [OCRWord])] = []
-            for (token, boxes) in zip(tokens, VNCSays.tokenWordBoxes(line: line)) {
+            let groups = VNCSays.tokenWordBoxes(line: line)
+            for (i, token) in tokens.enumerated() {
+                let boxes = groups[i]
+                // Vision reads “ago | 82 comments” without a word box for the separator.
+                // Only disregard it between a proven neighbour and the named number.
+                if boxes.isEmpty, token == "|", let linkNumber, i > 0, i + 1 < tokens.count,
+                    tokens[i + 1] == linkNumber, let left = groups[i - 1].last, let right = groups[i + 1].first,
+                    Double(left.x + left.w) < on.minX, Double(right.x) >= on.minX,
+                    box.contains(CGPoint(x: right.x + right.w / 2, y: right.y + right.h / 2)) { continue }
                 guard !boxes.isEmpty else { return nil }
                 let all = VNCSays.unionBox(boxes, line: line)
                 let word = CGRect(x: all.x, y: all.y, width: max(1, all.w), height: max(1, all.h))

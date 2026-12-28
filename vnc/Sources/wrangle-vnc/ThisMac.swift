@@ -994,14 +994,15 @@ enum ThisMac {
         var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
 
         /// The text of the small part, once nothing about it is in doubt.
-        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil) async throws -> [OCRLine] {
+        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil, numberAddress: URL? = nil) async throws -> [OCRLine] {
             let picture = strip.cropped(to: part)
             // Text that cannot be read is no refusal: the other way reads it anew.
             let inside = (resized ?? box).offsetBy(dx: -Double(small.x), dy: -Double(small.y))
             guard let crop = requiresWhole ? NamesFirst.isolated(inside, in: picture) : picture,
                 let lines = try? await WrangleVNC.recognizeText(crop) else { throw NamesDecline.unread }
             if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale,
-                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole) {
+                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole,
+                                           numberedLink: numberAddress.map { LinkHover.safe(lines.map(\.text), address: $0, strict: strict) } ?? false) {
                 guard let link, resized == nil,
                     LinkHover.canReuse(why, query: query, was: self.lines, now: lines, address: link.address, strict: strict,
                                        box: box.offsetBy(dx: 0, dy: -Double(self.strip.y)), scale: scale,
@@ -1176,7 +1177,12 @@ enum ThisMac {
                         labelPoint: target.requiresLabel || target.requiresWhole ? label : nil,
                         box: box, small: areas.small, strip: areas.strip, first: strip)
         let lines: [OCRLine]
-        do { lines = try await now.read(strip) } catch where picked.beside != nil {
+        // Only on the initial reading. Hover still needs either the ordinary
+        // reread or a pinned link with nothing but its own decoration changed.
+        let numberedLink = !target.requiresWhole && !target.wordless && !query.isEmpty && query.allSatisfy(\.isNumber)
+            && role(picked.control) == "AXLink"
+        let address = numberedLink ? attribute(picked.control, kAXURLAttribute) as? URL : nil
+        do { lines = try await now.read(strip, numberAddress: address) } catch where picked.beside != nil {
             throw NamesDecline.competing
         } catch NamesDecline.unread where target.requiresWhole {
             throw NamesDecline.contested

@@ -40,6 +40,44 @@ final class LinkHoverTests: XCTestCase {
         XCTAssertFalse(reuse(.otherWords, now))
     }
 
+    func testSafariCommentCountAfterUnboxedSeparator() {
+        let link = CGRect(x: 176, y: 70, width: 130, height: 22)
+        let words = [("cow", 0, 37), ("4", 39, 16), ("hours", 58, 58), ("ago", 118, 40),
+                     ("82", 173, 29), ("comments", 205, 103)].map {
+            OCRWord(text: $0.0, confidence: 1, x: $0.1, y: 73, w: $0.2, h: 21)
+        }
+        var line = OCRLine(text: "cow 4 hours ago | 82 comments", confidence: 1, x: 0, y: 71, w: 308, h: 24, words: words)
+        func read() -> [String]? {
+            NamesFirst.text(of: [line], on: link, slack: 6, linkNumber: "82")?.map(\.text)
+        }
+        XCTAssertNil(NamesFirst.text(of: [line], on: link, slack: 6))
+        XCTAssertEqual(read(), ["82 comments"])
+        var before = Framebuffer(width: 900, height: 162)
+        for x in [597, 609, 630] { before.set(x: x, y: 80, color: 0x828282) }
+        let crop = before.cropped(to: .init(x: 418, y: 0, width: 482, height: 162))
+        func doubts(_ numbered: Bool) -> NamesDecline? {
+            NamesFirst.doubts("82", lines: [line], picture: crop, box: link, scale: 2, wordless: false,
+                              numberedLink: numbered)
+        }
+        XCTAssertEqual(doubts(false), .unread)
+        XCTAssertNil(doubts(true))
+        var after = before
+        for x in 595...722 { for y in 90...91 { after.set(x: x, y: y, color: 0x828282) } }
+        let old = OCRLine(text: "82 comments", confidence: 1, x: 176, y: 74, w: 132, h: 18)
+        func reuse() -> Bool {
+            LinkHover.canReuse(.unread, query: "82", was: [old], now: [line], address: url, strict: false,
+                               box: link.offsetBy(dx: 418, dy: 0), scale: 2, cropX: 418, before: before, after: after)
+        }
+        XCTAssertTrue(reuse())
+        after.set(x: 36, y: 80, color: 0xffffff)
+        XCTAssertFalse(reuse())
+        line.text = "cow 4 hours ago Delete 82 comments"
+        XCTAssertNil(read())
+        line.text = "cow 4 hours ago | 82 comments"
+        line.words[3].w = 60
+        XCTAssertNil(read())
+    }
+
     func testUnderlineEitherWayAndGlyphColour() {
         let lined = strip(underline: true)
         XCTAssertTrue(LinkHover.decoration(box, scale: 2, before: strip(), after: lined))

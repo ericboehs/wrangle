@@ -41,9 +41,15 @@ final class LinkHoverTests: XCTestCase {
     }
 
     func testNumberAddressMustSurviveUntilPinning() throws {
-        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: nil))
-        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: .init(url.appendingPathComponent("other"))))
-        XCTAssertNil(try LinkHover.numberAddress(first: nil, pin: .init(url)))
+        let other = url.appendingPathComponent("other")
+        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: nil, current: nil))
+        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: nil, current: other))
+        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: .init(other), current: url))
+        XCTAssertNil(try LinkHover.numberAddress(first: nil, pin: .init(url), current: nil))
+    }
+
+    func testNumberInNestedMarkupGoesOnWithoutTheException() throws {
+        XCTAssertNil(try LinkHover.numberAddress(first: url, pin: nil, current: url))
     }
 
     func testSafariCommentCountAfterUnboxedSeparator() throws {
@@ -79,7 +85,7 @@ final class LinkHoverTests: XCTestCase {
         XCTAssertFalse(reuse())
         // A tooltip outside the crop or a row highlight rules out reusing boxes.
         // The fresh reading still has the unboxed separator.
-        let address = try LinkHover.numberAddress(first: url, pin: .init(url))
+        let address = try LinkHover.numberAddress(first: url, pin: .init(url), current: nil)
         for highlight in [false, true] {
             var lit = after
             if highlight {

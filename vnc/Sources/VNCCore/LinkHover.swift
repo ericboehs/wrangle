@@ -18,10 +18,12 @@ public enum LinkHover {
         }
     }
 
-    public static func numberAddress(first: URL?, pin: Pin?) throws -> URL? {
+    /// `current`: what the found link says now, for one whose own markup is what the mouse hits, as in <a><div>2</div></a>.
+    /// Without a pin there is no exception for a later reading, but the click may go on.
+    public static func numberAddress(first: URL?, pin: Pin?, current: URL?) throws -> URL? {
         guard let first else { return nil }
-        guard let pin, first.absoluteString == pin.address.absoluteString else { throw NamesDecline.changed }
-        return pin.address
+        guard first.absoluteString == (pin?.address ?? current)?.absoluteString else { throw NamesDecline.changed }
+        return pin?.address
     }
 
     public static func same(_ old: ClickPlace, _ new: ClickPlace, element: Bool, address: URL, now: URL?) -> Bool {

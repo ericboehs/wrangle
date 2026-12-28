@@ -2249,8 +2249,11 @@ enum ThisMac {
         let control = webClick && !strict ? directLink(under) : nil
         let pin = control.flatMap { attribute($0, kAXURLAttribute) as? URL }.map(LinkHover.Pin.init)
         // A mismatch must stop the click, not send it through whole-screen OCR again.
-        do { named?.numberAddress = try LinkHover.numberAddress(first: close?.numberAddress, pin: pin) }
-        catch { throw changed }
+        do {
+            let current = pin == nil && close?.numberAddress != nil
+                ? NamedElements.picked.flatMap { attribute($0.control, kAXURLAttribute) as? URL } : nil
+            named?.numberAddress = try LinkHover.numberAddress(first: close?.numberAddress, pin: pin, current: current)
+        } catch { throw changed }
         let pinned = NamedElements.picked
         if let pin, let control, let pinned, CFEqual(control, pinned.control),
             named?.wordless == false, named?.requiresWhole == false,

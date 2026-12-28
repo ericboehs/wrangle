@@ -97,7 +97,8 @@ enum ThisMac {
         // However it ends. A click's own check and the picture have been made by then.
         defer {
             mouse.end()
-            if onlyClick { ScreenPicture.finish() }
+            // A refusal may come before macOS is done with the warm-up, which can take most of a second.
+            if onlyClick { ScreenPicture.finish(within: 2) }
         }
         var args = arguments
         var app: String?
@@ -217,13 +218,14 @@ enum ThisMac {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
-        if onlyClick, !checkOnly { ScreenPicture.warm() }
         if let app, pinned || choosing {
             expected = frontmost()
             guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
                 throw VNCTransportError("\(app) is no longer in front")
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
+        // Not for a click that is refused already.
+        if onlyClick, !checkOnly { ScreenPicture.warm() }
 
         tellSiteAtStart()
         var playerClick = false
@@ -2032,7 +2034,8 @@ enum ThisMac {
             usleep(30_000)
         }
         mouse.end()
-        ScreenPicture.finish()
+        // Wrangle Voice kills what is still there 2 s after it asked.
+        ScreenPicture.finish(within: 1)
         exit(128 + number)
     }
 

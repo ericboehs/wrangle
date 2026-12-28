@@ -21,8 +21,8 @@ enum ScreenPicture {
     @MainActor private static var warmup = PictureWarmup()
 
     /// Start ScreenCaptureKit beside the accessibility walk. An empty inclusion list excludes
-    /// even the desktop and Dock. In the VM even rejecting this empty request (-3811) pays
-    /// the startup cost. Never fall back to a picture with content, or reuse this list.
+    /// even the desktop and Dock. In the VM even this empty request, which fails with -3811
+    /// (internal error), pays the startup cost. Never fall back to a picture with content, or reuse this list.
     @MainActor static func warm() {
         warmup.start(in: underWay) {
             guard let display = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -53,8 +53,8 @@ enum ScreenPicture {
         }
     }
 
-    /// For a program that is told to stop, once it holds nothing down. Not for long: it may be killed otherwise.
-    static func finish() { _ = underWay.wait(timeout: .now() + 0.3) }
+    /// For a program that ends, once it holds nothing down. Not for long: macOS may hang, and one told to stop may be killed.
+    static func finish(within seconds: Double) { _ = underWay.wait(timeout: .now() + seconds) }
 }
 
 /// Pictures of one window, for the proof that a press did something. One pixel a point is enough to see a change.

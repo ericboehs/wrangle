@@ -18,6 +18,24 @@ private struct Same: Equatable {
 /// it may record the screen.
 enum ScreenPicture {
     private static let underWay = DispatchGroup()
+    @MainActor private static var warmup = PictureWarmup()
+
+    /// Start ScreenCaptureKit beside the accessibility walk. An empty inclusion list excludes
+    /// even the desktop and Dock. In the VM even rejecting this empty request (-3811) pays
+    /// the startup cost. Never fall back to a picture with content, or reuse this list.
+    @MainActor static func warm() {
+        warmup.start(in: underWay) {
+            guard let display = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                .displays.first else { return }
+            let filter = SCContentFilter(display: display, including: [], exceptingWindows: [])
+            if #available(macOS 14.2, *) { filter.includeMenuBar = false }
+            let configuration = SCStreamConfiguration()
+            configuration.width = 32
+            configuration.height = 32
+            configuration.showsCursor = false
+            _ = try? await take(filter, configuration)
+        }
+    }
 
     static func take(_ filter: SCContentFilter, _ configuration: SCStreamConfiguration,
                      isolation: isolated (any Actor)? = #isolation) async throws -> CGImage {

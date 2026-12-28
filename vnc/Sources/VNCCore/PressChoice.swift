@@ -619,6 +619,16 @@ public struct PressTrace: Sendable {
     public init() {}
     public mutating func add(_ stage: String, _ milliseconds: Int) { stages.append((stage, milliseconds)) }
 
+    /// Detail within “strip” or “picture”. These don't restart the clock for the enclosing lap.
+    public enum PictureLap: String {
+        case windows = "window wait", filter, pointer, shot = "first shot", pixels
+    }
+
+    public mutating func picture(_ lap: PictureLap, since start: ContinuousClock.Instant, now: ContinuousClock.Instant = .now) {
+        let time = (now - start).components
+        add(lap.rawValue, Int(time.seconds) * 1000 + Int((Double(time.attoseconds) / 1e15).rounded()))
+    }
+
     /// Nothing was pressed, and nobody clicked yet either.
     public func line(notPressed why: PressDecline) -> String { line(mouse: why).replacingOccurrences(of: "mouse (", with: "no press (") }
 

@@ -95,7 +95,10 @@ enum ThisMac {
         if arguments == ["--keep-pointer"] { return PointerKeeper.run(pointer) }
         letGoOnTerm()
         // However it ends. A click's own check and the picture have been made by then.
-        defer { mouse.end() }
+        defer {
+            mouse.end()
+            if onlyClick { ScreenPicture.finish() }
+        }
         var args = arguments
         var app: String?
         var batch: String?
@@ -214,6 +217,7 @@ enum ThisMac {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
+        if onlyClick, !checkOnly { ScreenPicture.warm() }
         if let app, pinned || choosing {
             expected = frontmost()
             guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
@@ -894,7 +898,7 @@ enum ThisMac {
         defer {
             if !picturedMenus.isEmpty { seen = []; picturedMenus = [] }
         }
-        let before = needsPictures ? try await capture() : Framebuffer(width: 1, height: 1)
+        let before = needsPictures ? try await capture(first: true) : Framebuffer(width: 1, height: 1)
         // A toolbar icon will not acquire a printed label by waiting two seconds. A page or a menu that may
         // still be opening still gets the full wait. The ordinary name, picture and control checks follow.
         if opening, first == 1, agentClick, !afterRightClick, picturedMenus.isEmpty, SystemDialogs.shown == nil,
@@ -1140,12 +1144,17 @@ enum ThisMac {
         let picked = try found.get()
         guard let target = picked.target else { throw NamesDecline.noName }
         do {
-            looked = try look(at: try await content.value.content).filter
+            let waiting = ContinuousClock.now
+            let list = try await content.value.content
+            stages.picture(.windows, since: waiting)
+            let making = ContinuousClock.now
+            looked = try look(at: list).filter
+            stages.picture(.filter, since: making)
         } catch { throw NamesDecline.noPicture }
         guard SystemDialogs.shown == nil else { throw NamesDecline.dialog }
         guard menuWindows().isEmpty else { throw NamesDecline.menu }
         if let text = picked.beside {
-            let lines = try await read(try await capture())
+            let lines = try await read(try await capture(first: true))
             let points = VNCSays.places(query: query, in: lines).map {
                 CGPoint(x: origin.x + Double($0.centerX) / scale, y: origin.y + Double($0.centerY) / scale)
             }
@@ -1159,8 +1168,10 @@ enum ThisMac {
         let point = VNCBatchPoint(x: Int((target.point.x - origin.x) * scale), y: Int((target.point.y - origin.y) * scale))
         let landing = CGPoint(x: origin.x + Double(point.x) / scale, y: origin.y + Double(point.y) / scale)
         // Only the overlay moves. Keep the real mouse where it is until every check passes.
+        let moving = ContinuousClock.now
         if pointer.move(to: landing) { leadUntil = .now + .milliseconds(pointer.milliseconds) }
-        guard let strip = try? await capture(only: areas.strip) else { throw NamesDecline.noPicture }
+        stages.picture(.pointer, since: moving)
+        guard let strip = try? await capture(only: areas.strip, first: picked.beside == nil) else { throw NamesDecline.noPicture }
         lap("strip")
         if target.requiresWhole {
             let neighbours = picked.neighbours.map {
@@ -3043,8 +3054,13 @@ enum ThisMac {
     // MARK: Looking
 
     /// The app in front, a dialog on top of it and the menu bar, and nothing else: a click by text must not land in another app.
-    private static func picture() async throws -> CGImage {
-        let filter = try look(at: try await Shareable.now().content).filter
+    static func capture(first: Bool = false) async throws -> Framebuffer {
+        let waiting = ContinuousClock.now
+        let content = try await Shareable.now().content
+        if first { stages.picture(.windows, since: waiting) }
+        let making = ContinuousClock.now
+        let filter = try look(at: content).filter
+        if first { stages.picture(.filter, since: making) }
         looked = filter
         inset = .zero
         if agentClick, SystemDialogs.shown == nil {
@@ -3055,7 +3071,7 @@ enum ThisMac {
             origin = area.origin
             displaySize = area.size
         }
-        return try await picture(filter, of: CGRect(origin: inset, size: displaySize))
+        return try await capture(filter, of: CGRect(origin: inset, size: displaySize), first: first)
     }
 
     /// Made once and only read after.
@@ -3107,7 +3123,16 @@ enum ThisMac {
         return try await ScreenPicture.take(filter, configuration)
     }
 
-    static func capture() async throws -> Framebuffer { try frame(of: try await picture()) }
+    private static func capture(_ filter: SCContentFilter, of part: CGRect, first: Bool) async throws -> Framebuffer {
+        guard first else { return try frame(of: try await picture(filter, of: part)) }
+        let taking = ContinuousClock.now
+        let image = try await picture(filter, of: part)
+        stages.picture(.shot, since: taking)
+        let drawing = ContinuousClock.now
+        let pixels = try frame(of: image)
+        stages.picture(.pixels, since: drawing)
+        return pixels
+    }
 
     /// Notes composites its translucent sidebar differently for a short sourceRect, even in a still window.
     /// Vision also reads its trash icon as an extra letter on a crop. Keep both capture and OCR bounds
@@ -3117,11 +3142,11 @@ enum ThisMac {
     }
 
     /// A part of what the last picture showed, as it is now.
-    private static func capture(only area: Framebuffer.Rect) async throws -> Framebuffer {
+    private static func capture(only area: Framebuffer.Rect, first: Bool = false) async throws -> Framebuffer {
         guard let looked else { throw VNCTransportError("cannot read the screen") }
         let part = CGRect(x: Double(area.x) / scale, y: Double(area.y) / scale, width: Double(area.width) / scale,
                           height: Double(area.height) / scale)
-        return try frame(of: try await picture(looked, of: part.offsetBy(dx: inset.x, dy: inset.y)))
+        return try await capture(looked, of: part.offsetBy(dx: inset.x, dy: inset.y), first: first)
     }
 
     nonisolated static func frame(of image: CGImage) throws -> Framebuffer {

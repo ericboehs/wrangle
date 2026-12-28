@@ -14,6 +14,7 @@ final class App: NSObject {
     private let overlay = Overlay()
     private let hotKeys = HotKeys()
     private let ear = Ear()
+    private var textWarmup = TextWarmup()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
     private let nameWatch = NameWatch()
@@ -287,6 +288,7 @@ final class App: NSObject {
             spokenIn = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
             desk.hush()
             apply(session.speechStarted())
+            textWarmup.speechStarted()
         }
         ear.partial = { [weak self] text in
             guard let self, session.phase == .listening, !session.micBusy else { return }

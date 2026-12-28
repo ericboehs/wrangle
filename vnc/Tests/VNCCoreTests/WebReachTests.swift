@@ -52,6 +52,28 @@ final class WebReachTests: XCTestCase {
         XCTAssertTrue(tree(title, sibling: true).competingOnPage("billing"))
     }
 
+    func testRankDoesNotHideTwoLinksWithTheSameNumber() {
+        let rank = NamedNode(role: "AXRow", names: ["4."], frame: CGRect(x: 80, y: 50, width: 30, height: 20))
+        let tree = page([rank, link(100, name: "4 hours ago"), link(200, name: "4 comments")])
+        XCTAssertTrue(tree.competingOnPage("4"))
+        XCTAssertFalse(tree.competingOnPage("4 comments"))
+    }
+
+    @MainActor func testLonePartialNumberNeedsWebReview() async throws {
+        let frame = Framebuffer(width: 600, height: 500)
+        func decide(_ query: String, text: String, review: Bool = true, number: Int? = nil) async throws -> VNCSaysDecision {
+            let line = OCRLine(text: text, confidence: 1, x: 80, y: 100, w: 120, h: 24)
+            return try await VNCBatchRunner.resolveSays(query: query, number: number, frame: frame, previousFrame: nil,
+                recognize: { _ in [line] }, refresh: { frame }, reviewExact: review).decision
+        }
+        guard case .ambiguous(let places) = try await decide("4", text: "4 hours ago"), places.count == 1,
+            case .ambiguous = try await decide("82", text: "82 comments"),
+            case .found = try await decide("4", text: "4"),
+            case .found = try await decide("4", text: "4 hours ago", review: false),
+            case .found = try await decide("4", text: "4 hours ago", number: 1),
+            case .found = try await decide("hours", text: "4 hours ago") else { return XCTFail() }
+    }
+
     /// A row named by its cell, given again by column, is one thing; the same words in two rows, or on a button there, are not.
     func testATableRowDoesNotCompeteWithItself() {
         func table(second: String, button: Bool = false) -> NamedTree {

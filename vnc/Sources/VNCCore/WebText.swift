@@ -27,7 +27,9 @@ extension NamedTree {
         }
         // One with just that name is what a full reading prefers too; a longer one never is.
         if all.contains(where: { index in
+            // Name matching drops punctuation, but a rank like “4.” is not an exact OCR line for “4”.
             Self.match(query, anyOf: nodes[index].names) == .exact
+                && nodes[index].names.contains { VNCSays.normalize($0) == VNCSays.normalize(query) }
                 && control(of: index).map { Self.clicked.contains(nodes[$0].role) || Self.rows.contains(nodes[$0].role) } == true
         }) { return false }
         let holding = Set(all.flatMap(ancestors)).filter { Self.rows.contains(nodes[$0].role) }

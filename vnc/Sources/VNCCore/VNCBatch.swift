@@ -708,7 +708,8 @@ public enum VNCBatchRunner {
             let decision = VNCSays.pick(number, of: matches).map(VNCSaysDecision.found) ?? .ambiguous(matches)
             return SaysResolution(decision: decision, frame: currentFrame)
         }
-        if matches.count == 1 {
+        // OCR may have read only “4 hours ago” and missed “4 comments”. Check the page's names too.
+        if matches.count == 1, !reviewExact || matches[0].exact || !query.allSatisfy(\.isNumber) {
             return SaysResolution(decision: .found(matches[0]), frame: currentFrame)
         }
         // A heading can be the one exact line above a longer link. Let accessibility account for both.

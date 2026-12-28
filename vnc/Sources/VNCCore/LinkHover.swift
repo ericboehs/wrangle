@@ -4,6 +4,20 @@ import Foundation
 /// Only the plain named-click path can use the original reading, and only for
 /// an unchanged hit on a pinned link. A URL is not an element identifier.
 public enum LinkHover {
+    /// Shared by the copies of Close for just one glide. Once an old reading
+    /// has been used, every later check must account for that reading too.
+    public final class Pin {
+        public let address: URL
+        public var reused = false
+
+        public init(_ address: URL) { self.address = address }
+
+        public func accepts(_ old: ClickPlace, _ new: ClickPlace, element: Bool, now: URL?) -> Bool {
+            guard address.absoluteString == now?.absoluteString else { return false }
+            return !reused || LinkHover.same(old, new, element: element, address: address, now: now)
+        }
+    }
+
     public static func same(_ old: ClickPlace, _ new: ClickPlace, element: Bool, address: URL, now: URL?) -> Bool {
         element && old.role != nil && old.role == new.role && old.frame != nil && old.frame == new.frame
             && !FocusGuard.nonBlank(old.said).isEmpty && old.said == new.said && old.row == new.row
@@ -18,9 +32,11 @@ public enum LinkHover {
     /// Only repair uncertain geometry: fresh OCR must still read the requested
     /// words. A missing label, a risk or a different reading is not decoration.
     public static func canReuse(_ reason: NamesDecline, query: String, was: [OCRLine], now: [OCRLine],
-                                address: URL, strict: Bool, box: CGRect, scale: Double,
+                                address: URL, strict: Bool, box: CGRect, scale: Double, cropX: Int = 0,
                                 before: Framebuffer, after: Framebuffer) -> Bool {
-        reason == .unread && !was.isEmpty && !VNCSays.places(query: query, in: now).isEmpty
+        reason == .unread && !was.isEmpty && VNCSays.places(query: query, in: now).contains {
+            box.contains(CGPoint(x: $0.centerX + cropX, y: $0.centerY))
+        }
             && safe(now.map(\.text) + was.map(\.text), address: address, strict: strict)
             && decoration(box, scale: scale, before: before, after: after)
     }
@@ -63,7 +79,8 @@ public enum LinkHover {
                 }
             }
         }
-        guard ink > 0, changed == 0 || changed == ink else { return false }
+        guard ink > 0, changed == 0 || changed == ink,
+            colours.count * 2 <= ink, Set(colours.values).count == colours.count else { return false }
         if let first = stroke.first, let last = stroke.last {
             return last - first + 1 == stroke.count && stroke.count <= Int(ceil(scale))
         }
@@ -71,8 +88,15 @@ public enum LinkHover {
     }
 
     private static func underline(_ plain: ArraySlice<UInt32>, _ lined: ArraySlice<UInt32>, ground: UInt32) -> Bool {
-        guard plain.allSatisfy({ $0 == ground }), let first = lined.firstIndex(where: { $0 != ground }),
-            let last = lined.lastIndex(where: { $0 != ground }), last - first + 1 >= lined.count * 9 / 10 else { return false }
-        return lined[first...last].allSatisfy { $0 == lined[first] }
+        // Skip-ink leaves a small gap on either side of an unchanged descender.
+        let added = plain.indices.filter { plain[$0] != lined[$0] }
+        guard let first = added.first, let last = added.last, last - first + 1 >= lined.count * 9 / 10,
+            added.count * 4 >= lined.count * 3,
+            added.allSatisfy({ plain[$0] == ground && lined[$0] == lined[first] }) else { return false }
+        for i in first...last where lined[i] == ground {
+            let near = max(first, i - 2)...min(last, i + 2)
+            guard plain[near].contains(where: { $0 != ground }) else { return false }
+        }
+        return true
     }
 }

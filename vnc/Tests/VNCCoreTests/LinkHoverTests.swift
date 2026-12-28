@@ -32,6 +32,10 @@ final class LinkHoverTests: XCTestCase {
         }
         XCTAssertTrue(reuse(.unread, now))
         XCTAssertFalse(reuse(.unread, []))
+        let neighbour = OCRLine(text: "290 points", confidence: 1, x: 0, y: 6, w: 9, h: 10)
+        XCTAssertFalse(reuse(.unread, [neighbour]))
+        XCTAssertTrue(LinkHover.canReuse(.unread, query: "290", was: was, now: [neighbour], address: url,
+                                         strict: false, box: box, scale: 2, cropX: 12, before: strip(), after: lined))
         XCTAssertFalse(reuse(.risky, now))
         XCTAssertFalse(reuse(.otherWords, now))
     }
@@ -74,6 +78,61 @@ final class LinkHoverTests: XCTestCase {
         hit = first
         hit.row = ["Second"]
         XCTAssertFalse(same(hit))
+    }
+
+    func testOnlyReuseDemandsExactGeometryAndRow() {
+        let old = ClickPlace(frame: box, said: ["Garden notes"], row: ["Garden"], lines: [], role: "AXLink")
+        var bold = old, lifted = old, timed = old, ticking = old
+        bold.frame?.size.width += 6
+        lifted.frame = box.offsetBy(dx: 0, dy: -4)
+        timed.row.append("12:45")
+        ticking.row.append("12:46")
+        for (first, next) in [(old, bold), (old, lifted), (old, timed), (timed, old), (timed, ticking)] {
+            let pin = LinkHover.Pin(url)
+            XCTAssertTrue(next.hovered(from: first, element: true, at: CGPoint(x: 30, y: 11)))
+            XCTAssertTrue(pin.accepts(first, next, element: true, now: url))
+            XCTAssertFalse(pin.accepts(first, next, element: true, now: url.appendingPathComponent("other")))
+            pin.reused = true
+            XCTAssertFalse(pin.accepts(first, next, element: true, now: url))
+        }
+    }
+
+    func testRowHighlightAndCaretCannotBorrowWordsButCanUseFreshReading() {
+        let hit = ClickPlace(frame: box, said: ["Garden notes"], row: [], lines: [], role: "AXLink")
+        for width in [1, 72] {
+            var changed = strip()
+            changed.putImage(x: 0, y: 10, width: width, height: 1, pixels: Array(repeating: 0xffff00, count: width))
+            XCTAssertFalse(LinkHover.decoration(box, scale: 2, before: strip(), after: changed))
+            XCTAssertTrue(LinkHover.Pin(url).accepts(hit, hit, element: true, now: url))
+        }
+    }
+
+    func testRejectsUniquePixelDrawingAndMergedChipColours() {
+        var a = Framebuffer(width: 72, height: 24), b = a
+        for y in 3..<19 {
+            for x in 11..<50 {
+                let colour = UInt32(y * 72 + x)
+                a.set(x: x, y: y, color: colour)
+                b.set(x: x, y: y, color: 0xffffff - colour)
+            }
+        }
+        XCTAssertFalse(LinkHover.decoration(box, scale: 2, before: a, after: b))
+        var chip = strip(0xffffff)
+        for y in 6..<16 { chip.set(x: 12, y: y, color: 0xffff00) }
+        XCTAssertFalse(LinkHover.decoration(box, scale: 2, before: chip, after: strip(0x222222)))
+    }
+
+    func testDescenderAndSkipInkOnlyBesideUnchangedInk() {
+        var plain = strip()
+        plain.set(x: 26, y: 17, color: 0x828282)
+        for gap in [0, 2] {
+            var lined = strip(underline: true)
+            for x in (26 - gap)...(26 + gap) where x != 26 { lined.set(x: x, y: 17, color: 0xff000000) }
+            XCTAssertTrue(LinkHover.decoration(box, scale: 2, before: plain, after: lined))
+            XCTAssertTrue(LinkHover.decoration(box, scale: 2, before: lined, after: plain))
+            lined.set(x: 38, y: 17, color: 0xff000000)
+            XCTAssertFalse(LinkHover.decoration(box, scale: 2, before: plain, after: lined))
+        }
     }
 
     func testNeverForStrictOrRiskyWords() {

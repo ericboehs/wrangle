@@ -990,7 +990,7 @@ enum ThisMac {
         let first: Framebuffer
         /// What its small part says.
         var lines: [OCRLine] = []
-        var linkAddress: URL?
+        var link: LinkHover.Pin?
         var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
 
         /// The text of the small part, once nothing about it is in doubt.
@@ -1002,11 +1002,13 @@ enum ThisMac {
                 let lines = try? await WrangleVNC.recognizeText(crop) else { throw NamesDecline.unread }
             if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale,
                                            wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole) {
-                guard let linkAddress, resized == nil,
-                    LinkHover.canReuse(why, query: query, was: self.lines, now: lines, address: linkAddress, strict: strict,
-                                       box: box.offsetBy(dx: 0, dy: -Double(self.strip.y)), scale: scale, before: first, after: strip)
+                guard let link, resized == nil,
+                    LinkHover.canReuse(why, query: query, was: self.lines, now: lines, address: link.address, strict: strict,
+                                       box: box.offsetBy(dx: 0, dy: -Double(self.strip.y)), scale: scale,
+                                       cropX: small.x, before: first, after: strip)
                 else { throw why }
                 // Use the verified word boxes, not Vision's new bounds for identical letters.
+                link.reused = true
                 return self.lines
             }
             return lines
@@ -1216,7 +1218,7 @@ enum ThisMac {
             resized = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
                              width: box.width * scale, height: box.height * scale)
         }
-        if close.requiresWhole || close.linkAddress != nil {
+        if close.requiresWhole {
             let box = close.box.offsetBy(dx: 0, dy: -Double(close.strip.y))
             guard resized == nil, NamesFirst.unchangedBeside(box, before: close.first, after: strip) else { throw NamesDecline.changed }
         }
@@ -2226,21 +2228,25 @@ enum ThisMac {
         var named = close
         let under = hitElement(at: point)
         let before = place(hit: under, target: target)
-        // Only for a simple link hit directly or through its own text. Keep the
-        // URL pinned in every existing hit test, even if the pixels never change.
-        let pinned = named != nil && !strict ? NamedElements.picked : nil
-        func address(at hit: AXUIElement?) -> URL? {
-            guard let pinned, let hit, role(pinned.control) == "AXLink",
-                frame(of: pinned.control) == pinned.target?.box,
-                CFEqual(hit, pinned.control) || (role(hit) == "AXStaticText" &&
-                    element(attribute(hit, kAXParentAttribute)).map { CFEqual($0, pinned.control) } == true)
-            else { return nil }
-            return attribute(pinned.control, kAXURLAttribute) as? URL
+        // Pin the URL independently of the frame: bold and lifted links may resize.
+        // A failed first strip read can also take a plain web click through full OCR.
+        func directLink(_ hit: AXUIElement?) -> AXUIElement? {
+            guard let hit else { return nil }
+            switch role(hit) {
+            case "AXLink": return hit
+            case "AXStaticText":
+                guard let parent = element(attribute(hit, kAXParentAttribute)), role(parent) == "AXLink" else { return nil }
+                return parent
+            default: return nil
+            }
         }
-        let pinnedAddress = address(at: under)
-        if let address = pinnedAddress, named?.wordless == false, named?.requiresWhole == false,
-            LinkHover.safe(before.said, address: address, strict: strict) {
-            named?.linkAddress = address
+        let control = webClick && !strict ? directLink(under) : nil
+        let pin = control.flatMap { attribute($0, kAXURLAttribute) as? URL }.map(LinkHover.Pin.init)
+        let pinned = NamedElements.picked
+        if let pin, let control, let pinned, CFEqual(control, pinned.control),
+            named?.wordless == false, named?.requiresWhole == false,
+            frame(of: control) == pinned.target?.box, LinkHover.safe(before.said, address: pin.address, strict: strict) {
+            named?.link = pin
         }
         let browser = query != nil && picturedMenus.isEmpty && SystemDialogs.shown == nil
             && Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
@@ -2272,11 +2278,17 @@ enum ThisMac {
             let still = under.flatMap { was in hit.map { CFEqual(was, $0) } } ?? false
             let current = place(hit: hit, target: target)
             try checkHit(current, hit: hit)
-            if let pinnedAddress, !LinkHover.same(before, current, element: still, address: pinnedAddress, now: address(at: hit)) {
-                throw changed
-            }
             if named?.requiresWhole == true, !still || current.frame != before.frame { throw changed }
             return (current, still)
+        }
+        func checkLink() throws {
+            guard let pin, let control else { return }
+            let hit = hitElement(at: point)
+            guard let link = directLink(hit), CFEqual(link, control) else { throw changed }
+            let still = under.flatMap { old in hit.map { CFEqual(old, $0) } } ?? false
+            let current = pin.reused ? place(hit: hit, target: target) : before
+            guard pin.accepts(before, current, element: still, now: attribute(link, kAXURLAttribute) as? URL),
+                !pin.reused || frame(of: link) == pinned?.target?.box else { throw changed }
         }
         if pointer.leads { mouse.hide() }
         var arrivalDue: ContinuousClock.Instant?
@@ -2289,6 +2301,7 @@ enum ThisMac {
             if agent { arrivalDue = due } else { try await Task.sleep(until: due, clock: .continuous) }
         }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
+        try checkLink()
         let (there, same) = try sample()
         guard there.same(as: before, element: same, alike: alike) else { throw changed }
         try checkFront()
@@ -2319,6 +2332,7 @@ enum ThisMac {
         }
         guard shows == (origin, scale) else { throw changed }
         if let query { alike = ClickPlace.several(query, was, onScreen) }
+        try checkLink()
         let (hovered, still) = try sample()
         guard hovered.hovered(from: before, element: still, alike: alike, at: point) else { throw changed }
         arrived = before
@@ -2373,6 +2387,7 @@ enum ThisMac {
         var reads = 0
         var renewed = false
         return {
+            try checkLink()
             // What never stands still, such as a progress bar, is read twice and no more.
             for last in [false, true] where reads < 2 || webClick || agent {
                 var strip: Framebuffer

@@ -990,6 +990,7 @@ enum ThisMac {
         let first: Framebuffer
         /// What its small part says.
         var lines: [OCRLine] = []
+        var linkAddress: URL?
         var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
 
         /// The text of the small part, once nothing about it is in doubt.
@@ -1000,7 +1001,14 @@ enum ThisMac {
             guard let crop = requiresWhole ? NamesFirst.isolated(inside, in: picture) : picture,
                 let lines = try? await WrangleVNC.recognizeText(crop) else { throw NamesDecline.unread }
             if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale,
-                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole) { throw why }
+                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole) {
+                guard let linkAddress, resized == nil,
+                    LinkHover.canReuse(why, query: query, was: self.lines, now: lines, address: linkAddress, strict: strict,
+                                       box: box.offsetBy(dx: 0, dy: -Double(self.strip.y)), scale: scale, before: first, after: strip)
+                else { throw why }
+                // Use the verified word boxes, not Vision's new bounds for identical letters.
+                return self.lines
+            }
             return lines
         }
 
@@ -1208,7 +1216,7 @@ enum ThisMac {
             resized = CGRect(x: (box.minX - origin.x) * scale, y: (box.minY - origin.y) * scale,
                              width: box.width * scale, height: box.height * scale)
         }
-        if close.requiresWhole {
+        if close.requiresWhole || close.linkAddress != nil {
             let box = close.box.offsetBy(dx: 0, dy: -Double(close.strip.y))
             guard resized == nil, NamesFirst.unchangedBeside(box, before: close.first, after: strip) else { throw NamesDecline.changed }
         }
@@ -2215,9 +2223,25 @@ enum ThisMac {
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         limitAccessibility()
         let was = onScreen
-        let named = close
+        var named = close
         let under = hitElement(at: point)
         let before = place(hit: under, target: target)
+        // Only for a simple link hit directly or through its own text. Keep the
+        // URL pinned in every existing hit test, even if the pixels never change.
+        let pinned = named != nil && !strict ? NamedElements.picked : nil
+        func address(at hit: AXUIElement?) -> URL? {
+            guard let pinned, let hit, role(pinned.control) == "AXLink",
+                frame(of: pinned.control) == pinned.target?.box,
+                CFEqual(hit, pinned.control) || (role(hit) == "AXStaticText" &&
+                    element(attribute(hit, kAXParentAttribute)).map { CFEqual($0, pinned.control) } == true)
+            else { return nil }
+            return attribute(pinned.control, kAXURLAttribute) as? URL
+        }
+        let pinnedAddress = address(at: under)
+        if let address = pinnedAddress, named?.wordless == false, named?.requiresWhole == false,
+            LinkHover.safe(before.said, address: address, strict: strict) {
+            named?.linkAddress = address
+        }
         let browser = query != nil && picturedMenus.isEmpty && SystemDialogs.shown == nil
             && Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier)
         func checkHit(_ place: ClickPlace, hit: AXUIElement?) throws {
@@ -2248,6 +2272,9 @@ enum ThisMac {
             let still = under.flatMap { was in hit.map { CFEqual(was, $0) } } ?? false
             let current = place(hit: hit, target: target)
             try checkHit(current, hit: hit)
+            if let pinnedAddress, !LinkHover.same(before, current, element: still, address: pinnedAddress, now: address(at: hit)) {
+                throw changed
+            }
             if named?.requiresWhole == true, !still || current.frame != before.frame { throw changed }
             return (current, still)
         }

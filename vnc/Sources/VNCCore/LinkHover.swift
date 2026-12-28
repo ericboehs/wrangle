@@ -18,6 +18,12 @@ public enum LinkHover {
         }
     }
 
+    public static func numberAddress(first: URL?, pin: Pin?) throws -> URL? {
+        guard let first else { return nil }
+        guard let pin, first.absoluteString == pin.address.absoluteString else { throw NamesDecline.changed }
+        return pin.address
+    }
+
     public static func same(_ old: ClickPlace, _ new: ClickPlace, element: Bool, address: URL, now: URL?) -> Bool {
         element && old.role != nil && old.role == new.role && old.frame != nil && old.frame == new.frame
             && !FocusGuard.nonBlank(old.said).isEmpty && old.said == new.said && old.row == new.row

@@ -990,11 +990,12 @@ enum ThisMac {
         let first: Framebuffer
         /// What its small part says.
         var lines: [OCRLine] = []
+        var numberAddress: URL?
         var link: LinkHover.Pin?
         var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
 
         /// The text of the small part, once nothing about it is in doubt.
-        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil, numberAddress: URL? = nil) async throws -> [OCRLine] {
+        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil) async throws -> [OCRLine] {
             let picture = strip.cropped(to: part)
             // Text that cannot be read is no refusal: the other way reads it anew.
             let inside = (resized ?? box).offsetBy(dx: -Double(small.x), dy: -Double(small.y))
@@ -1177,12 +1178,11 @@ enum ThisMac {
                         labelPoint: target.requiresLabel || target.requiresWhole ? label : nil,
                         box: box, small: areas.small, strip: areas.strip, first: strip)
         let lines: [OCRLine]
-        // Only on the initial reading. Hover still needs either the ordinary
-        // reread or a pinned link with nothing but its own decoration changed.
+        // Keep the address that qualified this reading until we can compare it with the hit at glide.
         let numberedLink = !target.requiresWhole && !target.wordless && !query.isEmpty && query.allSatisfy(\.isNumber)
             && role(picked.control) == "AXLink"
-        let address = numberedLink ? attribute(picked.control, kAXURLAttribute) as? URL : nil
-        do { lines = try await now.read(strip, numberAddress: address) } catch where picked.beside != nil {
+        now.numberAddress = numberedLink ? attribute(picked.control, kAXURLAttribute) as? URL : nil
+        do { lines = try await now.read(strip) } catch where picked.beside != nil {
             throw NamesDecline.competing
         } catch NamesDecline.unread where target.requiresWhole {
             throw NamesDecline.contested
@@ -2248,6 +2248,9 @@ enum ThisMac {
         }
         let control = webClick && !strict ? directLink(under) : nil
         let pin = control.flatMap { attribute($0, kAXURLAttribute) as? URL }.map(LinkHover.Pin.init)
+        // A mismatch must stop the click, not send it through whole-screen OCR again.
+        do { named?.numberAddress = try LinkHover.numberAddress(first: close?.numberAddress, pin: pin) }
+        catch { throw changed }
         let pinned = NamedElements.picked
         if let pin, let control, let pinned, CFEqual(control, pinned.control),
             named?.wordless == false, named?.requiresWhole == false,

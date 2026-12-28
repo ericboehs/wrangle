@@ -40,7 +40,13 @@ final class LinkHoverTests: XCTestCase {
         XCTAssertFalse(reuse(.otherWords, now))
     }
 
-    func testSafariCommentCountAfterUnboxedSeparator() {
+    func testNumberAddressMustSurviveUntilPinning() throws {
+        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: nil))
+        XCTAssertThrowsError(try LinkHover.numberAddress(first: url, pin: .init(url.appendingPathComponent("other"))))
+        XCTAssertNil(try LinkHover.numberAddress(first: nil, pin: .init(url)))
+    }
+
+    func testSafariCommentCountAfterUnboxedSeparator() throws {
         let link = CGRect(x: 176, y: 70, width: 130, height: 22)
         let words = [("cow", 0, 37), ("4", 39, 16), ("hours", 58, 58), ("ago", 118, 40),
                      ("82", 173, 29), ("comments", 205, 103)].map {
@@ -71,6 +77,18 @@ final class LinkHoverTests: XCTestCase {
         XCTAssertTrue(reuse())
         after.set(x: 36, y: 80, color: 0xffffff)
         XCTAssertFalse(reuse())
+        // A tooltip outside the crop or a row highlight rules out reusing boxes.
+        // The fresh reading still has the unboxed separator.
+        let address = try LinkHover.numberAddress(first: url, pin: .init(url))
+        for highlight in [false, true] {
+            var lit = after
+            if highlight {
+                for x in 0..<lit.width { lit.set(x: x, y: 100, color: 0xddeeff) }
+            }
+            let fresh = lit.cropped(to: .init(x: 418, y: 0, width: 482, height: 162))
+            XCTAssertNil(NamesFirst.doubts("82", lines: [line], picture: fresh, box: link, scale: 2, wordless: false,
+                numberedLink: address.map { LinkHover.safe([line.text], address: $0, strict: false) } ?? false))
+        }
         line.text = "cow 4 hours ago Delete 82 comments"
         XCTAssertNil(read())
         line.text = "cow 4 hours ago | 82 comments"

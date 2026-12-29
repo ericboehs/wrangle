@@ -129,6 +129,10 @@ module Wrangle
     # it waits to know: a noise or a "hmm" changes nothing. A correction stays one, and it counts as one too once
     # `wrangle agent` can no longer tell.
     def held?
+      if @hold_after_click
+        @held = true
+        @hold_after_click = false
+      end
       while !@corrected && @input&.wait_readable(@held ? nil : 0)
         case @input.gets&.strip
         when "hold" then @held = @waited = true
@@ -188,7 +192,15 @@ module Wrangle
       tell(playback_pending: pending)
     end
 
-    def interrupted? = @held || @corrected || @input&.wait_readable(0)
+    def interrupted?
+      # A resume can arrive during revalidation or mouse-down. Only the matching deferred hold
+      # makes it harmless; a correction, lost pipe or new hold still cancels the click.
+      if @hold_after_click && @input.wait_readable(0)
+        @hold_after_click = false
+        @corrected = true unless @input.gets == "resume\n"
+      end
+      @held || @corrected || @input&.wait_readable(0)
+    end
 
     def can_prepare? = @asks && @input && @report && !@replay
 
@@ -199,7 +211,9 @@ module Wrangle
 
       line = @input.gets
       @held = @waited = true if line == "hold\n"
-      line == "yes #{question.fetch(:digest)}\n"
+      digest = question.fetch(:digest)
+      @hold_after_click = line == "yes-and-hold #{digest}\n"
+      @hold_after_click || line == "yes #{digest}\n"
     end
 
     def ask(pending)

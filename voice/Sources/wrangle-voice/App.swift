@@ -503,6 +503,7 @@ final class App: NSObject {
             case let .skipped(text):
                 appNote = "Skipped: “\(brief(text, lines: 2, characters: 200))”"
             case let .answer(ask, yes): resolve(ask, yes: yes)
+            case let .allowThenHold(id): tell(.allowThenHold(id)); showAgent()
             }
         }
         refreshEscape()

@@ -74,6 +74,9 @@ enum NamedElements {
         var node = NamedNode(role: role, subrole: values[1] as? String ?? "", names: said, value: value,
                              help: values[4] as? String ?? "", frame: CGRect(origin: origin, size: size), hidden: values[7] as? Bool ?? false,
                              enabled: values[8] as? Bool ?? true)
+        if FocusGuard.dialogSubroles.contains(node.subrole) {
+            node.modal = copy(element, kAXModalAttribute) as? Bool == true
+        }
         node.titled = values[2] as? String == said.first && !FocusGuard.nonBlank(Array(said.prefix(1))).isEmpty
         // An empty query looks for no name.
         if !query.isEmpty, NamedTree.mayPress(query, node) {
@@ -251,8 +254,9 @@ enum NamedElements {
             var found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
                                texts: tree.texts(of: target.index), target: target, beside: beside, neighbours: tree.neighbours(of: target))
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
-            guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
-            else { return .failure(.covered) }
+            let middle = ThisMac.hitElement(at: target.point)
+            guard let middle, isReached(found, by: middle, display: display)
+            else { return .failure(.missedMiddle(whole: target.requiresWhole, answered: middle != nil)) }
             found.ordinary = tree.ordinary(at: target.point, refused: nil) { copy(elements[$0], kAXURLAttribute) as? URL }
             return .success(found)
         }
@@ -262,18 +266,35 @@ enum NamedElements {
     /// this position, nor choose the background of a web dialog.
     static func checkPage(_ words: String, at point: CGPoint, in app: AXUIElement, display: CGRect,
                           refused: NSRegularExpression?) throws -> Bool {
-        guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { throw NamesDecline.unreadable }
+        func stop(_ reason: NamesDecline) -> VNCTransportError {
+            VNCTransportError("\(reason.rawValue); nothing was clicked")
+        }
+        guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { throw stop(.unreadable) }
         let (tree, elements) = walk([window], display: display, query: words)
         let hit = ThisMac.hitElement(at: point)
-        for dialog in tree.pageDialogs {
-            guard let hit, climbs(from: hit, to: elements[dialog]), tree.nodes[dialog].shown?.contains(point) == true else {
-                throw VNCTransportError("\(NamesDecline.pageDialog.rawValue); nothing was clicked")
-            }
+        let dialogs = tree.pageDialogs
+        // A wrapped link can have an empty middle. Check the OCR point, including
+        // when two controls have the same name and an ordinal picked one of them.
+        let candidates: [Int]
+        switch tree.choose(words, strict: ThisMac.strict) {
+        case .found(let index): candidates = [index]
+        case .several(let indices): candidates = indices
+        default: candidates = tree.nodes.indices.filter { NamedTree.names(words, tree.nodes[$0]) }
         }
-        if case .found(let index) = tree.choose(words, strict: ThisMac.strict), let control = tree.control(of: index),
-            tree.nodes[control].shown?.contains(point) == true, inPage(elements[control]),
-            hit.map({ climbs(from: $0, to: elements[control]) }) != true {
-            throw VNCTransportError("\(NamesDecline.covered.rawValue); nothing was clicked")
+        let controls = candidates.compactMap { tree.control(of: $0) }.filter {
+            tree.nodes[$0].shown?.contains(point) == true && inPage(elements[$0])
+        }
+        if !controls.isEmpty || !dialogs.isEmpty {
+            guard let hit else { throw stop(.unreadable) }
+            let reachesControl = controls.contains { climbs(from: hit, to: elements[$0]) }
+            if !controls.isEmpty && !reachesControl { throw stop(.covered) }
+            if !dialogs.isEmpty {
+                let inside = dialogs.contains { tree.nodes[$0].shown?.contains(point) == true && climbs(from: hit, to: elements[$0]) }
+                let reachesWords = reachesControl || candidates.contains {
+                    tree.nodes[$0].shown?.contains(point) == true && climbs(from: hit, to: elements[$0])
+                }
+                guard tree.dialogAllows(hitInside: inside, reachesWords: reachesWords) else { throw stop(.pageDialog) }
+            }
         }
         return tree.ordinary(at: point, refused: refused) { copy(elements[$0], kAXURLAttribute) as? URL }
     }

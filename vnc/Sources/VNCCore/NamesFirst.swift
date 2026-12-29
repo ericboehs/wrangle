@@ -24,7 +24,13 @@ public enum NamesDecline: String, Error, Equatable, Sendable {
     case partShown = "only a part of it shows"
     case size = "too large or too small"
     case risky = "it says more that is risky"
-    case covered = "something else is at its middle"
+    case covered = "something else is over those words"
+
+    public static func missedMiddle(whole: Bool, answered: Bool) -> Self {
+        whole ? .contested : answered ? .covered : .unreadable
+    }
+
+    public func canReadAgain(scrolled: Bool) -> Bool { !scrolled && self != .pageDialog }
     case pageDialog = "a page dialog is open; choose something inside it"
     case noPicture = "no picture of it"
     case unread = "its text could not be read for sure"
@@ -60,6 +66,13 @@ extension NamedTree {
             return node.shown != nil && FocusGuard.dialogSubroles.contains(node.subrole)
                 && ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
         }
+    }
+
+    /// WebKit may prune the background of showModal() without exposing AXModal.
+    /// In that case even the dialog itself can answer for its empty backdrop.
+    public func dialogAllows(hitInside: Bool, reachesWords: Bool) -> Bool {
+        let dialogs = pageDialogs
+        return dialogs.isEmpty || (reachesWords && (hitInside || !dialogs.contains { nodes[$0].modal }))
     }
 
     /// Ordinary controls. A lone text label has a narrower rule below.
@@ -135,11 +148,11 @@ extension NamedTree {
         switch choose(query, strict: false) {
         case .found(let found): index = found
         case .several: return .failure(.several)
-        case .none: return .failure(dialogs.isEmpty ? .noName : .pageDialog)
+        case .none: return .failure(dialogs.contains { nodes[$0].modal } ? .pageDialog : .noName)
         case .refused: return .failure(candidates(query).off ? .disabled : .risky)
         }
         let path = [index] + ancestors(of: index)
-        guard dialogs.allSatisfy(path.contains) else { return .failure(.pageDialog) }
+        if dialogs.contains(where: { nodes[$0].modal }), !dialogs.contains(where: path.contains) { return .failure(.pageDialog) }
         let nearest = path.first(where: isOther)
         let control: Int
         let label = nearest.map { Self.rows.contains(nodes[$0].role) } ?? true

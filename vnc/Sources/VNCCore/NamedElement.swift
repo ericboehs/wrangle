@@ -18,6 +18,7 @@ public struct NamedNode: Equatable, Sendable {
     public var enabled: Bool
     /// It takes a press though its role does not say so.
     public var presses: Bool
+    public var modal = false
     /// Its first name is a title, which an app usually draws, unlike a description.
     public var titled = false
     /// The part of it that shows: its frame cut to the window, scroll areas and display around it.

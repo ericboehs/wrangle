@@ -913,7 +913,7 @@ or answer appears. A changed request discards the preview. Use `--no-think-ahead
 
 **Choosing a voice model.** By default pi chooses. To change that or restrict where a request goes, create
 `~/.wrangle/voice.json` with `chmod 600` (private to you, at most 32 KiB). Restart the session after editing.
-Invalid settings stop the agent. For example:
+The same file applies to `wrangle agent "REQUEST"` in a terminal. Invalid settings stop the agent. For example:
 
 ```json
 {
@@ -938,10 +938,19 @@ Routing recognizes the Safari, Chrome, Chromium, Firefox, Edge, Brave, Arc, Dia,
 Zen, DuckDuckGo, Waterfox, LibreWolf, Helium and Sidekick families, including editions and web apps
 that keep their browser’s bundle prefix. Other browsers need an app rule. Only the top page counts:
 embedded frames can show other sites, and the picture may include other windows of the same app.
-Use an app rule for the entire browser if those matter. `--agent-model provider/id` changes only the
-usual choice. If that model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
+Use an app rule for the entire browser if those matter. Wrangle checks each picture’s source before and after
+capture and again after reading icon names. It withholds the picture and associated text if those readings
+change or it cannot identify the source. A named rule can take over from `unknown_site`, not vice versa.
+`--agent-model provider/id` changes only the usual choice. If that model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
 sticks for the rest of the conversation, even after leaving the app or page. A conflicting rule or unavailable
 required model stops the agent instead of sending the conversation elsewhere.
+
+**Finishing an order.** On a final act, Wrangle can report a simple order itself when every step matches
+your words and the Mac tool saw its effect: the named app came forward, the exact address appeared, a
+named click had a visible effect, the view moved on a scroll, the player showed the requested state, or
+literal text was appended to the focused field. A click does not prove what the page did with it. Key
+shortcuts (including changing tabs), descriptions, writing, questions, corrections, confirmations and
+unverified or incomplete orders leave the answer to the model.
 
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the

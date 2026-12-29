@@ -36,7 +36,7 @@ module Wrangle
     end
 
     def tool_done(id, run, stdout, stderr, report, code, tell = nil)
-      if @sources && working? && @run.equal?(run) && !safe_sources?(stdout)
+      if @sources && working? && @run.equal?(run) && !safe_sources?(stdout, report, code)
         FileUtils.rm_f(path("screen.jpg"))
         @uncertain = @withheld = true
         stdout = "No picture available. The source could not be verified. Do not repeat any step."
@@ -49,19 +49,24 @@ module Wrangle
       @sources = nil
     end
 
-    def safe_sources?(stdout)
+    def safe_sources?(stdout, report, code)
       groups = File.readlines(@sources).map { JSON.parse(_1) }
-      return false if groups.empty? && (File.exist?(path("screen.jpg")) || @models&.restricted?)
+      # Map before all? so a later source is routed even if an earlier one was unreadable.
+      return false unless groups.map { valid_group?(_1) }.all?
+      return false if File.exist?(path("screen.jpg")) && groups.empty?
       return false if stdout.lines.count { _1.start_with?("shot ") } > groups.size
+      return true unless @models&.restricted?
 
-      groups.map do |group|
-        next false unless group.is_a?(Array) && group.size == 3
-
-        valid = group.map { valid_source?(_1) }
-        valid.all? && group.uniq.one?
-      end.all?
+      # A later step can fail before its own capture, leaving an older JPEG and fresh, unbound text.
+      code&.zero? && groups.any? && report.each_line.count { JSON.parse(_1).key?("ran") } <= groups.size
     rescue JSON::ParserError, SystemCallError
       false
+    end
+
+    def valid_group?(group)
+      return false unless group.is_a?(Array) && group.size == 3
+
+      group.map { valid_source?(_1) }.all? && group.uniq.one?
     end
 
     def valid_source?(source)

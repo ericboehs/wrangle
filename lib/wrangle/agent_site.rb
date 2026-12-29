@@ -6,7 +6,7 @@ module Wrangle
   # The page host in front, from the Mac tool's `--front-site`. Only known browsers are asked.
   module AgentSite
     # Routing must cover variants too; do not grant them the guard's permission to open addresses.
-    EXTRA = %w[com.duckduckgo.macos.browser org.mozilla.nightly com.kagi.kagimacos org.waterfox.waterfox
+    EXTRA = %w[com.duckduckgo.macos.browser org.mozilla.nightly org.waterfox.waterfox
                io.gitlab.librewolf-community.librewolf net.imput.helium com.pushplaylabs.sidekick].freeze
     BROWSER_APPS = /\A(?:browser|safari|google\ chrome|chrome|chromium|firefox|microsoft\ edge|brave|arc|dia|
                      vivaldi|opera|kagi|orion|zen|duckduckgo|waterfox|librewolf|helium|sidekick)(?:\s|$)/ix

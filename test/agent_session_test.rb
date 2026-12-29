@@ -236,6 +236,28 @@ class AgentSessionTest < Minitest::Test
     refute_includes types, "abort"
   end
 
+  def test_stop_during_a_tool_handoff_drops_the_queued_result
+    configure(rules: [{ apps: ["Sample Writer"], model: "sample/private" }])
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      if [ "$*" = 'this-mac --front-name' ]; then
+        if [ -e "$0.changed" ]; then printf 'Sample Writer\\ncom.example.writer\\n'; else printf 'Sample Viewer\\ncom.example.viewer\\n'; fi
+      else
+        touch "$0.changed"
+      fi
+    SH
+    mid_request_pi
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        input.puts JSON.generate(type: "request", id: 1, app: "Sample Viewer", text: "wait here")
+        sleep 0.02 until File.exist?("#{@fake}.types") && types.include?("set_model")
+        input.puts JSON.generate(type: "stop")
+        assert_equal "Stopped", JSON.parse(output.gets)["text"]
+        refute_includes types, "extension_ui_response"
+      end
+    end
+  end
+
   def test_rule_failure_sends_no_prompt
     configure(rules: [{ words: ["orchid"], model: "sample/missing" }])
     replies, = session({ type: "request", text: "open orchid", app: "Notes" })
@@ -294,7 +316,15 @@ class AgentSessionTest < Minitest::Test
     assert_includes types, "set_model"
   end
 
-  def captured(hosts)
+  def test_act_checks_icons_and_suppresses_unreadable_sources
+    captured(["other.test", "other.test", ""], action: ["act", "scroll down"])
+    value = File.read("#{@fake}.value")
+    refute_includes value, "sample data"
+    assert_includes value, "No picture"
+    assert_includes types, "set_model"
+  end
+
+  def captured(hosts, action: ["look"])
     configure(unknown_site: "sample/private", rules: [{ sites: ["example.com"], model: "sample/private" }])
     records = hosts.map { ["Browser", "demo.browser", _1] }
     File.write(@tool, <<~SH)
@@ -306,11 +336,11 @@ class AgentSessionTest < Minitest::Test
            echo 'sample data' ;;
       esac
     SH
-    mid_request_pi
+    mid_request_pi(action)
     session({ type: "request", text: "read this", app: "Browser" })
   end
 
-  def mid_request_pi
+  def mid_request_pi(action = ["look"])
     File.write(@fake, <<~RUBY)
       #!#{RbConfig.ruby}
       require 'json'
@@ -319,11 +349,14 @@ class AgentSessionTest < Minitest::Test
         message = JSON.parse(line)
         File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
         case message['type']
+        when 'abort' then puts JSON.generate(type: 'agent_settled', aborted: true)
         when 'prompt'
+          waiting = message['message'].include?('wait here')
           puts JSON.generate(type: 'extension_ui_request', id: 'look', method: 'input', title: 'wrangle-tool',
-                             placeholder: '["look"]')
+                             placeholder: #{JSON.generate(action).inspect})
         when 'set_model'
           exit 3 unless message['modelId'] == 'private'
+          next if waiting
           puts JSON.generate(type: 'response', id: message['id'], success: true,
                              data: {provider: 'sample', id: 'private'})
         when 'extension_ui_response'

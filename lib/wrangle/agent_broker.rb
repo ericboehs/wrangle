@@ -142,10 +142,24 @@ module Wrangle
       nil
     end
 
+    def order_clauses(words)
+      clauses = words.split(/,? (?:and then|then|and) /i, -1)
+      match = words.match(/\A(scroll (?:up|down)) in ([\p{L}\d .-]{1,41})\z/i) if clauses.one?
+      match ? ["open #{match[2]}", match[1]] : clauses
+    end
+
+    def scroll_in_place?(ran)
+      return true unless ran.any? { _1.dig("step", "action") == "wheel" }
+      return true if ran.one?
+
+      ran.size == 2 && ran.first.dig("step", "action") == "open" &&
+        ran.first.dig("step", "app")&.casecmp?(ran.last["app"])
+    end
+
     def complete_order(run)
       words = run.said.delete_suffix(".").sub(/\A(?:(?:can|could|would) you )?(?:please )?/i, "")
-      clauses = words.split(/,? (?:and then|then|and) /i, -1)
-      return unless clauses.size == run.ran.size
+      clauses = order_clauses(words)
+      return unless clauses.size == run.ran.size && scroll_in_place?(run.ran)
 
       replies = clauses.zip(run.ran).map { |clause, entry| describe_step(clause, entry["step"]) }
       return unless replies.all?
@@ -165,6 +179,9 @@ module Wrangle
         name = clause[/\A(?:click(?: on)?|tap|hit|press) (?:the )?([\p{L}\d -]{1,50})\z/i, 1]
         "clicked “#{name}”" if name&.casecmp?(step["says"])
       when "open" then describe_open(clause, step)
+      when "wheel"
+        direction = clause[/\Ascroll (up|down)\z/i, 1]&.downcase
+        "scrolled #{direction}" if direction && step == ScrollPhrase.wheel(direction)
       when "type"
         text = clause[/\Atype ([\p{L}\d -]{1,120})\z/i, 1]
         "typed the text" if text && text == step["text"]

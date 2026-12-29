@@ -14,6 +14,30 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_local_scroll_in_an_app_uses_the_existing_sequence
+    rules = Wrangle::Instant.new(here: true)
+    assert_equal rules.steps("open Sample Reader and then scroll down"), rules.steps("scroll down in Sample Reader")
+    assert_equal rules.steps("open Sample Reader and scroll to the bottom"),
+                 rules.steps("in Sample Reader, scroll to the bottom")
+    ["scroll down in example.org", "in Reader, send it", "scroll down in Reader and explain"].each do |text|
+      assert_raises(Wrangle::Instant::NotUnderstood) { rules.steps(text) }
+    end
+    refused("scroll down in Reader")
+  end
+
+  def test_spoken_digit_immediately_after_a_modifier
+    rules = Wrangle::Instant.new(here: true)
+    %w[two to too].each do |word|
+      assert_equal rules.steps("go to Reader and press command 2"),
+                   rules.steps("go to Reader and press command #{word}")
+    end
+    assert_equal rules.steps("press option 0"), rules.steps("press option zero")
+    ["press two", "press to", "press command key two"].each do |text|
+      assert_raises(Wrangle::Instant::NotUnderstood) { rules.steps(text) }
+    end
+    assert_equal "command two", rules.steps("type command two").first["text"]
+  end
+
   def test_playback_is_a_whole_local_mac_phrase
     rules = Wrangle::Instant.new(here: true)
     { "pause" => ["pause", "pause it", "pause that", "hit pause"],

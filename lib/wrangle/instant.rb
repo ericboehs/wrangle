@@ -59,6 +59,8 @@ module Wrangle
       "ctrl" => "ctrl", "control" => "ctrl", "shift" => "shift", "alt" => "alt", "option" => "alt",
       "super" => "super", "cmd" => "super", "command" => "super", "win" => "super"
     }.freeze
+    DIGITS = %w[zero one two three four five six seven eight nine]
+             .each_with_index.to_h.merge("to" => 2, "too" => 2).freeze
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     LEAD_IN = Spoken::LEAD_IN
@@ -123,6 +125,7 @@ module Wrangle
       parts = split(without_lead_in(request.strip))
       raise NotUnderstood, "nothing to do" if parts.empty?
 
+      parts = scroll_in(parts) || parts if @here && @mac
       @now = @front
       @alone = parts.one?
       steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
@@ -162,6 +165,20 @@ module Wrangle
       RequestSplit.parts(masked.gsub(ScrollPhrase::PAUSE, '\k<scroll> '))
                   .map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
                   .reject(&:empty?)
+    end
+
+    # Only a complete scroll with an app, never an address or a fragment of a longer order.
+    def scroll_in(parts)
+      if parts.one?
+        scroll, app = parts.first.delete_suffix(".").match(/\A(scroll .+?) in (.+)\z/i)&.captures
+      elsif parts.size == 2
+        app = parts.first[/\Ain (.+)\z/i, 1]
+        scroll = parts.last.delete_suffix(".")
+      end
+      return unless app&.match?(APP) && !app.match?(HOST) && ScrollPhrase.step(scroll.downcase)
+      return unless opened("open #{app}") == [{ "action" => "open", "app" => app }]
+
+      ["open #{app}", scroll]
     end
 
     def part_steps(part)
@@ -263,6 +280,7 @@ module Wrangle
       words = phrase[/\A(?:press|hit)\s+(?:the\s+)?(.+?)(?:\s+key)?\z/, 1] or return
       *held, last = words.include?("+") ? words.split(/\s*\+\s*/) : modified(words)
       held = held.map { |name| MODIFIERS[name] }
+      last = spoken_digit(last) if held.any?
       key = KEY_NAMES[last] || (last if last&.match?(/\A(?:[a-z0-9]|f(?:[1-9]|1[0-2]))\z/))
       return unless key && held.all?
 
@@ -270,6 +288,10 @@ module Wrangle
       key = "BackSpace" if @mac && last == "delete"
       key = key.upcase if key.match?(/\Af\d/)
       [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
+    end
+
+    def spoken_digit(word)
+      @here && @mac && DIGITS.key?(word) ? DIGITS[word].to_s : word
     end
 
     def modified(words)

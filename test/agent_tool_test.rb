@@ -66,6 +66,13 @@ class AgentToolTest < Minitest::Test
     [result, out, err]
   end
 
+  def test_scroll_must_not_run_back_in_the_original_pinned_app
+    status, = run_tool("open Reader then scroll down", spoken: "scroll down in Reader")
+    assert_equal 2, status
+    assert_equal 1, batches.size
+    assert_equal "open", batches.first["action"]
+  end
+
   def test_unconfirmed_transport_click_does_not_fall_back_to_another_click
     front = %w[Safari com.apple.Safari]
     @run.pin(*front)

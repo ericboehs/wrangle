@@ -204,11 +204,21 @@ enum ThisMac {
                 throw VNCUsageError("\(browser) is not a browser")
             }
         }
+        let targeted = parts.count == 2 && {
+            guard case .openApp = parts[0] else { return false }
+            switch parts[1] {
+            case .wheel: return true
+            case .steps(let steps, _):
+                if steps.count == 1, case .key = steps[0].action { return true }
+                return false
+            default: return false
+            }
+        }()
         for name in parts.compactMap(LocalBatch.appToOpen) {
             let bundle = URL(fileURLWithPath: try path(of: name)).resolvingSymlinksInPath()
             let fileName = bundle.deletingPathExtension().lastPathComponent
             // The agent's guard judged the name asked for, so it must ask again with the app's own.
-            if aliasRefused(asked: name, fileName: fileName, strict: strict) {
+            if aliasRefused(asked: name, fileName: fileName, strict: strict || targeted) {
                 throw VNCUsageError("use the app's full name, \(fileName), not \"\(name)\"")
             }
         }
@@ -225,7 +235,11 @@ enum ThisMac {
             }
         } else if let app, parts.first != .openApp(app) { parts.insert(.openApp(app), at: 0) }
         // Not for a click that is refused already.
-        if onlyClick, !checkOnly { ScreenPicture.warm() }
+        if onlyClick {
+            ScreenPicture.warm()
+            // Load Vision beside capture startup, including the read-only pass before asking.
+            if strict { Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) } }
+        }
 
         tellSiteAtStart()
         var playerClick = false
@@ -234,7 +248,9 @@ enum ThisMac {
             inputSent = false
             if pinned { try checkFront() }
             switch part {
-            case .openApp(let name): try await open(app: name, announced: name != app)
+            case .openApp(let name):
+                let lastLocal = !strict && shot == nil && index == parts.count - 1
+                try await open(app: name, announced: name != app, targeted: targeted, lastLocal: lastLocal)
             case .openURL(let url, let browser):
                 let sure = try await open(url: url, in: browser)
                 if !sure, index + 1 < parts.count {
@@ -426,16 +442,16 @@ enum ThisMac {
         NSRunningApplication(processIdentifier: pid)?.localizedName ?? "another app"
     }
 
-    private static func open(app: String, announced: Bool) async throws {
+    private static func open(app: String, announced: Bool, targeted: Bool, lastLocal: Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         let bundle = URL(fileURLWithPath: try path(of: app)).resolvingSymlinksInPath()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
-        if strict, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
+        if strict || targeted, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
             throw VNCTransportError("opened app does not match \(app)")
         }
-        try await settle(on: running.processIdentifier, named: app)
+        try await settle(on: running.processIdentifier, named: app, targeted: targeted, lastLocal: lastLocal)
         if pinned, frontmost() == running.processIdentifier, running.localizedName?.caseInsensitiveCompare(app) == .orderedSame {
             observedStep = "open"
         }
@@ -718,16 +734,29 @@ enum ThisMac {
     }
 
     /// Waits until the app is in front with a window to type into. An app may have none, and that is fine.
-    private static func settle(on pid: pid_t, named name: String) async throws {
+    private static func settle(on pid: pid_t, named name: String, targeted: Bool = false, lastLocal: Bool = false) async throws {
         let deadline = Date().addingTimeInterval(8)
         while frontmost() != pid {
             guard Date() < deadline else { throw VNCTransportError("\(name) did not come to the front") }
             try await pause(0.05)
         }
         let windows = Date().addingTimeInterval(2)
+        if targeted {
+            expected = pid
+            repeat {
+                try checkFront()
+                if let focused = focusedFrame(of: pid), !focused.isEmpty,
+                   ownWindows(of: pid).contains(focused) {
+                    try checkFront()
+                    return
+                }
+                try await pause(0.05)
+            } while Date() < windows
+            throw VNCTransportError("\(name) has no focused window in front")
+        }
         while !hasWindow(pid), Date() < windows { try await pause(0.05) }
-        try await pause(0.25)
         expected = pid
+        if lastLocal { try checkFront() } else { try await pause(0.25) }
     }
 
     private static func hasWindow(_ pid: pid_t) -> Bool { !ownWindows(of: pid).isEmpty }
@@ -889,7 +918,7 @@ enum ThisMac {
         case .wheel(let to, let by, let number):
             inputSent = false
             do {
-                let moved = try await wheel(to, by: by)
+                let moved = try await wheel(to, by: by, last: rest.isEmpty)
                 print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
                 return true
             } catch let moved as Moved {
@@ -936,8 +965,7 @@ enum ThisMac {
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
         if strict, steps.count == 1, case .click = steps[0].action {
             agentClick = true
-            // Load Vision while ScreenCaptureKit finds the display. This reads no screen content.
-            Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) }
+            if !onlyClick { Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) } }
         }
         if agentClick, case .click(.says(let query), _, _) = steps[0].action { rowQuery = query }
         defer { agentClick = false; rowQuery = nil; joinedRow = false }
@@ -3222,9 +3250,27 @@ enum ThisMac {
         return nil
     }
 
-    /// Turns the wheel over the middle of the front window. False if the window looks the same afterwards, nil if
-    /// this terminal may not look.
-    private static func wheel(_ to: WheelMove, by share: Double?) async throws -> Bool? {
+    /// The nearest scroll area under the wheel, never a background window's scrollbar.
+    private static func scrollPosition(at point: CGPoint) -> (bar: AXUIElement, value: Double)? {
+        let previous = accessibilityLimit
+        limitAccessibility(to: 0.015)
+        defer { limitAccessibility(to: previous) }
+        var node = hitElement(at: point)
+        for _ in 0..<16 {
+            guard let current = node else { break }
+            if role(current) == "AXScrollArea" {
+                guard let bar = element(attribute(current, kAXVerticalScrollBarAttribute)),
+                      role(bar) == "AXScrollBar", let value = attribute(bar, kAXValueAttribute) as? Double,
+                      (0...1).contains(value) else { return nil }
+                return (bar, value)
+            }
+            node = element(attribute(current, kAXParentAttribute))
+        }
+        return nil
+    }
+
+    /// Turns the wheel over the middle of the front window. False if nothing moved, nil if unknown.
+    private static func wheel(_ to: WheelMove, by share: Double?, last: Bool) async throws -> Bool? {
         precondition(!checkOnly, "--check-only never sends")
         try checkSiteBeforeInput()
         try checkFront()
@@ -3232,8 +3278,10 @@ enum ThisMac {
             throw VNCTransportError("\(name(of: expected)) shows no window to scroll")
         }
         let sees = CGPreflightScreenCaptureAccess()
-        let before = sees ? try await capture() : nil
         let point = CGPoint(x: window.midX, y: window.midY)
+        let position = sees && last ? scrollPosition(at: point) : nil
+        let before = sees && (strict || position == nil) ? try await capture() : nil
+        try checkFront()
         // The mouse goes back to where the step before left it, so that nothing it happens to rest on pops up.
         var home = CGEvent(source: nil)?.location
         let back = { if let place = home, !mouse.isTheUsers { move(to: place) } }
@@ -3255,10 +3303,34 @@ enum ThisMac {
         markInputSent()
         back()
         home = nil
+        let deadline = ContinuousClock.now + .milliseconds(250)
+        var directional = false
+        if let position {
+            repeat {
+                guard frontmost() == expected, frontWindow(of: expected) == window,
+                      let now = scrollPosition(at: point), CFEqual(position.bar, now.bar) else { break }
+                if now.value != position.value {
+                    if !strict { return true }
+                    directional = share == nil && to.proven(from: position.value, to: now.value)
+                    break
+                }
+                if ContinuousClock.now >= deadline {
+                    if !strict { return false }
+                    break
+                }
+                try await pause(0.04)
+            } while true
+        }
         guard let before else { return nil }
-        try await pause(0.25)
+        try await Task.sleep(until: deadline, clock: .continuous)
         let after = try await capture()
-        return changed(before, after, in: window.offsetBy(dx: -origin.x, dy: -origin.y))
+        let moved = changed(before, after, in: window.offsetBy(dx: -origin.x, dy: -origin.y))
+        // A blink, animation or replaced window alone is not proof of scrolling.
+        if directional, moved, before.width == after.width, before.height == after.height,
+           frontmost() == expected, frontWindow(of: expected) == window,
+           let position, let now = scrollPosition(at: point), CFEqual(position.bar, now.bar),
+           to.proven(from: position.value, to: now.value) { observedStep = "wheel" }
+        return moved
     }
 
     /// More than a blinking cursor: over one in 200 of the window's pixels.

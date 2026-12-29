@@ -47,9 +47,7 @@ module Wrangle
         return look_first(index) if unsure?(plan.first.step)
 
         approved = nil
-        selected = plan[1].selected
-        guard = @guard.call
-        plan = guard.checked(request, from: index, selected:)
+        guard, plan = following(plan, index)
       end
     rescue AgentGuard::Refused => e
       warn e.message
@@ -69,6 +67,18 @@ module Wrangle
     end
 
     private
+
+    # The original app is still pinned too. It must not receive what was meant for the newly opened one.
+    def following(plan, index)
+      step = plan.first.step
+      guard = @guard.call
+      rest = guard.checked(@request, from: index, selected: plan[1].selected)
+      if step["action"] == "open" && !step["url"] && %w[wheel key].include?(rest.first.step["action"]) &&
+         !step["app"].casecmp?(rest.first.app)
+        refuse("the app just opened is no longer in front")
+      end
+      [guard, rest]
+    end
 
     # Nonzero stops the call: a question, a pause or a failure. Zero carries on with the next step. `approved`: the
     # reasons the user said yes to for this step, or nil. The Mac tool's checks run all the same: a yes waives only

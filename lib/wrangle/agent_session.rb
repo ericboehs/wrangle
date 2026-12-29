@@ -21,6 +21,11 @@ module Wrangle
   class AgentSession < AgentCommand
     SILENT = "(silent)"
     PROMPT = <<~TEXT.freeze
+      The attached picture is your first look. Do not call screen again for the same view. When no new information
+      is needed, act immediately without a progress message. For “scroll down in APP” use one act: open APP then
+      scroll down. For two independent harmless clicks already visible, use click "A" then click "B". Still stop
+      before any step needing permission, a new target or the previous result. Set final: true on the last act
+      of a complete action-only order, never when the user also wants information.
       This is a spoken conversation: each user message is one sentence the user said, while looking at their Mac.
       A sentence may follow up on or correct an earlier one ("no, the other one"); act on the latest. If you need
       to know something, ask one short question in your answer and stop; their next sentence answers it. Never

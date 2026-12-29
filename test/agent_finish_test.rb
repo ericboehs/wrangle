@@ -41,6 +41,20 @@ class AgentFinishTest < Minitest::Test
     assert_nil prove.call("click Red", action: "click", says: "Red", number: 2)
   end
 
+  def test_scroll_in_an_app_needs_both_proofs_and_the_right_app
+    session = Wrangle::AgentSession.new
+    session.instance_variable_set(:@corrections, 0)
+    run = Wrangle::AgentRun.new(said: "Scroll down in Reader")
+    run.record_ran("step" => { "action" => "open", "app" => "Reader" })
+    run.record_ran("step" => { "action" => "wheel", "to" => "down" }, "app" => "Reader")
+    run.learn("{\"observed_step\":true}\n")
+    assert_nil session.send(:final_steps, run)
+    run.learn("{\"observed_step\":true}\n")
+    assert_equal "Opened Reader, then scrolled down.", session.send(:final_steps, run)
+    run.ran.last["app"] = "Other"
+    assert_nil session.send(:final_steps, run)
+  end
+
   def test_only_complete_observed_orders
     order = "Click Blue then click Red"
     assert_equal "Clicked “Blue”, then clicked “Red”.", finish(order)

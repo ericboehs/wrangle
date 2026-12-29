@@ -97,6 +97,27 @@ export default function (pi: ExtensionAPI) {
     return (await read("corrections")) !== before;
   }
 
+  // Transform only the outbound copy. A new request without a picture invalidates even the last old one.
+  pi.on("context", ({ messages }) => {
+    let newer = false;
+    const trimmed = messages.slice();
+    for (let i = trimmed.length - 1; i >= 0; --i) {
+      const message = trimmed[i];
+      if (message.role !== "user" && message.role !== "toolResult") continue;
+      if (typeof message.content !== "string") {
+        const content = message.content.slice();
+        for (let j = content.length - 1; j >= 0; --j) {
+          if (content[j].type !== "image") continue;
+          if (newer) content[j] = { type: "text", text: "[Earlier screen omitted]" };
+          newer = true;
+        }
+        trimmed[i] = { ...message, content };
+      }
+      if (message.role === "user") newer = true;
+    }
+    return { messages: trimmed };
+  });
+
   // Use exactly the screen tool's guarded look and coordinate system. Never reuse the previous shot.
   if (process.env.WRANGLE_AGENT_VOICE === "1") pi.on("input", async (event, ctx) => {
     if (!event.text.startsWith("Spoken request: ")) return;

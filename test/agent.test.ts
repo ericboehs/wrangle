@@ -67,6 +67,18 @@ test("voice prompt includes the guarded screen or a notice, never an old shot", 
   assert.equal(blocked.images, undefined);
 });
 
+test("outbound context keeps just the latest picture, none across a blocked request", async () => {
+  await load();
+  const photo = { type: "image", data: "old" };
+  const latest = { ...photo, data: "new" };
+  const messages = [{ role: "user", content: [photo] }, { role: "toolResult", content: [photo, latest] }];
+  const send = () => hooks.get("context")!({ messages }).messages.flatMap(m => m.content).filter(p => p.type === "image");
+  assert.deepEqual(send(), [latest]);
+  messages.push({ role: "user", content: [] });
+  assert.deepEqual(send(), []);
+  assert.equal(messages[0].content[0], photo);
+});
+
 test("only screen and act, one at a time, with a hard limit on act", async () => {
   const tools = await load();
   assert.deepEqual([...tools.keys()], ["screen", "act"]);

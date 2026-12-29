@@ -46,6 +46,7 @@ class AgentSessionTest < Minitest::Test
                              data: { model: { provider: 'sample', id: 'standard' } })
         when 'set_model'
           File.open(__FILE__ + '.models', 'a') { _1.puts(message['modelId']) }
+          next if message['modelId'] == 'slow' && File.readlines(__FILE__ + '.models').size == 1
           puts JSON.generate(type: 'response', id: message['id'], success: message['modelId'] != 'missing',
                              data: { provider: message['provider'], id: message['modelId'] })
         when 'prompt'
@@ -53,6 +54,11 @@ class AgentSessionTest < Minitest::Test
           seen = [text, File.read(File.join(dir, 'turn')), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
           File.open(__FILE__ + '.seen', 'a') { _1.puts(JSON.generate(seen)) }
           File.write(File.join(dir, 'hold'), '')
+          if text.include?('outage')
+            puts JSON.generate(type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'outage' })
+            puts JSON.generate(type: 'agent_settled', aborted: false)
+            next
+          end
           exit 3 if text.include?('crash')
           next if text.include?('wait')
           puts #{FAILED.inspect}, #{FAILED.sub("true", "false").inspect} if text.include?('fail')
@@ -200,6 +206,36 @@ class AgentSessionTest < Minitest::Test
     assert_operator types.index("set_model"), :<, types.index("prompt")
   end
 
+  def test_no_early_words_with_word_rules
+    configure(rules: [{ words: ["orchid"], model: "sample/private" }])
+    replies, = session({ type: "think", text: "show", app: "Notes" },
+                       { type: "request", text: "show orchid", app: "Notes" })
+    assert_equal "done", replies.first&.fetch("type")
+    assert_equal ["Spoken request: show orchid"], seen.map(&:first)
+  end
+
+  def test_terminal_respects_word_rules
+    configure(rules: [{ words: ["orchid"], model: "sample/private" }])
+    Open3.capture3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "show orchid")
+    assert_equal %w[set_model prompt], types
+  end
+
+  def test_no_retry_after_a_rule_model_fails
+    configure(model: "sample/fast", rules: [{ words: ["outage"], model: "sample/private" }])
+    replies, = session({ type: "request", text: "outage", app: "Notes" })
+    assert_equal "failed", replies.first["type"]
+    assert_equal %w[clear_queue set_model prompt], types
+  end
+
+  def test_stop_before_prompt_keeps_the_session
+    configure(rules: [{ words: ["orchid"], model: "sample/slow" }])
+    replies, = session({ type: "request", text: "wait orchid", app: "Notes" }, { type: "stop" },
+                       { type: "request", text: "next", app: "Notes" })
+    assert_equal %w[failed done], replies.map { _1["type"] }
+    assert_equal ["Spoken request: next"], seen.map(&:first)
+    refute_includes types, "abort"
+  end
+
   def test_rule_failure_sends_no_prompt
     configure(rules: [{ words: ["orchid"], model: "sample/missing" }])
     replies, = session({ type: "request", text: "open orchid", app: "Notes" })
@@ -244,6 +280,36 @@ class AgentSessionTest < Minitest::Test
     assert_equal %w[clear_queue prompt set_model extension_ui_response], types
   end
 
+  def test_capture_is_routed_even_if_the_front_changes_back
+    captured(%w[example.com example.com example.com])
+    assert_equal %w[clear_queue prompt set_model extension_ui_response], types
+    assert_includes File.read("#{@fake}.value"), "sample data"
+  end
+
+  def test_changing_capture_discards_all_page_data
+    captured(%w[other.test example.com other.test])
+    value = File.read("#{@fake}.value")
+    refute_includes value, "sample data"
+    assert_includes value, "No picture"
+    assert_includes types, "set_model"
+  end
+
+  def captured(hosts)
+    configure(unknown_site: "sample/private", rules: [{ sites: ["example.com"], model: "sample/private" }])
+    records = hosts.map { ["Browser", "demo.browser", _1] }
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      case "$*" in
+        'this-mac --front-name') printf 'Browser\\ndemo.browser\\n' ;;
+        'this-mac --front-site') echo other.test ;;
+        *) echo '#{JSON.generate(records)}' > "$WRANGLE_AGENT_SHOT.sources"
+           echo 'sample data' ;;
+      esac
+    SH
+    mid_request_pi
+    session({ type: "request", text: "read this", app: "Browser" })
+  end
+
   def mid_request_pi
     File.write(@fake, <<~RUBY)
       #!#{RbConfig.ruby}
@@ -261,6 +327,7 @@ class AgentSessionTest < Minitest::Test
           puts JSON.generate(type: 'response', id: message['id'], success: true,
                              data: {provider: 'sample', id: 'private'})
         when 'extension_ui_response'
+          File.write(__FILE__ + '.value', message['value'].to_s)
           puts JSON.generate(type: 'agent_settled')
         end
       end

@@ -84,8 +84,6 @@ module Wrangle
       args
     end
 
-    alias raw_send to_pi
-
     def working? = @request && !@request[:halted]
 
     def session(args)
@@ -212,6 +210,12 @@ module Wrangle
     def halt(reason)
       @failure ||= reason
       @request[:halted] = true
+      # A model lookup has no agent_settled event. Ignore its late answer and explicitly reselect next time.
+      if @switch && @outbox&.any? { _1[:type] == "prompt" }
+        @selected = nil
+        @pi_turn = false
+        return finish
+      end
       # Held until the request is over, so that no further step starts while pi takes in the abort.
       hold(true)
       abort_pi
@@ -243,6 +247,8 @@ module Wrangle
       @request = { id:, used: 0.0, held: 0.0 }
       # A correction that arrived just as pi finished would otherwise be read after this request.
       to_pi(type: "clear_queue")
+      # Similar-sounding control names came from an earlier, unbound look.
+      sounds = "" if @models.restricted?
       to_pi(type: "prompt", message: "Spoken request: #{text}#{sounds}")
       @pi_turn = true
     end
@@ -254,6 +260,7 @@ module Wrangle
       @turn = @turn.to_i + 1
       File.write(path("turn"), @turn.to_s, perm: 0o600)
       @acts = 0
+      @uncertain = false
       @completion = @final_act = nil
       @corrections = 0
       @held = false

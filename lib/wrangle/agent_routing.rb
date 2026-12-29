@@ -24,6 +24,57 @@ module Wrangle
       super
     end
 
+    # Each step replaces the JPEG, but its text remains in the batch. Check every capture, including the
+    # end of the icon search. One uncertain source invalidates the entire result, not just the pixels.
+    def start_tool(args)
+      @sources = %w[look act].include?(args.first) && !@replay ? path("screen.jpg.sources") : nil
+      @pi_env["WRANGLE_AGENT_SOURCES"] = @sources ? "1" : nil
+      if @sources
+        FileUtils.rm_f(path("screen.jpg"))
+        File.write(@sources, "", perm: 0o600)
+      end
+      super
+    end
+
+    def tool_done(id, run, stdout, stderr, report, code, tell = nil)
+      if @sources && working? && @run.equal?(run) && !safe_sources?(stdout, code)
+        FileUtils.rm_f(path("screen.jpg"))
+        @uncertain = @withheld = true
+        stdout = "No picture available. The source could not be verified. Do not repeat any step."
+        stderr = ""
+      end
+      super(id, run, stdout, stderr, report, code, tell)
+    ensure
+      @withheld = false
+      FileUtils.rm_f(@sources) if @sources
+      @sources = nil
+    end
+
+    def safe_sources?(stdout, code)
+      groups = File.readlines(@sources).map { JSON.parse(_1) }
+      return false if groups.empty? && (code == 0 || File.exist?(path("screen.jpg")) || @models&.restricted?)
+      return false if stdout.lines.count { _1.start_with?("shot ") } > groups.size
+
+      groups.map do |group|
+        next false unless group.is_a?(Array) && group.size == 3
+
+        valid = group.map { valid_source?(_1) }
+        valid.all? && group.uniq.one?
+      end.all?
+    rescue JSON::ParserError, SystemCallError
+      false
+    end
+
+    def valid_source?(source)
+      return false unless source.is_a?(Array) && source.size == 3 && source.all?(String)
+
+      app, bundle, site = source
+      return false if app.empty? || bundle.empty?
+
+      route_for([app, bundle], @run.said, site:)
+      !AgentSite.browser?(app, bundle) || AgentModels::SITE.match?(site.delete_suffix("."))
+    end
+
     def to_pi(message)
       return super unless @models && outbound?(message)
       return unless working?

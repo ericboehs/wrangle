@@ -168,15 +168,26 @@ module Wrangle
       return failed(target.message, DeviceRequest::EXIT) if target
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
+      @models = AgentModels.load
+      model = options["--model"] || @models.model
+      extend AgentRouting
+      @acts = @corrections = 0
+      if (@models.restricted? || @models.model) && model&.include?("/")
+        @usual = model
+        model = nil
+      end
       front = pinned_front(options["--app"]) or return 1
+      route_for(front, request) if @models.restricted?
       # Someone can answer: the voice app, or a person at this terminal. Otherwise risky steps are refused.
       @asks = @protocol || @input.tty?
       Dir.mktmpdir("wrangle-agent") do |dir|
         @dir = dir
         @run = AgentRun.new(said: request, pins: [front], asks: @asks)
         @pi_env = pi_env(draws: @protocol)
-        converse(command(options["--model"]), "Spoken request: #{request}")
+        converse(command(model), "Spoken request: #{request}")
       end
+    rescue DriverError => e
+      failed(e.message)
     rescue Errno::ENOENT, Errno::EACCES
       failed("Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI.") || 5
     rescue JSON::ParserError
@@ -296,6 +307,8 @@ module Wrangle
     rescue IOError, Errno::EPIPE
       nil
     end
+
+    alias raw_send to_pi
 
     def parse_line(line)
       data = JSON.parse(line)

@@ -84,7 +84,10 @@ module Wrangle
 
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")
-      done = final_clicks(run) if code&.zero? && @final_act
+      if pending && @withheld
+        pending = pending.merge("question" => "Allow?", "detail" => "the proposed step", "done" => "")
+      end
+      done = final_clicks(run) if code&.zero? && @final_act && !@uncertain
       @completion = done
       to_pi(type: "extension_ui_response", id:,
             value: JSON.generate({ stdout:, stderr:, code:, pending:, done: }.compact))

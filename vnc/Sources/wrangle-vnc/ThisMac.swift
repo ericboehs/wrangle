@@ -2048,7 +2048,7 @@ enum ThisMac {
 
     /// The host of the page in the front browser window, with the same time limits as --front-site.
     static func readFrontSite(pid: pid_t) -> String {
-        guard pid != 0, Browsers.isKnown(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return "" }
+        guard pid != 0, Browsers.canReadSite(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier) else { return "" }
         let previous = accessibilityLimit
         limitAccessibility(to: 0.2)
         defer { limitAccessibility(to: previous) }
@@ -3201,6 +3201,15 @@ enum ThisMac {
         return 0
     }
 
+    // Only for the broker. Do not mix routing metadata with stdout (which may include page text).
+    private static func pictureSource() -> [String] {
+        let pid = frontmost()
+        let running = NSRunningApplication(processIdentifier: pid)
+        let host = readFrontSite(pid: pid)
+        guard pid != 0, pid == frontmost() else { return ["", "", ""] }
+        return [running?.localizedName ?? "", running?.bundleIdentifier ?? "", host]
+    }
+
     private static func save(to path: String) async throws {
         if pinned { try checkFront() }
         SystemDialogs.end()
@@ -3209,12 +3218,23 @@ enum ThisMac {
         let box = model ? AgentPicture.result(display: display, front: SystemDialogs.shown?.bounds
                                                    ?? AgentPicture.shown(ownWindows(of: expected), focused: focusedFrame(of: expected)),
                                                menus: menuWindows().map(\.box)) : display
+        let routed = model && ProcessInfo.processInfo.environment["WRANGLE_AGENT_SOURCES"] == "1"
+        let before = routed ? pictureSource() : []
         let image = try await picture(filter, of: box.offsetBy(dx: -origin.x, dy: -origin.y), model: model)
+        let after = routed ? pictureSource() : []
         if pinned { try checkFront() }
         // Encoding and the search for icon names use the same picture, but neither needs to wait for the other.
         async let saved: Void = WrangleVNC.writeImage(image: image, to: path)
         let icons = await iconNames()
+        let last = routed ? pictureSource() : []
         try await saved
+        if routed {
+            let sources = try JSONEncoder().encode([before, after, last])
+            let file = try FileHandle(forWritingTo: URL(fileURLWithPath: path + ".sources"))
+            defer { try? file.close() }
+            try file.seekToEnd()
+            try file.write(contentsOf: sources + Data([10]))
+        }
         let region = model ? " in " + DrawLocate.region(box) : ""
         print("shot \(path) \(image.width)x\(image.height)\(region)")
         print(DrawLocate.displayLine(display))

@@ -936,11 +936,13 @@ words could go to the usual model before you say the word that would switch it.
 `sites` requires `unknown_site` for a browser with no readable address, including a blank start page.
 Routing recognizes the Safari, Chrome, Chromium, Firefox, Edge, Brave, Arc, Dia, Vivaldi, Opera, Orion,
 Zen, DuckDuckGo, Waterfox, LibreWolf, Helium and Sidekick families, including editions and web apps
-that keep their browser’s bundle prefix. Other browsers need an app rule. Only the top page counts:
+with a dot after their browser’s bundle identifier. Other browsers need an app rule. Only the top page counts:
 embedded frames can show other sites, and the picture may include other windows of the same app.
 Use an app rule for the entire browser if those matter. Wrangle checks each picture’s source before and after
 capture and again after reading icon names. It withholds the picture and associated text if those readings
-change or it cannot identify the source. A named rule can take over from `unknown_site`, not vice versa.
+change or it cannot identify the source. On an unreadable page, `unknown_site` gets the request and
+conversation, but not that page’s picture, labels or icons. Without routing rules no address is needed
+for a picture. A named rule can take over from `unknown_site`, not vice versa.
 `--agent-model provider/id` changes only the usual choice. If that model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
 sticks for the rest of the conversation, even after leaving the app or page. A conflicting rule or unavailable
 required model stops the agent instead of sending the conversation elsewhere.

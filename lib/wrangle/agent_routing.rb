@@ -26,36 +26,66 @@ module Wrangle
     # Each step replaces the JPEG, but its text remains in the batch. Check every capture, including the
     # end of the icon search. One uncertain source invalidates the entire result, not just the pixels.
     def start_tool(args)
-      @sources = %w[look act].include?(args.first) && !@replay ? path("screen.jpg.sources") : nil
+      routed = @models&.restricted? && %w[look act].include?(args.first) && !@replay
+      @sources = routed ? path("screen.jpg.sources") : nil
       @pi_env["WRANGLE_AGENT_SOURCES"] = @sources ? "1" : nil
       if @sources
         FileUtils.rm_f(path("screen.jpg"))
         File.write(@sources, "", perm: 0o600)
       end
-      super
+      super.tap { @source_owner = @tell_tool }
     end
 
     def tool_done(id, run, stdout, stderr, report, code, tell = nil)
-      if @sources && working? && @run.equal?(run) && !safe_sources?(stdout, report, code)
+      return super unless @sources && @run.equal?(run)
+
+      unless @source_owner.equal?(tell)
+        forget_tool(tell)
+        return to_pi(type: "extension_ui_response", id:, cancelled: true)
+      end
+
+      owned = @sources
+      if working? && !safe_sources?(stdout, report, code)
         FileUtils.rm_f(path("screen.jpg"))
         @uncertain = @withheld = true
-        stdout = "No picture available. The source could not be verified. Do not repeat any step."
+        stdout = withheld_result(code, report)
         stderr = ""
       end
       super
     ensure
-      @withheld = false
-      FileUtils.rm_f(@sources) if @sources
-      @sources = nil
+      if owned
+        @withheld = false
+        FileUtils.rm_f(owned)
+        @sources = @source_owner = nil
+      end
+    end
+
+    # Never forward a line merely because it starts like one of our own: it can contain page text.
+    def withheld_result(code, report)
+      reason = case code
+               when 2 then "Blocked: this step was refused. Do not try another way."
+               when AgentTool::PAUSED then "Paused before the next step. Follow the user's correction."
+               when AgentTool::UNFOUND then "Nothing was clicked. Look again; specify which match."
+               when AgentTool::ASK then "Waiting for permission."
+               else "The source could not be verified. Do not repeat any step."
+               end
+      count = report.each_line.count do |line|
+        JSON.parse(line)["ran"]
+      rescue JSON::ParserError
+        false
+      end
+      done = " Already done, do not do again: the first #{count} steps of this call." if count.positive?
+      "No picture available. #{reason}#{done}"
     end
 
     def safe_sources?(stdout, report, code)
+      return true unless @models&.restricted?
+
       groups = File.readlines(@sources).map { JSON.parse(_1) }
       # Map before all? so a later source is routed even if an earlier one was unreadable.
       return false unless groups.map { valid_group?(_1) }.all?
       return false if File.exist?(path("screen.jpg")) && groups.empty?
       return false if stdout.lines.count { _1.start_with?("shot ") } > groups.size
-      return true unless @models&.restricted?
 
       # A later step can fail before its own capture, leaving an older JPEG and fresh, unbound text.
       code&.zero? && groups.any? && report.each_line.count { JSON.parse(_1).key?("ran") } <= groups.size
@@ -152,7 +182,8 @@ module Wrangle
 
     def fallback
       @usual = @default
-      emit("step", text: "The chosen model is unavailable. Using pi’s default.")
+      text = "The chosen model is unavailable. Using pi’s default."
+      @protocol ? emit("step", text:) : warn(text)
     end
 
     def settle(data)

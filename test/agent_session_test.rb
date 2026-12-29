@@ -51,7 +51,7 @@ class AgentSessionTest < Minitest::Test
                              data: { provider: message['provider'], id: message['modelId'] })
         when 'prompt'
           text = message['message']
-          seen = [text, File.read(File.join(dir, 'turn')), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
+          seen = [text, (File.read(File.join(dir, 'turn')) if File.exist?(File.join(dir, 'turn'))), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
           File.open(__FILE__ + '.seen', 'a') { _1.puts(JSON.generate(seen)) }
           File.write(File.join(dir, 'hold'), '')
           if text.include?('outage')
@@ -326,11 +326,11 @@ class AgentSessionTest < Minitest::Test
 
   def captured(hosts, action: ["look"])
     configure(unknown_site: "sample/private", rules: [{ sites: ["example.com"], model: "sample/private" }])
-    records = hosts.map { ["Browser", "demo.browser", _1] }
+    records = hosts.map { ["Browser", "com.apple.Safari", _1] }
     File.write(@tool, <<~SH)
       #!/bin/sh
       case "$*" in
-        'this-mac --front-name') printf 'Browser\\ndemo.browser\\n' ;;
+        'this-mac --front-name') printf 'Browser\\ncom.apple.Safari\\n' ;;
         'this-mac --front-site') echo other.test ;;
         *) echo '#{JSON.generate(records)}' > "$WRANGLE_AGENT_SHOT.sources"
            echo 'sample data' ;;
@@ -365,6 +365,13 @@ class AgentSessionTest < Minitest::Test
         end
       end
     RUBY
+  end
+
+  def test_terminal_fallback_uses_plain_words
+    configure(model: "sample/missing")
+    out, err, = Open3.capture3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "go back")
+    assert_includes out + err, "Using pi’s default."
+    refute_includes out + err, '{"type":'
   end
 
   def test_unavailable_usual_model_falls_back_once

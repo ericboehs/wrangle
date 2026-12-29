@@ -83,6 +83,18 @@ public struct Sentences: Sendable {
                                 ended: at + length)]
     }
 
+    /// Only while the exact first quiet chunk is still the last thing we heard.
+    /// Keep it as pre-roll so the start of a follow-up is not lost.
+    public mutating func finishPause(at end: ContinuousClock.Instant) -> Event? {
+        guard paused, quiet == 1, let samples = current else { return nil }
+        let tail = Array(samples.suffix(Self.chunk))
+        preroll = [(tail, end - .seconds(Double(tail.count) / Double(Self.rate)))]
+        current = nil
+        paused = false
+        quiet = 0
+        return .ended(samples: samples, started: started, speech: speech, ended: end)
+    }
+
     private static func level(_ samples: [Float]) -> Float {
         samples.isEmpty ? 0 : (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
     }

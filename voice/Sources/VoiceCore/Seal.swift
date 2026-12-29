@@ -20,6 +20,7 @@ public struct Seal: Codable, Equatable, Sendable {
     public let ruby, wrangle, home, pi, relay, path: String
     /// The Mac tools by name, each of them in `files` too.
     public let tools: [String: String]
+    public var destinations: EarlyDestinations? = nil
     /// SHA-256 by path, of files and of whole folders.
     public let files: [String: String]
 

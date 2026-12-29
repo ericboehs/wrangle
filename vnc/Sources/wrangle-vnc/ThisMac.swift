@@ -226,7 +226,17 @@ enum ThisMac {
             for case .key(let combo, let keysyms) in steps.map(\.action) { _ = try key(for: keysyms, combo: combo) }
         }
         try checkAllowed(looks: shot != nil || parts.contains(where: looks))
-        if let app, pinned || choosing {
+        // Voice has already completed the first opening. Its entire preview was checked
+        // before dispatch; pin the rest to that same running process, even after a yes.
+        let resumed = ProcessInfo.processInfo.environment["WRANGLE_VOICE_OPENED_PID"].flatMap(Int32.init)
+        if let resumed, pinned, !strict {
+            guard resumed > 0, frontmost() == resumed else { throw VNCTransportError("The opened app is no longer in front") }
+            switch parts.first {
+            case .openApp, .openURL: break
+            default: throw VNCUsageError("Expected an opening step")
+            }
+            expected = resumed
+        } else if let app, pinned || choosing {
             expected = frontmost()
             guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {
                 throw VNCTransportError("\(app) is no longer in front")
@@ -238,6 +248,7 @@ enum ThisMac {
         tellSiteAtStart()
         var playerClick = false
         for (index, part) in parts.enumerated() {
+            if index == 0, resumed != nil, pinned, !strict { print("open ok"); continue }
             opening = index == 0
             inputSent = false
             if pinned { try checkFront() }

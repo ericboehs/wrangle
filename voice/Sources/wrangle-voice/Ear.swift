@@ -10,6 +10,11 @@ final class Ear {
     var started: () -> Void = {}
     /// What has been heard so far in the sentence (only while Parakeet is ready).
     var partial: (String) -> Void = { _ in }
+    var wantsGuesses: () -> Bool = { false }
+    var dropped: () -> Void = {}
+    private var sentences = Sentences()
+    private var pauseEnd = ContinuousClock.now
+    private var follow: (text: String, end: ContinuousClock.Instant)?
     var sentence: (Heard) async -> Void = { _ in }
     /// The words said before a pause that may be the end. The sentence is not over: only for planning.
     var paused: (String) -> Void = { _ in }
@@ -281,6 +286,9 @@ final class Ear {
     private func forget() {
         playback.listen(false)
         generation += 1
+        dropped()
+        follow = nil
+        sentences.reset()
         transcribing?.cancel(); guessing?.cancel()
         transcribing = nil; guessing = nil
         early.drop()
@@ -321,7 +329,7 @@ final class Ear {
                 return
             }
             var detector = await SplitDetector(vad)
-            var sentences = Sentences()
+            self?.sentences.reset()
             var pending = PlaybackFilter.Audio()
             var pendingAt = ContinuousClock.now
             var lastGuess = ContinuousClock.now
@@ -369,14 +377,17 @@ final class Ear {
                             lastGuess = .now
                             self.speaking = true
                             self.started()
-                        case let .paused(samples): if keep { self.hearAhead(samples) }
+                        case let .paused(samples):
+                            pauseEnd = pendingAt
+                            if keep { self.hearAhead(samples) }
                         case .resumed: self.goesOn()
                         case let .ended(samples, started, speech, ended):
                             self.speaking = false
                             self.transcribe(keep ? samples : [], ended: self.pause) { Heard($0, started: started, speech: speech, ended: ended) }
                         }
                     }
-                    if keep, sentences.speaking, ContinuousClock.now - lastGuess > .seconds(1) {
+                    let cadence: Duration = wantsGuesses() ? .milliseconds(240) : .seconds(1)
+                    if keep, sentences.speaking, ContinuousClock.now - lastGuess > cadence {
                         lastGuess = .now
                         self.guess(sentences.sofar)
                     }
@@ -391,6 +402,20 @@ final class Ear {
         await sentence(Heard("", started: .now, ended: .now))
     }
 
+    // Cancellation does not interrupt an inference already in the speech engine. Join it
+    // before guessing again, even on a pause immediately followed by more speech.
+    private var inference: Task<String?, Never>?
+    private func recognize(_ samples: [Float]) async -> String? {
+        let previous = inference
+        let task = Task {
+            _ = await previous?.value
+            guard !Task.isCancelled else { return nil as String? }
+            return await Hearing.shared.guess(samples)
+        }
+        inference = task
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
     /// The words before a pause, while it lasts. Not behind another sentence, which goes first.
     private func hearAhead(_ samples: [Float]) {
         guard waiting == 0, Hearing.shared.hearsAhead else { return }
@@ -398,10 +423,19 @@ final class Ear {
         pauses += 1
         pause = pauses
         early.begin(pauses) { [weak self] in
-            guard let text = await Hearing.shared.guess(samples), let self, !Task.isCancelled else { return nil }
+            guard let self, let text = await recognize(samples), !Task.isCancelled else { return nil }
             paused(text)
             return text
         }
+    }
+
+    /// Called by the matching dry run only. A resumed sentence cancels the dry run.
+    func shorten(_ text: String) {
+        guard let pause, waiting == 0, !muted,
+              case let .ended(samples, started, speech, ended) = sentences.finishPause(at: pauseEnd) else { return }
+        speaking = false
+        transcribe(samples, ended: pause) { Heard($0, started: started, speech: speech, ended: ended) }
+        follow = (text, ended)
     }
 
     /// The pause was not the end.
@@ -418,6 +452,8 @@ final class Ear {
         self.pause = nil
         guessing?.cancel()
         let previous = transcribing
+        let prior = follow
+        follow = nil
         let generation = generation
         waiting += 1
         transcribing = Task { [weak self] in
@@ -428,7 +464,11 @@ final class Ear {
             let text = samples.isEmpty ? "" : await Hearing.shared.transcribe(samples, known: known)
             guard let self, !Task.isCancelled, self.generation == generation else { return }
             // Keep preflight in transcript order. No head start for the next sentence until the device is known.
-            await sentence(heard(text))
+            var result = heard(text)
+            if let prior, result.speech - prior.end < .milliseconds(512) {
+                result = heard(Continuation.after(prior.text, text))
+            }
+            await sentence(result)
             guard self.generation == generation else { return }
             waiting -= 1
             #if WRANGLE_VOICE_TEST
@@ -444,8 +484,8 @@ final class Ear {
         let generation = generation
         guessing = Task { [weak self] in
             defer { if self?.generation == generation { self?.guessing = nil } }
-            guard let text = await Hearing.shared.guess(samples), let self, !Task.isCancelled,
-                  self.generation == generation, !text.isEmpty else { return }
+            guard let self, let text = await recognize(samples), !Task.isCancelled,
+                  self.generation == generation else { return }
             partial(text)
         }
     }

@@ -137,6 +137,8 @@ public struct Plan: Equatable, Sendable {
     }
 
     public let request, batch, app, summary: String
+    /// Only after the final preview agrees with the opening, including across a confirmation.
+    public var openedPID: Int32? = nil
     /// What the user said, and the front app's bundle id.
     public let said, bundle: String
     /// A saved button's site: the Mac tool checks the front page still has it right before the press.

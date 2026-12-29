@@ -22,6 +22,14 @@ final class App: NSObject {
     private let overlay = Overlay()
     private let hotKeys = HotKeys()
     private let ear = Ear()
+    private let earlyOpen: Bool
+    private var utterances = [EarlyOpen?]()
+    private weak var actingOpening: EarlyOpen?
+    private var opening: EarlyOpen? { utterances.last ?? nil }
+    private var canStartEarly: Bool {
+        session.phase == .listening && !session.asked && !session.micBusy && !ear.muted && ear.checkedForCall
+            && !dry && agentRequest == nil && agentProcess == nil && !session.device.waiting && session.device.label == nil
+    }
     private var textWarmup = TextWarmup()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
@@ -141,6 +149,7 @@ final class App: NSObject {
         #endif
         desk = AgentDesk(runner, chord: chord, dry: dry, speak: launch.speak)
         thinkAhead = launch.thinkAhead
+        earlyOpen = launch.earlyOpen
         keptStore = KeptStore(file: KeptStore.defaultFile(), key: KeychainKeptKey())
         super.init()
         ear.playback.enabled = launch.echoFilter
@@ -279,6 +288,8 @@ final class App: NSObject {
         inputWatch.used = { [weak self] moved in
             // The pointer on its way from Yes takes nothing over.
             guard let self, !moved || .now >= clickedUntil else { return }
+            for item in utterances { item?.userInput() }
+            actingOpening?.userInput()
             let effects = session.userInput()
             guard !effects.isEmpty else { return }
             trace("the user used the mouse or keyboard")
@@ -295,18 +306,35 @@ final class App: NSObject {
             playbackNotice = true
             if session.phase == .listening { showListening() }
         }
+        ear.wantsGuesses = { [weak self] in self?.opening?.fast == true }
+        ear.dropped = { [weak self] in
+            guard let self else { return }
+            for case let item? in utterances where item.opened { Task { await item.restore() } }
+            utterances.removeAll()
+        }
         ear.started = { [weak self] in
             guard let self else { return }
             nameWatch.refresh()
             trace("speech starts")
-            spokenIn = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+            let front = NSWorkspace.shared.frontmostApplication
+            spokenIn = front?.bundleIdentifier ?? ""
+            if earlyOpen, canStartEarly, let front, let rules = runner.seal.destinations {
+                utterances.append(EarlyOpen(front, rules: rules) { [weak self] line in self?.trace(line) })
+            } else { utterances.append(nil) }
             desk.hush()
             apply(session.speechStarted())
             textWarmup.speechStarted()
         }
         ear.partial = { [weak self] text in
             guard let self, session.phase == .listening, !session.micBusy else { return }
-            panel.show(.listening, text)
+            if !text.isEmpty { panel.show(.listening, text) }
+            guard let opening, opening.fast else { return }
+            let request = session.request(in: text)
+            guard canStartEarly, case let .success(saved)? = kept,
+                  request != nil || !Heard.words(text).contains(" "),
+                  Replay.command(request ?? text, kept: saved) == nil, saved.routine(named: request ?? text) == nil
+            else { opening.userInput(); return }
+            opening.observe(text)
         }
         ear.level = { [weak self] value in
             guard let self, session.active, session.phase == .listening, !micOpening else { return }
@@ -448,6 +476,12 @@ final class App: NSObject {
     }
 
     private func hear(_ heard: Heard) async {
+        let item = utterances.isEmpty ? nil : utterances.removeFirst()
+        let early = item?.opened == true ? item : nil
+        if let early {
+            actingOpening = early
+            if session.request(in: heard.text) == nil { await early.restore() }
+        }
         let reply = await device(heard)
         guard !Task.isCancelled, session.active else { return }
         let before = session.phase
@@ -472,11 +506,11 @@ final class App: NSObject {
         if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
             appNote = note
         }
-        apply(effects)
+        apply(effects, early: early)
         if effects.isEmpty { refreshPanel() }
     }
 
-    func apply(_ effects: [Session.Effect]) {
+    func apply(_ effects: [Session.Effect], early: EarlyOpen? = nil) {
         panel.device = session.device.label
         for effect in effects {
             trace("do \(effect)")
@@ -486,7 +520,7 @@ final class App: NSObject {
             case let .act(text, answering):
                 current += 1
                 let number = current
-                jobs.start { [weak self] in await self?.act(text, answering: answering, number: number) }
+                jobs.start { [weak self] in await self?.act(text, answering: answering, number: number, early: early) }
             case .stopAction: stopAction()
             case .hold: tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
@@ -732,7 +766,7 @@ final class App: NSObject {
 
     // MARK: Requests
 
-    private func act(_ request: String, answering: Bool, number: Int) async {
+    private func act(_ request: String, answering: Bool, number: Int, early: EarlyOpen?) async {
         defer { if number == current { discardThought() } }
         overlay.clear()
         panel.show(.working, request)
@@ -740,6 +774,10 @@ final class App: NSObject {
         await leaving?.value
         do {
             try Task.checkCancellation()
+            if let early, case let .success(saved)? = kept,
+               Replay.command(request, kept: saved) != nil || saved.routine(named: request) != nil {
+                await early.restore()
+            }
             if try await replay(request, number: number) { return }
             try Task.checkCancellation()
             switch try await desk.take(request) {
@@ -754,7 +792,7 @@ final class App: NSObject {
             }
             try Task.checkCancellation()
             // Settled now, for every sentence, and named in any question: the run happens there, or not at all.
-            let front = NSWorkspace.shared.frontmostApplication
+            let front = early?.original ?? NSWorkspace.shared.frontmostApplication
             guard let app = front?.localizedName, !app.isEmpty else {
                 throw Problem("Cannot tell which app is in front.")
             }
@@ -768,6 +806,11 @@ final class App: NSObject {
             if known != nil { trace("planned in the pause") }
             let (batch, status) = if let known { (known.output, known.status) } else { try await invoke(preview(request, app)) }
             try Task.checkCancellation()
+            if status != 0, let early {
+                await early.restore()
+                guard early.original.isActive else { throw Problem("The original app is no longer in front.") }
+                try Task.checkCancellation()
+            }
             if status == 2, !answering, !dry, !mouse, let front,
                let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
                try await press(click, pid: front.processIdentifier, number: number) { return }
@@ -786,7 +829,9 @@ final class App: NSObject {
             guard status == 0 else { throw Problem(batch) }
             let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
-            _ = await runOrAsk(plan, number: number)
+            let final = try await early?.reconcile(plan) ?? plan
+            try Task.checkCancellation()
+            _ = await runOrAsk(final, number: number)
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
@@ -821,13 +866,26 @@ final class App: NSObject {
     /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
     private func plan(ahead text: String) {
-        guard let request = session.request(in: text), let front = NSWorkspace.shared.frontmostApplication,
+        let complete = !text.contains(where: { ",?!:;…\"“”".contains($0) })
+        if complete, canStartEarly, Heard.words(text) == "stop" { ear.shorten(text); return }
+        let early = opening?.opened == true ? opening : nil
+        guard let request = session.request(in: text), let front = early?.original ?? NSWorkspace.shared.frontmostApplication,
               let app = front.localizedName, !app.isEmpty else { return planned.drop() }
         let key = PlanKey(request: request, app: app, bundle: front.bundleIdentifier ?? "", process: front.processIdentifier)
         planned.begin(key) { [weak self] in
             guard let self, let child = try? await runner.ready(["do"] + preview(request, app)),
                   let (output, status) = try? await Self.finish(child) else { return nil }
-            if status == 2, !Task.isCancelled, session.request(in: text) == request {
+            if status == 0, complete, !Task.isCancelled, canStartEarly, early == nil, front.isActive,
+               session.request(in: text) == request, case let .success(saved)? = kept,
+               Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
+               let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
+               plan.shortPause, plan.namedDestination.map({ name in
+                   guard let url = EarlyOpen.installed(name), let bundle = Bundle(url: url)?.bundleIdentifier else { return false }
+                   return runner.seal.destinations?.allows(name, bundle: bundle) == true
+               }) ?? true {
+                ear.shorten(text)
+            }
+            if status == 2, early == nil, !Task.isCancelled, session.request(in: text) == request {
                 think(request, app: app, key: key)
             }
             return Previewed(output: output, status: status)
@@ -883,7 +941,8 @@ final class App: NSObject {
         do {
             // Read beside the press, never before it: a click waits for nothing else.
             let beforeSiteTask = dry ? nil : FrontSiteRead.start()
-            let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
+            var clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
+            if let pid = plan.openedPID { clicking["WRANGLE_VOICE_OPENED_PID"] = String(pid) }
             unproven = nil
             if plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
                let front = NSWorkspace.shared.frontmostApplication,

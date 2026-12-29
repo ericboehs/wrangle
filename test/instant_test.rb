@@ -14,6 +14,15 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_named_scroll_begins_with_an_open
+    rules = Wrangle::Instant.new(here: true)
+    want = rules.steps("open Atlas then scroll down")
+    assert_equal want, rules.steps("in Atlas, scroll down")
+    assert_equal want, rules.steps("scroll down in Atlas")
+    assert_equal rules.steps("open Atlas"), rules.steps("open Book, no, Atlas")
+    refused("in Atlas, scroll down")
+  end
+
   def test_playback_is_a_whole_local_mac_phrase
     rules = Wrangle::Instant.new(here: true)
     { "pause" => ["pause", "pause it", "pause that", "hit pause"],

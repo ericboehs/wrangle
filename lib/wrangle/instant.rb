@@ -120,17 +120,13 @@ module Wrangle
       request = request.to_s.dup.force_encoding(Encoding::UTF_8)
       raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
 
-      words = without_lead_in(request.strip)
+      original = without_lead_in(request.strip)
+      words = @here && @mac ? named_opening(original) : original
       bar = AddressPhrase.step(words) if @here && @mac
       return [bar] if bar
 
-      parts = split(words)
-      raise NotUnderstood, "nothing to do" if parts.empty?
-
-      @now = @front
-      @alone = parts.one?
-      @spoken_open = by_sound && @alone
-      steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
+      steps = plan_parts(split(words), by_sound)
+      raise NotUnderstood, "expected an app name" if words != original && steps.first["action"] != "open"
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
 
       raise Never, "skip at most 10 minutes per request" if steps.sum { _1.fetch("seconds", 0).abs } > 600
@@ -139,6 +135,30 @@ module Wrangle
     end
 
     private
+
+    def plan_parts(parts, by_sound)
+      raise NotUnderstood, "nothing to do" if parts.empty?
+
+      @now = @front
+      @alone = parts.one?
+      @spoken_open = by_sound && @alone
+      parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
+    end
+
+    # Make the destination an ordinary first step, so preview and execution agree even
+    # when a speaker pauses between the direction and the destination.
+    def named_opening(words)
+      case words
+      when /\Ain ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4}),? (scroll .+)\z/i
+        "open #{Regexp.last_match(1)} then #{Regexp.last_match(2)}"
+      when /\A(scroll (?:down|up)) in ([\p{L}\p{N} _-]+?)([,.]| then | and |\z)(.*)\z/i
+        move, app, join, rest = Regexp.last_match.captures
+        "open #{app} then #{move}#{join}#{rest}"
+      when /\Aopen [\p{L}\p{N} _-]+, no, ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
+        "open #{Regexp.last_match(1)}"
+      else words
+      end
+    end
 
     # Which app the next step acts in: an address opens in a browser.
     def follow(step)

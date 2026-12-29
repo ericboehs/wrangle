@@ -24,6 +24,7 @@ class VoiceCommandTest < Minitest::Test
     assert_output(nil, /--heard needs/) { assert_equal 2, @command.run(["--heard", text]) }
     assert_equal ["--heard", text], @command.run(["--heard", text, "--test-build"]).last(2)
     assert_equal ["--key", "cmd+shift+k"], @command.run(%w[--key cmd+shift+k]).last(2)
+    assert_includes @command.run(%w[--no-early-open]), "--no-early-open"
   end
 
   # Whoever starts the app picks the shortcut, so it can never be one that typing presses.

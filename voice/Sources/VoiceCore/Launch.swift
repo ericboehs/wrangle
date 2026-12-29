@@ -17,7 +17,7 @@ public struct Launch: Equatable, Sendable {
     public private(set) var carefulClicks = false
     /// The model for the agent, empty for pi's own choice; nil without --agent.
     public private(set) var agent: String?
-    public private(set) var thinkAhead = true
+    public private(set) var thinkAhead = true, earlyOpen = true
 
     public init(_ args: [String], test: Bool) throws {
         var rest = args[...]
@@ -28,6 +28,7 @@ public struct Launch: Equatable, Sendable {
             case "--dry-run": dry = true
             case "--agent-direct": direct = true
             case "--no-think-ahead": thinkAhead = false
+            case "--no-early-open": earlyOpen = false
             case "--mouse": mouse = true
             case "--careful-clicks": carefulClicks = true
             case "--key", "--agent", "--heard", "--audio":

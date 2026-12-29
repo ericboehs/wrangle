@@ -1,0 +1,97 @@
+import AppKit
+import VoiceCore
+
+/// Owned by one utterance, including the interval between its end and the final plan.
+@MainActor
+final class EarlyOpen {
+    let original: NSRunningApplication
+    private let rules: EarlyDestinations
+    private var prefix = Opening()
+    private var touched = false
+    private var target: (name: String, id: String, url: URL?)?
+    private var launch: Task<NSRunningApplication?, Never>?
+    private let trace: (String) -> Void
+
+    init(_ original: NSRunningApplication, rules: EarlyDestinations, trace: @escaping (String) -> Void) {
+        self.original = original
+        self.rules = rules
+        self.trace = trace
+    }
+
+    var fast: Bool { !touched && prefix.possible }
+    var opened: Bool { target != nil }
+    func userInput() { touched = true }
+
+    static func installed(_ name: String) -> URL? {
+        guard let path = NSWorkspace.shared.fullPath(forApplication: name) else { return nil }
+        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard url.pathExtension == "app", url.deletingPathExtension().lastPathComponent.lowercased() == name.lowercased(),
+              ["/Applications/", "/System/Applications/", NSHomeDirectory() + "/Applications/"].contains(where: url.path.hasPrefix)
+        else { return nil }
+        return url
+    }
+
+    func observe(_ text: String) {
+        guard fast, let name = prefix.observe(text), original.isActive else { return }
+        let workspace = NSWorkspace.shared
+        let app: URL
+        let site: URL?
+        if let host = rules.sites[name]?.first, let url = URL(string: "https://" + host),
+           text.lowercased().contains("open " + name), let browser = workspace.urlForApplication(toOpen: url) {
+            app = browser
+            site = url
+        } else if let installed = Self.installed(name) {
+            app = installed
+            site = nil
+        } else { return }
+        guard let bundle = Bundle(url: app), let id = bundle.bundleIdentifier, id != original.bundleIdentifier,
+              rules.allows(name, bundle: id), site == nil || rules.browsers.contains(id.lowercased()),
+              rules.allows(app.deletingPathExtension().lastPathComponent, bundle: id) else { return }
+        target = (name, id, site)
+        trace("early opening \(name) on “\(text)”")
+        launch = Task { [weak self] in
+            guard let self, !touched, original.isActive else { return nil }
+            let config = NSWorkspace.OpenConfiguration()
+            config.promptsUserIfNeeded = false
+            do {
+                let running: NSRunningApplication
+                if let site { running = try await workspace.open([site], withApplicationAt: app, configuration: config) }
+                else { running = try await workspace.openApplication(at: app, configuration: config) }
+                trace("early launched \(name)")
+                return running
+            } catch { trace("early launch failed"); return nil }
+        }
+    }
+
+    /// Only restore focus we took ourselves. Never compete with the user's next action.
+    func restore() async {
+        guard let running = await launch?.value, !touched, running.isActive, !original.isTerminated else { return }
+        trace("early disagreed; restoring original app")
+        if let url = original.bundleURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.promptsUserIfNeeded = false
+            config.createsNewApplicationInstance = false
+            _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: config)
+        } else { original.activate(options: []) }
+        for _ in 0..<25 where !original.isActive && !touched && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func reconcile(_ plan: Plan) async throws -> Plan {
+        guard let target, let running = await launch?.value else { return plan }
+        guard let opening = plan.firstOpening,
+              (opening.url == nil && opening.app?.lowercased() == target.name) ||
+                (opening.app == nil && opening.url != nil && opening.url == target.url?.absoluteString) else {
+            await restore()
+            return plan
+        }
+        trace("early agreed: \(target.name)")
+        guard running.isActive, !touched, running.bundleIdentifier == target.id else {
+            throw Problem("The app opened earlier is no longer in front or you took over.")
+        }
+        var result = plan
+        result.openedPID = running.processIdentifier
+        return result
+    }
+}

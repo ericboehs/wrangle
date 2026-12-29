@@ -21,6 +21,8 @@ module Wrangle
       files = [*%w[lib exe agent].map { File.join(GEM, _1) }, *ruby_files, *tools.values]
       { ruby: RbConfig.ruby, wrangle: VoiceCommand::EXE, home: File.dirname(SwiftTool.cache_dir),
         pi: AgentCommand.binary, relay:, path: still_good(path), tools:,
+        destinations: { sites: AgentGuard::SITES, blocked: AgentGuard::BLOCKED, families: AgentGuard::BLOCKED_FAMILIES,
+                        browsers: AgentGuard::BROWSERS },
         files: files.uniq.to_h { [_1, Sealed.digest(_1)] } }
     end
 

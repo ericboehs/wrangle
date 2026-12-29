@@ -46,7 +46,8 @@ module Wrangle
       @uncertain = true if args.first == "draw"
       outputs = start_tool(args)
       Thread.new(data["id"], @run, @tool, @tell_tool) do |id, run, tool, tell|
-        @queue << [:tool, [id, run, *finished(outputs, tool), tell]]
+        result = finished(outputs, tool) { |question| @queue << [:prepared, [run, tell, question]] }
+        @queue << [:tool, [id, run, *result, tell]]
       end
     rescue DriverError => e
       tool_done(data["id"], @run, "", e.message, "", 1)
@@ -70,19 +71,86 @@ module Wrangle
     rescue IOError, Errno::EPIPE
       nil
     end
+  end
+
+  # A question on the report pipe is answered directly, without an extension round trip.
+  module AgentBroker
+    private
 
     def finished(outputs, tool)
-      texts = outputs.map { |io| Thread.new { io.read.force_encoding(Encoding::UTF_8).scrub } }.map(&:value)
+      texts = outputs.map do |io|
+        Thread.new do
+          if io.equal?(outputs.last) && block_given?
+            io.each_line.with_object(+"") do |line, report|
+              question = parse_line(line.force_encoding(Encoding::UTF_8).scrub)["prepared"]
+              question ? yield(question) : report << line
+            end
+          else
+            io.read.force_encoding(Encoding::UTF_8).scrub
+          end
+        end
+      end.map(&:value)
       outputs.each(&:close)
       [*texts, tool.value.exitstatus]
     end
 
+    def prepared_question(run, tell, question)
+      return unless @run.equal?(run) && @tell_tool.equal?(tell)
+      return tell_tool("no") unless working? && @asks && !@held && !@asked
+
+      @asked = { id: (@asks_made = @asks_made.to_i + 1), tell:, digest: question.fetch("digest"),
+                 until: clock + [@wait, 60].min }
+      Thread.new(@asked[:id]) { |id| sleep [@wait, 60].min and @queue << [:timeout, id] }
+      put_question(question.fetch("question"), question.fetch("detail"))
+    end
+
+    def click_feedback(report)
+      proof, ran = report.lines.last(2).map { parse_line(_1) }
+      return unless proof&.fetch("observed_step", false) == true && ran&.dig("ran", "changed") == true
+
+      step = ran.dig("ran", "step")
+      return unless step && step["action"] == "click" && (step.keys - %w[action says wait]).empty?
+
+      "Clicked “#{AgentGuard.visible(step.fetch("says"))}”" if step["says"].is_a?(String)
+    end
+
+    def report_click(report, code)
+      return unless @protocol && code&.zero? && !@held && !@withheld
+
+      text = click_feedback(report)
+      emit("step", text:) if text
+    end
+
+    # A speech hold cancels an outstanding prepared click, even if speech turns out to be noise.
+    def hold(held)
+      @held = held
+      answered(@asked[:id], false) if held && @asked&.dig(:tell)
+      tell_tool(held ? "hold" : "resume")
+      held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
+    end
+
+    def answer_prepared(yes)
+      question = @asked
+      @asked = nil
+      return unless @tell_tool.equal?(question[:tell])
+
+      approved = yes && working? && !@held && clock < question[:until]
+      @run.no! unless approved
+      tell_tool(approved ? "yes #{question[:digest]}" : "no")
+    end
+  end
+
+  module AgentBroker
+    private
+
     # tell: the stdin of the tool that ended, if one was started.
     def tool_done(id, run, stdout, stderr, report, code, tell = nil)
       run.learn(report)
+      @asked = nil if tell && @asked&.dig(:tell).equal?(tell)
       forget_tool(tell)
       return to_pi(type: "extension_ui_response", id:, cancelled: true) unless working? && @run.equal?(run)
 
+      report_click(report, code)
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")
       if pending && @withheld
@@ -150,7 +218,8 @@ module Wrangle
 
     def scroll_in_place?(ran)
       return true unless ran.any? { _1.dig("step", "action") == "wheel" }
-      return true if ran.one?
+      # A change without a recorded receiving app is not proof of scrolling that app.
+      return !ran.first["app"].to_s.empty? if ran.one?
 
       ran.size == 2 && ran.first.dig("step", "action") == "open" &&
         ran.first.dig("step", "app")&.casecmp?(ran.last["app"])

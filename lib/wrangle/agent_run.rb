@@ -188,6 +188,20 @@ module Wrangle
       tell(playback_pending: pending)
     end
 
+    def interrupted? = @held || @corrected || @input&.wait_readable(0)
+
+    def can_prepare? = @asks && @input && @report && !@replay
+
+    # A live child owns the target. Never transfer this approval to the next act call.
+    def confirm_click?(question)
+      tell(prepared: question)
+      return false unless @input.wait_readable(60)
+
+      line = @input.gets
+      @held = @waited = true if line == "hold\n"
+      line == "yes #{question.fetch(:digest)}\n"
+    end
+
     def ask(pending)
       # As it will be when it comes back.
       @pending = JSON.parse(JSON.generate(pending))

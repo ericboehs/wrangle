@@ -158,12 +158,112 @@ module Wrangle
       # Only a click, a key or typing has checks of the Mac tool's own; an address has the guard's reasons alone.
       return ask(guard, checked, index, checked.asks) unless CHECKABLE.include?(checked.step["action"])
 
+      if preparable?(checked.step)
+        result = prepare_click(guard, checked, index)
+        if result == :changed
+          return paused(index) if @run.held?
+
+          # A new target or reason needs a new question, nonce and challenge, never the first yes.
+          guard = @guard.call
+          checked = guard.checked(@request, from: index, selected: checked.selected).first
+          return declined unless preparable?(checked.step) && checked.asks.any?
+
+          result = prepare_click(guard, checked, index)
+          return declined if result == :changed
+        end
+        return result if result
+      end
+      check_before_asking(guard, checked, index)
+    end
+
+    def check_before_asking(guard, checked, index)
       out, err, status = tool(guard.look + guard.strict(checked) + after_right_click(checked) +
                               ["--check-only", "--batch", JSON.generate([checked.step])])
       found = status.success? ? [] : (status.exitstatus == ASK && self.class.asked(err))
       return ask(guard, checked, index, (checked.asks + found).uniq) if found
 
       $stdout.print(out)
+      not_done(checked.step, err, status.exitstatus)
+    end
+
+    def preparable?(step)
+      @run.can_prepare? && !@run.menu && step["action"] == "click" && (step.keys - %w[action says wait]).empty?
+    end
+
+    def preparation_args(guard, checked)
+      args = guard.look + guard.strict(checked) + ["--prepare-click", "--batch", JSON.generate([checked.step])]
+      args += ["--shot", @shot] unless @shot.to_s.empty?
+      args << "--tell-site" if tell_site?(checked)
+      args
+    end
+
+    # Only a failure before the private handshake can take the ordinary check-only route.
+    def prepare_click(guard, checked, index)
+      reader, writer = IO.pipe
+      Open3.popen3(*prepared_command(guard, checked), 4 => writer) do |input, output, errors, child|
+        writer.close
+        out = Thread.new { output.read.force_encoding(Encoding::UTF_8).scrub }
+        err = Thread.new { errors.read.force_encoding(Encoding::UTF_8).scrub }
+        begin
+          line = reader.gets or return nil
+          token, reasons = JSON.parse(line.force_encoding(Encoding::UTF_8))
+          return declined unless approve_click?(guard, checked, index, reasons)
+
+          release_click(input, child, token)
+          finish_click(checked, out.value, err.value, child.value)
+        ensure
+          input.close
+        end
+      end
+    rescue Errno::EPIPE
+      refuse("the prepared click ended; do not retry")
+    ensure
+      reader&.close
+      writer&.close
+    end
+
+    def prepared_command(guard, checked) = [VncTool.binary, *preparation_args(guard, checked)]
+
+    def declined
+      warn "Not approved. Nothing was clicked. Do not try another way."
+      2
+    end
+
+    def release_click(input, child, token)
+      @run.last_all = nil
+      @run.use_up_clear
+      # If either process disappears after go, the broker must not retry an uncertain press.
+      @run.playback_pending = true
+      input.puts("go #{token}")
+      input.flush
+      until child.join(0.01)
+        input.close if @run.interrupted?
+      end
+    end
+
+    def approve_click?(guard, checked, index, found)
+      reasons = checked.asks | found
+      pending = question_for(guard, checked, index, reasons)
+      return false if @run.interrupted? || !@run.confirm_click?(pending)
+
+      fresh = @guard.call
+      step = fresh.checked(@request, from: index, selected: checked.selected).first
+      return false unless step.asks == checked.asks
+
+      digest = pending.fetch(:digest)
+      approved?(fresh, step, index, pending.transform_keys(&:to_s).merge("yes" => digest)) && !@run.interrupted?
+    end
+
+    def finish_click(checked, out, err, status)
+      @out, err, status = observation(checked, out, err, status)
+      $stdout.print(@out)
+      # These exact refusals, like follow_menu's, are only possible before mouse-down.
+      changed = status.exitstatus == 5 && err.chomp == "what is under the pointer changed; nothing was clicked"
+      changed ||= status.exitstatus == ASK && self.class.asked(err)
+      @run.playback_pending = false if changed || status.success? || status.exitstatus == UNFOUND
+      return :changed if changed
+      return 0 if status.success?
+
       not_done(checked.step, err, status.exitstatus)
     end
 
@@ -257,13 +357,17 @@ module Wrangle
     end
 
     def ask(guard, step, index, reasons)
+      @run.ask(question_for(guard, step, index, reasons))
+      ASK
+    end
+
+    def question_for(guard, step, index, reasons)
       reasons |= [AgentClipboard::REPLACE_ALL] if step.clear_text
       question, detail = AgentGuard.question(step, reasons)
       refuse("too long to show the user in full; tell them to do it by hand") unless question
       nonce = SecureRandom.hex(16)
-      @run.ask(from: index, nonce:, digest: guard.digest(step, index, nonce, reasons), reasons:,
-               selected: step.selected, question:, detail:, done: done(index))
-      ASK
+      { from: index, nonce:, digest: guard.digest(step, index, nonce, reasons), reasons:,
+        selected: step.selected, question:, detail:, done: done(index) }
     end
 
     # While it waited the user may have gone to another window: a yes was for the one before.

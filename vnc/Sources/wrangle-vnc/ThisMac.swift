@@ -32,6 +32,10 @@ enum ThisMac {
     static var allowedAsks: [String] = []
     /// With --check-only: the one step's checks run and report every reason to ask, and no input is ever sent.
     static var checkOnly = false
+    private static var preparing = false
+    private static var localQuestion = false
+    private static var verifyPrepared: ((Bool) throws -> Void)?
+    private static var preparedStrip: (Framebuffer) -> Bool = { _ in false }
     /// With --after-right-click: the agent's last click was one, so this one may pick in a menu the page draws.
     private static var afterRightClick = false
     /// With --said: the user's own words hold the name the agent clicks, so it may be a press.
@@ -114,6 +118,8 @@ enum ThisMac {
             if flag == "--front" { front = true; continue }
             if flag == "--require-front" { pinned = true; continue }
             if flag == "--check-only" { checkOnly = true; continue }
+            if flag == "--prepare-click" { preparing = true; continue }
+            if flag == "--prepare-local" { preparing = true; localQuestion = true; continue }
             if flag == "--after-right-click" { afterRightClick = true; continue }
             if flag == "--said" { said = true; continue }
             if flag == "--clear-text" { clearText = true; continue }
@@ -178,6 +184,12 @@ enum ThisMac {
         }
         let lone = LocalBatch.loneClick(parts)
         onlyClick = lone != nil
+        if preparing {
+            guard !checkOnly, pinned, strict != localQuestion, onlyClick, !afterRightClick, allowedAsks.isEmpty,
+                  !NamedElements.bySound, heard == nil, !carefulClicks,
+                  Playback.frontClick(lone) == nil else { throw VNCUsageError(usage) }
+            checkOnly = true
+        }
         guard !said || (strict && pinned && lone != nil && allowedAsks.isEmpty && !checkOnly && !afterRightClick) else {
             throw VNCUsageError("--said takes one plain click of the agent's by its words, and nothing else")
         }
@@ -963,7 +975,7 @@ enum ThisMac {
     static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
         let needsPictures = looks(.steps(steps, first: first))
         if needsPictures { SystemDialogs.begin(steps, front: expected) }
-        if strict, steps.count == 1, case .click = steps[0].action {
+        if strict || localQuestion, steps.count == 1, case .click = steps[0].action {
             agentClick = true
             if !onlyClick { Task.detached { _ = try? await WrangleVNC.recognizeText(Framebuffer(width: 240, height: 80)) } }
         }
@@ -1004,6 +1016,10 @@ enum ThisMac {
                     remark = nil
                     // Several places alike have the picture before read last; the checks need the one just looked at.
                     if case .click = step.action, let latest { onScreen = try await read(latest) }
+                    if preparing {
+                        guard let target = targets.first, checkOnly else { throw changed }
+                        try await prepareClick(step, target: target)
+                    }
                     if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
                     try await send(step, to: targets.first)
                     SystemDialogs.end()
@@ -1132,6 +1148,57 @@ enum ThisMac {
             let cursor = MacCursor.place, !MacCursor.pressed else { return nil }
         return ClickWindow(window: window, bounds: bounds, cursor: cursor)
     }
+    /// Only the child that resolved the words can use this answer. Never send its challenge to the model.
+    private static func prepareClick(_ step: VNCBatchStep, target: VNCBatchPoint) async throws {
+        let reasons = try await preInput(step, to: target)
+        let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+        guard let window = onceWindow, let picture = latest, SystemDialogs.shown == nil, picturedMenus.isEmpty,
+              let strip = ClickPlace.strip(target, lines: onScreen, width: picture.width, height: picture.height,
+                                           step: Int(scale.rounded(.up))),
+              let hit = hitElement(at: point), let box = frame(of: hit), box.contains(point),
+              let path = ancestors(of: hit, limit: 200), !path.isEmpty else { throw changed }
+        guard let originalRole = role(hit) else { throw changed }
+        let words = controlTexts(of: hit)
+        let destination = attribute(hit, kAXURLAttribute) as? URL
+        let urls = path.map { attribute($0, kAXURLAttribute) as? URL }
+        if Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
+            guard let page = path.firstIndex(where: { role($0) == "AXWebArea" }), urls[page] != nil else { throw changed }
+        }
+        let geometry = (origin, scale)
+        let parent = getppid()
+        let challenge = UUID().uuidString
+        let deadline = ContinuousClock.now + .seconds(60)
+        let verify: (Bool) throws -> Void = { moved in
+            try checkFront()
+            guard geometry == (origin, scale), !mouse.isTheUsers, let now = clickWindow(),
+                  CFEqual(window.window, now.window), window.bounds == now.bounds,
+                  now.cursor == (moved ? point : window.cursor), SystemDialogs.find(front: expected) == nil,
+                  !children(now.window).contains(where: { role($0) == kAXSheetRole }), menuWindows().isEmpty,
+                  topWindow(at: point, in: windows()) == expected, let current = hitElement(at: point),
+                  CFEqual(hit, current), role(current) == originalRole, frame(of: current) == box,
+                  controlTexts(of: current) == words,
+                  attribute(current, kAXURLAttribute) as? URL == destination,
+                  let chain = ancestors(of: current, limit: 200), chain.count == path.count,
+                  zip(chain, path).allSatisfy({ CFEqual($0.0, $0.1) }),
+                  chain.map({ attribute($0, kAXURLAttribute) as? URL }) == urls else { throw changed }
+            try ClickAnswer.live(parent: parent, until: deadline)
+        }
+        try verify(false)
+        try ClickAnswer.wait(challenge, reasons: reasons, local: localQuestion, parent: parent, until: deadline)
+        let ink = picture.cropped(to: strip)
+        let fresh = try await capture(only: strip)
+        guard fresh.width == ink.width, fresh.height == ink.height, fresh.pixels == ink.pixels else { throw changed }
+        preparedStrip = { frame in
+            geometry == (origin, scale) && picture.width == frame.width && picture.height == frame.height &&
+                frame.cropped(to: strip).pixels == ink.pixels
+        }
+        // send() resets the page cache and recomputes all reasons before moving, then again after hover.
+        NamedElements.firstPage = nil
+        verifyPrepared = verify
+        allowedAsks = reasons
+        checkOnly = false
+    }
+
     private static var onceWindow: ClickWindow?
     private static var ordinaryPage = false
     private static var oncePicture: Framebuffer?
@@ -2204,7 +2271,9 @@ enum ThisMac {
         // Waited for here, so that nothing comes between the last check and the key.
         await overlayStarted()
         lap("overlay")
-        try askAll(try await preInput(step, to: target))
+        let reasons = try await preInput(step, to: target)
+        if preparing, reasons != allowedAsks { throw changed }
+        try askAll(reasons)
         lap("checks")
         if strict, case .key(_, let keysyms) = step.action, OpenMenu.closes(keysyms) {
             let menu = nativeMenu()
@@ -2258,7 +2327,7 @@ enum ThisMac {
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
             // Only Notes needs it so far: elsewhere an icon's inner picture may answer for the button, which the mouse accepts.
-            if keepPictureBounds, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
+            if !preparing, keepPictureBounds, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
                picturedMenus.isEmpty, let picked = NamedElements.picked {
                 do {
                     switch try await pressToolbar(picked, step: step) {
@@ -2271,12 +2340,15 @@ enum ThisMac {
             showingTarget = false
             if strict { isDown = false }
             defer { if showingTarget && !isDown { pointer.rest() } }
-            let eligible = LookOnce.eligible(careful: carefulClicks, answered: answered || !allowedAsks.isEmpty,
+            let eligible = LookOnce.eligible(careful: carefulClicks, answered: preparing || answered || !allowedAsks.isEmpty,
                 menu: afterRightClick || !picturedMenus.isEmpty, dialog: SystemDialogs.shown != nil,
                 button: Int(button), count: Int(count), named: query != nil || NamedElements.picked != nil)
             func prepare(once: Bool) async throws -> () async throws -> Bool {
                 try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1, once: once) {
-                    try askAll(try await preInput(step, to: target))
+                    if preparing { NamedElements.pageCheck = nil }
+                    let reasons = try await preInput(step, to: target)
+                    if preparing, reasons != allowedAsks { throw changed }
+                    try askAll(reasons)
                 }
             }
             var sure = try await prepare(once: eligible && step.expect == nil)
@@ -2603,6 +2675,7 @@ enum ThisMac {
         let (there, same) = try sample()
         guard there.same(as: before, element: same, alike: alike) else { throw changed }
         try checkFront()
+        try verifyPrepared?(false)
         hasArrived = true
         move(to: point)
         lap("place")
@@ -2616,8 +2689,11 @@ enum ThisMac {
             picture = try await capture()
             if webClick || agent { self.hovered = (picture, .now) }
             lap("hover")
-            onScreen = try await read(picture)
-            lap("read again")
+            // An answered click still hovers and takes a last look. Reuse only the exact ink of its row.
+            if !preparing || !preparedStrip(picture) {
+                onScreen = try await read(picture)
+                lap("read again")
+            }
         }
         if let query, !ClickPlace.stillSays(query, numbered: numbered, at: target, was: was, now: onScreen) {
             if webClick || strict { throw changed }
@@ -3071,6 +3147,7 @@ enum ThisMac {
                     owner: other, sure: sure, ownerNow: { try await owner(at: point) }, changed: changed) : true
             }
             if !picturedMenus.isEmpty { try checkControl(at: point, askable: true) }
+            try verifyPrepared?(true)
             isDown = true
             if number == 1 {
                 lap("down")

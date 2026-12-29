@@ -202,8 +202,8 @@ module Wrangle
       reader, writer = IO.pipe
       Open3.popen3(*prepared_command(guard, checked), 4 => writer) do |input, output, errors, child|
         writer.close
-        out = Thread.new { output.read.force_encoding(Encoding::UTF_8).scrub }
-        err = Thread.new { errors.read.force_encoding(Encoding::UTF_8).scrub }
+        out = drain_click(output)
+        err = drain_click(errors)
         begin
           line = reader.gets or return nil
           token, reasons = JSON.parse(line.force_encoding(Encoding::UTF_8))
@@ -212,7 +212,9 @@ module Wrangle
           release_click(input, child, token)
           finish_click(checked, out.value, err.value, child.value)
         ensure
+          # EOF cancels a waiting helper. Drain both pipes before Open3 closes them under the readers.
           input.close
+          [out, err].each(&:join)
         end
       end
     rescue Errno::EPIPE
@@ -221,6 +223,8 @@ module Wrangle
       reader&.close
       writer&.close
     end
+
+    def drain_click(io) = Thread.new { io.read.force_encoding(Encoding::UTF_8).scrub }
 
     def prepared_command(guard, checked) = [VncTool.binary, *preparation_args(guard, checked)]
 

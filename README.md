@@ -627,6 +627,14 @@ to say “stop” than with the mouse; risky words still ask first. An app is ta
 differently for accessibility than on the screen gets it pressed by that name. `WRANGLE_DIRECT_PRESS=0`, or
 `wrangle voice --mouse`, makes every click go by the mouse, and reads the whole screen for each.
 
+**Look once and click.** For a single harmless named mouse click, including the voice agent’s, Wrangle can use the
+picture it just read without waiting for hover or reading it again. It checks the front window, pointer, menus and
+lock state and tries a short accessibility hit at the destination. If the hit times out, the picture decides. A last
+instant shift can put another control, even a risky one, under the click. Wrangle never retries the click itself.
+Use `wrangle voice --careful-clicks` to keep the hover checks. A confirmation, a field, an unnamed target, a dialog,
+a menu or a detected risky control within eight points keeps those checks by default. A known cover stops the click;
+a transparent cover the app doesn’t report can still receive it. With a page dialog open, choose an item inside it.
+
 On a web page a click that is the whole request goes by the mouse too, but the control is looked for by its accessibility
 name first, and only the screen's text on that control is read. That takes a page that has loaded and was read whole, one
 link, button, checkbox, tab or lone text label that has the words, and nothing over it. If the words also occur in longer
@@ -635,10 +643,10 @@ In that case, unexplained marks just beside the control stop the click too.
 If two links or two buttons in sight have that name, or the drawing cannot settle the tie, Wrangle stops and numbers the
 places it can read.
 A lone label must match exactly under the point. Other cells in its row may hold plain text, like an amount or status,
-but no other control or unspoken risk. The whole row is checked again before the click. The control must also show
+but no other control or unspoken risk. The whole row is checked when finding the label. The control must also show
 the words, unless it is an icon. Other doubts before the mouse moves go to a full screen read. For a unique control
 no larger than 64 × 64 points whose text was unclear, one full read without the words is enough to look up its name
-again. A change of target after the mouse moves stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
+again. A detected change of target stops the click. Words that accessibility does not report, in a picture or typed into a field, are not noticed.
 
 When the same words appear in a heading or plain text and on one control, a plain click in a browser picks the control,
 even if its name is longer. Every other place must be known to be plain text, not a form label or part of another control.
@@ -652,8 +660,8 @@ above. If it is covered or has changed, the page stays where it scrolled. The ag
 For “click my avatar” or “click my profile picture”, if that first complete page search finds no such name, Wrangle
 Voice hands it to the agent without waiting for those words to appear.
 
-**The voice agent's clicks** go by the mouse, which reads the whole screen before the click and again with the mouse
-there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
+**The voice agent's clicks** go by the mouse, which reads the whole screen before the click and, on the careful path,
+again with the mouse there. A plain click of its is a press instead when what you said in that request, or in a correction, holds the control's
 whole name and only one control has it. All checks of the agent's clicks are made for it too, right up to the press: the
 text on the screen level with the control is read, must show those words on it, and must look the same just before. With
 anything to ask, a word such as “OK” or “Open” in all the control says or shows, a press of that name that showed nothing,
@@ -1859,7 +1867,7 @@ the caption is only a character count. The overlay is never in the pictures the 
 
 If what is under the pointer is seen to change before the click, or the words are no longer where they were read, nothing
 is clicked, with the pointer off too. Where several places say the words, all text level with the button must stay the
-same, but for common punctuation and a time that the mouse shows or hides. The last look is right before the button goes
+same, but for common punctuation and a time that the mouse shows or hides. On the careful path the last look is right before the button goes
 down (the first press of a double click). It cannot see a list that moves in the few hundredths of a second after it, or
 in up to about half a second when something level with the button keeps moving, such as a progress bar. Nor can it tell
 apart rows that differ only in a picture, in punctuation such as the minus of -5 or a bullet, in a time that one of them

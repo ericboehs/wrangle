@@ -3,10 +3,14 @@
 ## [Unreleased]
 
 ### Fixed
+- A web control known to be covered can no longer be clicked by rereading the words through the cover. Page dialogs
+  restrict named clicks to the dialog.
 - The Mac agent reads an open menu separately from the document behind it, so it can find short items like
   Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
 
 ### Changed
+- A harmless named mouse click can use one fresh picture without waiting for hover. This can miss a last-instant
+  change of target. `wrangle voice --careful-clicks` restores the additional checks for voice and its agent.
 - The voice agent can compose and type a draft without asking, including after “Continue”. Sending, replacing
   selected text and typing an unspoken secret still need approval.
 - Voice treats “hmm”, “okay, thanks”, “bye” and the like as silence unless you’re answering a question. They no

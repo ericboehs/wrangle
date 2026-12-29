@@ -14,6 +14,7 @@ public enum Permission {
 public struct Launch: Equatable, Sendable {
     public private(set) var chord = "", heard: String?, audio: String?
     public private(set) var speak = true, echoFilter = true, dry = false, direct = false, mouse = false
+    public private(set) var carefulClicks = false
     /// The model for the agent, empty for pi's own choice; nil without --agent.
     public private(set) var agent: String?
 
@@ -26,6 +27,7 @@ public struct Launch: Equatable, Sendable {
             case "--dry-run": dry = true
             case "--agent-direct": direct = true
             case "--mouse": mouse = true
+            case "--careful-clicks": carefulClicks = true
             case "--key", "--agent", "--heard", "--audio":
                 guard let value = rest.popFirst() else { throw Refusal("\(flag) needs a value") }
                 switch flag {

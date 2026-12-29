@@ -59,6 +59,8 @@ class VoiceCommandTest < Minitest::Test
     refute_includes @command.run([]), "--no-speak"
     refute_includes @command.run([]), "--no-echo-filter"
     assert_equal "--no-echo-filter", @command.run(%w[--no-echo-filter]).last
+    refute_includes @command.run([]), "--careful-clicks"
+    assert_includes @command.run(%w[--careful-clicks]), "--careful-clicks"
     refute_includes @command.run([]), "--mouse"
     assert_equal "--mouse", @command.run(%w[--mouse]).last
     assert_equal %w[--agent test/model], @command.run(%w[--agent --agent-model test/model]).last(2)

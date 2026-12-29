@@ -78,6 +78,7 @@ final class App: NSObject {
     private let direct: Bool
     /// --mouse: no click is a press by accessibility.
     private let mouse: Bool
+    private let carefulClicks: Bool
     /// The last request, when nothing showed that its click worked.
     private var unproven: Plan?
     /// The agent's model, empty for pi's own choice; nil without --agent.
@@ -122,6 +123,7 @@ final class App: NSObject {
         self.runner = runner
         chord = launch.chord; dry = launch.dry; heard = launch.heard; agent = launch.agent; direct = launch.direct
         mouse = launch.mouse
+        carefulClicks = launch.carefulClicks
         #if WRANGLE_VOICE_TEST
         let feed = try launch.audio.map(Feed.parse)
         self.feed = feed
@@ -776,7 +778,7 @@ final class App: NSObject {
         try Task.checkCancellation()
         panel.unsay()
         unproven = nil
-        let (said, status) = try await invoke(click.arguments, Plan.clicking(mouse: false, trace: tracing))
+        let (said, status) = try await invoke(click.arguments, Plan.clicking(mouse: false, trace: tracing, careful: carefulClicks))
         let (output, ways) = Plan.traced(said)
         ways.forEach { trace($0) }
         guard status != Plan.unfound else { return false }
@@ -827,7 +829,7 @@ final class App: NSObject {
         do {
             // Read beside the press, never before it: a click waits for nothing else.
             let beforeSiteTask = dry ? nil : FrontSiteRead.start()
-            let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing)
+            let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             unproven = nil
             let (said, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
             let (output, ways) = Plan.traced(said)
@@ -961,7 +963,7 @@ final class App: NSObject {
     func launchAgent(_ model: String) throws {
         let output = Pipe(), input = Pipe()
         let child = try runner.command(["agent", "--session"] + (model.isEmpty ? [] : ["--model", model]),
-                                       Plan.clicking(mouse: mouse, trace: false).merging(["WRANGLE_PI": runner.seal.pi]) { $1 })
+                                       Plan.clicking(mouse: mouse, trace: false, careful: carefulClicks).merging(["WRANGLE_PI": runner.seal.pi]) { $1 })
         child.standardInput = input
         // The protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
         child.standardOutput = output

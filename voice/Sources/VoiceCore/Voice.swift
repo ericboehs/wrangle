@@ -224,8 +224,12 @@ public struct Plan: Equatable, Sendable {
     }
 
     /// What the Mac tool is told besides: `mouse`, to click with the mouse alone; `trace`, to say which way a click took.
-    public static func clicking(mouse: Bool, trace: Bool) -> [String: String] {
-        (mouse ? ["WRANGLE_DIRECT_PRESS": "0"] : [:]).merging(trace ? ["WRANGLE_CLICK_TRACE": "1"] : [:]) { $1 }
+    public static func clicking(mouse: Bool, trace: Bool, careful: Bool = false) -> [String: String] {
+        var environment: [String: String] = [:]
+        if mouse { environment["WRANGLE_DIRECT_PRESS"] = "0" }
+        if trace { environment["WRANGLE_CLICK_TRACE"] = "1" }
+        if careful { environment["WRANGLE_CAREFUL_CLICKS"] = "1" }
+        return environment
     }
 
     /// The output without the lines that are only for the trace, and those.

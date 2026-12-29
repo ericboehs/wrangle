@@ -176,10 +176,16 @@ module Wrangle
       parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
     end
 
+    def click_options(parser, options)
+      parser.on("--careful-clicks", "Wait for hover and recheck before clicking") { options[:careful_clicks] = true }
+      parser.on("--mouse", "Click with the mouse only, never by accessibility") { options[:mouse] = true }
+    end
+
     def voice_switches(options)
       switches = []
       switches << "--no-speak" if options[:quiet]
       switches << "--no-echo-filter" if options[:no_echo]
+      switches << "--careful-clicks" if options[:careful_clicks]
       switches
     end
 
@@ -215,7 +221,7 @@ module Wrangle
         input_options(p, options)
         agent_options(p, options)
         p.on("--no-echo-filter", "Do not capture Mac audio to remove speaker echo") { options[:no_echo] = true }
-        p.on("--mouse", "Click with the mouse only, never by accessibility") { options[:mouse] = true }
+        click_options(p, options)
         p.on("--dry-run", "Show steps without sending anything") { options[:dry] = true }
         speech_options(p, options)
         p.on("--transcribe FILE", "Print the transcript only; no UI or actions") { |v| options[:file] = v }

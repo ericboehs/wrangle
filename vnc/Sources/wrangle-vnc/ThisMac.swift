@@ -2379,7 +2379,7 @@ enum ThisMac {
         if once, let original = onceWindow, let latest, let under, let words = pinned?.query ?? query,
             close?.wordless != true, before.reachesWebText(words, enclosing: { enclosingLabels(under) }),
             menuWindows().isEmpty, !nativeMenu().open, !SystemDialogs.passwordPrompt(front: expected),
-            !secretFocus(), !FocusGuard.textRoles.contains(before.role ?? ""),
+            !passwordFocused(), !FocusGuard.textRoles.contains(before.role ?? ""),
             LookOnce.harmless(before.said + before.lines + before.row + [words],
                               address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }, refused: refused) {
             let ordinary: Bool
@@ -2403,7 +2403,7 @@ enum ThisMac {
                         !children(now.window).contains(where: { role($0) == kAXSheetRole }),
                         topWindow(at: point) == expected, topBounds(at: point, of: expected).map({ WindowFrames.same($0, now.bounds) }) == true,
                         SystemDialogs.find(front: expected) == nil, !SystemDialogs.passwordPrompt(front: expected),
-                        !secretFocus() else { throw changed }
+                        !passwordFocused() else { throw changed }
                     let previous = accessibilityLimit
                     limitAccessibility(to: 0.008)
                     defer { limitAccessibility(to: previous) }
@@ -2687,6 +2687,14 @@ enum ThisMac {
             node = parent
         }
         return []
+    }
+
+    /// A page itself can have focus; that is not a password field. Caption
+    /// privacy, in contrast, needs positive evidence of a readable text field.
+    private static func passwordFocused() -> Bool {
+        if IsSecureEventInputEnabled() { return true }
+        guard let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)) else { return false }
+        return isPassword(focused)
     }
 
     /// Whether a caption may only count what is typed: a password field, one named like it, or no field that reads.

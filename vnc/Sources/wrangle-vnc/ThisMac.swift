@@ -385,7 +385,8 @@ enum ThisMac {
         }
         let apps = there + installed()
         let sites = if case .openApp = part { destinations.names } else { [NamedApp]() }
-        switch AppNames.bySound(name, in: apps + sites, identity: identity) {
+        let spokenOpen = if case .openApp = part { destinations.spokenOpen == true } else { false }
+        switch AppNames.bySound(name, in: apps + sites, spokenOpen: spokenOpen, identity: identity) {
         case .clear(let app):
             guard destinations.site(app) != nil || destinations.permits(app, aliases: apps, bundle: identity(app)) else {
                 throw VNCUsageError("That app cannot be opened or hidden by sound. Say its exact name.")

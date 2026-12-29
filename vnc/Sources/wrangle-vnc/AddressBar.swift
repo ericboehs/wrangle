@@ -5,10 +5,10 @@ extension ThisMac {
     /// Command-L goes only to this process. Neither text nor Return is a keyboard event: even if focus moves
     /// after the last check, the only object that can receive either is the browser's own toolbar field.
     static func address(_ text: String?, enter: Bool) async throws {
-        let failure = VNCTransportError("Cannot verify this browser window’s address bar. Nothing typed.")
+        var failure = VNCTransportError("Cannot verify this Safari window’s address bar. Nothing typed.")
         let app = AXUIElementCreateApplication(expected)
         guard let bundle = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier?.lowercased(),
-            ["com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome", "org.chromium.chromium"].contains(bundle),
+            ["com.apple.safari", "com.apple.safaritechnologypreview"].contains(bundle),
             let window = element(attribute(app, kAXFocusedWindowAttribute)) else { throw failure }
         func checkWindow() throws {
             try checkFront()
@@ -23,11 +23,7 @@ extension ThisMac {
                 attribute(field, kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole,
                 let owner = element(attribute(field, kAXWindowAttribute)), CFEqual(owner, window) else { return nil }
             let id = attribute(field, kAXIdentifierAttribute) as? String
-            if bundle.hasPrefix("com.apple.") {
-                guard FocusGuard.addressIdentifiers.contains(id ?? "") else { return nil }
-            } else {
-                guard attribute(field, kAXDescriptionAttribute) as? String == "Address and search bar" else { return nil }
-            }
+            guard FocusGuard.addressIdentifiers.contains(id ?? "") else { return nil }
             var node = field, toolbar = false
             for _ in 0..<12 {
                 guard let parent = element(attribute(node, kAXParentAttribute)) else { return nil }
@@ -42,11 +38,13 @@ extension ThisMac {
             return nil
         }
         try checkWindow()
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 37, keyDown: down) else { throw failure }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 37, keyDown: true),
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: 37, keyDown: false) else { throw failure }
+        for event in [down, up] {
             event.flags = .maskCommand
             event.postToPid(expected)
         }
+        failure = VNCTransportError("Cannot verify Safari’s address bar after Command-L. No text sent; focus or selection may have changed.")
         for _ in 0..<20 {
             try await Task.sleep(for: .milliseconds(25))
             try checkWindow()
@@ -60,13 +58,15 @@ extension ThisMac {
                 let now = focused(), CFEqual(field, now) else { throw failure }
             try checkWindow()
             guard AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString) == .success else {
-                throw VNCTransportError("The browser would not replace the address bar text.")
+                throw VNCTransportError("Could not confirm the replacement. Check Safari’s address bar.")
             }
             guard enter else { return }
-            try checkFront()
-            guard let final = focused(), CFEqual(field, final), attribute(field, kAXValueAttribute) as? String == text,
-                AXUIElementPerformAction(field, kAXConfirmAction as CFString) == .success else {
-                throw VNCTransportError("Check the address bar and press Enter yourself.")
+            guard (try? checkWindow()) != nil, let final = focused(), CFEqual(field, final),
+                attribute(field, kAXValueAttribute) as? String == text else {
+                throw VNCTransportError("Address text sent, but focus or text changed. Check Safari before pressing Enter.")
+            }
+            guard AXUIElementPerformAction(field, kAXConfirmAction as CFString) == .success else {
+                throw VNCTransportError("Could not confirm navigation. Check Safari’s address bar.")
             }
             return
         }

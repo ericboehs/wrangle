@@ -250,9 +250,11 @@ module Wrangle
       return unless %w[open hide].include?(step["action"]) && step["app"]
 
       guard = Wrangle::AgentGuard
-      named = request.strip.sub(Wrangle::Spoken::LEAD_IN, "").match?(/\Aopen\s/i) ? guard::SITES : {}
-      sites = named.to_h { |name, hosts| [name, "https://#{hosts.first}"] }
-      argv.push("--destinations", JSON.generate(sites:, blocked: guard::BLOCKED, families: guard::BLOCKED_FAMILIES))
+      opening = step["action"] == "open" && request.strip.sub(Wrangle::Spoken::LEAD_IN, "").match?(/\Aopen\s/i)
+      sites = opening ? guard::SITES.to_h { |name, hosts| [name, "https://#{hosts.first}"] } : {}
+      blocked = opening ? guard::BLOCKED_OPEN : guard::BLOCKED
+      families = opening ? guard::OPEN_BLOCK_PREFIXES : guard::BLOCKED_FAMILIES
+      argv.push("--destinations", JSON.generate(sites:, blocked:, families:, spokenOpen: opening))
     end
 
     def front_app(argv, look:)

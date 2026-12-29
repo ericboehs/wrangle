@@ -30,6 +30,15 @@ import Testing
         #expect(!rules.permits(alias, aliases: [NamedApp(name: "Secret-Box", path: alias.path)], bundle: "org.example.garden"))
     }
 
+    @Test func shortSounds() {
+        let app = NamedApp(name: "Dex", path: "/Dex.app")
+        #expect(AppNames.bySound("decks", in: [app]) == .clear(app))
+        #expect(AppNames.bySound("dacks", in: [app], spokenOpen: true) == .clear(app))
+        #expect(AppNames.bySound("dacks", in: [app]) == .near([app.name]))
+        if case .clear = AppNames.bySound("docks", in: [app], spokenOpen: true) { Issue.record("distant vowel") }
+        #expect(SoundMatch.choose("dacks", among: [app.name]) != .clear(app.name))
+    }
+
     @Test func everydayWords() {
         let names = """
         Safari|Mail|Contacts|Calendar|Reminders|Notes|Maps|Messages|FaceTime|Photos|Music|Podcasts|TV|News|Books|\
@@ -57,8 +66,13 @@ import Testing
         """.split(whereSeparator: \.isWhitespace).map(String.init)
         #expect(Set(words).count == 200)
         #expect(names.count == 150)
+        let all = names.map(\.name) + AppSoundTests.installed + AppSoundTests.absent + ["Dex", "Code"]
+        let short = Set(all.filter { (3...4).contains($0.count) }).sorted().map { NamedApp(name: $0, path: $0) }
         for word in words {
-            if case .clear(let app) = AppNames.bySound(word, in: names) { Issue.record("\(word) → \(app.name)") }
+            for app in short where AppNames.key(word) != AppNames.key(app.name) {
+                if case .clear = AppNames.bySound(word, in: [app], spokenOpen: true) { Issue.record("\(word) → \(app.name) alone") }
+            }
+            if case .clear(let app) = AppNames.bySound(word, in: names, spokenOpen: true) { Issue.record("\(word) → \(app.name)") }
         }
     }
 }

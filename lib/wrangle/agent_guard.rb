@@ -35,34 +35,36 @@ module Wrangle
               "com.authy.authy-mac", "com.dashlane.dashlanephonefinal", "in.sinew.enpass-desktop",
               "com.lastpass.lastpassmacdesktop", "me.proton.pass.electron", "com.keepersecurity.passwordmanager",
               "com.markmcguill.strongbox", "com.outercorner.secrets"].freeze
-    # A terminal, an editor or a launcher runs whatever is typed; the rest can change the Mac or spend money.
-    BLOCKED = (STORES + %w[terminal iterm iterm2 ghostty kitty alacritty wezterm warp rex automator shortcuts code
-                           cursor zed xcode securityagent usernotificationcenter
-                           coreservicesuiagent coreautha hyper tabby windsurf nova bbedit
-                           raycast alfred launchbar intellij pycharm webstorm rubymine goland clion phpstorm rider
-                           datagrip fleet emacs macvim neovide] +
-               ["system settings", "system preferences", "script editor", "visual studio code", "activity monitor",
-                "disk utility", "app store", "sublime text", "intellij idea", "intellij idea ce", "android studio",
-                "alfred 5", "jetbrains toolbox", "console", "directory utility", "migration assistant",
+    # Only Voice's standalone “open” can bring a terminal or editor forward by sound. The agent still blocks both.
+    TERMINALS_AND_EDITORS = (%w[terminal iterm iterm2 ghostty kitty alacritty wezterm warp rex code cursor zed xcode
+                                hyper tabby windsurf nova bbedit intellij pycharm webstorm rubymine goland clion
+                                phpstorm rider datagrip fleet emacs macvim neovide] +
+               ["visual studio code", "sublime text", "intellij idea", "intellij idea ce", "android studio",
                 "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
                 "org.alacritty", "com.github.wez.wezterm", "dev.warp.warp-stable", "co.zeit.hyper", "org.tabby",
-                "com.apple.automator", "com.apple.shortcuts", "com.apple.scripteditor2", "com.apple.dt.xcode",
+                "com.apple.dt.xcode", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.panic.nova",
+                "com.barebones.bbedit", "com.google.android.studio", "org.gnu.emacs", "org.vim.macvim",
+                "com.exafunction.windsurf"]).freeze
+    BLOCKED_OPEN = (STORES + %w[automator shortcuts securityagent usernotificationcenter coreservicesuiagent coreautha
+                                raycast alfred launchbar] +
+               ["system settings", "system preferences", "script editor", "activity monitor", "disk utility",
+                "app store", "alfred 5", "jetbrains toolbox", "console", "directory utility", "migration assistant",
+                "com.apple.automator", "com.apple.shortcuts", "com.apple.scripteditor2",
                 "com.apple.systempreferences", "com.apple.activitymonitor", "com.apple.diskutility",
                 "com.apple.appstore", "com.apple.securityagent", "com.apple.usernotificationcenter",
                 "com.apple.coreservices.uiagent", "com.apple.localauthentication.uiagent",
-                "com.apple.console", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.panic.nova",
-                "com.barebones.bbedit", "com.raycast.macos", "com.runningwithcrayons.alfred",
-                "at.obdev.launchbar", "com.google.android.studio", "org.gnu.emacs", "org.vim.macvim",
-                "com.exafunction.windsurf", "hammerspoon", "keyboard maestro", "keyboard maestro engine",
-                "bettertouchtool", "python launcher", "script debugger", "swift playgrounds", "screen sharing",
-                "remote desktop", "microsoft remote desktop", "windows app", "termius", "utm", "docker",
-                "docker desktop", "org.hammerspoon.hammerspoon", "com.hegenberg.bettertouchtool",
+                "com.apple.console", "com.raycast.macos", "com.runningwithcrayons.alfred", "at.obdev.launchbar",
+                "hammerspoon", "keyboard maestro", "keyboard maestro engine", "bettertouchtool", "python launcher",
+                "script debugger", "swift playgrounds", "screen sharing", "remote desktop",
+                "microsoft remote desktop", "windows app", "termius", "utm", "docker", "docker desktop",
+                "org.hammerspoon.hammerspoon", "com.hegenberg.bettertouchtool", "com.docker.docker",
                 "org.python.pythonlauncher", "com.apple.playgroundsmac", "com.apple.screensharing",
-                "com.apple.remotedesktop", "com.microsoft.rdc.macos", "com.termius-dmg.mac", "com.utmapp.utm",
-                "com.docker.docker"]).freeze
-    # Whole families, by the start of the bundle identifier.
+                "com.apple.remotedesktop", "com.microsoft.rdc.macos", "com.termius-dmg.mac", "com.utmapp.utm"]).freeze
+    BLOCKED = (BLOCKED_OPEN + TERMINALS_AND_EDITORS).freeze
+    # Whole families, by the start of the bundle identifier. Keep the toolbox excluded even under an alias.
     BLOCKED_FAMILIES = %w[com.jetbrains. com.microsoft.vscode com.sublimetext. com.apple.terminal
                           com.stairways.keyboardmaestro com.latenightsw.scriptdebugger].freeze
+    OPEN_BLOCK_PREFIXES = %w[com.stairways.keyboardmaestro com.latenightsw.scriptdebugger com.jetbrains.toolbox].freeze
     FINDER = ["finder", "com.apple.finder"].freeze
     # Keys that only move or close: every other key without Command or Control types a character, which a web app
     # such as Gmail or X takes as a shortcut (e archives, # deletes, t reposts).

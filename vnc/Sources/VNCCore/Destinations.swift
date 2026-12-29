@@ -4,6 +4,7 @@ import Foundation
 public struct Destinations: Decodable, Sendable {
     let sites: [String: String]
     let blocked, families: [String]
+    public var spokenOpen: Bool?
 
     public var names: [NamedApp] {
         sites.map { NamedApp(name: $0.key.capitalized, path: $0.value) }

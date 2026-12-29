@@ -853,8 +853,9 @@ or “go to the address bar and just type green, G-R-E-E-N”. A final spelling 
 single local command, also available with `wrangle do --front` (put the request before `--front`). It replaces only
 the address field, without the clipboard, and leaves the suggestions up. Say “press enter” when ready, or end the
 request with “and press enter”. If the browser completes the address differently, check it and press Enter yourself.
-Wrangle requires a recognized browser and a verified toolbar field in the front window. It refuses special URL schemes
-and never lets the agent type there.
+Only Safari and Safari Technology Preview are enabled. Wrangle sends Command-L, then verifies the toolbar field in
+the front window before replacing any text. If verification fails, focus or selection may already have changed.
+Wrangle refuses special URL schemes and never lets the agent type there.
 
 **Sites by name.** “Open Hacker News” opens `https://news.ycombinator.com` in the default browser. Other names include
 Wikipedia, YouTube, GitHub, Stack Overflow, Internet Archive and OpenStreetMap. Say “launch” for an app of the same name.
@@ -878,9 +879,11 @@ the mouse way does it all, those two seconds included.
 
 For a spoken “open …”, a whole control name found in a quick accessibility read of the front window takes precedence
 over guessing. That read can miss controls. With no exact app or site, installed and running apps and named sites compete
-by sound: `Heard “Hacky News”, opened “Hacker News”`. Switching and hiding are for apps. Blocked apps and password stores
-never open by sound. With no clear winner Voice can still try the words on screen. The app you meant may not be installed,
-so a short name must sound the same (“Box” never opens Books), and the names of some other apps are left out.
+by sound: `Heard “Hacky News”, opened “Hacker News”`. A standalone spoken “open” can bring a terminal or editor forward
+by sound, without giving the agent permission to type or click there. Password stores, App Store, automation tools and
+System Settings still require exact names. With no clear winner Voice can still try the words on screen. Short names
+normally need the same sounds. For “open” alone, a three-letter name with four sounds can differ by one close vowel
+(“dacks” for Dex). “Box” never opens Books.
 A real app with an almost identical name could still be taken for one you have.
 
 **A “click” heard as another word.** “Click Study Bible” may come out as “Collect Study Bible”. When no command begins like

@@ -34,6 +34,21 @@ class AddressPhraseTest < Minitest::Test
     assert_includes error.message, "type WORDS in the address bar"
   end
 
+  def test_only_open_can_relax_the_typing_block
+    guard = Wrangle::AgentGuard
+    %w[terminal xcode code com.apple.terminal].each do |name|
+      assert_includes guard::BLOCKED, name
+      refute_includes guard::BLOCKED_OPEN, name
+    end
+    protected_apps = ["automator", "shortcuts", "script editor", "system settings", "app store", "alfred"]
+    (guard::STORES + protected_apps).each do |name|
+      assert_includes guard::BLOCKED_OPEN, name
+    end
+    assert_includes guard::BLOCKED_FAMILIES, "com.microsoft.vscode"
+    refute_includes guard::OPEN_BLOCK_PREFIXES, "com.microsoft.vscode"
+    assert_includes guard::OPEN_BLOCK_PREFIXES, "com.stairways.keyboardmaestro"
+  end
+
   def test_site_names
     Wrangle::AgentGuard::SITES.each do |name, hosts|
       assert_equal [{ "action" => "open", "url" => "https://#{hosts.first}" }], here("open #{name.upcase}")

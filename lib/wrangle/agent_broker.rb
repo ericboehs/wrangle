@@ -19,11 +19,27 @@ module Wrangle
 
     def app_event(data)
       case data["type"]
-      when "answer" then answered(data["id"], data["yes"] == true)
+      when "answer" then app_answer(data)
       when "hold" then hold(true)
       when "resume" then hold(false)
       when "say" then steer(data["text"].to_s.strip)
       when "stop" then stop("Stopped")
+      end
+    end
+
+    # The usual path can wait with its approval. A prepared click owns a live child: a separate hold
+    # would retire the question or interrupt the press, so send the two instructions together.
+    def app_answer(data)
+      id = data["id"]
+      yes = data["yes"] == true
+      return answered(id, yes) unless yes && data["holdAfter"] == true && @asked && @asked[:id] == id
+
+      if @asked[:tell]
+        answer_prepared(true, hold_after: true)
+        hold(true, notify: false)
+      else
+        hold(true)
+        answered(id, true)
       end
     end
 
@@ -122,22 +138,23 @@ module Wrangle
     end
 
     # A speech hold cancels an outstanding prepared click, even if speech turns out to be noise.
-    def hold(held)
+    def hold(held, notify: true)
       @held = held
       # A hold is not a refusal. Retire the id before the shortcut answer can arrive.
       @asked = nil if held && @asked&.dig(:tell)
-      tell_tool(held ? "hold" : "resume")
+      tell_tool(held ? "hold" : "resume") if notify
       held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
     end
 
-    def answer_prepared(yes)
+    def answer_prepared(yes, hold_after: false)
       question = @asked
       @asked = nil
       return unless @tell_tool.equal?(question[:tell])
 
       approved = yes && working? && !@held && clock < question[:until]
       @run.no! unless approved
-      tell_tool(approved ? "yes #{question[:digest]}" : "no")
+      command = hold_after ? "yes-and-hold" : "yes"
+      tell_tool(approved ? "#{command} #{question[:digest]}" : "no")
     end
   end
 

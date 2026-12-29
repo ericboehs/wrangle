@@ -24,6 +24,20 @@ class AgentPreparedTest < Minitest::Test
     refute @run.confirm_click?(digest: "def")
   end
 
+  def test_explicit_yes_holds_only_after_the_approved_click
+    @writer.puts "yes-and-hold abc"
+    assert @run.confirm_click?(digest: "abc")
+    refute @run.interrupted?
+    @writer.puts "resume"
+    refute @run.interrupted?
+    refute @run.held?
+    @writer.puts "yes-and-hold def"
+    assert @run.confirm_click?(digest: "def")
+    @writer.puts "corrected"
+    assert @run.interrupted?
+    assert @run.held?
+  end
+
   def test_hold_and_eof_cancel
     @writer.puts "hold", "yes abc"
     refute @run.confirm_click?(digest: "abc")
@@ -177,6 +191,18 @@ class AgentPreparedTest < Minitest::Test
     refute @input.wait_readable(0)
     session.send(:answered, second, false)
     assert_equal "no\n", @input.gets
+  end
+
+  def test_explicit_answer_does_not_retire_the_prepared_id_with_a_hold
+    session = broker
+    Dir.mktmpdir do |dir|
+      session.instance_variable_set(:@dir, dir)
+      id = ask(session, "step")
+      session.send(:app_event, "type" => "answer", "id" => id, "yes" => true, "holdAfter" => true)
+      assert_equal "yes-and-hold step\n", @input.gets
+      assert_path_exists File.join(dir, "hold")
+      refute @input.wait_readable(0)
+    end
   end
 
   def test_deadline_checked_even_before_the_timeout_event_is_processed

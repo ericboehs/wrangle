@@ -536,15 +536,39 @@ private func log(_ looks: [(Sound, Double, Double)]) -> SoundLog {
     #expect(session.phase == .working(.local))
     // One press, one answer.
     do { let r = session.confirm(now: at(4)); #expect(r.isEmpty) }
-    // Don't consume a shortcut while the agent would be held.
+}
+
+@Test func explicitYesWorksOverSpeechAndDuringACall() throws {
+    for call in [false, true] {
+        var local = started()
+        _ = local.heard(said("click send", from: 0))
+        let ask = Ask.plan(try risky())
+        _ = local.ask(ask, now: at(1))
+        _ = call ? local.microphone(busy: true) : local.speechStarted(now: at(2))
+        let answer = local.confirm(now: at(3))
+        #expect(answer == [.answer(ask, yes: true)])
+
+        var agent = working()
+        _ = agent.ask(.agent(1), now: at(1))
+        _ = call ? agent.microphone(busy: true) : agent.speechStarted(now: at(2))
+        let yes = agent.confirm(now: at(3))
+        #expect(yes == [.allowThenHold(1)])
+        #expect(agent.question == nil)
+        if !call {
+            let correction = agent.heard(said("the blue one", from: 2))
+            #expect(correction == [.say("the blue one")])
+        }
+    }
+}
+
+@Test func escapeDeclinesBeforeSpeechCanRetireThePreparedQuestion() {
     var agent = working()
     _ = agent.ask(.agent(1), now: at(1))
-    _ = agent.microphone(busy: true)
-    do { let r = agent.confirm(now: at(3)); #expect(r == [.sayAgain]) }
-    _ = agent.microphone(busy: false)
-    _ = agent.speechStarted(now: at(4))
-    do { let r = agent.confirm(now: at(5)); #expect(r == [.sayAgain]) }
-    #expect(agent.question == .agent(1))
+    _ = agent.speechStarted(now: at(2))
+    let no = agent.escape()
+    #expect(no == [.answer(.agent(1), yes: false), .hold])
+    let resume = agent.heard(said("hmm", from: 2))
+    #expect(resume == [.resume])
 }
 
 @Test func oneYesAnswersOneQuestion() {
@@ -626,7 +650,7 @@ private func log(_ looks: [(Sound, Double, Double)]) -> SoundLog {
         do { let r = session.microphone(busy: true); #expect(r.isEmpty) }
         do { let r = session.heard(said("yes", from: 5)); #expect(r.isEmpty) }
         let r = lapses ? session.tick(now: at(31)) : session.escape()
-        #expect(r == [.hold, .answer(.agent(1), yes: false)])
+        #expect(r == (lapses ? [.hold, .answer(.agent(1), yes: false)] : [.answer(.agent(1), yes: false), .hold]))
         #expect(session.holding == .call)
         do { let r = session.microphone(busy: false); #expect(r == [.resume]) }
     }

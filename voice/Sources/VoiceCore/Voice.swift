@@ -426,7 +426,7 @@ public enum AgentMessage: Equatable, Sendable {
 
 /// What the app writes to `wrangle agent --protocol`, one JSON object a line.
 public enum AgentReply: Equatable, Sendable {
-    case answer(Int, yes: Bool), hold, resume, stop
+    case answer(Int, yes: Bool), allowThenHold(Int), hold, resume, stop
     /// `app`: the bundle id of the app in front when the user began to speak, where the agent may act from then on.
     case say(String, app: String = "", route: AgentRoute = AgentRoute())
     /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
@@ -441,6 +441,7 @@ public enum AgentReply: Equatable, Sendable {
         let object: [String: Any] = switch self {
         case let .answer(id, yes): ["type": "answer", "id": id, "yes": yes]
         case let .say(text, app, route): route.fields.merging(["type": "say", "text": text]) { $1 }.merging(app.isEmpty ? [:] : ["app": app]) { $1 }
+        case let .allowThenHold(id): ["type": "answer", "id": id, "yes": true, "holdAfter": true]
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]

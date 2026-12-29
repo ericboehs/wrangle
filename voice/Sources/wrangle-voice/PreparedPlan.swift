@@ -6,7 +6,7 @@ import VoiceCore
 @MainActor
 final class PreparedPlan {
     let plan: Plan
-    private let window: AXUIElement?
+    private let window: AXUIElement
 
     private static func focused(_ plan: Plan) -> AXUIElement? {
         guard let front = NSWorkspace.shared.frontmostApplication, front.bundleIdentifier == plan.bundle else { return nil }
@@ -18,7 +18,7 @@ final class PreparedPlan {
     }
 
     var sameWindow: Bool {
-        guard let window, let now = Self.focused(plan) else { return false }
+        guard let now = Self.focused(plan) else { return false }
         return CFEqual(window, now)
     }
     private let input = Pipe()
@@ -29,10 +29,11 @@ final class PreparedPlan {
 
     let preview: Task<Bool, Error>
 
-    init(_ plan: Plan, runner: Runner, check: @escaping @MainActor () async throws -> Bool) {
+    init?(_ plan: Plan, runner: Runner, check: @escaping @MainActor () async throws -> Bool) {
+        guard let window = Self.focused(plan) else { return nil }
+        self.window = window
         preview = Task { try await check() }
         self.plan = plan
-        window = Self.focused(plan)
         starting = Task { [weak self] in
             guard let self, let tool = runner.seal.tools["wrangle-vnc"],
                   let process = try? await runner.ready([]), !Task.isCancelled else { return nil }

@@ -80,6 +80,8 @@ public struct Session: Equatable, Sendable {
         case stopAction
         case hold, resume, say(String)
         case answer(Ask, yes: Bool)
+        /// An explicit Yes for this step, with a call or speech hold on what follows.
+        case allowThenHold(Int)
         /// A yes that does not count, begun too soon or not just "yes": the question stays, say so.
         case sayAgain
         /// A yes that does not count because the Mac was playing sound, or may have been: it could have come from
@@ -363,18 +365,26 @@ public struct Session: Equatable, Sendable {
     }
 
     /// The key for yes, held only while a question is up. As for a spoken one, a press too soon after the question
-    /// appeared was meant for something else. Keep asking while another voice could be correcting the request.
+    /// appeared was meant for something else. An explicit answer doesn't discard words still being heard.
     public mutating func confirm(now: ContinuousClock.Instant = .now) -> [Effect] {
         guard case let .question(ask, shown, until, work) = phase else { return [] }
-        guard now - shown >= Session.arming, now < until, speaking.isEmpty, !micBusy else { return remind(at: now) }
+        guard now - shown >= Session.arming, now < until else { return remind(at: now) }
         userPaused = false
+        if case let .agent(id) = ask, reason != nil {
+            phase = .working(.agent)
+            agentHeld = true
+            return [.allowThenHold(id)]
+        }
         return resolve(ask, yes: true, work: work)
     }
 
     /// Esc: no to a question, otherwise it stops what runs. Empty when Esc is not the session's.
     public mutating func escape() -> [Effect] {
         switch phase {
-        case let .question(ask, _, _, work): return resolve(ask, yes: false, work: work)
+        case let .question(ask, _, _, work):
+            // A hold retires a prepared question. Deliver the explicit no while its id is still live.
+            phase = after(ask, yes: false, work: work)
+            return [.answer(ask, yes: false)] + sync()
         case let .working(work): return stop(work)
         case .stopping, .idle, .listening: return []
         }

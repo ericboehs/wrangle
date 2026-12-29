@@ -315,6 +315,15 @@ final class ClickPlaceTests: XCTestCase {
         XCTAssertFalse(ClickPlace.stillLevel("The quiet island nobody locks", alike: false, at: middle, was: strip([("The quiet island", 300)]), now: strip([("Another story", 300)])))
     }
 
+    func testClockMayTickBesideTheSameUniqueHitButNotDistinguishRepeatedRows() {
+        let was = strip([("0:12", 100), ("Pause", 300)])
+        let now = strip([("0:13", 100), ("Pause", 300)])
+        XCTAssertFalse(ClickPlace.stillLevel("Pause", alike: true, at: middle, was: was, now: now))
+        XCTAssertTrue(ClickPlace.stillLevel("Pause", alike: true, at: middle, was: was, now: now, uniqueHit: true))
+        XCTAssertFalse(ClickPlace.stillLevel("Pause", alike: true, at: middle, was: was,
+            now: strip([("Delete", 100), ("Pause", 300)]), uniqueHit: true))
+    }
+
     func testAPlayersTimeReadWithItsButtonIsNoChange() {
         func joined(_ text: String) -> [OCRLine] { [OCRLine(text: text, confidence: 1, x: 300, y: 25, w: 560, h: 30)] }
         let now = joined("Pause 0:12 / 3:40")

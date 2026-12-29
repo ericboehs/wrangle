@@ -214,7 +214,8 @@ public struct ClickPlace: Equatable, Sendable {
 
     /// The same for two pictures of only the strip level with the point. A title wrapped over lines is not whole in it,
     /// and what was found by its name has no words: then the line at the point must say the same, if there is one.
-    public static func stillLevel(_ query: String?, alike: Bool, at target: VNCBatchPoint, was: [OCRLine], now: [OCRLine])
+    public static func stillLevel(_ query: String?, alike: Bool, at target: VNCBatchPoint, was: [OCRLine], now: [OCRLine],
+                                  uniqueHit: Bool = false)
         -> Bool
     {
         if let query, here(query, target, was) != nil {
@@ -225,7 +226,10 @@ public struct ClickPlace: Equatable, Sendable {
             else { return false }
         }
         guard alike else { return !moved(query ?? "", target, was: was, now: now) }
-        return whole(level(target, lines: now).map(\.text), level(target, lines: was).map(\.text), hover: true)
+        // Only the full reading can tell that a second row isn't identical
+        // except for its time. Don't infer uniqueness from a cropped strip.
+        let clock = uniqueHit && query.map { !several($0, was, now) && withoutTimes($0) == $0 } == true
+        return whole(level(target, lines: now).map(\.text), level(target, lines: was).map(\.text), hover: true, timed: !clock)
     }
 
     /// Whether an address says where a link goes: "#", javascript: and the page's own address are shared by links

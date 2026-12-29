@@ -2562,7 +2562,7 @@ enum ThisMac {
                     strip = try await takeStrip()
                 }
                 if unchanged(strip) { break }
-                if agent {
+                if agent || webClick {
                     let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: takeStrip)
                     if now.isSame { break }
                     if let unread = now.toRead { strip = unread }
@@ -2591,7 +2591,8 @@ enum ThisMac {
                 lap("strip checked")
                 let placed = sampled == nil ? Close.placed(fresh, in: area) : fresh
                 var agrees = ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
-                                                  now: agent ? placed : fresh)
+                                                  now: agent ? placed : fresh,
+                                                  uniqueHit: agent && !numbered && !alike && same && still)
                 // A tooltip can arrive at the same time. Keep the full row check, leaving out only
                 // entire lines inside the video. Neither picture may borrow a word from it.
                 if !agrees, let query, let current = title(in: placed), let match = preview(strip),

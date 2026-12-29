@@ -63,10 +63,7 @@ module Wrangle
       browser = site != :opening && AgentSite.browser?(app, bundle)
       site = (site || AgentSite.settled_site).to_s.downcase.delete_suffix(".") if browser
       @rules.each do |rule|
-        return rule["model"] if rule.fetch("apps", []).any? { |name| names.any? { name.unicode_normalize.casecmp?(_1) } }
-        return rule["model"] if rule.fetch("words", []).any? do |word|
-          /(?<![[:alnum:]_])#{Regexp.escape(word.unicode_normalize)}(?![[:alnum:]_])/i.match?(words)
-        end
+        return rule["model"] if matches_text?(rule, names, words)
         next unless browser
 
         return rule["model"] if rule.fetch("sites", []).any? do |host|
@@ -80,6 +77,13 @@ module Wrangle
     end
 
     private
+
+    def matches_text?(rule, names, words)
+      rule.fetch("apps", []).any? { |app| names.any? { app.unicode_normalize.casecmp?(_1) } } ||
+        rule.fetch("words", []).any? do |word|
+          /(?<![[:alnum:]_])#{Regexp.escape(word.unicode_normalize)}(?![[:alnum:]_])/i.match?(words)
+        end
+    end
 
     def keys(hash, allowed)
       raise DriverError, ERROR unless hash.is_a?(Hash) && (hash.keys - allowed).empty?

@@ -72,7 +72,7 @@ module Wrangle
       report.each_line do |line|
         change = JSON.parse(line)
         learn_fields(change)
-        @observed += 1 if change["observed_click"] == true
+        @observed += 1 if change["observed_step"] == true
         @pins += [change["pin"]] if change["pin"]
         @pending = change["pending"] if change.key?("pending")
         @ran << change["ran"] if change["ran"]
@@ -112,7 +112,7 @@ module Wrangle
       tell(ran: entry)
     end
 
-    def observed_click = tell(observed_click: true)
+    def observed_step = tell(observed_step: true)
 
     def take_drawing
       @drawing.tap { @drawing = nil }

@@ -168,14 +168,7 @@ module Wrangle
       return failed(target.message, DeviceRequest::EXIT) if target
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
-      @models = AgentModels.load
-      model = options["--model"] || @models.model
-      extend AgentRouting
-      @acts = @corrections = 0
-      if (@models.restricted? || @models.model) && model&.include?("/")
-        @usual = model
-        model = nil
-      end
+      model = terminal_model(options["--model"])
       front = pinned_front(options["--app"]) or return 1
       route_for(front, request) if @models.restricted?
       # Someone can answer: the voice app, or a person at this terminal. Otherwise risky steps are refused.
@@ -195,12 +188,6 @@ module Wrangle
     end
 
     private
-
-    # Where the pictures go, and how pi hears that the user speaks. Nothing the guard goes by.
-    def pi_env(draws:)
-      { "WRANGLE_AGENT_SHOT" => path("screen.jpg"), "WRANGLE_AGENT_DIR" => @dir,
-        "WRANGLE_AGENT_DRAWS" => draws ? "1" : "0" }
-    end
 
     # With no language set, as in an app that `open` started, these arrive marked as plain ASCII.
     def parse(argv)

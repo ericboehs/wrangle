@@ -17,7 +17,8 @@ module Wrangle
     def dispatch(checked, args)
       browser = tell_site?(checked)
       out, err, status = super(checked, browser ? args + ["--tell-site"] : args)
-      @observed = err == "Observed click effect\n"
+      action = checked.step["action"]
+      @observed = err == (action == "click" ? "Observed click effect\n" : "Observed step: #{action}\n")
       return [out, err, status] unless browser
 
       if out.start_with?("site ")
@@ -42,7 +43,7 @@ module Wrangle
       step = checked.step
       said = step["action"] == "type" ? guard.said?(step["text"].to_s) : true
       changed = !@out.to_s.include?(AgentTool::NOTHING_CHANGED)
-      @run.observed_click if @observed && step["action"] == "click"
+      @run.observed_step if @observed && said && changed
       @run.record_ran("step" => step, "app" => checked.app.to_s, "bundle" => checked.bundle.to_s,
                       "site" => step["action"] == "open" ? "" : site, "said" => said, "changed" => changed)
     end

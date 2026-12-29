@@ -263,7 +263,7 @@ enum ThisMac {
                 if expected == 0 { expected = frontmost() }
                 try checkSiteBeforeInput()
                 switch try await Players.perform(action, target: target) {
-                case .done: break
+                case .done: observedStep = action.rawValue
                 case .explain(let message):
                     WrangleVNC.output.err(message)
                     return LocalBatch.unavailable
@@ -305,7 +305,10 @@ enum ThisMac {
             }
         }
         if let shot {
-            if pinned, parts.count == 1, singleClickEffect == true { WrangleVNC.output.err("Observed click effect") }
+            if pinned, parts.count == 1 {
+                if singleClickEffect == true { WrangleVNC.output.err("Observed click effect") }
+                else if let observedStep { WrangleVNC.output.err("Observed step: \(observedStep)") }
+            }
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.
@@ -433,6 +436,9 @@ enum ThisMac {
             throw VNCTransportError("opened app does not match \(app)")
         }
         try await settle(on: running.processIdentifier, named: app)
+        if pinned, frontmost() == running.processIdentifier, running.localizedName?.caseInsensitiveCompare(app) == .orderedSame {
+            observedStep = "open"
+        }
         if announced { print("open \"\(running.localizedName ?? app)\" ok") }
         sayHeard("opened", running.localizedName ?? app)
     }
@@ -645,6 +651,9 @@ enum ThisMac {
                 print("open \(url.absoluteString) \(Browsers.unsure)")
                 return false
             }
+        }
+        if pinned, frontmost() == expected, Self.page(of: expected).last == url.absoluteString {
+            observedStep = "open"
         }
         print("open \(url.absoluteString) ok")
         return true
@@ -874,6 +883,7 @@ enum ThisMac {
             inputSent = false
             do {
                 let moved = try await wheel(to, by: by)
+                if moved == true { observedStep = "wheel" }
                 print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
                 return true
             } catch let moved as Moved {
@@ -1093,6 +1103,7 @@ enum ThisMac {
     /// The button of this step went down: whatever happens then, nothing clicks again.
     private static var isDown = false
     private static var singleClickEffect: Bool?
+    private static var observedStep: String?
     /// The mouse of this step went to the control, so the page may have changed for it.
     private static var hasArrived = false
 
@@ -2146,12 +2157,19 @@ enum ThisMac {
                 try await pause(0.4)
                 expected = frontmost()
             }
-        case .type(_, let runs):
+        case .type(let text, let runs):
+            let field = pinned ? checkedFocus : nil
+            let before = field.flatMap { isPassword($0) ? nil : attribute($0, kAXValueAttribute) as? String }
             for (number, run) in runs.enumerated() {
                 switch run {
                 case .keys(let keysyms): try await type(keysyms.map(text(of:)), first: number == 0)
                 case .paste(let text): try await type(text.map(String.init), first: number == 0)
                 }
+            }
+            if let field, let before, before.utf16.count < 100_000, frontmost() == expected,
+               let now = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)),
+               CFEqual(now, field), !isPassword(now), attribute(now, kAXValueAttribute) as? String == before + text {
+                observedStep = "type"
             }
         case .click(_, let button, let count):
             guard let target else { return }

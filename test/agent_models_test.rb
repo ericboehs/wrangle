@@ -38,16 +38,17 @@ class AgentModelsTest < Minitest::Test
   end
 
   def test_browser_families
-    %w[com.google.Chrome.beta com.apple.Safari.WebApp.demo com.google.Chrome.app.demo org.mozilla.firefoxdeveloperedition
-       com.duckduckgo.macos.browser com.microsoft.edgemac.Dev org.mozilla.nightly].each do |id|
+    %w[com.google.Chrome.beta com.apple.Safari.WebApp.demo com.google.Chrome.app.demo
+       org.mozilla.firefoxdeveloperedition com.duckduckgo.macos.browser com.microsoft.edgemac.Dev
+       org.mozilla.nightly].each do |id|
       assert_equal "sample/private", @rules.match(["Viewer", id], "", site: "example.com"), id
     end
   end
 
   def test_composed_and_decomposed_names_and_words
     models = Wrangle::AgentModels.new("agent" => { "rules" => [{ "model" => "sample/private", "apps" => ["Café"],
-                                                                "words" => ["Cafe\u0301"] }] })
-    assert_equal "sample/private", models.match(["Cafe\u0301", "id"], "")
+                                                                 "words" => ["Cafe\u0301"] }] })
+    assert_equal "sample/private", models.match(%w[Café id], "")
     assert_equal "sample/private", models.match(%w[Other id], "read Café")
   end
 

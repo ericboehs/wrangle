@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 module Wrangle
-  # Only the broker may release a prompt, correction or tool reply. Changing models is an acknowledgement
-  # barrier, not a fire-and-forget command: the previous provider must never see a restricted result.
-  module AgentRouting
+  # Match the actual sources of a tool's pictures before handing over its result.
+  module AgentSources
     private
 
     def route_for(front, words, site: nil)
@@ -37,22 +36,22 @@ module Wrangle
     end
 
     def tool_done(id, run, stdout, stderr, report, code, tell = nil)
-      if @sources && working? && @run.equal?(run) && !safe_sources?(stdout, code)
+      if @sources && working? && @run.equal?(run) && !safe_sources?(stdout)
         FileUtils.rm_f(path("screen.jpg"))
         @uncertain = @withheld = true
         stdout = "No picture available. The source could not be verified. Do not repeat any step."
         stderr = ""
       end
-      super(id, run, stdout, stderr, report, code, tell)
+      super
     ensure
       @withheld = false
       FileUtils.rm_f(@sources) if @sources
       @sources = nil
     end
 
-    def safe_sources?(stdout, code)
+    def safe_sources?(stdout)
       groups = File.readlines(@sources).map { JSON.parse(_1) }
-      return false if groups.empty? && (code == 0 || File.exist?(path("screen.jpg")) || @models&.restricted?)
+      return false if groups.empty? && (File.exist?(path("screen.jpg")) || @models&.restricted?)
       return false if stdout.lines.count { _1.start_with?("shot ") } > groups.size
 
       groups.map do |group|
@@ -74,6 +73,14 @@ module Wrangle
       route_for([app, bundle], @run.said, site:)
       !AgentSite.browser?(app, bundle) || AgentModels::SITE.match?(site.delete_suffix("."))
     end
+  end
+
+  # Only the broker may release a prompt, correction or tool reply. Changing models is an acknowledgement
+  # barrier, not a fire-and-forget command: the previous provider must never see a restricted result.
+  module AgentRouting
+    include AgentSources
+
+    private
 
     def to_pi(message)
       return super unless @models && outbound?(message)

@@ -10,13 +10,41 @@ class AgentFinishTest < Minitest::Test
     run = Wrangle::AgentRun.new(said: text)
     run.no! if refused
     %w[Blue Red].each { run.record_ran("step" => { "action" => "click", "says" => _1 }) }
-    run.learn("{\"observed_click\":true}\n" * observed)
-    session.send(:final_clicks, run)
+    run.learn("{\"observed_step\":true}\n" * observed)
+    session.send(:final_steps, run)
+  end
+
+  def test_proof_for_every_step_across_acts
+    session = Wrangle::AgentSession.new
+    session.instance_variable_set(:@acts, 2)
+    session.instance_variable_set(:@corrections, 0)
+    run = Wrangle::AgentRun.new(said: "Please open Sample Writer and then scroll down")
+    run.record_ran("step" => { "action" => "open", "app" => "Sample Writer" })
+    run.record_ran("step" => { "action" => "wheel", "to" => "down" })
+    run.learn("{\"observed_step\":true}\n" * 2)
+    assert_equal "Opened Sample Writer, then scrolled down.", session.send(:final_steps, run)
+    session.instance_variable_set(:@corrections, 1)
+    assert_nil session.send(:final_steps, run)
+  end
+
+  def test_only_exact_targets_and_literal_typing
+    session = Wrangle::AgentSession.new
+    prove = ->(words, step) { session.send(:describe_step, words, step.transform_keys(&:to_s)) }
+    assert_equal "typed the text", prove.call("Type hello world", action: "type", text: "hello world")
+    assert_nil prove.call("Write a letter", action: "type", text: "hello world")
+    assert_nil prove.call("Type red", action: "type", text: "blue")
+    assert_equal "playback is paused", prove.call("pause", action: "pause")
+    assert_nil prove.call("play", action: "pause")
+    assert_equal "opened the address", prove.call("Open https://example.com/x", action: "open", url: "https://example.com/x")
+    assert_nil prove.call("Open https://example.com/x", action: "open", url: "https://example.com/y")
+    assert_nil prove.call("scroll up", action: "wheel", to: "down")
+    assert_nil prove.call("click Red", action: "click", says: "Red", number: 2)
   end
 
   def test_only_complete_observed_orders
     order = "Click Blue then click Red"
-    assert_equal "Clicked “Blue”, then “Red”.", finish(order)
+    assert_equal "Clicked “Blue”, then clicked “Red”.", finish(order)
+    assert_equal "Clicked “blue”, then clicked “red”.", finish("Could you tap blue and hit red")
     assert_nil finish(order, observed: 1)
     assert_nil finish(order, refused: true)
     assert_nil finish("#{order} and tell me what changed")

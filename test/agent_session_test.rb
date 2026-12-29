@@ -231,7 +231,7 @@ class AgentSessionTest < Minitest::Test
     configure(rules: [{ words: ["orchid"], model: "sample/slow" }])
     replies, = session({ type: "request", text: "wait orchid", app: "Notes" }, { type: "stop" },
                        { type: "request", text: "next", app: "Notes" })
-    assert_equal %w[failed done], replies.map { _1["type"] }
+    assert_equal(%w[failed done], replies.map { _1["type"] })
     assert_equal ["Spoken request: next"], seen.map(&:first)
     refute_includes types, "abort"
   end

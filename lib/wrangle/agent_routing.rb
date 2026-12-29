@@ -10,10 +10,12 @@ module Wrangle
       return unless @models&.restricted?
       raise DriverError, "Cannot choose the agent model: the front app is unknown." if Array(front).first.to_s.empty?
 
-      model = @models.match(front, words, site:)
-      return unless model
-      raise DriverError, "Two model rules conflict. Start a new conversation." if @restricted && @restricted != model
+      unknown = false
+      model = @models.match(front, words, site:) { unknown = true }
+      return if !model || (unknown && @named_rule)
+      raise DriverError, "Two model rules conflict. Start a new conversation." if @named_rule && @restricted != model
 
+      @named_rule = true unless unknown
       @restricted = model
     end
 
@@ -28,7 +30,8 @@ module Wrangle
 
       if @models.restricted?
         @run.ran.each do |entry|
-          route_for([entry["app"], entry["bundle"]], @run.said, site: entry["site"])
+          site = entry.dig("step", "action") == "open" ? :opening : entry["site"]
+          route_for([entry["app"], entry["bundle"]], @run.said, site:)
         end
         route_for(@front.call, @run.said)
       end

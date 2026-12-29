@@ -47,18 +47,25 @@ module Wrangle
       raise DriverError, ERROR unless @rules.is_a?(Array)
 
       @rules.each { check_rule(_1) }
+      return if @unknown || @rules.none? { _1.key?("sites") }
+
+      raise DriverError, "Add unknown_site to agent in voice.json for browsers whose address cannot be read."
     end
 
     def restricted? = @unknown || @rules.any?
 
+    def word_rules? = @rules.any? { _1.key?("words") }
+
     def match(front, words, site: nil)
       app, bundle = front
-      browser = AgentSite.browser?(app, bundle)
-      site = (site || AgentSite.front_site).to_s.downcase.delete_suffix(".") if browser
+      names = [app, bundle].compact.map(&:unicode_normalize)
+      words = words.unicode_normalize
+      browser = site != :opening && AgentSite.browser?(app, bundle)
+      site = (site || AgentSite.settled_site).to_s.downcase.delete_suffix(".") if browser
       @rules.each do |rule|
-        return rule["model"] if rule.fetch("apps", []).any? { |name| [app, bundle].compact.any? { name.casecmp?(_1) } }
+        return rule["model"] if rule.fetch("apps", []).any? { |name| names.any? { name.unicode_normalize.casecmp?(_1) } }
         return rule["model"] if rule.fetch("words", []).any? do |word|
-          /(?<![[:alnum:]_])#{Regexp.escape(word)}(?![[:alnum:]_])/i.match?(words)
+          /(?<![[:alnum:]_])#{Regexp.escape(word.unicode_normalize)}(?![[:alnum:]_])/i.match?(words)
         end
         next unless browser
 
@@ -66,7 +73,10 @@ module Wrangle
           site == host.downcase || site.end_with?(".#{host.downcase}")
         end
       end
-      @unknown if browser && !SITE.match?(site)
+      return unless @unknown && browser && !SITE.match?(site)
+
+      yield if block_given?
+      @unknown
     end
 
     private

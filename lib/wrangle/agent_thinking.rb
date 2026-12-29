@@ -13,7 +13,7 @@ module Wrangle
         return @queue << [:quit]
       end
       return super unless data["type"] == "think"
-      return if @request || @pi_started
+      return if @request || @pi_started || @models.word_rules?
 
       text = data["text"].to_s.strip
       app = data["app"].to_s

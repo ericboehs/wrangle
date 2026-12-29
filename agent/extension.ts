@@ -113,7 +113,11 @@ export default function (pi: ExtensionAPI) {
         }
         trimmed[i] = { ...message, content };
       }
-      if (message.role === "user") newer = true;
+      if (message.role === "user") {
+        const first = typeof message.content === "string" ? message.content : message.content[0];
+        const text = typeof first === "string" ? first : first?.type === "text" ? first.text : "";
+        if (text.startsWith("Spoken request")) newer = true;
+      }
     }
     return { messages: trimmed };
   });

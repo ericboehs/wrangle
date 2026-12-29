@@ -74,7 +74,9 @@ test("outbound context keeps just the latest picture, none across a blocked requ
   const messages = [{ role: "user", content: [photo] }, { role: "toolResult", content: [photo, latest] }];
   const send = () => hooks.get("context")!({ messages }).messages.flatMap(m => m.content).filter(p => p.type === "image");
   assert.deepEqual(send(), [latest]);
-  messages.push({ role: "user", content: [] });
+  messages.push({ role: "user", content: "The user corrects you (spoken, may be misheard): red" });
+  assert.deepEqual(send(), [latest]);
+  messages.push({ role: "user", content: [{ type: "text", text: "Spoken request: next" }] });
   assert.deepEqual(send(), []);
   assert.equal(messages[0].content[0], photo);
 });

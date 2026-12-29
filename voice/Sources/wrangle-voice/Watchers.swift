@@ -56,7 +56,10 @@ final class MicWatch {
             let name = bundleID(object).flatMap { $0.isEmpty ? nil : $0 } ?? "process \(pid)"
             let recorder = Microphone.Recorder(name: name, running: true, ours: InputWatch.ours(pid),
                                                devices: devices.count(object, inputDevices(object)))
-            if recorder.takesTheMicrophone { return .busy(name) }
+            if recorder.takesTheMicrophone {
+                let app = NSRunningApplication(processIdentifier: pid)?.localizedName
+                return .busy(name == Sound.callBundle ? "a call" : Sound.displayName(app))
+            }
         }
         return .idle
     }
@@ -120,17 +123,26 @@ final class SoundWatch {
     private final class Watch: Sendable {
         let log = Mutex(SoundLog())
         let ended = Mutex(false)
+        let sawCall = Mutex(false)
+        let activity: PlaybackActivity
+        let since: ContinuousClock.Instant
+
+        init(_ activity: PlaybackActivity, since: ContinuousClock.Instant) {
+            self.activity = activity
+            self.since = since
+        }
     }
 
-    func start() {
-        guard watch == nil else { return }
-        let watch = Watch()
+    func start(_ activity: PlaybackActivity, since: ContinuousClock.Instant) {
+        guard watch?.since != since else { return }
+        stop()
+        let watch = Watch(activity, since: since)
         self.watch = watch
         let thread = Thread { [weak self] in
             var last: String?
             while !watch.ended.withLock({ $0 }) {
                 let began = ContinuousClock.now
-                let playing = SoundWatch.playing()
+                let playing = SoundWatch.playing(watch)
                 watch.log.withLock { $0.note(playing, began: began, ended: .now) }
                 let name: String? = if case let .playing(name) = playing { name } else { nil }
                 if name != last {
@@ -153,13 +165,18 @@ final class SoundWatch {
     }
 
     func during(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Sound {
-        watch?.log.withLock { $0.during(from, to) } ?? .unknown
+        guard let watch else { return .unknown }
+        let sound = watch.log.withLock { $0.during(from, to) }
+        // A tap callback may have arrived since the last poll.
+        guard sound == .quiet, watch.sawCall.withLock({ $0 }) else { return sound }
+        guard let heard = watch.activity.heard(since: from, through: to) else { return .unknown }
+        return heard ? .playing("a call") : .quiet
     }
 
     /// The latest look.
     var now: Sound { watch?.log.withLock { $0.last } ?? .unknown }
 
-    nonisolated private static func playing() -> Sound {
+    nonisolated private static func playing(_ watch: Watch) -> Sound {
         guard let objects = MicWatch.processes() else { return .unknown }
         var sure = true
         for object in objects {
@@ -171,8 +188,23 @@ final class SoundWatch {
             if pid == getpid() { continue }
             let bundle = MicWatch.bundleID(object)
             if Sound.passesOn(bundle) { continue }
-            let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? bundle ?? ""
-            return .playing(name.isEmpty ? "Another app" : name)
+            if let bundle, bundle == Sound.callBundle {
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                let path = pid > 0 && proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0
+                    ? String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self) : nil
+                var input: UInt32 = 0
+                let recording = MicWatch.read(object, kAudioProcessPropertyIsRunningInput, &input) ? input != 0 : nil
+                // Include hidden and minimized calls, but not the always-on message store or XPC services.
+                let apps = NSWorkspace.shared.runningApplications
+                let client = apps.isEmpty ? nil : apps.contains { Sound.callClient($0.bundleIdentifier) }
+                watch.sawCall.withLock { $0 = true }
+                let call = Sound.call(bundle, path: path, input: recording, client: client,
+                                      heard: watch.activity.heard(since: watch.since))
+                if case .playing = call { return call }
+                if call == .unknown { sure = false }
+                continue
+            }
+            return .playing(Sound.displayName(NSRunningApplication(processIdentifier: pid)?.localizedName))
         }
         return sure ? .quiet : .unknown
     }

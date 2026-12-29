@@ -227,7 +227,7 @@ final class App: NSObject {
             guard let self else { return }
             timer?.cancel()
             // An agent's words, and in a session they stay while it listens on.
-            let said = Said(agent: detail, heading: heading, failed: style == .failure)
+            let said = Said(agent: detail, heading: heading, failed: style == .failure, quoted: style == .agent)
             panel.unsay()
             say(said, for: seconds)
             if said == nil || style == .ask { panel.show(style, heading, more: hint) } else {
@@ -503,7 +503,9 @@ final class App: NSObject {
         let chord = yesChord(besides: self.chord)
         yesKey = hotKeys.enableYes(asks, chord) ? chord : nil
         // Fed words have nobody to say yes, and files cannot hear the Mac.
-        if !asks { soundWatch.stop() } else if heard == nil, !session.echoFree { soundWatch.start() }
+        if heard == nil, !session.echoFree, case let .question(_, since, _, _) = session.phase {
+            soundWatch.start(ear.playback.activity, since: since)
+        } else { soundWatch.stop() }
         try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session)
             || Said.holdsEscape(up: panel.answers, until: answerEscape))
     }
@@ -1056,7 +1058,7 @@ final class App: NSObject {
         guard let request = line.request, request == agentRequest?.number else {
             // About no request at all: the agent could not start, and ends now. Shown once it has.
             if line.request == nil, case let .failed(text) = line.message, !text.isEmpty { agentProblem = text }
-            trace("ignored, not about this request: \(line)")
+            trace("ignored, not about this request: \(String(describing: line.request))")
             if case let .ask(id, _, _) = line.message { tell(.answer(id, yes: false)) }
             return
         }
@@ -1077,28 +1079,31 @@ final class App: NSObject {
             if status == 0, !text.isEmpty { finishedAnyway = text }
             return
         }
-        var shown = text
+        var hint = ""
         if status == 0, let ran = ended.ran, let end = ended.end, let request {
             replayState.finished(LastGood(request: request.text, ran: ran, end: end))
             if ended.repaired, let name = request.replayName {
                 replayState.repaired(name)
-                shown += "\n" + Replay.saveNewWayHint
+                hint = Replay.saveNewWayHint
             } else if !ended.replayed, request.replayName == nil, let asked,
                       let button = Replay.buttonCandidate(asked: asked, ran: ran) {
                 replayState.foundButton(button)
-                shown += "\n" + Replay.buttonHint(asked)
+                hint = Replay.buttonHint(asked)
             }
         } else if status != 0 {
             replayState.failed()
         }
-        if status == 0, shown.isEmpty { done(nil, number: number, reply: ""); return }
-        let said = shown.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
-        done(Said(agent: said, failed: status != 0), number: number, reply: status == 0 ? text : nil)
+        let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        done(Said(agent: said, failed: status != 0, note: hint), number: number, reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
     private func hear(_ message: AgentMessage) -> AgentEnd? {
-        trace("agent says \(message)")
+        // The answer itself is traced in done(), once, as plain text.
+        switch message {
+        case .done, .failed: break
+        default: trace("agent says \(message)")
+        }
         switch message {
         case .step(let text), .other(let text):
             // Never up while the agent clicks: it could stand in the way of the click.

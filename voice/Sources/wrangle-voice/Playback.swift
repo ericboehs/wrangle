@@ -1,5 +1,43 @@
 import Foundation
+import Synchronization
 import VoiceCore
+
+/// The sound watcher needs only dates. Keep evidence beyond the timeline's one-second window,
+/// even if a route change empties it before the answer. Never infer silence from missing buffers.
+final class PlaybackActivity: Sendable {
+    typealias Instant = ContinuousClock.Instant
+    private struct Span {
+        var first, end, lastSound: Instant?
+    }
+    private let span = Mutex(Span())
+
+    func append(_ samples: [Float], at: Instant) {
+        guard !samples.isEmpty else { return }
+        let last = samples.lastIndex { $0 != 0 }
+        let until = at + .seconds(Double(samples.count) / 16_000)
+        span.withLock { span in
+            if let last {
+                let when = at + .seconds(Double(last) / 16_000)
+                span.lastSound = max(when, span.lastSound ?? when)
+            }
+            if let end = span.end, at <= end + .milliseconds(1) {
+                guard until > end else { return }
+            } else { span.first = at }
+            span.end = until
+        }
+    }
+
+    func reset() { span.withLock { $0.first = nil; $0.end = nil } }
+
+    func heard(since start: Instant, through: Instant? = nil, now: Instant = .now) -> Bool? {
+        span.withLock { span in
+            if let sound = span.lastSound, sound >= start { return true }
+            guard let first = span.first, first <= start, let end = span.end, now - end <= SoundLog.gap,
+                  through.map({ end >= $0 }) ?? true else { return nil }
+            return false
+        }
+    }
+}
 
 /// Both captures date the first sample from the HAL host clock. Re-anchor at every
 /// buffer, rather than accumulating drift between independent hardware clocks.
@@ -48,6 +86,7 @@ struct PlaybackTimeline {
     private var generation = 0
     private var failures = 0, warned = false, listening = false
     private var recoveredSince: ContinuousClock.Instant?
+    let activity = PlaybackActivity()
     private var timeline = PlaybackTimeline()
     private var filter: PlaybackFilter?
     private var silence = 0
@@ -79,6 +118,7 @@ struct PlaybackTimeline {
             guard let self, generation == self.generation else { return }
             switch event {
             case let .audio(samples, at):
+                activity.append(samples, at: at)
                 timeline.append(samples, at: at)
                 running = true
                 if recoveredSince == nil { recoveredSince = at }
@@ -116,6 +156,7 @@ struct PlaybackTimeline {
         generation += 1
         close?(); close = nil
         timeline = PlaybackTimeline()
+        activity.reset()
         running = false
         misses.removeAll()
         bypassRemainder = 0

@@ -54,13 +54,15 @@ module Wrangle
 
     def restricted? = @unknown || @rules.any?
 
+    def site_rules? = !@unknown.nil?
+
     def word_rules? = @rules.any? { _1.key?("words") }
 
     def match(front, words, site: nil)
       app, bundle = front
       names = [app, bundle].compact.map(&:unicode_normalize)
       words = words.unicode_normalize
-      browser = site != :opening && AgentSite.browser?(app, bundle)
+      browser = site_rules? && site != :opening && AgentSite.browser?(app, bundle)
       site = (site || AgentSite.settled_site).to_s.downcase.delete_suffix(".") if browser
       @rules.each do |rule|
         return rule["model"] if matches_text?(rule, names, words)
@@ -70,7 +72,7 @@ module Wrangle
           site == host.downcase || site.end_with?(".#{host.downcase}")
         end
       end
-      return unless @unknown && browser && !SITE.match?(site)
+      return unless browser && !SITE.match?(site)
 
       yield if block_given?
       @unknown

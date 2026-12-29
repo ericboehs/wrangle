@@ -45,10 +45,11 @@ module Wrangle
       end
 
       owned = @sources
-      if working? && !safe_sources?(stdout, report, code)
+      verified = working? && safe_sources?(stdout, report)
+      if working? && !(verified && code&.zero?)
         FileUtils.rm_f(path("screen.jpg"))
         @uncertain = @withheld = true
-        stdout = withheld_result(code, report)
+        stdout = withheld_result(code, report, verified)
         stderr = ""
       end
       super
@@ -61,13 +62,19 @@ module Wrangle
     end
 
     # Never forward a line merely because it starts like one of our own: it can contain page text.
-    def withheld_result(code, report)
+    def withheld_result(code, report, verified)
       reason = case code
                when 2 then "Blocked: this step was refused. Do not try another way."
+               when 5 then "Could not confirm the step. Check what happened before continuing."
                when AgentTool::PAUSED then "Paused before the next step. Follow the user's correction."
                when AgentTool::UNFOUND then "Nothing was clicked. Look again; specify which match."
                when AgentTool::ASK then "Waiting for permission."
-               else "The source could not be verified. Do not repeat any step."
+               else
+                 if verified
+                   "Step failed. Check what happened before continuing."
+                 else
+                   "The source could not be verified. Do not repeat any step."
+                 end
                end
       count = report.each_line.count do |line|
         JSON.parse(line)["ran"]
@@ -78,7 +85,7 @@ module Wrangle
       "No picture available. #{reason}#{done}"
     end
 
-    def safe_sources?(stdout, report, code)
+    def safe_sources?(stdout, report)
       return true unless @models&.restricted?
 
       groups = File.readlines(@sources).map { JSON.parse(_1) }
@@ -88,7 +95,7 @@ module Wrangle
       return false if stdout.lines.count { _1.start_with?("shot ") } > groups.size
 
       # A later step can fail before its own capture, leaving an older JPEG and fresh, unbound text.
-      code&.zero? && groups.any? && report.each_line.count { JSON.parse(_1).key?("ran") } <= groups.size
+      groups.any? && report.each_line.count { JSON.parse(_1).key?("ran") } <= groups.size
     rescue JSON::ParserError, SystemCallError
       false
     end
@@ -106,7 +113,7 @@ module Wrangle
       return false if app.empty? || bundle.empty?
 
       route_for([app, bundle], @run.said, site:)
-      !AgentSite.browser?(app, bundle) || AgentModels::SITE.match?(site.delete_suffix("."))
+      !@models.site_rules? || !AgentSite.browser?(app, bundle) || AgentModels::SITE.match?(site.delete_suffix("."))
     end
   end
 

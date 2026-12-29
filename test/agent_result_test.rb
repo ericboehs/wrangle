@@ -100,6 +100,17 @@ class AgentResultTest < Minitest::Test
     end
   end
 
+  def test_app_only_rules_do_not_require_a_page_address
+    models = Wrangle::AgentModels.new("agent" => { "rules" => [{ "model" => "sample/private", "apps" => ["Mail"] }] })
+    ["localhost", "file:///tmp/sample", "about:blank", ""].each do |site|
+      @session.prepare("look", @dir)
+      @session.instance_variable_set(:@models, models)
+      photo = source("Safari", "com.apple.Safari", site)
+      assert_equal "private label", @session.result("")["stdout"]
+      assert_path_exists photo
+    end
+  end
+
   def test_late_result_does_not_disable_current_check
     @session.prepare("look", @dir, restricted: true)
     photo = source("Safari", "com.apple.Safari", "")
@@ -109,7 +120,8 @@ class AgentResultTest < Minitest::Test
   end
 
   def test_failure_reasons_without_unbound_labels
-    { 2 => "Blocked", 6 => "Paused", 7 => "Nothing was clicked" }.each do |code, reason|
+    { 1 => "Step failed", 2 => "Blocked", 5 => "Could not confirm", 6 => "Paused",
+      7 => "Nothing was clicked" }.each do |code, reason|
       @session.prepare("act", @dir, restricted: true)
       source("Writer", "demo.writer", "")
       report = JSON.generate(ran: { app: "Writer", bundle: "demo.writer", step: { action: "click", says: "Blue" } })

@@ -380,11 +380,12 @@ enum ThisMac {
         let running = regular()
         if case .hideApp = part, try find(name, among: running) != nil { return nil }
         guard try installedPath(of: name) == nil else { return nil }
+        let sites = if case .openApp = part { destinations.names } else { [NamedApp]() }
+        if let exact = sites.first(where: { $0.name.lowercased() == name.lowercased() }) { return exact }
         let there = running.compactMap { app in
             app.bundleURL.map { NamedApp(name: app.localizedName ?? "", path: $0.path) }
         }
         let apps = there + installed()
-        let sites = if case .openApp = part { destinations.names } else { [NamedApp]() }
         let spokenOpen = if case .openApp = part { destinations.spokenOpen == true } else { false }
         switch AppNames.bySound(name, in: apps + sites, spokenOpen: spokenOpen, identity: identity) {
         case .clear(let app):

@@ -231,7 +231,7 @@ module Wrangle
       watch = -> { Open3.capture2(Wrangle::VncTool.binary, "this-mac", "--watch-front").last.success? }
       rules = Wrangle::Instant.new(mac:, here:, linux:, watch:, front: front_app(argv, look: !linux),
                                    launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
-      steps = rules.steps(request)
+      steps = rules.steps(request, by_sound: argv.include?("--by-sound"))
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
       return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
@@ -252,8 +252,9 @@ module Wrangle
       guard = Wrangle::AgentGuard
       opening = step["action"] == "open" && request.strip.sub(Wrangle::Spoken::LEAD_IN, "").match?(/\Aopen\s/i)
       sites = opening ? guard::SITES.to_h { |name, hosts| [name, "https://#{hosts.first}"] } : {}
-      blocked = opening ? guard::BLOCKED_OPEN : guard::BLOCKED
-      families = opening ? guard::OPEN_BLOCK_PREFIXES : guard::BLOCKED_FAMILIES
+      allow_editors = opening || step["action"] == "hide"
+      blocked = allow_editors ? guard::BLOCKED_OPEN : guard::BLOCKED
+      families = allow_editors ? guard::OPEN_BLOCK_PREFIXES : guard::BLOCKED_FAMILIES
       argv.push("--destinations", JSON.generate(sites:, blocked:, families:, spokenOpen: opening))
     end
 

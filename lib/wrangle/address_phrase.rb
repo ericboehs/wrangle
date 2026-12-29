@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "agent_names"
+
 module Wrangle
   # Recognize the whole request before splitting it. In particular, never leave a free-standing type step behind.
   module AddressPhrase
@@ -7,8 +9,8 @@ module Wrangle
 
     BAR = /(?:the\s+)?(?:address|url)\s+bar\b/i
     FOCUS = /\A(?:go to|open|focus(?: on)?)\s+#{BAR}/i
-    SPELLING = /(?:\A|,?\s+)((?:[a-z][- ]+){2,}[a-z])\z/i
-    ENTER = /,?\s+and\s+press\s+(?:enter|return)\z/i
+    SPELLING = /(?:\A|,?\s+)((?:[a-z]\.?[- ]+){2,}[a-z]\.?)\z/i
+    ENTER = /,?\s+(?:and|then)\s+(?:press|hit)\s+(?:enter|return)\z/i
     ERROR = "Say ‘type WORDS in the address bar’ by itself, with no special URL scheme"
 
     module_function
@@ -38,8 +40,18 @@ module Wrangle
       end
       raise Invalid, ERROR unless text
 
-      letters = tail || text[SPELLING, 1]
-      letters ? letters.delete(" -").downcase : text.sub(/\A["“](.+)["”]\z/, '\1')
+      spelled(tail ? "#{text} #{tail}" : text)
+    end
+
+    def spelled(text)
+      match = text.match(SPELLING) or return text.sub(/\A["“](.+)["”]\z/, '\1')
+      letters = match[1].delete(" .-").downcase
+      return letters if match.pre_match.empty?
+
+      word = match.pre_match[/[a-z]+\z/i]&.downcase
+      return text unless word&.start_with?(letters[0]) && AgentNames.distance(word, letters) <= 1
+
+      match.pre_match.sub(/[a-z]+\z/i, letters)
     end
 
     def safe?(text)

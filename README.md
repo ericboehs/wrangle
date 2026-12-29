@@ -849,16 +849,18 @@ never pastes into a password field. Return after a paste is asked about. Only th
 looked at, never what it holds. Selecting never presses on anything that can be clicked, or on a table row or cell.
 
 **Use the browser’s own suggestions.** With Safari in front, say “focus the address bar”, “type green in the URL bar”
-or “go to the address bar and just type green, G-R-E-E-N”. A final spelling wins, even if it disagrees. This is a
+or “go to the address bar and just type green, G-R-E-E-N”. Spell a word on its own or right after a close match. This is a
 single local command, also available with `wrangle do --front` (put the request before `--front`). It replaces only
 the address field, without the clipboard, and leaves the suggestions up. Say “press enter” when ready, or end the
-request with “and press enter”. If the browser completes the address differently, check it and press Enter yourself.
+request with “and press enter”, “and hit enter”, “then press enter” or “and press return”. If the browser completes the
+address differently, check it and press Enter yourself.
 Only Safari and Safari Technology Preview are enabled. Wrangle sends Command-L, then verifies the toolbar field in
 the front window before replacing any text. If verification fails, focus or selection may already have changed.
 Wrangle refuses special URL schemes and never lets the agent type there.
 
 **Sites by name.** “Open Hacker News” opens `https://news.ycombinator.com` in the default browser. Other names include
-Wikipedia, YouTube, GitHub, Stack Overflow, Internet Archive and OpenStreetMap. Say “launch” for an app of the same name.
+Wikipedia, YouTube, GitHub, Stack Overflow, Internet Archive and OpenStreetMap. If an app has the same name, say the
+web address to open the site.
 
 **A name heard as other words.** When a spoken “click …” is the whole request and its words are nowhere on the screen, in
 a control's name neither, they are compared by sound with the names of the controls there. If exactly one is a clear
@@ -877,8 +879,9 @@ or if the text cannot be read, the click goes there by the mouse as before. That
 looking again, so words that only come up a moment later no longer win over a name that sounds like them. In any doubt
 the mouse way does it all, those two seconds included.
 
-For a spoken “open …”, a whole control name found in a quick accessibility read of the front window takes precedence
-over guessing. That read can miss controls. With no exact app or site, installed and running apps and named sites compete
+For a spoken “open …”, an app that has the name always wins. The one exception is “Settings”, which can open the
+front app’s own Settings control first. Otherwise, with no exact app, Voice looks for a control with that whole name
+before trying a named site. That quick accessibility read can miss controls. If nothing matches exactly, apps and sites compete
 by sound: `Heard “Hacky News”, opened “Hacker News”`. A standalone spoken “open” can bring a terminal or editor forward
 by sound, without giving the agent permission to type or click there. Password stores, App Store, automation tools and
 System Settings still require exact names. With no clear winner Voice can still try the words on screen. Short names

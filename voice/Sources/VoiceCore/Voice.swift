@@ -164,13 +164,18 @@ public struct Plan: Equatable, Sendable {
     /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
     public var arguments: [String] { [request, "--app", app, "--require-front"] }
 
-    /// For “open NAME”, prefer a control with that whole name to a guess or a system alias like Settings.
-    public var checksScreenNames: Bool {
+    /// Decide before starting the accessibility read. Settings can mean the front app's own settings.
+    public func checksScreenNames(installed: (String) -> Bool) -> Bool {
+        guard canOpenControl, let appAlone else { return false }
+        return Heard.words(appAlone) == Heard.words("Settings") || !installed(appAlone)
+    }
+
+    private var canOpenControl: Bool {
         bySound && appAlone != nil && request.contains(/(?i)\bopen\s/) && ScreenNames.mayRead(app: app, bundle: bundle)
     }
 
     public func control(in screen: [String]) -> String? {
-        guard checksScreenNames, let appAlone, Heard.words(appAlone) != Heard.words(app),
+        guard canOpenControl, let appAlone, Heard.words(appAlone) != Heard.words(app),
             screen.contains(where: { Heard.words($0) == Heard.words(appAlone) }) else { return nil }
         return clickInstead
     }

@@ -816,7 +816,7 @@ final class App: NSObject {
     struct Previewed: Sendable { let output: String; let status: Int32 }
 
     /// The arguments that turn a request into its steps and send nothing.
-    private func preview(_ request: String, _ app: String) -> [String] { [request, "--app", app, "--dry-run"] }
+    private func preview(_ request: String, _ app: String) -> [String] { [request, "--app", app, "--dry-run", "--by-sound"] }
 
     /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
@@ -885,7 +885,8 @@ final class App: NSObject {
             let beforeSiteTask = dry ? nil : FrontSiteRead.start()
             let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             unproven = nil
-            if plan.checksScreenNames, let front = NSWorkspace.shared.frontmostApplication,
+            if plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
+               let front = NSWorkspace.shared.frontmostApplication,
                front.localizedName == plan.app, front.bundleIdentifier == plan.bundle {
                 let groups = !ScreenNames.hasMessages(app: plan.app, bundle: plan.bundle)
                 let names = await NameWatch.now(front.processIdentifier, groups: groups)

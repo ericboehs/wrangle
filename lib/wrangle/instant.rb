@@ -115,7 +115,7 @@ module Wrangle
       @launcher = launcher || ("super+space" if mac)
     end
 
-    def steps(request)
+    def steps(request, by_sound: false)
       # Ruby reads the command line as plain bytes when the shell names no language.
       request = request.to_s.dup.force_encoding(Encoding::UTF_8)
       raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
@@ -129,6 +129,7 @@ module Wrangle
 
       @now = @front
       @alone = parts.one?
+      @spoken_open = by_sound && @alone
       steps = parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
       raise NotUnderstood, "that is #{steps.length} steps; #{MAX_STEPS} is the most" if steps.length > MAX_STEPS
 
@@ -329,7 +330,8 @@ module Wrangle
 
     def opened(part)
       host = named_site(part)
-      return opened_here(host) if host
+      # Voice checks for an app or control first. The Mac tool still has the exact site before it guesses.
+      return opened_here(@spoken_open ? part[OPEN, 1] : host) if host
 
       place = address(part[OPEN, 1]) if @here
       return opened_here(*place) if place

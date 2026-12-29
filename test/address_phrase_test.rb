@@ -19,6 +19,22 @@ class AddressPhraseTest < Minitest::Test
     end
   end
 
+  def test_spelling_and_enter_variants
+    ["vitamin a b c", "made in the u s a"].each do |text|
+      assert_equal text, here("type #{text} in the address bar").first["text"]
+    end
+    ["and hit enter", "then press enter", "and press return"].each do |ending|
+      assert_equal [{ "action" => "address", "text" => "hacki", "enter" => true }],
+                   here("type hacky, H. A. C. K. I. in the address bar #{ending}")
+    end
+    assert_equal "hacki", here("type H. A. C. K. I. in the URL bar").first["text"]
+  end
+
+  def test_spoken_site_is_checked_as_an_app_first
+    planner = Wrangle::Instant.new(here: true)
+    assert_equal [{ "action" => "open", "app" => "YouTube" }], planner.steps("open YouTube", by_sound: true)
+  end
+
   def test_bad_address_never_falls_back_to_plain_typing
     ["JaVaScript:alert(1)", "data:text/plain,hello", "file:///tmp/a", "a\nb", "java script:foo"].each do |bad|
       assert_raises(Wrangle::Instant::Never) { here("type #{bad} in the address bar") }

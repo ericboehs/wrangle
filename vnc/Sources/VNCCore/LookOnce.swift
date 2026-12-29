@@ -37,10 +37,14 @@ public enum LookOnce {
 
     private static let ambiguous = "open copy post order run continue"
 
-    public static func harmless(_ words: [String], address: URL?, refused: NSRegularExpression?, neighbour: Bool = false) -> Bool {
+    public static func harmless(_ words: [String], address: URL?, refused: NSRegularExpression?, neighbour: Bool = false,
+                                surrounding: [String] = []) -> Bool {
         guard !FocusGuard.nonBlank(words).isEmpty else { return false }
         var labels = words + [words.joined(separator: " ")]
         let titleCount = labels.count
+        labels += surrounding
+        if !surrounding.isEmpty { labels.append((words + surrounding).joined(separator: " ")) }
+        let addressStart = labels.count
         if let address {
             guard ["http", "https"].contains(address.scheme?.lowercased() ?? ""), neighbour || address.fragment != "",
                 let decoded = address.absoluteString.removingPercentEncoding else { return false }
@@ -54,9 +58,15 @@ public enum LookOnce {
             let tokens = label.lowercased().split(whereSeparator: { !$0.isLetter })
             guard !tokens.contains(where: careful.contains) else { return false }
             guard let address else { return SoundMatch.harmless(label) }
-            let prose = index >= titleCount
-                ? !["post", "order", "run"].contains(address.lastPathComponent.lowercased())
-                : tokens.count > 4 && !["post", "order", "run", "continue"].contains(tokens.first ?? "")
+            let prose: Bool
+            if index >= addressStart {
+                prose = !["post", "order", "run"].contains(address.lastPathComponent.lowercased())
+            } else if index >= titleCount {
+                prose = true
+            } else {
+                prose = tokens.count > 4 && !tokens.contains("run") && !tokens.contains("order")
+                    && !["post", "continue"].contains(tokens.first ?? "")
+            }
             if !prose { return SoundMatch.harmless(label) }
             return [true, false].allSatisfy { NamedTree.unsaid(ambiguous, in: [label], strict: $0) == nil }
         } && refused.map { FocusGuard.risky(labels, refused: $0) == nil } != false
@@ -71,7 +81,7 @@ public enum LookOnce {
     public static func changedHost(intended: URL, before: URL?, after: URL?) -> String? {
         guard let before, let after, before != after, let host = after.host,
             host.lowercased() != intended.host?.lowercased(), !host.isEmpty else { return nil }
-        return host
+        return "“\(host.prefix(60))”"
     }
 
     public static func nearby(_ box: CGRect, _ other: CGRect) -> Bool {

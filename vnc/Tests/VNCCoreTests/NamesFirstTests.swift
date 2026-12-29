@@ -115,7 +115,9 @@ final class NamesFirstTests: XCTestCase {
     func testChangedLinkWarningNeedsANewPageOnAnotherHost() throws {
         let target = try XCTUnwrap(url(2))
         let other = URL(string: "https://other.example/article")
-        XCTAssertEqual(LookOnce.changedHost(intended: target, before: url(1), after: other), "other.example")
+        XCTAssertEqual(LookOnce.changedHost(intended: target, before: url(1), after: other), "“other.example”")
+        let long = URL(string: "https://" + String(repeating: "a", count: 58) + ".example")
+        XCTAssertEqual(LookOnce.changedHost(intended: target, before: url(1), after: long)?.count, 62)
         XCTAssertNil(LookOnce.changedHost(intended: target, before: other, after: other))
         XCTAssertNil(LookOnce.changedHost(intended: target, before: other, after: url(1)))
     }
@@ -127,9 +129,13 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertFalse(tree.ordinary(at: point, refused: nil) { _ in self.url(1) })
         let article = URL(string: "https://example.org/open/post/how-to-run")
         for word in ["open", "copy", "post", "order", "run", "continue"] {
-            XCTAssertTrue(LookOnce.harmless(["Article about the \(word) of events"], address: article, refused: nil))
+            XCTAssertEqual(LookOnce.harmless(["Article about the \(word) of events"], address: article, refused: nil),
+                           !["run", "order"].contains(word))
+            XCTAssertTrue(LookOnce.harmless(["Garden"], address: article, refused: nil, surrounding: ["\(word) since yesterday"]))
+            XCTAssertFalse(LookOnce.harmless(["Garden"], address: nil, refused: nil, surrounding: [word]))
             XCTAssertFalse(LookOnce.harmless([word], address: article, refused: nil))
         }
+        XCTAssertFalse(LookOnce.harmless(["Garden"], address: article, refused: nil, surrounding: ["Buy now"]))
         XCTAssertFalse(LookOnce.harmless(["Run this job in production"], address: article, refused: nil))
         XCTAssertFalse(LookOnce.harmless(["Article about how to delete files"], address: article, refused: nil))
         XCTAssertFalse(LookOnce.harmless(["Details"], address: article, refused: try NSRegularExpression(pattern: "open")))

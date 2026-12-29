@@ -2465,8 +2465,9 @@ enum ThisMac {
             close?.wordless != true, initial.reachesWebText(words, enclosing: { enclosingLabels(under) }),
             menuWindows().isEmpty, !SystemDialogs.passwordPrompt(front: expected),
             !passwordFocused(), !FocusGuard.textRoles.contains(initial.role ?? ""),
-            LookOnce.harmless(initial.said + initial.lines + initial.row + [words],
-                              address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }, refused: refused) {
+            LookOnce.harmless(initial.said + [words],
+                              address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }, refused: refused,
+                              surrounding: initial.lines + initial.row) {
             let ordinary: Bool
             if close != nil { ordinary = pinned?.ordinary == true }
             else if Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) { ordinary = ordinaryPage }
@@ -2479,7 +2480,7 @@ enum ThisMac {
             if ordinary {
                 let address = directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }
                 if let address, let link = directLink(under) {
-                    let page = ancestors(of: link, limit: 100)?.first { role($0) == "AXWebArea" }
+                    let page = ancestors(of: link, limit: 100)?.last { role($0) == "AXWebArea" }
                     intendedLink = (link, address, page.flatMap { attribute($0, kAXURLAttribute) as? URL })
                 }
                 oncePicture = latest

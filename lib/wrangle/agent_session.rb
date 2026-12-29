@@ -50,7 +50,7 @@ module Wrangle
       Dir.mktmpdir("wrangle-agent") do |dir|
         @dir = dir
         @run = AgentRun.new
-        @pi_env = pi_env(draws: true)
+        @pi_env = pi_env(draws: true).merge("WRANGLE_AGENT_VOICE" => "1")
         session(command(model == true ? nil : model))
       end
     rescue Errno::ENOENT, Errno::EACCES
@@ -72,6 +72,7 @@ module Wrangle
     def command(model)
       args = super
       prompt = args.index("--system-prompt") + 1
+      args[prompt].sub!("Look first with screen, then use act", "Use the attached picture if available. Use act")
       args[prompt] = args[prompt].sub(/Never ask for permission\s+yourself.*?what\s+they\s+asked\.\s*/m, "") + PROMPT
       args
     end

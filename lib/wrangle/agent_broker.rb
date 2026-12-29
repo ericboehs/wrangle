@@ -100,6 +100,11 @@ module Wrangle
         "WRANGLE_AGENT_DRAWS" => draws ? "1" : "0" }
     end
 
+    def routing_front
+      front = @front.call
+      @models&.restricted? && Array(front).first.to_s.empty? ? @front.call : front
+    end
+
     def terminal_model(override)
       @models = AgentModels.load
       extend AgentRouting

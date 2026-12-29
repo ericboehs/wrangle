@@ -81,7 +81,7 @@ module Wrangle
       return false unless @models&.restricted?
 
       words = [@run.said, routine["request"], *routine["steps"].flat_map { _1["step"].values }].join("\n")
-      route_for(@front.call, words)
+      route_live(words)
       routine["steps"].each { route_saved_step(_1, words) }
       true
     end

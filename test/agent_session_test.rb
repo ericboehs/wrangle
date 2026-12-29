@@ -221,6 +221,22 @@ class AgentSessionTest < Minitest::Test
     refute_path_exists "#{@fake}.seen"
   end
 
+  def test_unknown_front_retries_once_and_only_fails_that_request
+    configure(rules: [{ apps: ["Writer"], model: "sample/private" }])
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      echo x >> "$0.calls"
+      case $(wc -l < "$0.calls" | tr -d ' ') in
+        2|3|5) exit 1 ;;
+      esac
+      printf 'Notes\\ncom.apple.Notes\\n'
+    SH
+    replies, = session({ type: "request", id: 1, text: "first", app: "Notes" },
+                       { type: "request", id: 2, text: "second", app: "Notes" })
+    assert_equal(%w[failed done], replies.map { _1["type"] })
+    assert_equal ["Spoken request: second"], seen.map(&:first)
+  end
+
   def test_routing_before_prompt_is_sticky_even_with_an_override
     configure(rules: [{ words: ["orchid"], model: "sample/special" }])
     replies, = session({ type: "request", text: "open orchid", app: "Notes" },
@@ -277,7 +293,8 @@ class AgentSessionTest < Minitest::Test
         sleep 0.02 until File.exist?("#{@fake}.types") && types.include?("set_model")
         input.puts JSON.generate(type: "stop")
         assert_equal "Stopped", JSON.parse(output.gets)["text"]
-        refute_includes types, "extension_ui_response"
+        assert_includes types, "extension_ui_response"
+        assert_empty File.read("#{@fake}.value")
       end
     end
   end
@@ -385,7 +402,7 @@ class AgentSessionTest < Minitest::Test
                              data: {provider: 'sample', id: 'private'})
         when 'extension_ui_response'
           File.write(__FILE__ + '.value', message['value'].to_s)
-          puts JSON.generate(type: 'agent_settled')
+          puts JSON.generate(type: 'agent_settled') unless message['cancelled']
         end
       end
     RUBY

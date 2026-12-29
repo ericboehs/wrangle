@@ -201,7 +201,7 @@ module Wrangle
 
     # The run stays in the app that was in front when the user confirmed, and in the apps it opens itself.
     def pinned_front(app)
-      name, bundle = @front.call
+      name, bundle = routing_front
       return warn("cannot identify the front app; nothing was sent") if name.to_s.empty?
       return warn("#{app} is no longer in front; nothing was sent") if app && app.casecmp(name) != 0
 

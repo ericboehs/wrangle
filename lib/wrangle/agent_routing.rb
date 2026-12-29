@@ -3,7 +3,18 @@
 module Wrangle
   # Match the actual sources of a tool's pictures before handing over its result.
   module AgentSources
+    class UnknownFront < DriverError; end
+
     private
+
+    def route_live(words = @run.said)
+      return unless @models&.restricted?
+
+      front = routing_front
+      raise UnknownFront, "Cannot choose the agent model: the front app is unknown." if Array(front).first.to_s.empty?
+
+      route_for(front, words)
+    end
 
     def route_for(front, words, site: nil)
       return unless @models&.restricted?
@@ -19,8 +30,11 @@ module Wrangle
     end
 
     def tool_request(data)
-      route_for(@front.call, @run.said) if @models&.restricted?
+      route_live if working?
       super
+    rescue UnknownFront
+      raw_send(type: "extension_ui_response", id: data["id"], cancelled: true)
+      raise
     end
 
     # Each step replaces the JPEG, but its text remains in the batch. Check every capture, including the
@@ -133,10 +147,10 @@ module Wrangle
           site = entry.dig("step", "action") == "open" ? :opening : entry["site"]
           route_for([entry["app"], entry["bundle"]], @run.said, site:)
         end
-        route_for(@front.call, @run.said)
       end
       @original_prompt = message if message[:type] == "prompt"
       (@outbox ||= []) << message
+      route_live
       release_messages
     end
 
@@ -148,7 +162,7 @@ module Wrangle
       return if @switch || !working?
 
       # The front page may have changed while pi was looking up a provider or checking its credentials.
-      route_for(@front.call, @run.said) if @models.restricted?
+      route_live
       wanted = @restricted || @usual
       return switch_command("get_state") if @usual && !@default && !@restricted
       return switch_command("set_model", wanted) if wanted && wanted != @selected

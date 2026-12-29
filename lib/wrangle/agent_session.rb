@@ -130,6 +130,15 @@ module Wrangle
 
     # Until the app goes, pi ends, or a request has to be ended by ending pi. 0 when the app ended the session.
     def serve
+      serve_requests
+    rescue AgentSources::UnknownFront => e
+      return 1 if @draft
+
+      halt(e.message) if working?
+      retry
+    end
+
+    def serve_requests
       loop do
         kind, value = @queue.pop
         case kind
@@ -206,10 +215,15 @@ module Wrangle
       @failure ||= reason
       @request[:halted] = true
       # A model lookup has no agent_settled event. Ignore its late answer and explicitly reselect next time.
-      if @switch && @outbox&.any? { _1[:type] == "prompt" }
+      if @outbox&.any? { _1[:type] == "prompt" }
         @selected = nil
         @pi_turn = false
         return finish
+      end
+      @outbox&.each do |message|
+        next unless message[:type] == "extension_ui_response"
+
+        raw_send(type: "extension_ui_response", id: message[:id], cancelled: true)
       end
       # Held until the request is over, so that no further step starts while pi takes in the abort.
       hold(true)

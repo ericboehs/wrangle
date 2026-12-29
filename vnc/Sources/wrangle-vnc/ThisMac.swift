@@ -2456,10 +2456,11 @@ enum ThisMac {
                         guard role(hit) == initial.role, controlTexts(of: hit) == initial.said,
                             directLink(hit).flatMap({ attribute($0, kAXURLAttribute) as? URL }) == address else { throw changed }
                     } else { lap("no hit") }
+                    // Don't post a separate move: Safari can retarget the link
+                    // in response before AX reports the new address. The down
+                    // event itself brings the mouse; check the URL last.
                     if let intendedLink, numbered || named?.numberAddress != nil || words.allSatisfy(\.isNumber) {
-                        hasArrived = true
-                        move(to: point)
-                        lap("link arrival")
+                        lap("link check")
                         guard attribute(intendedLink.element, kAXURLAttribute) as? URL == intendedLink.address else { throw changed }
                         lap("link address")
                     }
@@ -2592,10 +2593,11 @@ enum ThisMac {
         var texts: [OCRLine]?
         var reads = 0
         var renewed = false
+        let waitForCaret = agent || webClick || before.role == "AXTextArea"
         return {
             try checkLink()
             // What never stands still, such as a progress bar, is read twice and no more.
-            for last in [false, true] where reads < 2 || webClick || agent {
+            for last in [false, true] where reads < 2 || waitForCaret {
                 var strip: Framebuffer
                 if webClick || (agent && lastLook == nil), let arrival {
                     // The whole screen from before the click, for `ClickEffect`.
@@ -2614,7 +2616,7 @@ enum ThisMac {
                     strip = try await takeStrip()
                 }
                 if unchanged(strip) { break }
-                if agent || webClick {
+                if waitForCaret {
                     let now = try await ClickEffect.strip(strip, known: known, first: first, width: Int(4 * scale), capture: takeStrip)
                     if now.isSame { break }
                     if let unread = now.toRead { strip = unread }

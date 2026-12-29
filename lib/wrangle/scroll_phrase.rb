@@ -34,6 +34,22 @@ module Wrangle
 
     module_function
 
+    # A whole scroll and a possible destination. The caller checks that it really plans as an app.
+    def in_app(parts)
+      if parts.one?
+        phrase = parts.first.delete_suffix(".")
+        scroll, app = phrase.match(/\A(scroll .+?) in (.+)\z/i)&.captures
+        app, scroll = phrase.match(/\Ain (.+?) (scroll .+)\z/i)&.captures unless app
+      elsif parts.size == 2
+        app = parts.first[/\Ain (.+)\z/i, 1]
+        scroll = parts.last.delete_suffix(".")
+      end
+      return unless app && step(scroll.downcase)
+      return if app.match?(/\A(?:case|there|here|(?:\d+|a|an|one|two|five|ten) (?:seconds?|minutes?|hours?|days?))\z/i)
+
+      ["open #{app}", scroll] if yield(app)
+    end
+
     # A step, or nil when it is not a scroll or its amount is not one of these. phrase: lower case.
     def step(phrase)
       if (found = phrase.match(ENDS))

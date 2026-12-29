@@ -150,11 +150,8 @@ module Wrangle
 
     # A correction can arrive with or without commas from the recognizer.
     def named_opening(words)
-      case words
-      when /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
-        "open #{Regexp.last_match(1)}"
-      else words
-      end
+      correction = /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
+      words.sub(correction, 'open \1')
     end
 
     # Which app the next step acts in: an address opens in a browser.
@@ -190,19 +187,9 @@ module Wrangle
     def scroll_in(parts)
       return unless @here && @mac
 
-      if parts.one?
-        phrase = parts.first.delete_suffix(".")
-        scroll, app = phrase.match(/\A(scroll .+?) in (.+)\z/i)&.captures
-        app, scroll = phrase.match(/\Ain (.+?) (scroll .+)\z/i)&.captures unless app
-      elsif parts.size == 2
-        app = parts.first[/\Ain (.+)\z/i, 1]
-        scroll = parts.last.delete_suffix(".")
+      ScrollPhrase.in_app(parts) do |app|
+        app.match?(APP) && !app.match?(HOST) && opened("open #{app}") == [{ "action" => "open", "app" => app }]
       end
-      return unless app&.match?(APP) && !app.match?(HOST) && ScrollPhrase.step(scroll.downcase)
-      return if app.match?(/\A(?:case|there|here|(?:\d+|a|an|one|two|five|ten) (?:seconds?|minutes?|hours?|days?))\z/i)
-      return unless opened("open #{app}") == [{ "action" => "open", "app" => app }]
-
-      ["open #{app}", scroll]
     end
 
     def part_steps(part)

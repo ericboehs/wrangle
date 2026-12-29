@@ -44,14 +44,16 @@ module Wrangle
       model = session_model(argv) or return warn(USAGE) || 2
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
+      @models = AgentModels.load
+      alias_name = choose_model(model == true ? nil : model)
       # Nothing of Wrangle is read again later, when it may have changed.
       Wrangle.eager_load if Sealed.on?
       Sealed.unchanged!
       Dir.mktmpdir("wrangle-agent") do |dir|
         @dir = dir
         @run = AgentRun.new
-        @pi_env = pi_env(draws: true)
-        session(command(model == true ? nil : model))
+        @pi_env = pi_env(draws: true).merge("WRANGLE_AGENT_VOICE" => "1")
+        session(command(alias_name))
       end
     rescue Errno::ENOENT, Errno::EACCES
       failed("Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI.") || 5
@@ -72,6 +74,7 @@ module Wrangle
     def command(model)
       args = super
       prompt = args.index("--system-prompt") + 1
+      args[prompt].sub!("Look first with screen, then use act", "Use the attached picture if available. Use act")
       args[prompt] = args[prompt].sub(/Never ask for permission\s+yourself.*?what\s+they\s+asked\.\s*/m, "") + PROMPT
       args
     end
@@ -95,7 +98,7 @@ module Wrangle
       if !@pi_started && !@saw_event && @pi_problem
         failed(@pi_problem) || 5
       else
-        @request ? failed(@failure || "The agent stopped") : status
+        @request ? failed(@failure || model_failure || "The agent stopped") : status
       end
     ensure
       clean_up(threads, traps)
@@ -127,6 +130,15 @@ module Wrangle
 
     # Until the app goes, pi ends, or a request has to be ended by ending pi. 0 when the app ended the session.
     def serve
+      serve_requests
+    rescue AgentSources::UnknownFront => e
+      return 1 if @draft
+
+      halt(e.message) if working?
+      retry
+    end
+
+    def serve_requests
       loop do
         kind, value = @queue.pop
         case kind
@@ -202,6 +214,17 @@ module Wrangle
     def halt(reason)
       @failure ||= reason
       @request[:halted] = true
+      # A model lookup has no agent_settled event. Ignore its late answer and explicitly reselect next time.
+      if @outbox&.any? { _1[:type] == "prompt" }
+        @selected = nil
+        @pi_turn = false
+        return finish
+      end
+      @outbox&.each do |message|
+        next unless message[:type] == "extension_ui_response"
+
+        raw_send(type: "extension_ui_response", id: message[:id], cancelled: true)
+      end
       # Held until the request is over, so that no further step starts while pi takes in the abort.
       hold(true)
       abort_pi
@@ -228,10 +251,13 @@ module Wrangle
       return refused.call("#{app} is no longer in front; nothing was sent") unless front
       return refused.call(@pi_problem) unless ensure_pi
 
+      route_for(front, text)
       fresh(front, text)
       @request = { id:, used: 0.0, held: 0.0 }
       # A correction that arrived just as pi finished would otherwise be read after this request.
       to_pi(type: "clear_queue")
+      # Similar-sounding control names came from an earlier, unbound look.
+      sounds = "" if @models.restricted?
       to_pi(type: "prompt", message: "Spoken request: #{text}#{sounds}")
       @pi_turn = true
     end
@@ -242,6 +268,9 @@ module Wrangle
       @run = AgentRun.new(said: text, pins: [front], asks: true)
       @turn = @turn.to_i + 1
       File.write(path("turn"), @turn.to_s, perm: 0o600)
+      @acts = 0
+      @uncertain = false
+      @completion = @final_act = nil
       @corrections = 0
       @held = false
       @asked = nil
@@ -268,6 +297,9 @@ module Wrangle
     # The request is over: pi has nothing more to do for it.
     def settle(data)
       @failure ||= "Stopped" if data["aborted"]
+      if @completion && @corrections.zero? && @message&.dig("stopReason") == "toolUse"
+        @message = { "content" => [{ "type" => "text", "text" => @completion }] }
+      end
       @pi_turn = false
       finish
     end
@@ -312,6 +344,10 @@ module Wrangle
 
     # A prompt pi refused ends that request only. One stopped before pi began it is stopped again when it begins.
     def pi_event(data)
+      if data["type"] == "tool_execution_start"
+        calls = Array(@message&.dig("content")).count { _1["type"] == "toolCall" }
+        @final_act = calls == 1 && data["toolName"] == "act" && data.dig("args", "final") == true
+      end
       @pi_turn = true if %w[agent_start tool_execution_start].include?(data["type"])
       abort_pi if @request&.dig(:halted) && %w[agent_start tool_execution_start].include?(data["type"])
       if data["type"] == "response" && data["command"] == "prompt" && !data["success"]
@@ -324,4 +360,4 @@ module Wrangle
   end
 end
 
-Wrangle::AgentSession.prepend(Wrangle::AgentSessionReplay)
+Wrangle::AgentSession.prepend(Wrangle::AgentThinking, Wrangle::AgentSessionReplay, Wrangle::AgentRouting)

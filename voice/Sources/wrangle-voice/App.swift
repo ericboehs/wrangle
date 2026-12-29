@@ -30,6 +30,9 @@ final class App: NSObject {
     let jobs = Jobs()
     /// The steps for what was said before a pause, in case it was the end. Nothing is sent for them.
     let planned = Ahead<PlanKey, Previewed>()
+    private let thinkAhead: Bool
+    private var thinking: PlanKey?
+    private var attempts = 0
     /// A running `wrangle do`, and the agent.
     private var local: Process?
     var agentProcess: Process?
@@ -129,6 +132,7 @@ final class App: NSObject {
         self.feed = feed
         #endif
         desk = AgentDesk(runner, chord: chord, dry: dry, speak: launch.speak)
+        thinkAhead = launch.thinkAhead
         keptStore = KeptStore(file: KeptStore.defaultFile(), key: KeychainKeptKey())
         super.init()
         ear.playback.enabled = launch.echoFilter
@@ -302,7 +306,10 @@ final class App: NSObject {
         }
         ear.sentence = { [weak self] heard in await self?.hear(heard) }
         ear.paused = { [weak self] text in self?.plan(ahead: text) }
-        ear.resumed = { [weak self] in self?.planned.drop() }
+        ear.resumed = { [weak self] in
+            self?.planned.drop()
+            self?.discardThought()
+        }
         ear.lost = { [weak self] in
             guard let self, session.active else { return }
             trace("the microphone changed")
@@ -334,6 +341,7 @@ final class App: NSObject {
 
     private func startSession() {
         trace("session starts")
+        attempts = 0
         // Whatever still reports for the last session is about none of this one's requests.
         current += 1
         overlay.clear()
@@ -445,6 +453,8 @@ final class App: NSObject {
             apply(session.userInput())
         }
         let effects = session.heard(heard, sound: sound, device: reply)
+        attempts = 0
+        if case let .act(text, false)? = effects.first { validateThought(text) } else { discardThought() }
         var timing = ""
         if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question, sound: \(sound))" }
         trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
@@ -575,6 +585,7 @@ final class App: NSObject {
 
     /// The agent goes with the session: told to stop, its input closed, ended if it lingers.
     private func endAgent() {
+        thinking = nil
         tell(.stop)
         try? agentInput?.close()
         agentInput = nil
@@ -710,6 +721,7 @@ final class App: NSObject {
     // MARK: Requests
 
     private func act(_ request: String, answering: Bool, number: Int) async {
+        defer { if number == current { discardThought() } }
         overlay.clear()
         panel.show(.working, request)
         // What the last session was doing has to be gone before anything new is sent.
@@ -803,8 +815,38 @@ final class App: NSObject {
         planned.begin(key) { [weak self] in
             guard let self, let child = try? await runner.ready(["do"] + preview(request, app)),
                   let (output, status) = try? await Self.finish(child) else { return nil }
+            if status == 2, !Task.isCancelled, session.request(in: text) == request {
+                think(request, app: app, key: key)
+            }
             return Previewed(output: output, status: status)
         }
+    }
+
+    // Only a fresh process is disposable. Never replace an existing conversation, or guess at a saved command.
+    private func think(_ request: String, app: String, key: PlanKey) {
+        guard thinkAhead, direct, !dry, let agent, agentProcess == nil, agentRequest == nil,
+              attempts < 2, thinking == nil, case let .success(saved)? = kept,
+              Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
+              Replay.clickTarget(request) == nil, frontKey(request) == key else { return }
+        attempts += 1
+        do {
+            try launchAgent(agent)
+            thinking = key
+            tell(.think(request, app: app))
+        } catch { discardThought() }
+    }
+
+    private func frontKey(_ text: String) -> PlanKey? {
+        guard let front = NSWorkspace.shared.frontmostApplication, let app = front.localizedName else { return nil }
+        return PlanKey(request: text, app: app, bundle: front.bundleIdentifier ?? "", process: front.processIdentifier)
+    }
+
+    private func validateThought(_ text: String) {
+        if let thinking, frontKey(text) != thinking { discardThought() }
+    }
+
+    private func discardThought() {
+        if thinking != nil { endAgent() }
     }
 
     enum RunResult { case finished, notFound }
@@ -951,6 +993,8 @@ final class App: NSObject {
 
     /// A crashed or timed-out agent is started again for the next sentence.
     private func send(_ request: Request, to agent: String) throws {
+        validateThought(request.text)
+        thinking = nil
         if agentProcess?.isRunning != true { try launchAgent(agent) }
         agentRequest = request
         tell(.request(request.number, request.text, app: request.app, sounds: request.sounds))

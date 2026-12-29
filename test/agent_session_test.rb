@@ -30,7 +30,7 @@ class AgentSessionTest < Minitest::Test
   end
 
   # Answers each prompt with what it saw of the request's folder; "wait" waits for an abort, "crash" exits.
-  def fake
+  def fake # rubocop:disable Metrics/MethodLength
     File.write(@fake, <<~RUBY)
       #!#{RbConfig.ruby}
       require 'json'
@@ -41,11 +41,24 @@ class AgentSessionTest < Minitest::Test
         message = JSON.parse(line)
         File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
         case message['type']
+        when 'get_state'
+          puts JSON.generate(type: 'response', id: message['id'], success: true,
+                             data: { model: { provider: 'sample', id: 'standard' } })
+        when 'set_model'
+          File.open(__FILE__ + '.models', 'a') { _1.puts(message['modelId']) }
+          next if message['modelId'] == 'slow' && File.readlines(__FILE__ + '.models').size == 1
+          puts JSON.generate(type: 'response', id: message['id'], success: message['modelId'] != 'missing',
+                             data: { provider: message['provider'], id: message['modelId'] })
         when 'prompt'
           text = message['message']
-          seen = [text, File.read(File.join(dir, 'turn')), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
+          seen = [text, (File.read(File.join(dir, 'turn')) if File.exist?(File.join(dir, 'turn'))), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
           File.open(__FILE__ + '.seen', 'a') { _1.puts(JSON.generate(seen)) }
           File.write(File.join(dir, 'hold'), '')
+          if text.include?('outage')
+            puts JSON.generate(type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'outage' })
+            puts JSON.generate(type: 'agent_settled', aborted: false)
+            next
+          end
           exit 3 if text.include?('crash')
           next if text.include?('wait')
           puts #{FAILED.inspect}, #{FAILED.sub("true", "false").inspect} if text.include?('fail')
@@ -93,6 +106,58 @@ class AgentSessionTest < Minitest::Test
   def types = File.readlines("#{@fake}.types", chomp: true)
   def seen = File.readlines("#{@fake}.seen").map { JSON.parse(_1) }
 
+  def test_draft_reply_is_hidden_until_the_same_request_arrives
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        command = { text: "describe the page", app: "Notes" }
+        input.puts JSON.generate(command.merge(type: "think"))
+        sleep 0.02 until File.exist?("#{@fake}.seen")
+        refute output.wait_readable(0.2)
+        input.puts JSON.generate(command.merge(type: "request", id: 42))
+        assert_equal 42, JSON.parse(output.gets)["request"]
+        assert_equal 1, types.count("prompt")
+      end
+    end
+  end
+
+  def test_a_different_final_sentence_discards_the_entire_draft
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        input.puts JSON.generate(type: "think", text: "delete this note", app: "Notes")
+        sleep 0.02 until File.exist?("#{@fake}.seen")
+        input.puts JSON.generate(type: "request", text: "delete this note no keep it", app: "Notes", id: 42)
+        assert_empty output.read
+      end
+    end
+  end
+
+  # Deliberately includes a correction, an extension, a recognition change and a change of foreground app.
+  def test_pause_sample_counts_discarded_prompts
+    stable = ["write a letter to my sister", "read that paragraph", "what is the total", "how do I sort these",
+              "show the one with the green cover", "find my travel itinerary", "what does this mean"]
+    trials = stable.map { [_1, _1, "Notes"] } + [
+      ["delete this note", "delete this note no keep it", "Notes"],
+      ["write a letter", "write a letter to my brother", "Notes"],
+      ["show the read one", "show the red one", "Notes"],
+      ["read this page", "read this page", "Sample Writer"]
+    ]
+    kept = trials.count { |pause, final, app| draft_kept?(pause, final, app) }
+    assert_equal trials.size, types.count("prompt")
+    assert_equal 4, trials.size - kept
+  end
+
+  def draft_kept?(pause, final, app)
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        input.puts JSON.generate(type: "think", text: pause, app: "Notes")
+        sleep 0.02 until File.exist?("#{@fake}.seen") && seen.last.first.include?(pause)
+        input.puts JSON.generate(type: "request", text: final, app:, id: 42)
+        line = output.gets
+        line && JSON.parse(line)["type"] == "done"
+      end
+    end
+  end
+
   def test_no_device_request_or_correction_reaches_pi
     replies, status = session({ type: "request", id: 1, text: "On my iPhone mini, tap Save", app: "Notes" },
                               { type: "request", id: 2, text: "wait", app: "Notes" },
@@ -125,7 +190,237 @@ class AgentSessionTest < Minitest::Test
     refute_includes prompt, "nothing you answer can be replied to"
     assert_includes prompt, "compose and type text"
     assert_equal "screen,act,draw", args[args.index("--tools") + 1]
-    assert_equal ["--model", "test/model"], args.last(2)
+    assert_equal "test/model", args[args.index("--model") + 1]
+  end
+
+  def configure(agent)
+    File.write(File.join(@env.fetch("WRANGLE_HOME"), "voice.json"), JSON.generate(agent:), perm: 0o600)
+  end
+
+  def test_cli_keeps_pi_aliases_and_names_a_failed_selection
+    replies, = session({ type: "request", text: "outage", app: "Notes" }, args: %w[--model Sample/ShOrt])
+    args = JSON.parse(File.read("#{@fake}.args"))
+    assert_includes args, "Sample/ShOrt"
+    assert_includes replies.first["text"], "Sample/ShOrt"
+    assert_equal 1, types.count("prompt")
+  end
+
+  def test_missing_override_never_uses_default
+    configure(model: "sample/fast")
+    replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--model sample/missing])
+    assert_equal "failed", replies.first["type"]
+    assert_includes replies.first["text"], "sample/missing"
+    refute_includes types, "prompt"
+  end
+
+  def test_rules_require_a_qualified_override
+    configure(rules: [{ words: ["orchid"], model: "sample/private" }])
+    replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--model Short])
+    assert_equal "failed", replies.first["type"]
+    assert_includes replies.first["text"], "Short"
+    refute_path_exists "#{@fake}.seen"
+  end
+
+  def test_unknown_front_retries_once_and_only_fails_that_request
+    configure(rules: [{ apps: ["Writer"], model: "sample/private" }])
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      echo x >> "$0.calls"
+      case $(wc -l < "$0.calls" | tr -d ' ') in
+        2|3|5) exit 1 ;;
+      esac
+      printf 'Notes\\ncom.apple.Notes\\n'
+    SH
+    replies, = session({ type: "request", id: 1, text: "first", app: "Notes" },
+                       { type: "request", id: 2, text: "second", app: "Notes" })
+    assert_equal(%w[failed done], replies.map { _1["type"] })
+    assert_equal ["Spoken request: second"], seen.map(&:first)
+  end
+
+  def test_routing_before_prompt_is_sticky_even_with_an_override
+    configure(rules: [{ words: ["orchid"], model: "sample/special" }])
+    replies, = session({ type: "request", text: "open orchid", app: "Notes" },
+                       { type: "request", text: "go back", app: "Notes" }, args: %w[--model sample/ordinary])
+    assert_equal(%w[done done], replies.map { _1["type"] })
+    assert_equal ["special"], File.readlines("#{@fake}.models", chomp: true)
+    assert_operator types.index("set_model"), :<, types.index("prompt")
+  end
+
+  def test_no_early_words_with_word_rules
+    configure(rules: [{ words: ["orchid"], model: "sample/private" }])
+    replies, = session({ type: "think", text: "show", app: "Notes" },
+                       { type: "request", text: "show orchid", app: "Notes" })
+    assert_equal "done", replies.first&.fetch("type")
+    assert_equal ["Spoken request: show orchid"], seen.map(&:first)
+  end
+
+  def test_terminal_respects_word_rules
+    configure(rules: [{ words: ["orchid"], model: "sample/private" }])
+    Open3.capture3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "show orchid")
+    assert_equal %w[set_model prompt], types
+  end
+
+  def test_no_retry_after_a_rule_model_fails
+    configure(model: "sample/fast", rules: [{ words: ["outage"], model: "sample/private" }])
+    replies, = session({ type: "request", text: "outage", app: "Notes" })
+    assert_equal "failed", replies.first["type"]
+    assert_equal %w[clear_queue set_model prompt], types
+  end
+
+  def test_stop_before_prompt_keeps_the_session
+    configure(rules: [{ words: ["orchid"], model: "sample/slow" }])
+    replies, = session({ type: "request", text: "wait orchid", app: "Notes" }, { type: "stop" },
+                       { type: "request", text: "next", app: "Notes" })
+    assert_equal(%w[failed done], replies.map { _1["type"] })
+    assert_equal ["Spoken request: next"], seen.map(&:first)
+    refute_includes types, "abort"
+  end
+
+  def test_stop_during_a_tool_handoff_drops_the_queued_result
+    configure(rules: [{ apps: ["Sample Writer"], model: "sample/private" }])
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      if [ "$*" = 'this-mac --front-name' ]; then
+        if [ -e "$0.changed" ]; then printf 'Sample Writer\\ncom.example.writer\\n'; else printf 'Sample Viewer\\ncom.example.viewer\\n'; fi
+      else
+        touch "$0.changed"
+      fi
+    SH
+    mid_request_pi
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        input.puts JSON.generate(type: "request", id: 1, app: "Sample Viewer", text: "wait here")
+        sleep 0.02 until File.exist?("#{@fake}.types") && types.include?("set_model")
+        input.puts JSON.generate(type: "stop")
+        assert_equal "Stopped", JSON.parse(output.gets)["text"]
+        assert_includes types, "extension_ui_response"
+        assert_empty File.read("#{@fake}.value")
+      end
+    end
+  end
+
+  def test_rule_failure_sends_no_prompt
+    configure(rules: [{ words: ["orchid"], model: "sample/missing" }])
+    replies, = session({ type: "request", text: "open orchid", app: "Notes" })
+    assert_equal "failed", replies.first["type"]
+    refute_includes types, "prompt"
+  end
+
+  def test_a_tool_during_thinking_waits_for_final_words_and_a_fresh_front
+    mid_request_pi
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      if [ "$*" = 'this-mac --front-name' ]; then printf 'Sample Viewer\\ncom.example.viewer\\n'; else touch "$0.look"; fi
+    SH
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        command = { text: "what is on the page", app: "Sample Viewer" }
+        input.puts JSON.generate(command.merge(type: "think"))
+        sleep 0.02 until File.exist?("#{@fake}.types") && types.include?("prompt")
+        refute output.wait_readable(0.2)
+        refute_path_exists "#{@tool}.look"
+        input.puts JSON.generate(command.merge(type: "request", id: 42))
+        assert_equal "done", JSON.parse(output.gets)["type"]
+        assert_path_exists "#{@tool}.look"
+      end
+    end
+  end
+
+  def test_no_tool_result_until_the_mid_request_switch_is_acknowledged
+    configure(rules: [{ apps: ["Sample Writer"], model: "sample/private" }])
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      if [ "$*" = 'this-mac --front-name' ]; then
+        if [ -e "$0.changed" ]; then printf 'Sample Writer\\ncom.example.writer\\n'; else printf 'Sample Viewer\\ncom.example.viewer\\n'; fi
+      else
+        touch "$0.changed"
+        echo 'some sample data'
+      fi
+    SH
+    mid_request_pi
+    replies, = session({ type: "request", text: "read this", app: "Sample Viewer" })
+    assert_equal "done", replies.first["type"]
+    assert_equal %w[clear_queue prompt set_model extension_ui_response], types
+  end
+
+  def test_capture_is_routed_even_if_the_front_changes_back
+    captured(%w[example.com example.com example.com])
+    assert_equal %w[clear_queue prompt set_model extension_ui_response], types
+    assert_includes File.read("#{@fake}.value"), "sample data"
+  end
+
+  def test_changing_capture_discards_all_page_data
+    captured(%w[other.test example.com other.test])
+    value = File.read("#{@fake}.value")
+    refute_includes value, "sample data"
+    assert_includes value, "No picture"
+    assert_includes types, "set_model"
+  end
+
+  def test_act_checks_icons_and_suppresses_unreadable_sources
+    captured(["other.test", "other.test", ""], action: ["act", "scroll down"])
+    value = File.read("#{@fake}.value")
+    refute_includes value, "sample data"
+    assert_includes value, "No picture"
+    assert_includes types, "set_model"
+  end
+
+  def captured(hosts, action: ["look"])
+    configure(unknown_site: "sample/private", rules: [{ sites: ["example.com"], model: "sample/private" }])
+    records = hosts.map { ["Browser", "com.apple.Safari", _1] }
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      case "$*" in
+        'this-mac --front-name') printf 'Browser\\ncom.apple.Safari\\n' ;;
+        'this-mac --front-site') echo other.test ;;
+        *) echo '#{JSON.generate(records)}' > "$WRANGLE_AGENT_SHOT.sources"
+           echo 'sample data' ;;
+      esac
+    SH
+    mid_request_pi(action)
+    session({ type: "request", text: "read this", app: "Browser" })
+  end
+
+  def mid_request_pi(action = ["look"])
+    File.write(@fake, <<~RUBY)
+      #!#{RbConfig.ruby}
+      require 'json'
+      $stdout.sync = true
+      while (line = $stdin.gets)
+        message = JSON.parse(line)
+        File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
+        case message['type']
+        when 'abort' then puts JSON.generate(type: 'agent_settled', aborted: true)
+        when 'prompt'
+          waiting = message['message'].include?('wait here')
+          puts JSON.generate(type: 'extension_ui_request', id: 'look', method: 'input', title: 'wrangle-tool',
+                             placeholder: #{JSON.generate(action).inspect})
+        when 'set_model'
+          exit 3 unless message['modelId'] == 'private'
+          next if waiting
+          puts JSON.generate(type: 'response', id: message['id'], success: true,
+                             data: {provider: 'sample', id: 'private'})
+        when 'extension_ui_response'
+          File.write(__FILE__ + '.value', message['value'].to_s)
+          puts JSON.generate(type: 'agent_settled') unless message['cancelled']
+        end
+      end
+    RUBY
+  end
+
+  def test_terminal_fallback_uses_plain_words
+    configure(model: "sample/missing")
+    out, err, = Open3.capture3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "go back")
+    assert_includes out + err, "Using pi’s default."
+    refute_includes out + err, '{"type":'
+  end
+
+  def test_unavailable_usual_model_falls_back_once
+    configure(model: "sample/missing")
+    replies, = session({ type: "request", text: "go back", app: "Notes" }, :read_step,
+                       { type: "request", text: "go forward", app: "Notes" })
+    assert_equal(%w[step done done], replies.map { _1["type"] })
+    assert_equal 1, types.count("set_model")
   end
 
   # Nor does anything the guard goes by carry over: the apps, the words, the question and its yes.

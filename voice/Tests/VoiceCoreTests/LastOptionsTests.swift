@@ -11,6 +11,11 @@ import Testing
         #expect(try LastOptions.args(LastOptions.toKeep(quiet)) == quiet)
     }
 
+    @Test func bothTimingSwitchesSurviveRestart() throws {
+        let args = usual + ["--no-think-ahead", "--careful-clicks"]
+        #expect(try LastOptions.args(LastOptions.toKeep(args)) == args)
+    }
+
     @Test func withNothingRememberedItOnlyListens() throws {
         let launch = try Launch(LastOptions.args(nil), test: false)
         #expect(launch.chord == "ctrl+option+space" && launch.agent == nil && !launch.direct)

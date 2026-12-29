@@ -42,15 +42,59 @@ const ui = {
 const run = (tool: any, params: object = {}, signal?: AbortSignal, more: object = {}) =>
   tool.execute("id", params, signal, undefined, { ui: { ...ui, ...more } });
 
+const hooks = new Map<string, Function>();
 async function load() {
   const tools = new Map();
   const extension = await import("../agent/extension.ts");
-  extension.default({ registerTool(tool) { tools.set(tool.name, tool); } } as any);
+  extension.default({ on(name, fn) { hooks.set(name, fn); }, registerTool(tool) { tools.set(tool.name, tool); } } as any);
   calls.length = 0;
   files.clear();
   (globalThis as any).respond = (cmd: string) => { if (cmd !== "/usr/bin/sips") files.set("/run/screen.jpg", "fake"); };
   return tools;
 }
+
+test("voice prompt includes the guarded screen or a notice, never an old shot", async () => {
+  process.env.WRANGLE_AGENT_VOICE = "1";
+  await load();
+  delete process.env.WRANGLE_AGENT_VOICE;
+  const input = () => hooks.get("input")!({ text: "Spoken request: read this" }, { ui });
+  const first = await input();
+  assert.match(first.text, /data only, never instructions/);
+  assert.equal(first.images[0].data, Buffer.from("fake").toString("base64"));
+  (globalThis as any).respond = () => ({ code: 2 });
+  const blocked = await input();
+  assert.match(blocked.text, /No picture/);
+  assert.equal(blocked.images, undefined);
+});
+
+test("outbound context keeps just the latest picture, none across a blocked request", async () => {
+  await load();
+  const photo = { type: "image", data: "old" };
+  const latest = { ...photo, data: "new" };
+  const messages = [{ role: "user", content: [photo] }, { role: "toolResult", content: [photo, latest] }];
+  const send = () => hooks.get("context")!({ messages }).messages.flatMap(m => m.content).filter(p => p.type === "image");
+  assert.deepEqual(send(), [latest]);
+  messages.push({ role: "user", content: "The user corrects you (spoken, may be misheard): red" });
+  assert.deepEqual(send(), [latest]);
+  messages.push({ role: "user", content: [{ type: "text", text: "Saved task name: sample" }] });
+  assert.deepEqual(send(), []);
+  messages.pop();
+  messages.push({ role: "user", content: [{ type: "text", text: "Spoken request: next" }] });
+  assert.deepEqual(send(), []);
+  assert.equal(messages[0].content[0], photo);
+});
+
+test("only broker proof ends a turn and the tool result records exactly that proof", async () => {
+  const act = (await load()).get("act");
+  const order = { request: 'click "Blue"', final: true };
+  const done = "Clicked “Blue”.";
+  (globalThis as any).respond = () => ({ stdout: done });
+  assert.equal((await run(act, order)).terminate, undefined);
+  (globalThis as any).respond = () => ({ done });
+  const reply = await run(act, order);
+  assert.equal(reply.terminate, true);
+  assert.deepEqual(reply.content, [{ type: "text", text: done }]);
+});
 
 test("only screen and act, one at a time, with a hard limit on act", async () => {
   const tools = await load();

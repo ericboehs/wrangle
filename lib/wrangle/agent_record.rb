@@ -7,6 +7,7 @@ module Wrangle
 
     def step(guard, checked, index, approved)
       @record_site = nil
+      @observed = false
       result = super
       record_ran(guard, checked, record_site(checked)) if result.zero?
       result
@@ -14,9 +15,12 @@ module Wrangle
 
     # The tool prints the site first, before anything from the page; only that first line counts.
     def dispatch(checked, args)
-      return super unless tell_site?(checked)
+      browser = tell_site?(checked)
+      out, err, status = super(checked, browser ? args + ["--tell-site"] : args)
+      action = checked.step["action"]
+      @observed = err == (action == "click" ? "Observed click effect\n" : "Observed step: #{action}\n")
+      return [out, err, status] unless browser
 
-      out, err, status = super(checked, args + ["--tell-site"])
       if out.start_with?("site ")
         line, rest = out.split("\n", 2)
         @record_site = line.delete_prefix("site ").strip
@@ -39,6 +43,7 @@ module Wrangle
       step = checked.step
       said = step["action"] == "type" ? guard.said?(step["text"].to_s) : true
       changed = !@out.to_s.include?(AgentTool::NOTHING_CHANGED)
+      @run.observed_step if @observed && said && changed
       @run.record_ran("step" => step, "app" => checked.app.to_s, "bundle" => checked.bundle.to_s,
                       "site" => step["action"] == "open" ? "" : site, "said" => said, "changed" => changed)
     end

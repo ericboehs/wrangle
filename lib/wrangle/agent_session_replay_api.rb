@@ -75,6 +75,28 @@ module Wrangle
       finish
     end
 
+    # A handover contains even steps that failed or were never attempted. Route the saved data, not
+    # just what the user named this time. Never add these words to the guard's record of spoken text.
+    def replay_route?(routine)
+      return false unless @models&.restricted?
+
+      words = [@run.said, routine["request"], *routine["steps"].flat_map { _1["step"].values }].join("\n")
+      route_live(words)
+      routine["steps"].each { route_saved_step(_1, words) }
+      true
+    end
+
+    def route_saved_step(entry, words)
+      step = entry["step"]
+      app = entry["app"].to_s
+      site = entry["site"].to_s
+      site = :opening if site.empty? && step["action"] == "open"
+      route_for([app, entry["bundle"]], words, site:) unless app.empty?
+      route_for([step["app"], ""], words, site: :opening) if step["app"]
+      route_for(["browser", ""], words, site:) if site != :opening && !site.empty?
+      route_for(["browser", ""], words, site: URI.parse(step["url"]).host.to_s) if step["url"]
+    end
+
     def replay_handover(prompt)
       unless ensure_pi
         replay_failed(@pi_problem)

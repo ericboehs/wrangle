@@ -305,6 +305,9 @@ module Wrangle
       run.take_over
       @session.replay_pin_front
       done = run.ran.map { |entry| AgentGuard.visible(AgentGuard.words(entry["step"])) }
+      if @session.replay_route?(@routine)
+        reason = @corrected ? "the user corrected the request" : "step #{@index + 1} did not fit"
+      end
       @session.replay_handover(takeover_prompt(reason, done))
     end
 

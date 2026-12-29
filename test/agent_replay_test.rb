@@ -55,6 +55,7 @@ class AgentReplayTest < Minitest::Test
     end
 
     def replay_failed(reason) = @failed = reason
+    def replay_route?(_routine) = false
     def replay_handover(prompt) = @handover = prompt
   end
 

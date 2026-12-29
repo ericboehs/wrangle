@@ -62,6 +62,12 @@ public enum LookOnce {
         } && refused.map { FocusGuard.risky(labels, refused: $0) == nil } != false
     }
 
+    /// Movement in a picture (even at the target) never proves a quick click.
+    public static func reached(_ intended: URL?, before: URL?, after: String?) -> Bool {
+        guard let intended, let before, before != intended else { return false }
+        return after == intended.absoluteString
+    }
+
     public static func changedHost(intended: URL, before: URL?, after: URL?) -> String? {
         guard let before, let after, before != after, let host = after.host,
             host.lowercased() != intended.host?.lowercased(), !host.isEmpty else { return nil }

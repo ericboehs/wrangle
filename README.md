@@ -917,6 +917,58 @@ the screen, or in several places, before anything was sent; with `--agent` alone
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
 on your PATH or set `WRANGLE_PI` to its executable, then run `wrangle voice` again: the app keeps to the one found then.
 
+With `--agent-direct`, when a pause sounds like the end of a request the local planner cannot handle, Wrangle
+may send the words so far to a fresh agent. That means an unfinished sentence can reach the model. No picture
+or action goes with this preview. The agent waits for the same final words and front app before any tool runs
+or answer appears. A changed request discards the preview. Use `--no-think-ahead` to wait for the final words.
+
+**Choosing a voice model.** By default pi chooses. To change that or restrict where a request goes, create
+`~/.wrangle/voice.json` with `chmod 600` (private to you, at most 32 KiB). Restart the session after editing.
+The same file applies to `wrangle agent "REQUEST"` in a terminal. Invalid settings stop the agent. For example:
+
+```json
+{
+  "agent": {
+    "model": "sample/quick",
+    "rules": [
+      { "apps": ["Example Writer", "com.example.editor"], "sites": ["example.com"],
+        "words": ["orchid"], "model": "sample/private" }
+    ],
+    "unknown_site": "sample/private"
+  }
+}
+```
+
+Replace these made-up names with your own. The first rule matching **any** app name or bundle identifier,
+site (including subdomains), or whole word wins, ignoring case. Prefer bundle identifiers: app names can
+change with the system language. With any `words` rule, thinking in the pause is off: otherwise unfinished
+words could go to the usual model before you say the word that would switch it.
+
+`sites` requires `unknown_site` for a browser with no readable address, including a blank start page.
+Routing recognizes the Safari, Chrome, Chromium, Firefox, Edge, Brave, Arc, Dia, Vivaldi, Opera, Orion,
+Zen, DuckDuckGo, Waterfox, LibreWolf, Helium and Sidekick families, including editions and web apps
+with a dot after their browser’s bundle identifier, plus Opera GX, Developer and Next and Vivaldi Snapshot.
+Other browsers need an app rule. Only the top page counts:
+embedded frames can show other sites, and the picture may include other windows of the same app.
+Use an app rule for the entire browser if those matter. Wrangle checks each picture’s source before and after
+capture and again after reading icon names. It withholds the picture and associated text if those readings
+change or it cannot identify the source. On an unreadable page, `unknown_site` gets the request and
+conversation, but not that page’s picture, labels or icons. Without `unknown_site` no address is needed
+for a picture. A named rule can take over from `unknown_site`, not vice versa.
+`--agent-model` changes only the usual choice. With no rules or model in the file, pi resolves the name as
+usual. Otherwise give an exact `provider/id`. Wrangle never falls back from an explicit override. If the
+file’s usual model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
+sticks for the rest of the conversation, even after leaving the app or page. A conflicting rule or unavailable
+required model stops the agent instead of sending the conversation elsewhere.
+
+**Finishing an order.** On a final act, Wrangle can report a simple order itself when every step matches
+your words and the Mac tool saw its effect: the named app came forward, the exact address appeared, a
+carefully checked click had a visible effect, a quick link reached its exact address from a different page,
+the player showed the requested state, or literal text was appended to
+the focused field. An address does not prove that the page loaded. A click does not prove what the page did
+with it. Scrolling, key shortcuts (including changing tabs), descriptions, writing, questions, corrections,
+confirmations, repaired saved tasks and unverified or incomplete orders leave the answer to the model.
+
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the
 answer. It is told to answer nothing when a sentence was clearly not meant for it. Each sentence is still a request

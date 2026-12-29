@@ -13,6 +13,8 @@ import Testing
         let launch = try Launch(["--key", "cmd+shift+k", "--no-speak", "--agent", "a/model", "--agent-direct"], test: false)
         #expect(launch.chord == "cmd+shift+k" && !launch.speak && launch.agent == "a/model" && launch.direct && !launch.dry)
         #expect(!launch.mouse)
+        #expect(launch.thinkAhead)
+        #expect(try !Launch(["--key", "ctrl+alt+k", "--no-think-ahead"], test: false).thinkAhead)
         #expect(try Launch(["--key", "ctrl+alt+k", "--mouse"], test: false).mouse)
         #expect(try Launch(["--key", "ctrl+alt+k", "--agent", ""], test: false).agent == "")
         #expect(try Launch(["--key", "ctrl+alt+k", "--dry-run", "--heard", "new tab"], test: false).heard == "new tab")

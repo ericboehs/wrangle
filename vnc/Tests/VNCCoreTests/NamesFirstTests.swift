@@ -75,6 +75,15 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertFalse(tree.realPageHit(role: nil, subrole: nil))
     }
 
+    func testQuickClickProofRequiresExactNewLinkNotButtonOrFilm() {
+        let destination = url(2)?.absoluteString
+        XCTAssertTrue(LookOnce.reached(url(2), before: url(1), after: destination))
+        XCTAssertFalse(LookOnce.reached(nil, before: url(1), after: destination))
+        XCTAssertFalse(LookOnce.reached(url(2), before: url(2), after: destination))
+        XCTAssertFalse(LookOnce.reached(url(2), before: nil, after: destination))
+        XCTAssertFalse(LookOnce.reached(url(2), before: url(1), after: url(1)?.absoluteString))
+    }
+
     func testChangedLinkWarningNeedsANewPageOnAnotherHost() throws {
         let target = try XCTUnwrap(url(2))
         let other = URL(string: "https://other.example/article")

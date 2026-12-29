@@ -79,6 +79,18 @@ test("outbound context keeps just the latest picture, none across a blocked requ
   assert.equal(messages[0].content[0], photo);
 });
 
+test("only broker proof ends a turn and the tool result records exactly that proof", async () => {
+  const act = (await load()).get("act");
+  const order = { request: 'click "Blue"', final: true };
+  const done = "Clicked “Blue”.";
+  (globalThis as any).respond = () => ({ stdout: done });
+  assert.equal((await run(act, order)).terminate, undefined);
+  (globalThis as any).respond = () => ({ done });
+  const reply = await run(act, order);
+  assert.equal(reply.terminate, true);
+  assert.deepEqual(reply.content, [{ type: "text", text: done }]);
+});
+
 test("only screen and act, one at a time, with a hard limit on act", async () => {
   const tools = await load();
   assert.deepEqual([...tools.keys()], ["screen", "act"]);

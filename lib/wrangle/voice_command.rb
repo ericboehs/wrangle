@@ -173,7 +173,7 @@ module Wrangle
       parser.on("--agent-direct", "Like --agent, but without asking first") do
         options[:agent] = options[:direct] = true
       end
-      parser.on("--no-think-ahead", "Wait for the final sentence before asking the agent") { options[:wait] = true }
+      parser.on("--no-think-ahead", "Wait for final words before asking pi") { options[:wait] = "--no-think-ahead" }
       parser.on("--agent-model M", "Model for --agent") { |v| options[:model] = v }
     end
 
@@ -321,10 +321,7 @@ module Wrangle
     def agent(options)
       return [] unless options[:agent]
 
-      args = ["--agent", options[:model].to_s]
-      args << "--agent-direct" if options[:direct]
-      args << "--no-think-ahead" if options[:wait]
-      args
+      ["--agent", options[:model].to_s, ("--agent-direct" if options[:direct]), options[:wait]].compact
     end
   end
 end

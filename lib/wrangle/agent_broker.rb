@@ -42,7 +42,7 @@ module Wrangle
         args && working? && !@replay && !group(0, tool_group)
 
       Sealed.unchanged!
-      @acts = @acts.to_i + 1 if args.first == "act"
+      @acts = @acts.to_i + 1 if %w[act draw].include?(args.first)
       outputs = start_tool(args)
       Thread.new(data["id"], @run, @tool, @tell_tool) do |id, run, tool, tell|
         @queue << [:tool, [id, run, *finished(outputs, tool), tell]]
@@ -80,9 +80,11 @@ module Wrangle
     def tool_done(id, run, stdout, stderr, report, code, tell = nil)
       run.learn(report)
       forget_tool(tell)
+      return to_pi(type: "extension_ui_response", id:, cancelled: true) unless working? && @run.equal?(run)
+
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")
-      done = final_clicks(run) if code&.zero? && @final_act && working? && @run.equal?(run)
+      done = final_clicks(run) if code&.zero? && @final_act
       @completion = done
       to_pi(type: "extension_ui_response", id:,
             value: JSON.generate({ stdout:, stderr:, code:, pending:, done: }.compact))
@@ -93,6 +95,8 @@ module Wrangle
     def final_clicks(run)
       return if @held || @asked || @acts != 1 || @corrections != 0 || run.pending || run.refused?
       return unless run.observed.positive? && run.observed == run.ran.size
+
+      return unless run.ran.all? { (_1["step"].keys - %w[action says wait]).empty? }
 
       names = run.ran.map { _1.dig("step", "says").to_s }
       return unless names.all? { /\A[\p{L}\d -]{1,50}\z/.match?(_1) }

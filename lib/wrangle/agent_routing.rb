@@ -23,7 +23,8 @@ module Wrangle
     end
 
     def to_pi(message)
-      return super unless @models && @request && !@request[:halted] && outbound?(message)
+      return super unless @models && outbound?(message)
+      return unless working?
 
       if @models.restricted?
         @run.ran.each do |entry|
@@ -43,6 +44,8 @@ module Wrangle
     def release_messages
       return if @switch || !working?
 
+      # The front page may have changed while pi was looking up a provider or checking its credentials.
+      route_for(@front.call, @run.said) if @models.restricted?
       wanted = @restricted || @usual
       return switch_command("get_state") if @usual && !@default && !@restricted
       return switch_command("set_model", wanted) if wanted && wanted != @selected
@@ -104,6 +107,11 @@ module Wrangle
 
     def pi_event(data)
       return model_response(data) if @switch && data["type"] == "response" && data["id"] == @switch.first
+
+      if data["type"] == "response" && data["command"] == "prompt" && !data["success"] && fallback?
+        fallback
+        return to_pi(@original_prompt)
+      end
 
       super
     end

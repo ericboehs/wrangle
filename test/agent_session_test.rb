@@ -125,6 +125,33 @@ class AgentSessionTest < Minitest::Test
     end
   end
 
+  # Deliberately includes a correction, an extension, a recognition change and a change of foreground app.
+  def test_pause_sample_counts_discarded_prompts
+    stable = ["write a letter to my sister", "read that paragraph", "what is the total", "how do I sort these",
+              "show the one with the green cover", "find my travel itinerary", "what does this mean"]
+    trials = stable.map { [_1, _1, "Notes"] } + [
+      ["delete this note", "delete this note no keep it", "Notes"],
+      ["write a letter", "write a letter to my brother", "Notes"],
+      ["show the read one", "show the red one", "Notes"],
+      ["read this page", "read this page", "Sample Writer"]
+    ]
+    kept = trials.count { |pause, final, app| draft_kept?(pause, final, app) }
+    assert_equal trials.size, types.count("prompt")
+    assert_equal 4, trials.size - kept
+  end
+
+  def draft_kept?(pause, final, app)
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        input.puts JSON.generate(type: "think", text: pause, app: "Notes")
+        sleep 0.02 until File.exist?("#{@fake}.seen") && seen.last.first.include?(pause)
+        input.puts JSON.generate(type: "request", text: final, app:, id: 42)
+        line = output.gets
+        line && JSON.parse(line)["type"] == "done"
+      end
+    end
+  end
+
   def test_no_device_request_or_correction_reaches_pi
     replies, status = session({ type: "request", id: 1, text: "On my iPhone mini, tap Save", app: "Notes" },
                               { type: "request", id: 2, text: "wait", app: "Notes" },
@@ -178,6 +205,66 @@ class AgentSessionTest < Minitest::Test
     replies, = session({ type: "request", text: "open orchid", app: "Notes" })
     assert_equal "failed", replies.first["type"]
     refute_includes types, "prompt"
+  end
+
+  def test_a_tool_during_thinking_waits_for_final_words_and_a_fresh_front
+    mid_request_pi
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      if [ "$*" = 'this-mac --front-name' ]; then printf 'Sample Viewer\\ncom.example.viewer\\n'; else touch "$0.look"; fi
+    SH
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        command = { text: "what is on the page", app: "Sample Viewer" }
+        input.puts JSON.generate(command.merge(type: "think"))
+        sleep 0.02 until File.exist?("#{@fake}.types") && types.include?("prompt")
+        refute output.wait_readable(0.2)
+        refute_path_exists "#{@tool}.look"
+        input.puts JSON.generate(command.merge(type: "request", id: 42))
+        assert_equal "done", JSON.parse(output.gets)["type"]
+        assert_path_exists "#{@tool}.look"
+      end
+    end
+  end
+
+  def test_no_tool_result_until_the_mid_request_switch_is_acknowledged
+    configure(rules: [{ apps: ["Sample Writer"], model: "sample/private" }])
+    File.write(@tool, <<~SH)
+      #!/bin/sh
+      if [ "$*" = 'this-mac --front-name' ]; then
+        if [ -e "$0.changed" ]; then printf 'Sample Writer\\ncom.example.writer\\n'; else printf 'Sample Viewer\\ncom.example.viewer\\n'; fi
+      else
+        touch "$0.changed"
+        echo 'some sample data'
+      fi
+    SH
+    mid_request_pi
+    replies, = session({ type: "request", text: "read this", app: "Sample Viewer" })
+    assert_equal "done", replies.first["type"]
+    assert_equal %w[clear_queue prompt set_model extension_ui_response], types
+  end
+
+  def mid_request_pi
+    File.write(@fake, <<~RUBY)
+      #!#{RbConfig.ruby}
+      require 'json'
+      $stdout.sync = true
+      while (line = $stdin.gets)
+        message = JSON.parse(line)
+        File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
+        case message['type']
+        when 'prompt'
+          puts JSON.generate(type: 'extension_ui_request', id: 'look', method: 'input', title: 'wrangle-tool',
+                             placeholder: '["look"]')
+        when 'set_model'
+          exit 3 unless message['modelId'] == 'private'
+          puts JSON.generate(type: 'response', id: message['id'], success: true,
+                             data: {provider: 'sample', id: 'private'})
+        when 'extension_ui_response'
+          puts JSON.generate(type: 'agent_settled')
+        end
+      end
+    RUBY
   end
 
   def test_unavailable_usual_model_falls_back_once

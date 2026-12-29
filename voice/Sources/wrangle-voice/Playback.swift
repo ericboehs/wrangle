@@ -2,20 +2,33 @@ import Foundation
 import Synchronization
 import VoiceCore
 
-/// The sound watcher needs only dates. Keep evidence beyond the timeline's one-second window,
+/// The watcher keeps dates and one peak per question. Keep evidence beyond the timeline's one-second window,
 /// even if a route change empties it before the answer. Never infer silence from missing buffers.
 final class PlaybackActivity: Sendable {
     typealias Instant = ContinuousClock.Instant
     private struct Span {
-        var first, end, lastSound: Instant?
+        var first, end, lastSound, question: Instant?
+        var peak: Float?
     }
     private let span = Mutex(Span())
 
+    func beginQuestion(_ start: Instant?) {
+        span.withLock { $0.question = start; $0.peak = nil }
+    }
+
     func append(_ samples: [Float], at: Instant) {
         guard !samples.isEmpty else { return }
-        let last = samples.lastIndex { $0 != 0 }
+        // -80 dBFS peak: allow dither, but never count NaN as silence.
+        let last = samples.lastIndex { !(abs($0) <= 0.0001) }
         let until = at + .seconds(Double(samples.count) / 16_000)
         span.withLock { span in
+            if let start = span.question, until > start {
+                let first = at >= start ? 0 : samples.indices.first { at + .seconds(Double($0) / 16_000) >= start } ?? samples.count
+                for sample in samples[first...] {
+                    let level = abs(sample)
+                    if level.isNaN || level > (span.peak ?? -1) { span.peak = level }
+                }
+            }
             if let last {
                 let when = at + .seconds(Double(last) / 16_000)
                 span.lastSound = max(when, span.lastSound ?? when)
@@ -29,13 +42,24 @@ final class PlaybackActivity: Sendable {
 
     func reset() { span.withLock { $0.first = nil; $0.end = nil } }
 
-    func heard(since start: Instant, through: Instant? = nil, now: Instant = .now) -> Bool? {
+    // A late callback can catch up. Require complete coverage at decision time, not on each poll.
+    func poll(since start: Instant, now: Instant = .now) -> Bool {
+        heard(since: start, now: now) ?? false
+    }
+
+    func evidence(since start: Instant, through: Instant? = nil, now: Instant = .now)
+        -> (peak: Float?, covered: Bool, heard: Bool?) {
         span.withLock { span in
-            if let sound = span.lastSound, sound >= start { return true }
-            guard let first = span.first, first <= start, let end = span.end, now - end <= SoundLog.gap,
-                  through.map({ end >= $0 }) ?? true else { return nil }
-            return false
+            let covered = span.first.map { $0 <= start } == true && span.end.map { end in
+                now - end <= SoundLog.gap && (through.map { end >= $0 } ?? true)
+            } == true
+            let sound = span.lastSound.map { $0 >= start } == true
+            return (span.question == start ? span.peak : nil, covered, sound ? true : covered ? false : nil)
         }
+    }
+
+    func heard(since start: Instant, through: Instant? = nil, now: Instant = .now) -> Bool? {
+        evidence(since: start, through: through, now: now).heard
     }
 }
 

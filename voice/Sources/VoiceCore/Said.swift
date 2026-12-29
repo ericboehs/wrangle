@@ -18,7 +18,7 @@ public struct Said: Equatable, Sendable {
     /// Words of an agent, under a title that says so. `heading`: the app's line about a named agent ("Builder says").
     public init?(agent text: String, heading: String = "", failed: Bool = false, quoted: Bool = false, note: String = "") {
         let source = Said.clean(text)
-        var answer = failed ? Markdown(literal: source) : Markdown(source, quoted: quoted)
+        var answer = failed ? Markdown(literal: source) : Markdown(String(source.prefix(20_000)), quoted: quoted)
         // A replay hint can contain a literal label. Keep it out of the parser, even after a broken fence.
         answer.appendNote(Agents.visible(note))
         guard !answer.text.isEmpty else { return nil }

@@ -15,6 +15,13 @@ public struct Markdown: Equatable, Sendable {
     public private(set) var runs = [Run]()
     public var text: String { runs.map(\.text).joined() }
 
+    // Treat only familiar language tags as metadata. A stray word can be part of the answer.
+    private static let languages: Set<String> = [
+        "bash", "c", "c#", "c++", "cpp", "cs", "css", "diff", "go", "html", "java", "javascript", "js", "json",
+        "jsx", "kotlin", "lua", "markdown", "md", "php", "plain", "plaintext", "py", "python", "r", "rb", "ruby",
+        "rust", "sh", "shell", "sql", "swift", "text", "toml", "ts", "tsx", "typescript", "xml", "yaml", "yml", "zsh"
+    ]
+
     public init(_ source: String, quoted: Bool = false) {
         // Named replies arrive with a quote on every line. Keep it outside the Markdown syntax.
         let lines = source.components(separatedBy: "\n").map { line in
@@ -26,12 +33,15 @@ public struct Markdown: Equatable, Sendable {
             if quoted { runs.append(Run("› ")) }
             let line = lines[i]
             i += 1
-            if let fence = line.wholeMatch(of: #/ *(`{3,}|~{3,})[^`~]*/#)?.output.1 {
+            if let opening = line.wholeMatch(of: #/ *(`{3,}|~{3,})([^`~]*)/#) {
+                let (_, fence, rest) = opening.output
                 let separator = quoted ? "\n› " : "\n"
                 guard let end = lines[i...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == fence }), end > i else {
                     runs.append(Run(lines[(i - 1)...].joined(separator: separator)))
                     break
                 }
+                let info = rest.trimmingCharacters(in: .whitespaces)
+                if !info.isEmpty, !Self.languages.contains(info.lowercased()) { runs.append(Run(info + separator, .code)) }
                 runs.append(Run(lines[i..<end].joined(separator: separator), .code))
                 i = end + 1
             } else if let heading = line.wholeMatch(of: #/ *#{1,6} +(.+)/#) {
@@ -86,11 +96,14 @@ public struct Markdown: Equatable, Sendable {
                 runs.append(Run(line, style)); return
             }
         }
-        for (url, range) in parsed.runs[\.link] {
+        for (link, image, range) in parsed.runs[\.link, \.imageURL] {
             for run in parsed[range].runs {
                 runs.append(Run(String(parsed[run.range].characters), style.union(run.inlinePresentationIntent ?? [])))
             }
-            if let host = url?.host(), !host.isEmpty, !String(parsed[range].characters).localizedCaseInsensitiveContains(host) {
+            guard let host = (image ?? link)?.host(), !host.isEmpty else { continue }
+            let words = String(parsed[range].characters).trimmingCharacters(in: .whitespaces)
+            let shown = URL(string: words)?.host() ?? words
+            if shown.caseInsensitiveCompare(host) != .orderedSame {
                 runs.append(Run(" [\(host)]", style))
             }
         }

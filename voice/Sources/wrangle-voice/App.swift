@@ -3,6 +3,14 @@ import ApplicationServices
 import FluidAudio
 import VoiceCore
 
+extension AgentMessage {
+    var forTrace: String {
+        guard case let .done(text, ran, end, replayed, repaired) = self else { return String(describing: self) }
+        let plain = Markdown(String(text.prefix(20_000))).text
+        return String(describing: AgentMessage.done(plain, ran: ran, end: end, replayed: replayed, repaired: repaired))
+    }
+}
+
 @MainActor
 final class App: NSObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -257,7 +265,7 @@ final class App: NSObject {
         micWatch.changed = { [weak self] recording in
             guard let self, session.active else { return }
             let other = recording.other
-            trace("other microphone user: \(other ?? (recording == .unknown ? "unknown" : "none"))")
+            trace("other microphone user: \(other ?? (recording == .unknown ? "unknown" : "none"))\(micWatch.source.map { " (\($0))" } ?? "")")
             otherMic = other
             ear.checkedForCall = recording == .idle
             ear.muted = other != nil
@@ -456,7 +464,9 @@ final class App: NSObject {
         attempts = 0
         if case let .act(text, false)? = effects.first { validateThought(text) } else { discardThought() }
         var timing = ""
-        if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question, sound: \(sound))" }
+        if tracing, case let .question(_, shown, _, _) = before {
+            timing = " (begun \(heard.started - shown) after the question, sound: \(sound)\(soundWatch.diagnostics(through: heard.ended)))"
+        }
         trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
         // Nothing made of it because the speech model is not ready, or failed: said, not swallowed.
         if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
@@ -1058,7 +1068,7 @@ final class App: NSObject {
         guard let request = line.request, request == agentRequest?.number else {
             // About no request at all: the agent could not start, and ends now. Shown once it has.
             if line.request == nil, case let .failed(text) = line.message, !text.isEmpty { agentProblem = text }
-            trace("ignored, not about this request: \(String(describing: line.request))")
+            trace("ignored, not about this request: (request: \(String(describing: line.request)), message: \(line.message.forTrace))")
             if case let .ask(id, _, _) = line.message { tell(.answer(id, yes: false)) }
             return
         }
@@ -1099,11 +1109,8 @@ final class App: NSObject {
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
     private func hear(_ message: AgentMessage) -> AgentEnd? {
-        // The answer itself is traced in done(), once, as plain text.
-        switch message {
-        case .done, .failed: break
-        default: trace("agent says \(message)")
-        }
+        // A stop can discard the answer before it reaches done().
+        trace("agent says \(message.forTrace)")
         switch message {
         case .step(let text), .other(let text):
             // Never up while the agent clicks: it could stand in the way of the click.

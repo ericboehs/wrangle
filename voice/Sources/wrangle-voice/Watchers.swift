@@ -3,6 +3,13 @@ import CoreAudio
 import Synchronization
 import VoiceCore
 
+/// Diagnostic identity only. Never used for the panel or spoken feedback.
+struct AudioSource: Equatable, Sendable, CustomStringConvertible {
+    let bundle: String?
+    let pid: pid_t
+    var description: String { "\(bundle ?? "?") pid \(pid)" }
+}
+
 /// Another process recording from a microphone (a call, a dictation app): found through CoreAudio's process
 /// objects, only those with an input device (Microphone.Recorder), polled once a second while a session is on.
 @MainActor
@@ -14,6 +21,7 @@ final class MicWatch {
     var changed: (Recording) -> Void = { _ in }
     private var task: Task<Void, Never>?
     private var last: Recording?
+    private(set) var source: AudioSource?
     private var devices = Microphone.Devices()
 
     func start() {
@@ -22,13 +30,16 @@ final class MicWatch {
             while !Task.isCancelled {
                 guard var devices = self?.devices else { return }
                 let other: Recording
-                (other, devices) = await Task.detached { [devices] in
-                    var devices = devices
-                    return (MicWatch.otherRecording(&devices), devices)
+                let source: AudioSource?
+                (other, devices, source) = await Task.detached { [devices] in
+                    var devices = devices, source: AudioSource?
+                    let recording = MicWatch.otherRecording(&devices) { source = $0 }
+                    return (recording, devices, source)
                 }.value
                 guard let self, !Task.isCancelled else { return }
                 self.devices = devices
-                if other != self.last {
+                if other != self.last || source != self.source {
+                    self.source = source
                     self.last = other
                     self.changed(other)
                 }
@@ -41,11 +52,13 @@ final class MicWatch {
         task?.cancel()
         task = nil
         last = nil
+        source = nil
         devices = Microphone.Devices()
     }
 
     /// A missing process list cannot establish that opening the playback tap is safe.
-    nonisolated static func otherRecording(_ devices: inout Microphone.Devices, objects: [AudioObjectID]? = processes()) -> Recording {
+    nonisolated static func otherRecording(_ devices: inout Microphone.Devices, objects: [AudioObjectID]? = processes(),
+                                             found: (AudioSource) -> Void = { _ in }) -> Recording {
         guard let objects, !objects.isEmpty else { return .unknown }
         devices.keep(objects)
         for object in objects {
@@ -53,10 +66,12 @@ final class MicWatch {
             guard read(object, kAudioProcessPropertyIsRunningInput, &running), running != 0 else { continue }
             var pid: pid_t = -1
             guard read(object, kAudioProcessPropertyPID, &pid), pid > 0 else { continue }
-            let name = bundleID(object).flatMap { $0.isEmpty ? nil : $0 } ?? "process \(pid)"
+            let bundle = bundleID(object).flatMap { $0.isEmpty ? nil : $0 }
+            let name = bundle ?? "process \(pid)"
             let recorder = Microphone.Recorder(name: name, running: true, ours: InputWatch.ours(pid),
                                                devices: devices.count(object, inputDevices(object)))
             if recorder.takesTheMicrophone {
+                found(AudioSource(bundle: bundle, pid: pid))
                 let app = NSRunningApplication(processIdentifier: pid)?.localizedName
                 return .busy(name == Sound.callBundle ? "a call" : Sound.displayName(app))
             }
@@ -123,7 +138,8 @@ final class SoundWatch {
     private final class Watch: Sendable {
         let log = Mutex(SoundLog())
         let ended = Mutex(false)
-        let sawCall = Mutex(false)
+        let call = Mutex<AudioSource?>(nil)
+        let firstPlaying = Mutex<AudioSource?>(nil)
         let activity: PlaybackActivity
         let since: ContinuousClock.Instant
 
@@ -136,6 +152,7 @@ final class SoundWatch {
     func start(_ activity: PlaybackActivity, since: ContinuousClock.Instant) {
         guard watch?.since != since else { return }
         stop()
+        activity.beginQuestion(since)
         let watch = Watch(activity, since: since)
         self.watch = watch
         let thread = Thread { [weak self] in
@@ -161,6 +178,7 @@ final class SoundWatch {
 
     func stop() {
         watch?.ended.withLock { $0 = true }
+        watch?.activity.beginQuestion(nil)
         watch = nil
     }
 
@@ -168,9 +186,21 @@ final class SoundWatch {
         guard let watch else { return .unknown }
         let sound = watch.log.withLock { $0.during(from, to) }
         // A tap callback may have arrived since the last poll.
-        guard sound == .quiet, watch.sawCall.withLock({ $0 }) else { return sound }
+        guard sound == .quiet, watch.call.withLock({ $0 != nil }) else { return sound }
         guard let heard = watch.activity.heard(since: from, through: to) else { return .unknown }
         return heard ? .playing("a call") : .quiet
+    }
+
+    func diagnostics(through end: ContinuousClock.Instant) -> String {
+        guard let watch else { return "" }
+        let source = watch.firstPlaying.withLock { $0 }
+        var detail = source.map { ", source: \($0)" } ?? ""
+        if let call = watch.call.withLock({ $0 }) {
+            let tap = watch.activity.evidence(since: watch.since, through: end)
+            if call != source { detail += ", call: \(call)" }
+            detail += ", peak: \(tap.peak.map { String($0) } ?? "unknown"), covered: \(tap.covered)"
+        }
+        return detail
     }
 
     /// The latest look.
@@ -188,6 +218,7 @@ final class SoundWatch {
             if pid == getpid() { continue }
             let bundle = MicWatch.bundleID(object)
             if Sound.passesOn(bundle) { continue }
+            let source = AudioSource(bundle: bundle, pid: pid)
             if let bundle, bundle == Sound.callBundle {
                 var buffer = [UInt8](repeating: 0, count: 4096)
                 let path = pid > 0 && proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0
@@ -195,15 +226,21 @@ final class SoundWatch {
                 var input: UInt32 = 0
                 let recording = MicWatch.read(object, kAudioProcessPropertyIsRunningInput, &input) ? input != 0 : nil
                 // Include hidden and minimized calls, but not the always-on message store or XPC services.
+                // High-performance Screen Sharing may also use this relay, but counting every open
+                // Screen Sharing window as a call would block quiet sessions too.
                 let apps = NSWorkspace.shared.runningApplications
                 let client = apps.isEmpty ? nil : apps.contains { Sound.callClient($0.bundleIdentifier) }
-                watch.sawCall.withLock { $0 = true }
+                watch.call.withLock { $0 = source }
                 let call = Sound.call(bundle, path: path, input: recording, client: client,
-                                      heard: watch.activity.heard(since: watch.since))
-                if case .playing = call { return call }
+                                      heard: watch.activity.poll(since: watch.since))
+                if case .playing = call {
+                    watch.firstPlaying.withLock { $0 = $0 ?? source }
+                    return call
+                }
                 if call == .unknown { sure = false }
                 continue
             }
+            watch.firstPlaying.withLock { $0 = $0 ?? source }
             return .playing(Sound.displayName(NSRunningApplication(processIdentifier: pid)?.localizedName))
         }
         return sure ? .quiet : .unknown

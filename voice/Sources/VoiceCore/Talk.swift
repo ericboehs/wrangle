@@ -19,8 +19,8 @@ public enum Talk {
     private static func reason(_ whole: String, step: String) -> String {
         // A semicolon or a code inside the page's quoted reading is part of the reading.
         var parts = [String](), start = whole.startIndex, quoted = false
-        for match in whole.matches(of: #/"|; /#) {
-            if match.output == "\"" { quoted.toggle() } else if !quoted {
+        for match in whole.matches(of: #/\\.|"|; /#) {
+            if match.output == "\"" { quoted.toggle() } else if match.output == "; ", !quoted {
                 parts.append(String(whole[start..<match.range.lowerBound]))
                 start = match.range.upperBound
             }

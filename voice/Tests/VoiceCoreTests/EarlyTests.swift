@@ -104,6 +104,18 @@ import Testing
     }
 }
 
+@Test func aClickInsteadOfAnOpeningKeepsWhereItWasSaid() throws {
+    var opening = try Plan(request: "go to drafts", batch: #"[{"action":"open","app":"drafts"}]"#, app: "Book", bundle: "org.book",
+                           said: "Open Book and go to drafts")
+    opening.route = AgentRoute([ReplayEnd(app: "Browser", bundle: "org.browser", site: "example.org")])
+    opening.route.opened = true
+    let request = try #require(opening.clickInstead)
+    let click = try opening.clicking(request, batch: #"[{"action":"click","says":"drafts"}]"#)
+    #expect(click.route == opening.route)
+    #expect(click.said == "Open Book and go to drafts")
+    #expect(click.app == "Book" && click.bundle == "org.book" && click.request == request)
+}
+
 @Test func earlySwitchAndBlockedTargets() throws {
     let args = ["--key", "ctrl+option+space", "--no-early-open"]
     #expect(try !Launch(args, test: false).earlyOpen)

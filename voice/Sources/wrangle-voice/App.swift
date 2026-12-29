@@ -1103,8 +1103,7 @@ final class App: NSObject {
         let (batch, status) = try await invoke(preview(request, opening.app))
         try Task.checkCancellation()
         guard status == 0 else { throw Problem(batch) }
-        let click = try Plan(request: request, batch: batch, app: opening.app, bundle: opening.bundle, said: opening.said)
-        _ = await runOrAsk(click, number: number)
+        _ = await runOrAsk(try opening.clicking(request, batch: batch), number: number)
     }
 
     private func resolve(_ ask: Ask, yes: Bool) {

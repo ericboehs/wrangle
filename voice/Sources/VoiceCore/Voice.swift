@@ -295,6 +295,14 @@ public struct Plan: Equatable, Sendable {
         return "click \"\(appAlone)\""
     }
 
+    /// The plan for that click. It keeps the user's words and where they were said: if nothing has the name, both go to
+    /// the agent, and where they were said decides which model may get them.
+    public func clicking(_ request: String, batch: String) throws -> Plan {
+        var click = try Plan(request: request, batch: batch, app: app, bundle: bundle, said: said)
+        click.route = route
+        return click
+    }
+
     /// Whether a run that ended so goes to the agent, which can see the screen, instead of being shown as not done.
     public static func handsOver(_ status: Int32, direct: Bool) -> Bool { direct && status == unfound }
 

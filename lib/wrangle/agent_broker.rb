@@ -120,10 +120,13 @@ module Wrangle
     # The model's final flag is only a hint. Account for every clause and every proven step, in order.
     # Labels in the reply come from the spoken clause, never from the page or the model.
     def final_steps(run)
-      return if @held || @asked || @uncertain || @corrections != 0 || run.pending || run.refused?
+      return if @repaired || @held || @asked || @uncertain || @corrections != 0 || run.pending || run.refused?
       return unless run.observed.positive? && run.observed == run.ran.size
 
       complete_order(run)
+    rescue StandardError
+      # The action already ran. If its optional summary fails, let the model read the original result.
+      nil
     end
 
     def complete_order(run)
@@ -136,7 +139,8 @@ module Wrangle
 
       return if replies.size > 1 && replies.any? { _1.start_with?("playback") }
 
-      replies[0][0] = replies.first[0].upcase
+      first = replies.first
+      replies[0] = first[0].upcase + first[1..]
       "#{replies.join(", then ")}."
     end
 
@@ -148,9 +152,6 @@ module Wrangle
         name = clause[/\A(?:click(?: on)?|tap|hit|press) (?:the )?([\p{L}\d -]{1,50})\z/i, 1]
         "clicked “#{name}”" if name&.casecmp?(step["says"])
       when "open" then describe_open(clause, step)
-      when "wheel"
-        way = clause[/\Ascroll (?:the page )?(up|down)\z/i, 1]
-        "scrolled #{way.downcase}" if way && way.downcase == step["to"] && !step["by"]
       when "type"
         text = clause[/\Atype ([\p{L}\d -]{1,120})\z/i, 1]
         "typed the text" if text && text == step["text"]
@@ -164,7 +165,7 @@ module Wrangle
       return "opened #{name}" if !step["url"] && name&.casecmp?(step["app"])
 
       address = clause[%r{\A(?:open|go to) (https?://[a-z0-9./_-]+)\z}i, 1]
-      "opened the address" if address && address == step["url"] && !step["app"]
+      "the address is in the browser" if address && address == step["url"] && !step["app"]
     end
 
     def player_state(clause, step)

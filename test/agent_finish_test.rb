@@ -18,11 +18,11 @@ class AgentFinishTest < Minitest::Test
     session = Wrangle::AgentSession.new
     session.instance_variable_set(:@acts, 2)
     session.instance_variable_set(:@corrections, 0)
-    run = Wrangle::AgentRun.new(said: "Please open Sample Writer and then scroll down")
+    run = Wrangle::AgentRun.new(said: "Please open Sample Writer and then click Blue")
     run.record_ran("step" => { "action" => "open", "app" => "Sample Writer" })
-    run.record_ran("step" => { "action" => "wheel", "to" => "down" })
+    run.record_ran("step" => { "action" => "click", "says" => "Blue" })
     run.learn("{\"observed_step\":true}\n" * 2)
-    assert_equal "Opened Sample Writer, then scrolled down.", session.send(:final_steps, run)
+    assert_equal "Opened Sample Writer, then clicked “Blue”.", session.send(:final_steps, run)
     session.instance_variable_set(:@corrections, 1)
     assert_nil session.send(:final_steps, run)
   end
@@ -35,7 +35,7 @@ class AgentFinishTest < Minitest::Test
     assert_nil prove.call("Type red", action: "type", text: "blue")
     assert_equal "playback is paused", prove.call("pause", action: "pause")
     assert_nil prove.call("play", action: "pause")
-    assert_equal "opened the address", prove.call("Open https://example.com/x", action: "open", url: "https://example.com/x")
+    assert_equal "the address is in the browser", prove.call("Open https://example.com/x", action: "open", url: "https://example.com/x")
     assert_nil prove.call("Open https://example.com/x", action: "open", url: "https://example.com/y")
     assert_nil prove.call("scroll up", action: "wheel", to: "down")
     assert_nil prove.call("click Red", action: "click", says: "Red", number: 2)

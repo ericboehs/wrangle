@@ -883,7 +883,6 @@ enum ThisMac {
             inputSent = false
             do {
                 let moved = try await wheel(to, by: by)
-                if moved == true { observedStep = "wheel" }
                 print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
                 return true
             } catch let moved as Moved {

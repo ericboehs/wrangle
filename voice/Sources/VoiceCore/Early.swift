@@ -72,7 +72,8 @@ public struct Opening {
             return nil
         }
         let tail = words.dropFirst(name.split(separator: " ").count)
-        guard let next = tail.first, !["app", "store", "dot", "slash", "settings", "preferences"].contains(next),
+        guard let next = tail.first,
+              !["app", "store", "dot", "slash", "settings", "preferences"].contains(where: { $0.hasPrefix(next) }),
               !name.hasSuffix(" app"), !name.hasSuffix(" store"), name.count <= 41 else { return nil }
         guard !Self.work.contains(next) else { return nil }
         previous = name
@@ -91,6 +92,9 @@ public enum Continuation {
         let joined = previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " " + text
         if first.hasPrefix("scroll ") {
             if words.hasPrefix("in ") { return joined }
+            if ["scroll down", "scroll up"].contains(first), ["one page", "a page", "1 page"].contains(words) {
+                return first + " one page"
+            }
             if ["to the bottom", "to the top", "to bottom", "to top"].contains(words) { return "scroll " + words }
             if ["scroll down", "scroll up"].contains(first),
                words.wholeMatch(of: /(?:just )?a (?:little(?: bit)?|bit)(?: more)?/) != nil { return first + " a little" }

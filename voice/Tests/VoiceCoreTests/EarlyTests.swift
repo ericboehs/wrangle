@@ -21,6 +21,10 @@ import Testing
         #expect(trial.observe(phrase) == nil)
         #expect(trial.observe(phrase) == "atlas", "\(phrase)")
     }
+    var partial = Opening(names: ["Atlas", "Atlas Pro"])
+    #expect(partial.observe("Open Atlas Pro set.") == nil)
+    #expect(partial.observe("Open Atlas Pro setting.") == nil)
+    #expect(partial.observe("Open Atlas Pro settings.") == nil)
     for phrase in ["Open Atlas Pro", "Open Atlas P", "Open Atlas on", "Open Atlas app", "Open Atlas store", "Open Atlas, no, Mail", "He told me to open Atlas and", "Open Atlas tomorrow", "Open Atlas when ready", "Open Atlas and don't write"] {
         var trial = Opening(names: ["Atlas", "Atlas Pro", "Atlas On Call"])
         #expect(trial.observe(phrase) == nil)
@@ -53,6 +57,7 @@ import Testing
     #expect(cut.sofar == quiet + voice)
     #expect(Continuation.after("Scroll down.", "In Atlas") == "Scroll down In Atlas")
     #expect(Continuation.after("Open Atlas.", "And write hello") == "Open Atlas And write hello")
+    #expect(Continuation.after("Scroll up.", "One page.") == "scroll up one page")
     #expect(Continuation.after("Scroll down", "a bit") == "scroll down a little")
     #expect(Continuation.after("Scroll down", "a little more") == "scroll down a little")
     #expect(Continuation.after("Scroll down", "to the bottom") == "scroll to the bottom")

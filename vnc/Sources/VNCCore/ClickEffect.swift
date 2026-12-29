@@ -64,14 +64,16 @@ public enum ClickEffect {
     }
 
     /// A single fresh baseline cannot establish that the page was still.
-    /// As with watch(), report visible changes, not proof of which action ran.
+    /// A difference could be a film or clock. Only report no visible change
+    /// when every sample for the full patience interval matched the baseline.
     public static func watchOnce(before: Framebuffer, x: Int, y: Int, scale: Int, ignoringTop: Int,
                                  look: () async throws -> Framebuffer, click: () async throws -> Void,
-                                 elsewhere: () -> Bool, isolation: isolated (any Actor)? = #isolation) async throws -> Bool {
+                                 elsewhere: () -> Bool, isolation: isolated (any Actor)? = #isolation) async throws -> Bool? {
         try await click()
-        return try await reaction(to: before, look: look, elsewhere: elsewhere) {
+        let difference = try await reaction(to: before, look: look, elsewhere: elsewhere) {
             changed(before: $0, after: $1, x: x, y: y, scale: scale, ignoringTop: ignoringTop)
         }
+        return difference ? nil : false
     }
 
     private static func reaction(

@@ -629,11 +629,14 @@ differently for accessibility than on the screen gets it pressed by that name. `
 
 **Look once and click.** For a single harmless named mouse click, including the voice agent’s, Wrangle can use the
 picture it just read without waiting for hover or reading it again. It checks the front window, pointer, menus and
-lock state and tries a short accessibility hit at the destination. If the hit times out, the picture decides. A last
+lock state and tries a short accessibility hit at the destination. If the hit times out, only a picture less than
+half a second old can decide; otherwise Wrangle checks again with the pointer there. A last
 instant shift can put another control, even a risky one, under the click. Wrangle never retries the click itself.
 Use `wrangle voice --careful-clicks` to keep the hover checks. A confirmation, a field, an unnamed target, a dialog,
-a menu or a detected risky control within eight points keeps those checks by default. A known cover stops the click;
-a transparent cover the app doesn’t report can still receive it. With a page dialog open, choose an item inside it.
+a menu or a nearby risky or unnamed control keeps those checks by default. Nearby means within 16 points sideways
+and one control height (up to 24 points) vertically. A known cover at the words stops the click; a transparent cover
+the app doesn’t report can still receive it. A modal page dialog restricts clicks to dialogs; a nonmodal banner
+doesn’t block the rest of the page.
 
 On a web page a click that is the whole request goes by the mouse too, but the control is looked for by its accessibility
 name first, and only the screen's text on that control is read. That takes a page that has loaded and was read whole, one

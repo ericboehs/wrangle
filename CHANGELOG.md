@@ -3,8 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
-- A web control known to be covered can no longer be clicked by rereading the words through the cover. Page dialogs
-  restrict named clicks to the dialog.
+- A web control known to be covered at its words can no longer be clicked by rereading them through the cover.
+  Modal page dialogs restrict named clicks to dialogs, but a cookie banner need not block the page.
 - The Mac agent reads an open menu separately from the document behind it, so it can find short items like
   Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
 

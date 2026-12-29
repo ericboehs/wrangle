@@ -84,6 +84,8 @@ final class Mouse: Sendable {
         }
     }
 
+    var last: CGPoint? { state.withLockUnchecked { $0.home.last } }
+
     /// Whether the user moved it since wrangle put it somewhere.
     var isTheUsers: Bool {
         guard let now = MacCursor.place else { return false }

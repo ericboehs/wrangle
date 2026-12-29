@@ -7,7 +7,7 @@ final class NamesFirstTests: XCTestCase {
     private let display = CGRect(x: 0, y: 0, width: 1000, height: 800)
 
     private final class Item {
-        let node: NamedNode
+        var node: NamedNode
         let children: [Item]
         init(_ role: String, _ names: [String] = [], help: String = "", subrole: String = "",
              in frame: CGRect = CGRect(x: 100, y: 100, width: 160, height: 30), enabled: Bool = true, holds children: [Item] = []) {
@@ -44,11 +44,71 @@ final class NamesFirstTests: XCTestCase {
     func testPageDialogExcludesEvenBackgroundWordsMissingFromAccessibility() throws {
         for role in ["AXApplicationDialog", "AXApplicationAlertDialog"] {
             let dialog = Item("AXGroup", subrole: role, holds: [link("Details")])
+            dialog.node.modal = true
             let tree = walk(page([link("News"), dialog]))
             XCTAssertEqual(why("News", tree), .pageDialog)
             XCTAssertEqual(why("Invisible", tree), .pageDialog)
             XCTAssertNoThrow(try target("Details", tree))
         }
+    }
+
+    func testNonmodalPageDialogsDoNotOwnThePage() throws {
+        let cookie = Item("AXGroup", subrole: "AXApplicationDialog", in: at(100, 400), holds: [link("Cookies", in: at(100, 400))])
+        let chat = Item("AXGroup", subrole: "AXApplicationDialog", holds: [link("Chat")])
+        let tree = walk(page([cookie, chat, link("News", in: at(100, 200))]))
+        for name in ["News", "Cookies", "Chat"] { XCTAssertNoThrow(try target(name, tree)) }
+        XCTAssertNoThrow(try target("Chat", walk(page([chat]))))
+        // Safari may omit AXModal and prune the background. No dialog
+        // owns a working link, but the backdrop cannot speak for missing text.
+        XCTAssertTrue(tree.dialogAllows(hitInside: false, reachesWords: true))
+        XCTAssertFalse(tree.dialogAllows(hitInside: false, reachesWords: false))
+        chat.node.modal = true
+        XCTAssertNoThrow(try target("Cookies", walk(page([cookie, chat]))))
+    }
+
+    func testWrongMiddleIsNotAProvenCover() {
+        XCTAssertEqual(NamesDecline.missedMiddle(whole: true, answered: true), .contested)
+        XCTAssertEqual(NamesDecline.missedMiddle(whole: false, answered: false), .unreadable)
+        XCTAssertTrue(NamesDecline.covered.canReadAgain(scrolled: false))
+        XCTAssertFalse(NamesDecline.covered.canReadAgain(scrolled: true))
+    }
+
+    func testPointerSlackAndClickThrough() {
+        let start = CGPoint.zero
+        XCTAssertTrue(LookOnce.pointer(from: start, now: CGPoint(x: 4, y: 0), ours: nil))
+        XCTAssertFalse(LookOnce.pointer(from: start, now: CGPoint(x: 5, y: 0), ours: nil))
+        XCTAssertTrue(LookOnce.pointer(from: start, now: CGPoint(x: 100, y: 0), ours: CGPoint(x: 100, y: 0)))
+        XCTAssertTrue(LookOnce.receives(top: 9, expected: 2, other: nil))
+        XCTAssertFalse(LookOnce.receives(top: 9, expected: 2, other: 9))
+    }
+
+    func testNoAnswerAndClock() {
+        XCTAssertTrue(LookOnce.needsHover(answered: false, age: .milliseconds(501)))
+        XCTAssertFalse(LookOnce.needsHover(answered: true, age: .seconds(1)))
+        XCTAssertFalse(LookOnce.needsHover(answered: false, age: .milliseconds(499)))
+        XCTAssertFalse(LookOnce.allowsClock(answered: true, words: ["Garden"], address: nil, refused: nil))
+        XCTAssertFalse(LookOnce.allowsClock(answered: false, words: ["Buy"], address: nil, refused: nil))
+    }
+
+    func testCarefulOnlyWordsAndInertLinks() {
+        for word in "Save Apply Close Block Follow Löschen Kaufen Envoyer Payer Eliminar Comprar Enviar Pagar Excluir Cancellare Inviare Verwijderen Afmelden".split(separator: " ") {
+            XCTAssertFalse(LookOnce.harmless([String(word)], address: nil, refused: nil), String(word))
+        }
+        for url in ["https://example.org/#", "javascript:void(0)", "#"] {
+            XCTAssertFalse(LookOnce.harmless(["Details"], address: URL(string: url), refused: nil))
+        }
+    }
+
+    private func url(_ index: Int) -> URL? { URL(string: index == 1 ? "https://example.org/" : "https://example.org/link") }
+
+    func testNearbyRiskIncludesUnnamedActions() {
+        let point = CGPoint(x: 130, y: 110)
+        for other in [Item("AXButton", ["Buy"], in: at(100, 142)), Item("AXButton", in: at(276, 100)),
+                      Item("AXGroup", ["Delete"], in: at(272, 100))] {
+            other.node.presses = true
+            XCTAssertFalse(walk(page([link("Details"), other])).ordinary(at: point, refused: nil, address: url))
+        }
+        XCTAssertTrue(walk(page([link("Details"), Item("AXButton", in: at(277, 100))])).ordinary(at: point, refused: nil, address: url))
     }
 
     func testOnlyPlainUnansweredLeftClicksCanSkipHover() {
@@ -65,11 +125,11 @@ final class NamesFirstTests: XCTestCase {
         let point = CGPoint(x: 130, y: 110)
         let labels = ["290 comments", "Settings", "Details", "Appearance", "Volume", "Captions", "Bookmarks", "Notes", "Home", "Search"]
         let quick = labels.filter { label in
-            walk(page([link(label), link("Send", in: at(270, 100))])).ordinary(at: point, refused: rule) { _ in nil }
+            walk(page([link(label), link("Send", in: at(280, 100))])).ordinary(at: point, refused: rule, address: url)
         }
         XCTAssertEqual(quick.count, labels.count)
         for word in ["Buy", "Delete", "Post", "Approve", "Envoyer"] {
-            XCTAssertFalse(walk(page([link("Details"), link(word, in: at(264, 100))])).ordinary(at: point, refused: rule) { _ in nil })
+            XCTAssertFalse(walk(page([link("Details"), link(word, in: at(264, 100))])).ordinary(at: point, refused: rule, address: url))
             XCTAssertFalse(LookOnce.harmless([word], address: nil, refused: rule))
         }
         XCTAssertFalse(LookOnce.harmless([], address: nil, refused: nil))
@@ -77,12 +137,78 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertFalse(walk(page([Item("AXTextField", ["Card"], subrole: "AXSecureTextField")])).ordinary(at: point, refused: nil) { _ in nil })
     }
 
+    func testNativeFinderItemSidebarAndToolbar() {
+        let point = CGPoint(x: 130, y: 110)
+        let items = [Item("AXImage", ["Garden"]), Item("AXGroup", ["Garden"]), Item("AXRow", ["Garden"]),
+                     Item("AXCell", holds: [Item("AXStaticText", ["Garden"])]), Item("AXButton", ["Garden"]),
+                     Item("AXToolbar", holds: [Item("AXButton", ["Garden"])])]
+        for item in items {
+            let tree = walk([Item("AXWindow", in: display, holds: [item])])
+            XCTAssertTrue(tree.ordinary(at: point, refused: nil, address: url), item.node.role)
+        }
+        let icon = Item("AXImage", ["Garden"], in: at(100, 60, 50, 40))
+        let icons = walk([Item("AXWindow", in: display, holds: [icon])])
+        XCTAssertTrue(icons.ordinary(at: point, nativeHit: 1, refused: nil, address: url))
+        XCTAssertFalse(icons.ordinary(at: point, refused: nil, address: url))
+        for role in ["AXTextArea", "AXTextField", "AXMenuButton", "AXPopUpButton"] {
+            let tree = walk([Item("AXWindow", in: display, holds: [Item(role, ["Garden"])])])
+            XCTAssertFalse(tree.ordinary(at: point, refused: nil, address: url), role)
+        }
+    }
+
+    func testOnlyNamedOutlineCellsMayRepresentFolderCaptions() {
+        let point = CGPoint(x: 130, y: 110)
+        for secure in [false, true] {
+            let field = Item("AXTextField", subrole: secure ? "AXSecureTextField" : "")
+            let cell = Item("AXCell", ["Orchard, No notes"], holds: [field])
+            for container in ["AXOutline", "AXTable"] {
+                let tree = walk([Item(container, holds: [cell])])
+                XCTAssertEqual(tree.ordinary(at: point, nativeHit: 1, refused: nil, address: url), container == "AXOutline" && !secure)
+                XCTAssertFalse(tree.ordinary(at: point, refused: nil, address: url))
+            }
+        }
+    }
+
+    func testEverydayLists() {
+        // Ten rows per layout. The table's second action is just 12 pt from Delete.
+        let layouts = [("Project update", "Star", "Delete", 760), ("Details", "Reviews", "Buy", 640),
+                       ("Appearance", "Options", "Apply", 700), ("Profile", "View", "Delete", 512),
+                       ("Issue", "Comments", "Close", 710), ("Result", "Preview", "Send", 660)]
+        var quick = 0
+        for (title, action, danger, x) in layouts {
+            let rows = (0..<10).map { i -> Item in
+                let y = Double(75 + i * 55)
+                return Item("AXRow", in: at(30, y, 850, 48), holds: [
+                    link("\(title) \(i)", in: at(56, y + 6, 260, 24)),
+                    Item("AXButton", [action], in: at(400, y, 100, 32)),
+                    Item("AXButton", [danger], in: at(Double(x), y, 90, 32))])
+            }
+            let tree = walk(page(rows))
+            for i in 0..<10 {
+                for column in [100, 440] {
+                    let point = CGPoint(x: column, y: 90 + i * 55)
+                    let fast = tree.ordinary(at: point, refused: nil, address: url)
+                    XCTAssertEqual(fast, column != 440 || x != 512, title)
+                    if fast { quick += 1 }
+                }
+            }
+        }
+        XCTAssertEqual(quick, 110)
+    }
+
+    @MainActor func testMovingPictureIsNotProofOfAReaction() async throws {
+        let frame = Framebuffer(width: 40, height: 40)
+        let result = try await ClickEffect.watchOnce(before: frame, x: 10, y: 10, scale: 1, ignoringTop: 0,
+            look: { Framebuffer(width: 80, height: 40) }, click: {}, elsewhere: { false })
+        XCTAssertNil(result)
+    }
+
     @MainActor func testOneLookNeverRetriesAnUnprovenPress() async throws {
         let frame = Framebuffer(width: 40, height: 40)
         var count = 0
         let result = try await ClickEffect.watchOnce(before: frame, x: 10, y: 10, scale: 1, ignoringTop: 0,
             look: { XCTAssertEqual(count, 1); return frame }, click: { count += 1 }, elsewhere: { false })
-        XCTAssertFalse(result)
+        XCTAssertEqual(result, false)
         XCTAssertEqual(count, 1)
     }
 

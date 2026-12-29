@@ -783,7 +783,11 @@ enum ThisMac {
     }
 
     /// The picture the step's words were looked up in last.
-    private static var latest: Framebuffer?
+    private static var latest: Framebuffer? {
+        didSet { pictureAt = .now }
+    }
+    private static var pictureAt = ContinuousClock.now
+    private struct OldPicture: Error {}
 
     /// Pinned before taking the picture, through hover and the final hit test. Never fall back to
     /// a name, the document behind a context menu or a replacement menu at the same spot.
@@ -1143,7 +1147,7 @@ enum ThisMac {
             guard !hasArrived else { throw changed }
             NamedElements.picked = nil
             onScreen = []
-            if WebReach.scrolled != nil || why == .covered || why == .pageDialog {
+            if !why.canReadAgain(scrolled: WebReach.scrolled != nil) {
                 throw VNCTransportError("\(why.rawValue); nothing was clicked")
             }
             lap("not by name as \(why.rawValue)")
@@ -1935,8 +1939,8 @@ enum ThisMac {
     }
 
     /// The windows of the app in front that float where menus do.
-    static func menuWindows() -> [(number: Int, box: CGRect)] {
-        windows().filter {
+    static func menuWindows(in stack: [[String: Any]]? = nil) -> [(number: Int, box: CGRect)] {
+        (stack ?? windows()).filter {
             $0[kCGWindowOwnerPID as String] as? pid_t == expected && $0[kCGWindowLayer as String] as? Int == OpenMenu.layer
         }.map { ($0[kCGWindowNumber as String] as? Int ?? 0, bounds(of: $0)) }
     }
@@ -2213,10 +2217,12 @@ enum ThisMac {
             let eligible = LookOnce.eligible(careful: carefulClicks, answered: answered || !allowedAsks.isEmpty,
                 menu: afterRightClick || !picturedMenus.isEmpty, dialog: SystemDialogs.shown != nil,
                 button: Int(button), count: Int(count), named: query != nil || NamedElements.picked != nil)
-            let sure = try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1,
-                                       once: eligible && step.expect == nil) {
-                try askAll(try await preInput(step, to: target))
+            func prepare(once: Bool) async throws -> () async throws -> Bool {
+                try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1, once: once) {
+                    try askAll(try await preInput(step, to: target))
+                }
             }
+            var sure = try await prepare(once: eligible && step.expect == nil)
             if oncePicture == nil, button != 4, try await submenuOpened(at: point) {
                 showingTarget = false
                 remark = "its submenu is open"
@@ -2229,14 +2235,24 @@ enum ThisMac {
             let ignoringTop = Int(NSStatusBar.system.thickness * 2 * scale)
             // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
             let elsewhere = { frontmost() != expected || windowNumbers() != shown }
-            let effect: Bool?
-            if let oncePicture {
-                effect = try await ClickEffect.watchOnce(before: oncePicture, x: target.x, y: target.y, scale: max(1, Int(scale)),
-                    ignoringTop: ignoringTop, look: { try await capture() }, click: {
-                        try await click(at: point, right: false, count: 1, arrived: true, sure: sure)
-                        lap("click")
-                    }, elsewhere: elsewhere)
-            } else if (strict || (webClick && button != 4)), count == 1, hovered != nil {
+            var effect: Bool?
+            if let baseline = oncePicture {
+                do {
+                    effect = try await ClickEffect.watchOnce(before: baseline, x: target.x, y: target.y, scale: max(1, Int(scale)),
+                        ignoringTop: ignoringTop, look: { try await capture() }, click: {
+                            try await click(at: point, right: false, count: 1, arrived: true, sure: sure)
+                            lap("click")
+                        }, elsewhere: elsewhere)
+                } catch is OldPicture {
+                    // Thrown only by the final hit, before any mouse event.
+                    lap("stale hit")
+                    oncePicture = nil
+                    intendedLink = nil
+                    sure = try await prepare(once: false)
+                    if try await submenuOpened(at: point) { remark = "its submenu is open"; return }
+                }
+            }
+            if oncePicture == nil, (strict || (webClick && button != 4)), count == 1, hovered != nil {
                 // The picture taken right before the button also tells whether the page stood still.
                 effect = try await ClickEffect.watchFromLastLook(
                     x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop,
@@ -2249,7 +2265,7 @@ enum ThisMac {
                     },
                     elsewhere: elsewhere)
                 lastLook = nil
-            } else {
+            } else if oncePicture == nil {
                 effect = try await ClickEffect.watch(
                     x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop, first: hovered,
                     look: { try await capture() },
@@ -2376,40 +2392,76 @@ enum ThisMac {
             guard direct.reachesWebText(query, placeholder: placeholder, enclosing: { enclosingLabels(hit) }) else { throw refusal }
         }
         try checkHit(before, hit: under)
-        if once, let original = onceWindow, let latest, let under, let words = pinned?.query ?? query,
-            close?.wordless != true, before.reachesWebText(words, enclosing: { enclosingLabels(under) }),
-            menuWindows().isEmpty, !nativeMenu().open, !SystemDialogs.passwordPrompt(front: expected),
-            !passwordFocused(), !FocusGuard.textRoles.contains(before.role ?? ""),
-            LookOnce.harmless(before.said + before.lines + before.row + [words],
+        // Notes gives a folder's caption as a text field, but names the outline
+        // cell containing it. Compare that same cell again at the last hit.
+        let notes = once && NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.Notes"
+        func namedHit(_ hit: AXUIElement) -> AXUIElement {
+            guard notes, !isPassword(hit), ["AXTextField", "AXUnknown", "AXStaticText"].contains(role(hit) ?? ""),
+                let path = ancestors(of: hit, limit: 12), path.contains(where: { role($0) == "AXOutline" }),
+                let cell = path.first(where: { role($0) == "AXCell" }), frame(of: cell)?.contains(point) == true else { return hit }
+            return cell
+        }
+        let aimed = under.map(namedHit)
+        let initial: ClickPlace
+        if notes, let aimed, role(aimed) == "AXCell" {
+            initial = ClickPlace(frame: frame(of: aimed), said: controlTexts(of: aimed), row: before.row,
+                                 beside: before.beside, lines: before.lines, role: "AXCell")
+        } else { initial = before }
+        if once, let original = onceWindow, let latest, let under = aimed, let words = pinned?.query ?? query,
+            close?.wordless != true, initial.reachesWebText(words, enclosing: { enclosingLabels(under) }),
+            menuWindows().isEmpty, !SystemDialogs.passwordPrompt(front: expected),
+            !passwordFocused(), !FocusGuard.textRoles.contains(initial.role ?? ""),
+            LookOnce.harmless(initial.said + initial.lines + initial.row + [words],
                               address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }, refused: refused) {
             let ordinary: Bool
             if close != nil { ordinary = pinned?.ordinary == true }
             else if Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) { ordinary = ordinaryPage }
             else {
                 let read = NamedElements.walk([original.window], display: display, query: words, budget: 0.25)
-                ordinary = read.tree.ordinary(at: point, refused: refused) { attribute(read.elements[$0], kAXURLAttribute) as? URL }
+                let native = initial.role == "AXImage" || (notes && initial.role == "AXCell")
+                let hit = native ? read.elements.firstIndex { CFEqual($0, under) } : nil
+                ordinary = read.tree.ordinary(at: point, nativeHit: hit, refused: refused) { attribute(read.elements[$0], kAXURLAttribute) as? URL }
             }
             if ordinary {
                 let address = directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }
                 if let address, let link = directLink(under) { intendedLink = (link, address) }
                 oncePicture = latest
+                let own = mouse.last
                 if pointer.leads { mouse.hide() }
                 if leadUntil == nil { showingTarget = pointer.move(to: point) }
                 lap("look once")
                 return {
                     try checkFront()
-                    guard let now = clickWindow(), CFEqual(now.window, original.window), now.bounds == original.bounds,
-                        now.cursor == original.cursor, !mouse.isTheUsers, menuWindows().isEmpty, !nativeMenu().open,
+                    guard let now = clickWindow(), CFEqual(now.window, original.window), now.bounds == original.bounds else { throw changed }
+                    guard LookOnce.pointer(from: original.cursor, now: now.cursor, ours: own), !mouse.isTheUsers else {
+                        throw VNCTransportError("you moved the mouse; nothing was clicked")
+                    }
+                    // One WindowServer snapshot for order, menus and bounds.
+                    let stack = windows()
+                    let top = topWindow(at: point, in: stack)
+                    let other = top == expected ? nil : try await owner(at: point)
+                    if let other { throw Moved(to: other, covers: true) }
+                    guard LookOnce.receives(top: top, expected: expected, other: other), menuWindows(in: stack).isEmpty,
                         !children(now.window).contains(where: { role($0) == kAXSheetRole }),
-                        topWindow(at: point) == expected, topBounds(at: point, of: expected).map({ WindowFrames.same($0, now.bounds) }) == true,
+                        topBounds(at: point, of: expected, in: stack).map({ WindowFrames.same($0, now.bounds) }) == true,
                         SystemDialogs.find(front: expected) == nil, !SystemDialogs.passwordPrompt(front: expected),
                         !passwordFocused() else { throw changed }
                     let previous = accessibilityLimit
                     limitAccessibility(to: 0.008)
                     defer { limitAccessibility(to: previous) }
-                    if let hit = hitElement(at: point) {
-                        guard role(hit) == before.role, controlTexts(of: hit) == before.said,
+                    let hit = hitElement(at: point)
+                    if LookOnce.needsHover(answered: hit != nil, age: pictureAt.duration(to: .now)) { throw OldPicture() }
+                    if let hit {
+                        let hit = namedHit(hit)
+                        guard role(hit) == initial.role, controlTexts(of: hit) == initial.said,
                             directLink(hit).flatMap({ attribute($0, kAXURLAttribute) as? URL }) == address else { throw changed }
+                    } else { lap("no hit") }
+                    if let intendedLink, numbered || named?.numberAddress != nil || words.allSatisfy(\.isNumber) {
+                        hasArrived = true
+                        move(to: point)
+                        lap("link arrival")
+                        guard attribute(intendedLink.element, kAXURLAttribute) as? URL == intendedLink.address else { throw changed }
+                        lap("link address")
                     }
                     return true
                 }
@@ -2592,7 +2644,12 @@ enum ThisMac {
                 let placed = sampled == nil ? Close.placed(fresh, in: area) : fresh
                 var agrees = ClickPlace.stillLevel(query, alike: agent || alike, at: agent ? target : level, was: old,
                                                   now: agent ? placed : fresh,
-                                                  uniqueHit: agent && !numbered && !alike && same && still)
+                                                  uniqueHit: agent && !numbered && !alike && same && still && !before.said.isEmpty
+                                                      && (!browser || ordinaryPage) && !FocusGuard.textRoles.contains(before.role ?? "")
+                                                      && LookOnce.allowsClock(answered: !allowedAsks.isEmpty,
+                                                          words: before.said + before.lines + before.row,
+                                                          address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL },
+                                                          refused: refused))
                 // A tooltip can arrive at the same time. Keep the full row check, leaving out only
                 // entire lines inside the video. Neither picture may borrow a word from it.
                 if !agrees, let query, let current = title(in: placed), let match = preview(strip),
@@ -3168,16 +3225,16 @@ enum ThisMac {
         return pid
     }
 
-    private static func topWindow(at point: CGPoint) -> pid_t? {
+    private static func topWindow(at point: CGPoint, in stack: [[String: Any]]? = nil) -> pid_t? {
         // The Dock keeps a see-through window over the whole screen, which clicks pass through.
-        windows().first {
+        (stack ?? windows()).first {
             bounds(of: $0).contains(point) && $0[kCGWindowOwnerName as String] as? String != "Dock"
         }?[kCGWindowOwnerPID as String] as? pid_t
     }
 
     /// The app's own window that is on top at the point.
-    static func topBounds(at point: CGPoint, of pid: pid_t) -> CGRect? {
-        windows().first { $0[kCGWindowOwnerPID as String] as? pid_t == pid && bounds(of: $0).contains(point) }.map(bounds)
+    static func topBounds(at point: CGPoint, of pid: pid_t, in stack: [[String: Any]]? = nil) -> CGRect? {
+        (stack ?? windows()).first { $0[kCGWindowOwnerPID as String] as? pid_t == pid && bounds(of: $0).contains(point) }.map(bounds)
     }
 
     /// Front to back, without the overlay that shows the pointer: clicks pass through it.

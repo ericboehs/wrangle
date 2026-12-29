@@ -933,6 +933,8 @@ enum ThisMac {
         defer {
             if !picturedMenus.isEmpty { seen = []; picturedMenus = [] }
         }
+        onceWindow = needsPictures && onlyClick && !carefulClicks ? clickWindow() : nil
+        defer { onceWindow = nil }
         let before = needsPictures ? try await firstCapture() : Framebuffer(width: 1, height: 1)
         // A toolbar icon will not acquire a printed label by waiting two seconds. A page or a menu that may
         // still be opening still gets the full wait. The ordinary name, picture and control checks follow.
@@ -1073,6 +1075,22 @@ enum ThisMac {
             }
         }
     }
+    private static let carefulClicks = ProcessInfo.processInfo.environment["WRANGLE_CAREFUL_CLICKS"] == "1"
+    private struct ClickWindow {
+        let window: AXUIElement
+        let bounds: CGRect
+        let cursor: CGPoint
+    }
+    private static func clickWindow() -> ClickWindow? {
+        let app = AXUIElementCreateApplication(expected)
+        guard let window = element(attribute(app, kAXFocusedWindowAttribute)), let bounds = frame(of: window),
+            let cursor = MacCursor.place, !MacCursor.pressed else { return nil }
+        return ClickWindow(window: window, bounds: bounds, cursor: cursor)
+    }
+    private static var onceWindow: ClickWindow?
+    private static var ordinaryPage = false
+    private static var oncePicture: Framebuffer?
+    private static var intendedLink: (element: AXUIElement, address: URL)?
     private static var close: Close?
     private static var leadUntil: ContinuousClock.Instant?
     /// The whole screen right before the button of a web click goes down, and the picture before that one.
@@ -1101,7 +1119,10 @@ enum ThisMac {
     static func clickByName(_ query: String, _ step: VNCBatchStep, number: Int) async throws -> Bool? {
         guard onlyClick, step.number == nil, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
         webClick = true
+        onceWindow = carefulClicks ? nil : clickWindow()
         defer {
+            onceWindow = nil
+            latest = nil
             if leadUntil != nil, !isDown { pointer.rest() }
             leadUntil = nil
             (close, hovered, wholeBox) = (nil, nil, nil)
@@ -1203,9 +1224,19 @@ enum ThisMac {
         let moving = ContinuousClock.now
         if pointer.move(to: landing) { leadUntil = .now + .milliseconds(pointer.milliseconds) }
         stages.picture(.pointer, since: moving)
-        let captured = if picked.beside == nil { try? await firstCapture(only: areas.strip) }
-                       else { try? await capture(only: areas.strip) }
-        guard let strip = captured else { throw NamesDecline.noPicture }
+        let strip: Framebuffer
+        if onceWindow != nil, picked.ordinary, !target.wordless {
+            // One full baseline for the after-click comparison. Read only the original crop.
+            guard let picture = try? await firstCapture(only: wholeScreen), areas.strip.inside(width: picture.width, height: picture.height)
+            else { throw NamesDecline.noPicture }
+            latest = picture
+            strip = picture.cropped(to: areas.strip)
+        } else {
+            let captured = if picked.beside == nil { try? await firstCapture(only: areas.strip) }
+                           else { try? await capture(only: areas.strip) }
+            guard let captured else { throw NamesDecline.noPicture }
+            strip = captured
+        }
         lap("strip")
         if target.requiresWhole {
             let neighbours = picked.neighbours.map {
@@ -1663,7 +1694,8 @@ enum ThisMac {
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             if case .click(.says(let words), _, _) = step.action, close == nil, SystemDialogs.root == nil,
                 picturedMenus.isEmpty, Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
-                try NamedElements.checkPage(words, at: point, in: AXUIElementCreateApplication(expected), display: display)
+                ordinaryPage = try NamedElements.checkPage(words, at: point, in: AXUIElementCreateApplication(expected),
+                                                           display: display, refused: refused)
             }
             reasons += try namedReasons(at: point)
             reasons += try SystemDialogs.clickReasons(
@@ -2112,7 +2144,9 @@ enum ThisMac {
     private static func send(_ step: VNCBatchStep, to target: VNCBatchPoint?) async throws {
         precondition(!checkOnly, "--check-only never sends")
         inputSent = false
-        defer { NamedElements.picked = nil }
+        ordinaryPage = false
+        oncePicture = nil
+        defer { NamedElements.picked = nil; oncePicture = nil; intendedLink = nil }
         // Waited for here, so that nothing comes between the last check and the key.
         await overlayStarted()
         lap("overlay")
@@ -2176,10 +2210,14 @@ enum ThisMac {
             showingTarget = false
             if strict { isDown = false }
             defer { if showingTarget && !isDown { pointer.rest() } }
-            let sure = try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1) {
+            let eligible = LookOnce.eligible(careful: carefulClicks, answered: answered || !allowedAsks.isEmpty,
+                menu: afterRightClick || !picturedMenus.isEmpty, dialog: SystemDialogs.shown != nil,
+                button: Int(button), count: Int(count), named: query != nil || NamedElements.picked != nil)
+            let sure = try await glide(to: point, saying: query, numbered: step.number != nil, agent: strict && count == 1,
+                                       once: eligible && step.expect == nil) {
                 try askAll(try await preInput(step, to: target))
             }
-            if button != 4, try await submenuOpened(at: point) {
+            if oncePicture == nil, button != 4, try await submenuOpened(at: point) {
                 showingTarget = false
                 remark = "its submenu is open"
                 return
@@ -2192,7 +2230,13 @@ enum ThisMac {
             // The app's picture leaves out other apps, and the panels macOS shows on its behalf.
             let elsewhere = { frontmost() != expected || windowNumbers() != shown }
             let effect: Bool?
-            if (strict || (webClick && button != 4)), count == 1, hovered != nil {
+            if let oncePicture {
+                effect = try await ClickEffect.watchOnce(before: oncePicture, x: target.x, y: target.y, scale: max(1, Int(scale)),
+                    ignoringTop: ignoringTop, look: { try await capture() }, click: {
+                        try await click(at: point, right: false, count: 1, arrived: true, sure: sure)
+                        lap("click")
+                    }, elsewhere: elsewhere)
+            } else if (strict || (webClick && button != 4)), count == 1, hovered != nil {
                 // The picture taken right before the button also tells whether the page stood still.
                 effect = try await ClickEffect.watchFromLastLook(
                     x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop,
@@ -2219,6 +2263,15 @@ enum ThisMac {
             if agentClick && count == 1 { singleClickEffect = effect }
             lap("effect")
             if effect == false { remark = VNCBatchReport.nothingChanged }
+            // A redirect alone proves nothing. A different link with focus at the
+            // landing point while the original link is still there is stronger evidence.
+            if let intendedLink, frontmost() == expected,
+                let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)),
+                role(focused) == "AXLink", frame(of: focused)?.contains(point) == true,
+                let destination = attribute(focused, kAXURLAttribute) as? URL, destination != intendedLink.address,
+                attribute(intendedLink.element, kAXURLAttribute) as? URL == intendedLink.address {
+                remark = "a different link has focus there; the click may have landed elsewhere. Say “go back” to return"
+            }
         default:
             throw VNCUsageError(usage)
         }
@@ -2276,7 +2329,7 @@ enum ThisMac {
     /// right before the button goes down: false when it took the time to read, and all others are due again.
     @discardableResult
     private static func glide(to point: CGPoint, saying query: String? = nil, numbered: Bool = false, agent: Bool = false,
-                              recheck: () async throws -> Void) async throws -> () async throws -> Bool {
+                              once: Bool = false, recheck: () async throws -> Void) async throws -> () async throws -> Bool {
         precondition(!checkOnly, "--check-only never sends")
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         limitAccessibility()
@@ -2323,6 +2376,45 @@ enum ThisMac {
             guard direct.reachesWebText(query, placeholder: placeholder, enclosing: { enclosingLabels(hit) }) else { throw refusal }
         }
         try checkHit(before, hit: under)
+        if once, let original = onceWindow, let latest, let under, let words = pinned?.query ?? query,
+            close?.wordless != true, before.reachesWebText(words, enclosing: { enclosingLabels(under) }),
+            menuWindows().isEmpty, !nativeMenu().open, !SystemDialogs.passwordPrompt(front: expected),
+            !secretFocus(), !FocusGuard.textRoles.contains(before.role ?? ""),
+            LookOnce.harmless(before.said + before.lines + before.row + [words],
+                              address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }, refused: refused) {
+            let ordinary: Bool
+            if close != nil { ordinary = pinned?.ordinary == true }
+            else if Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) { ordinary = ordinaryPage }
+            else {
+                let read = NamedElements.walk([original.window], display: display, query: words, budget: 0.25)
+                ordinary = read.tree.ordinary(at: point, refused: refused) { attribute(read.elements[$0], kAXURLAttribute) as? URL }
+            }
+            if ordinary {
+                let address = directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }
+                if let address, let link = directLink(under) { intendedLink = (link, address) }
+                oncePicture = latest
+                if pointer.leads { mouse.hide() }
+                if leadUntil == nil { showingTarget = pointer.move(to: point) }
+                lap("look once")
+                return {
+                    try checkFront()
+                    guard let now = clickWindow(), CFEqual(now.window, original.window), now.bounds == original.bounds,
+                        now.cursor == original.cursor, !mouse.isTheUsers, menuWindows().isEmpty, !nativeMenu().open,
+                        !children(now.window).contains(where: { role($0) == kAXSheetRole }),
+                        topWindow(at: point) == expected, topBounds(at: point, of: expected).map({ WindowFrames.same($0, now.bounds) }) == true,
+                        SystemDialogs.find(front: expected) == nil, !SystemDialogs.passwordPrompt(front: expected),
+                        !secretFocus() else { throw changed }
+                    let previous = accessibilityLimit
+                    limitAccessibility(to: 0.008)
+                    defer { limitAccessibility(to: previous) }
+                    if let hit = hitElement(at: point) {
+                        guard role(hit) == before.role, controlTexts(of: hit) == before.said,
+                            directLink(hit).flatMap({ attribute($0, kAXURLAttribute) as? URL }) == address else { throw changed }
+                    }
+                    return true
+                }
+            }
+        }
         let titleURL: URL? = {
             guard browser, agent || webClick, let query, !numbered, !joinedRow, allowedAsks.isEmpty, let under,
                 before.role == "AXStaticText", before.frame?.contains(point) == true,
@@ -2796,6 +2888,12 @@ enum ThisMac {
             while !done {
                 if number == 1 { try checkSiteBeforeInput() }
                 try checkFront()
+                if oncePicture != nil {
+                    // The single bounded AX hit in sure also checks the target.
+                    // Never loop or fall through to the hover path after committing.
+                    guard count == 1, !right, try await sure() else { throw changed }
+                    break
+                }
                 let other = try await owner(at: point)
                 let lines = linesAt(VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale)))
                 let inDialog = try SystemDialogs.takes(point, other: other, front: expected, lines: lines, agent: strict,

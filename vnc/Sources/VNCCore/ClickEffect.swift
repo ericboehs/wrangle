@@ -63,6 +63,17 @@ public enum ClickEffect {
         return try await reaction(to: last.picture, look: look, elsewhere: elsewhere, differ: differ)
     }
 
+    /// A single fresh baseline cannot establish that the page was still.
+    /// As with watch(), report visible changes, not proof of which action ran.
+    public static func watchOnce(before: Framebuffer, x: Int, y: Int, scale: Int, ignoringTop: Int,
+                                 look: () async throws -> Framebuffer, click: () async throws -> Void,
+                                 elsewhere: () -> Bool, isolation: isolated (any Actor)? = #isolation) async throws -> Bool {
+        try await click()
+        return try await reaction(to: before, look: look, elsewhere: elsewhere) {
+            changed(before: $0, after: $1, x: x, y: y, scale: scale, ignoringTop: ignoringTop)
+        }
+    }
+
     private static func reaction(
         to before: Framebuffer, look: () async throws -> Framebuffer, elsewhere: () -> Bool,
         differ: (Framebuffer, Framebuffer) -> Bool, isolation: isolated (any Actor)? = #isolation

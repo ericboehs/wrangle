@@ -51,6 +51,41 @@ final class NamesFirstTests: XCTestCase {
         }
     }
 
+    func testOnlyPlainUnansweredLeftClicksCanSkipHover() {
+        for mask in 0..<128 {
+            let eligible = LookOnce.eligible(careful: mask & 1 != 0, answered: mask & 2 != 0,
+                menu: mask & 4 != 0, dialog: mask & 8 != 0, button: mask & 16 == 0 ? 1 : 4,
+                count: mask & 32 == 0 ? 1 : 2, named: mask & 64 == 0)
+            XCTAssertEqual(eligible, mask == 0)
+        }
+    }
+
+    func testLookOnceChecksWordsAddressesAndNeighbours() throws {
+        let rule = try NSRegularExpression(pattern: "(?i)envoyer")
+        let point = CGPoint(x: 130, y: 110)
+        let labels = ["290 comments", "Settings", "Details", "Appearance", "Volume", "Captions", "Bookmarks", "Notes", "Home", "Search"]
+        let quick = labels.filter { label in
+            walk(page([link(label), link("Send", in: at(270, 100))])).ordinary(at: point, refused: rule) { _ in nil }
+        }
+        XCTAssertEqual(quick.count, labels.count)
+        for word in ["Buy", "Delete", "Post", "Approve", "Envoyer"] {
+            XCTAssertFalse(walk(page([link("Details"), link(word, in: at(264, 100))])).ordinary(at: point, refused: rule) { _ in nil })
+            XCTAssertFalse(LookOnce.harmless([word], address: nil, refused: rule))
+        }
+        XCTAssertFalse(LookOnce.harmless([], address: nil, refused: nil))
+        XCTAssertFalse(LookOnce.harmless(["Details"], address: URL(string: "https://example.org/%64elete_account"), refused: nil))
+        XCTAssertFalse(walk(page([Item("AXTextField", ["Card"], subrole: "AXSecureTextField")])).ordinary(at: point, refused: nil) { _ in nil })
+    }
+
+    @MainActor func testOneLookNeverRetriesAnUnprovenPress() async throws {
+        let frame = Framebuffer(width: 40, height: 40)
+        var count = 0
+        let result = try await ClickEffect.watchOnce(before: frame, x: 10, y: 10, scale: 1, ignoringTop: 0,
+            look: { XCTAssertEqual(count, 1); return frame }, click: { count += 1 }, elsewhere: { false })
+        XCTAssertFalse(result)
+        XCTAssertEqual(count, 1)
+    }
+
     // MARK: The tree
 
     func testTheOnlyLinkThatHasTheWordsIsCertain() throws {

@@ -17,6 +17,7 @@ enum NamedElements {
         var target: NamedTarget?
         var beside: WebText?
         var neighbours: [CGRect] = []
+        var ordinary = false
     }
 
     static var picked: Picked?
@@ -247,18 +248,20 @@ enum NamedElements {
             return .failure(.portrait)
         case .failure(let why): return .failure(why)
         case .success(let target):
-            let found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
+            var found = Picked(element: elements[target.index], control: elements[target.control], query: query, point: target.point,
                                texts: tree.texts(of: target.index), target: target, beside: beside, neighbours: tree.neighbours(of: target))
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
             else { return .failure(.covered) }
+            found.ordinary = tree.ordinary(at: target.point, refused: nil) { copy(elements[$0], kAXURLAttribute) as? URL }
             return .success(found)
         }
     }
 
     /// OCR can see through a cover. It must not overrule a known control at
     /// this position, nor choose the background of a web dialog.
-    static func checkPage(_ words: String, at point: CGPoint, in app: AXUIElement, display: CGRect) throws {
+    static func checkPage(_ words: String, at point: CGPoint, in app: AXUIElement, display: CGRect,
+                          refused: NSRegularExpression?) throws -> Bool {
         guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { throw NamesDecline.unreadable }
         let (tree, elements) = walk([window], display: display, query: words)
         let hit = ThisMac.hitElement(at: point)
@@ -272,6 +275,7 @@ enum NamedElements {
             hit.map({ climbs(from: $0, to: elements[control]) }) != true {
             throw VNCTransportError("\(NamesDecline.covered.rawValue); nothing was clicked")
         }
+        return tree.ordinary(at: point, refused: refused) { copy(elements[$0], kAXURLAttribute) as? URL }
     }
 
     /// Reads the picked element again: it must still be there, still have that name, and be what a click there

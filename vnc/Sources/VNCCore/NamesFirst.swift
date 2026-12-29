@@ -70,8 +70,8 @@ extension NamedTree {
 
     /// A canvas or placeholder may have no matching AX name. A bare
     /// document or dialog, however, can be answering for its backdrop.
-    public func realPageHit(role: String?, subrole: String?) -> Bool {
-        guard let role, !["", "AXUnknown", "AXWindow", "AXWebArea", "AXApplication"].contains(role) else { return false }
+    public func realPageHit(role: String?, subrole: String?, named: Bool = false) -> Bool {
+        guard let role, role != "AXGroup" || named, !["", "AXUnknown", "AXWindow", "AXWebArea", "AXApplication"].contains(role) else { return false }
         return !FocusGuard.dialogSubroles.contains(subrole ?? "")
     }
 

@@ -43,6 +43,8 @@ public struct NamedTree: Sendable {
     public var nodes: [NamedNode] = []
     /// False when the walk was cut short: a name found once may then be there twice.
     public var complete = true
+    /// `complete` covers the requested view, not descendants left for a document search.
+    public private(set) var deferred = false
     /// Even a well-sized row may hold another name out of view.
     var skippedRows = false
     /// A row without a size of its own was not read into; what is in it may show all the same.
@@ -67,12 +69,13 @@ public struct NamedTree: Sendable {
     /// Reads the tree under `roots`, breadth first, at most `limit` elements or until `expired`. `read` gives nil
     /// when the app did not answer. A row wholly out of sight is not read into, nor is anything hidden.
     public static func walk<Element>(
-        _ roots: [Element], display: CGRect, limit: Int, includeOffscreenRows: Bool = false, expired: () -> Bool,
+        _ roots: [Element], display: CGRect, limit: Int, includeOffscreenRows: Bool = false, visibleFirst: Bool = false, expired: () -> Bool,
         read: (Element) -> (node: NamedNode, children: [Element])?
     ) -> (tree: NamedTree, elements: [Element]) {
         var tree = NamedTree()
         var elements: [Element] = []
         var queue: [(element: Element, parent: Int?, clip: CGRect)] = roots.map { ($0, nil, display) }
+        var pages = Set<Int>()
         var next = 0
         while next < queue.count {
             guard next < limit, !expired() else {
@@ -91,14 +94,23 @@ public struct NamedTree: Sendable {
             let clip = floats.contains(node.role) ? display : outer
             let cut = node.frame.intersection(clip)
             node.shown = cut.isNull || cut.width < 2 || cut.height < 2 ? nil : cut
-            if rows.contains(node.role), node.shown == nil, !includeOffscreenRows || node.frame.width < 2 || node.frame.height < 2 {
+            let page = visibleFirst && !includeOffscreenRows && (node.role == "AXWebArea" || parent.map(pages.contains) == true)
+            if page { pages.insert(tree.nodes.count) }
+            if !page, rows.contains(node.role), node.shown == nil, !includeOffscreenRows || node.frame.width < 2 || node.frame.height < 2 {
                 tree.skippedRows = true
                 if node.frame.width < 2 || node.frame.height < 2 { tree.hollow = true }
                 continue
             }
             tree.nodes.append(node)
             elements.append(element)
-            let inside = clips.contains(node.role) && !cut.isNull ? cut : clip
+            // An ordinary group need not clip its children. Only the viewport
+            // clips. An unsized row can still contain a visible control.
+            let sized = node.frame.width >= 2 && node.frame.height >= 2
+            if page, sized, cut.isEmpty, !children.isEmpty {
+                tree.deferred = true
+                continue
+            }
+            let inside = (clips.contains(node.role) || (page && node.role == "AXWebArea")) && sized && !cut.isNull ? cut : clip
             queue += children.map { ($0, tree.nodes.count - 1, inside) }
         }
         return (tree, elements)

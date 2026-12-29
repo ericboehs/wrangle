@@ -1119,6 +1119,7 @@ enum ThisMac {
     private static var webClick = false
 
     static func endWebClick() {
+        NamedElements.firstPage = nil
         webClick = false
         certainName = nil
         hovered = nil
@@ -1138,6 +1139,7 @@ enum ThisMac {
     static func clickByName(_ query: String, _ step: VNCBatchStep, number: Int) async throws -> Bool? {
         guard onlyClick, step.number == nil, !strict, misheard == nil, !checkOnly, allowedAsks.isEmpty else { return nil }
         webClick = true
+        NamedElements.firstPage = nil
         onceWindow = carefulClicks ? nil : clickWindow()
         defer {
             onceWindow = nil
@@ -2168,7 +2170,7 @@ enum ThisMac {
         inputSent = false
         ordinaryPage = false
         NamedElements.pageCheck = nil
-        defer { NamedElements.pageCheck = nil }
+        defer { NamedElements.pageCheck = nil; NamedElements.firstPage = nil }
         oncePicture = nil
         defer { NamedElements.picked = nil; oncePicture = nil; intendedLink = nil; linkChanged = false }
         // Waited for here, so that nothing comes between the last check and the key.

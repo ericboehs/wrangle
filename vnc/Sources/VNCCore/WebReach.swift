@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 extension NamedTarget {
     /// AX may report the destination before the picture moves. Require both to have
@@ -20,7 +21,13 @@ extension NamedTarget {
 }
 
 extension NamedTree {
-    public var readEntireDocument: Bool { complete && !skippedRows && !hollow }
+    public var readEntireDocument: Bool { complete && !deferred && !skippedRows && !hollow }
+
+    /// On a miss, spend the unused part of the visible walk on the full
+    /// document. Keep the same two-walk ceiling even on a very long page.
+    public func remainingSearchBudget(_ budget: TimeInterval, spent: TimeInterval) -> TimeInterval {
+        deferred ? budget + max(0, budget - spent) : budget
+    }
 
     /// Is it worth completing the document search now? Check visible names in *all*
     /// the windows first. Only beyond() on the full document can justify skipping a wait.

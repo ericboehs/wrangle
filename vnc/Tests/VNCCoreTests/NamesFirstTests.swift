@@ -41,6 +41,32 @@ final class NamesFirstTests: XCTestCase {
         try tree.certain(query, loaded: { _ in true }).get()
     }
 
+    func testVisibleWalkDoesNotClaimWholeDocument() throws {
+        let far = at(100, 1000)
+        let outside = Item("AXGroup", in: far, holds: [link("Garden", in: far), link("Forest", in: far)])
+        let row = Item("AXRow", in: .zero, holds: [link("Garden")])
+        let roots = page([outside, row, link("Garden", in: at(100, 20))])
+        func visible(_ items: [Item], limit: Int) -> NamedTree {
+            NamedTree.walk(items, display: display, limit: limit, visibleFirst: true,
+                           expired: { false }, read: { ($0.node, $0.children) }).tree
+        }
+        let tree = visible(roots, limit: 6)
+        XCTAssertNoThrow(try target("Garden", tree))
+        XCTAssertTrue(tree.ordinary(at: CGPoint(x: 110, y: 110), refused: nil, address: url))
+        XCTAssertFalse(tree.readEntireDocument)
+        XCTAssertEqual(tree.remainingSearchBudget(1.5, spent: 0.25), 2.75)
+        XCTAssertEqual(tree.remainingSearchBudget(1.5, spent: 1.5), 1.5)
+        XCTAssertNil(tree.beyond("Forest", loaded: { _ in true }, collapsed: { _ in false }))
+        XCTAssertEqual(why("Garden", visible(roots, limit: 5)), .cutShort)
+        let full = walk([Item("AXScrollArea", in: display, holds: page([outside, link("Garden")]))])
+        XCTAssertEqual(full.remainingSearchBudget(1.5, spent: 0.25), 1.5)
+        XCTAssertNotNil(full.beyond("Forest", loaded: { _ in true }, collapsed: { _ in false }))
+        XCTAssertNil(full.beyond("Garden", loaded: { _ in true }, collapsed: { _ in false }))
+        let scroll = Item("AXScrollArea", in: at(90, 90, 300, 200), holds: [link("Garden", in: at(100, 400))])
+        XCTAssertNoThrow(try target("Garden", visible(page([link("Garden"), scroll]), limit: 10)))
+        XCTAssertEqual(why("Garden", visible(page([link("Garden"), link("Garden", in: at(100, 220))]), limit: 10)), .several)
+    }
+
     func testPageDialogExcludesEvenBackgroundWordsMissingFromAccessibility() throws {
         for role in ["AXApplicationDialog", "AXApplicationAlertDialog"] {
             let dialog = Item("AXGroup", subrole: role, holds: [link("Details")])
@@ -71,6 +97,8 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertTrue(tree.realPageHit(role: "AXTextField", subrole: nil))
         XCTAssertTrue(tree.realPageHit(role: "AXImage", subrole: nil))
         XCTAssertFalse(tree.realPageHit(role: "AXGroup", subrole: "AXApplicationDialog"))
+        XCTAssertFalse(tree.realPageHit(role: "AXGroup", subrole: nil))
+        XCTAssertTrue(tree.realPageHit(role: "AXGroup", subrole: nil, named: true))
         XCTAssertFalse(tree.realPageHit(role: "AXWebArea", subrole: nil))
         XCTAssertFalse(tree.realPageHit(role: nil, subrole: nil))
     }

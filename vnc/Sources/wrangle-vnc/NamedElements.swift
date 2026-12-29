@@ -97,10 +97,10 @@ enum NamedElements {
     }
 
     static func walk(_ roots: [AXUIElement], display: CGRect, query: String,
-                     budget: TimeInterval = budget, document: Bool = false) -> (tree: NamedTree, elements: [AXUIElement]) {
+                     budget: TimeInterval = budget, document: Bool = false, visibleFirst: Bool = false) -> (tree: NamedTree, elements: [AXUIElement]) {
         let deadline = Date().addingTimeInterval(budget)
         return NamedTree.walk(roots, display: display, limit: document ? 2 * limit : limit,
-                              includeOffscreenRows: document, expired: { Date() > deadline },
+                              includeOffscreenRows: document, visibleFirst: visibleFirst, expired: { Date() > deadline },
                               read: { read($0, query: query) })
     }
 
@@ -123,7 +123,8 @@ enum NamedElements {
         sounded = nil
         near = []
         guard let window else { return NamedFind(.none, note: "its window cannot be read by accessibility") }
-        let (tree, elements) = walk([window] + menus, display: display, query: query)
+        let started = Date()
+        let (tree, elements) = walk([window] + menus, display: display, query: query, visibleFirst: reach != nil)
         func match(_ index: Int) -> VNCSaysMatch {
             let box = tree.nodes[index].shown ?? .zero
             let x = Int((box.minX - display.minX) * scale), y = Int((box.minY - display.minY) * scale)
@@ -174,7 +175,9 @@ enum NamedElements {
             if let reach, tree.nodes.contains(where: { $0.role == "AXWebArea" && $0.shown != nil }) {
                 // A long article can exceed the ordinary search limit. Read its offscreen table rows too:
                 // finding one link in part of the document cannot justify moving the page.
-                let whole = tree.readEntireDocument ? (tree, elements) : walk([window], display: display, query: query, document: true)
+                let remaining = tree.remainingSearchBudget(budget, spent: Date().timeIntervalSince(started))
+                let whole = tree.readEntireDocument ? (tree, elements)
+                    : walk([window], display: display, query: query, budget: remaining, document: true)
                 if reach.consider(query, tree: whole.0, elements: whole.1) { return NamedFind(.none, note: note) }
             }
             guard bySound else { return NamedFind(.none, note: note) }
@@ -215,7 +218,10 @@ enum NamedElements {
         let showing = NamesFirst.uncovered(others.map { ThisMac.frame(of: $0) ?? .null }, by: front, stack: stack).map { others[$0] }
         let scrolled = WebReach.scrolled != nil
         let (tree, elements) = walk([window] + showing, display: display, query: query,
-                                    budget: scrolled ? budget : 0.5, document: scrolled)
+                                    budget: scrolled ? budget : 0.5, document: scrolled, visibleFirst: !scrolled)
+        if !scrolled, showing.isEmpty, tree.pageDialogs.isEmpty {
+            firstPage = (window, query, tree, elements, .now)
+        }
         if scrolled, !tree.readEntireDocument { return .failure(.cutShort) }
         let loaded = { (index: Int) in copy(elements[index], "AXLoaded") as? Bool == true }
         var result = tree.certain(query, loaded: loaded)
@@ -257,9 +263,28 @@ enum NamedElements {
             let middle = ThisMac.hitElement(at: target.point)
             guard let middle, isReached(found, by: middle, display: display)
             else { return .failure(.missedMiddle(whole: target.requiresWhole, answered: middle != nil)) }
-            found.ordinary = tree.ordinary(at: target.point, refused: nil) { copy(elements[$0], kAXURLAttribute) as? URL }
+            found.ordinary = ordinary(tree, elements, at: target.point, refused: nil)
             return .success(found)
         }
+    }
+
+    static var firstPage: (window: AXUIElement, query: String, tree: NamedTree, elements: [AXUIElement], at: ContinuousClock.Instant)?
+
+    // Sticky and overflowing children can paint outside an offscreen container.
+    // An unexpected neighbour, or an unanswered probe, needs the careful path.
+    private static func ordinary(_ tree: NamedTree, _ elements: [AXUIElement], at point: CGPoint,
+                                 refused: NSRegularExpression?) -> Bool {
+        guard tree.ordinary(at: point, refused: refused, address: { copy(elements[$0], kAXURLAttribute) as? URL }) else { return false }
+        guard tree.deferred else { return true }
+        guard let index = tree.nodes.indices.last(where: { tree.nodes[$0].shown?.contains(point) == true }),
+              let box = tree.nodes[tree.control(of: index) ?? index].shown else { return false }
+        let nearby = tree.nodes.indices.filter { tree.nodes[$0].shown.map { LookOnce.nearby(box, $0) } == true }
+        let dy = min(12, box.height / 2)
+        for probe in [CGPoint(x: box.minX - 8, y: box.midY), CGPoint(x: box.maxX + 8, y: box.midY),
+                      CGPoint(x: box.midX, y: box.minY - dy), CGPoint(x: box.midX, y: box.maxY + dy)] {
+            guard let hit = ThisMac.hitElement(at: probe), nearby.contains(where: { CFEqual(elements[$0], hit) }) else { return false }
+        }
+        return true
     }
 
     // Scoped to one click. Reuse the first walk only while the same real
@@ -287,10 +312,29 @@ enum NamedElements {
             return pageCheck.ordinary
         }
         pageCheck = nil
-        let (tree, elements) = walk([window], display: display, query: words)
-        hit = ThisMac.hitElement(at: point)
+        let tree: NamedTree, elements: [AXUIElement]
+        if let firstPage, firstPage.query == words, CFEqual(firstPage.window, window),
+            firstPage.at.duration(to: .now) < .seconds(1), let hit,
+            firstPage.tree.nodes.indices.contains(where: { i in
+                let node = firstPage.tree.nodes[i]
+                guard node.shown?.contains(point) == true, NamedTree.names(words, node),
+                      let control = firstPage.tree.control(of: i) else { return false }
+                return climbs(from: hit, to: firstPage.elements[control])
+            }) {
+            (tree, elements) = (firstPage.tree, firstPage.elements)
+        } else {
+            (tree, elements) = walk([window], display: display, query: words, visibleFirst: true)
+            hit = ThisMac.hitElement(at: point)
+        }
+        firstPage = nil
         let dialogs = tree.pageDialogs
-        let real = hit.map { tree.realPageHit(role: ThisMac.role($0), subrole: copy($0, kAXSubroleAttribute) as? String) } ?? false
+        func real(_ hit: AXUIElement) -> Bool {
+            let role = ThisMac.role(hit)
+            let named = role == "AXGroup" && !FocusGuard.nonBlank([kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
+                copy(hit, $0) as? String
+            }).isEmpty
+            return tree.realPageHit(role: role, subrole: copy(hit, kAXSubroleAttribute) as? String, named: named)
+        }
         // A wrapped link can have an empty middle. Check the OCR point, including
         // when two controls have the same name and an ordinal picked one of them.
         let candidates: [Int]
@@ -313,14 +357,14 @@ enum NamedElements {
             if !controls.isEmpty && !reachesControl { throw stop(.covered) }
             if !dialogs.isEmpty {
                 let inside = dialogs.contains { tree.nodes[$0].shown?.contains(point) == true && climbs(from: hit, to: elements[$0]) }
-                let reachesWords = reachesControl || tree.realPageHit(role: ThisMac.role(hit), subrole: copy(hit, kAXSubroleAttribute) as? String) || labels.contains {
+                let reachesWords = reachesControl || real(hit) || labels.contains {
                     tree.nodes[$0].shown?.contains(point) == true && climbs(from: hit, to: elements[$0])
                 }
                 guard tree.dialogAllows(hitInside: inside, reachesWords: reachesWords) else { throw stop(.pageDialog) }
             }
         }
-        let ordinary = tree.ordinary(at: point, refused: refused) { copy(elements[$0], kAXURLAttribute) as? URL }
-        if dialogs.isEmpty, real, let hit, !controls.isEmpty {
+        let ordinary = ordinary(tree, elements, at: point, refused: refused)
+        if dialogs.isEmpty, let hit, real(hit), !controls.isEmpty {
             pageCheck = PageCheck(window: window, hit: hit, point: point, words: words, ordinary: ordinary)
         }
         return ordinary

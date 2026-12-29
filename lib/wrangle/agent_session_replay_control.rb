@@ -9,6 +9,7 @@ module Wrangle
       @replay = nil
       @replay_agent = nil
       @repaired = false
+      @handover_token = @handover_prompt = nil
       @last_read = nil
       super
     end
@@ -58,6 +59,7 @@ module Wrangle
     end
 
     def finish
+      @handover_token = @handover_prompt = nil
       @replay = nil
       @asked = nil if @asked && @asked[:replay]
       super

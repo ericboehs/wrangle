@@ -116,7 +116,7 @@ export default function (pi: ExtensionAPI) {
       if (message.role === "user") {
         const first = typeof message.content === "string" ? message.content : message.content[0];
         const text = typeof first === "string" ? first : first?.type === "text" ? first.text : "";
-        if (text.startsWith("Spoken request")) newer = true;
+        if (!text.startsWith("The user corrects you")) newer = true;
       }
     }
     return { messages: trimmed };
@@ -124,8 +124,9 @@ export default function (pi: ExtensionAPI) {
 
   // Use exactly the screen tool's guarded look and coordinate system. Never reuse the previous shot.
   if (process.env.WRANGLE_AGENT_VOICE === "1") pi.on("input", async (event, ctx) => {
-    if (!event.text.startsWith("Spoken request: ")) return;
+    if (event.text.startsWith("The user corrects you")) return;
     image = display = crop = undefined;
+    if (!event.text.startsWith("Spoken request: ")) return;
     try {
       await rm(shot, { force: true });
       const { content } = await result((await call(["look"], ctx)).stdout);

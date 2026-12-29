@@ -76,6 +76,9 @@ test("outbound context keeps just the latest picture, none across a blocked requ
   assert.deepEqual(send(), [latest]);
   messages.push({ role: "user", content: "The user corrects you (spoken, may be misheard): red" });
   assert.deepEqual(send(), [latest]);
+  messages.push({ role: "user", content: [{ type: "text", text: "Saved task name: sample" }] });
+  assert.deepEqual(send(), []);
+  messages.pop();
   messages.push({ role: "user", content: [{ type: "text", text: "Spoken request: next" }] });
   assert.deepEqual(send(), []);
   assert.equal(messages[0].content[0], photo);

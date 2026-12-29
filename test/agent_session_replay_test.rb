@@ -82,6 +82,8 @@ class AgentSessionReplayTest < Minitest::Test
       msg = JSON.parse(line)
       File.open(log, 'a') { |file| file.puts(JSON.generate(msg)) }
       case msg['type']
+      when 'set_model'
+        puts JSON.generate(type: 'response', id: msg['id'], success: true, data: {provider: msg['provider'], id: msg['modelId']})
       when 'prompt'
         text = msg['message'].to_s
         if text.include?('Saved task name:')
@@ -309,6 +311,33 @@ class AgentSessionReplayTest < Minitest::Test
     answer = JSON.parse(JSON.parse(response["raw"])["value"])
     assert_equal 4, answer["code"]
     assert_includes answer.dig("pending", "detail"), "did not name github.com"
+  end
+
+  def test_routes_saved_request_and_remaining_steps_before_repair
+    rules = [{ words: ["orchid"], model: "sample/word" }, { sites: ["example.org"], model: "sample/site" },
+             { apps: ["Sample Writer"], model: "sample/app" }]
+    config = JSON.generate(agent: { unknown_site: "sample/unknown", rules: })
+    File.write(File.join(@env["WRANGLE_HOME"], "voice.json"), config, perm: 0o600)
+    click = { "action" => "click", "says" => "Save" }
+    check_repair("word", "orchid", entry(click))
+    check_repair("site", "go", entry(click, site: "example.org"))
+    check_repair("app", "go", entry(click, app: "Sample Writer", bundle: "demo.writer", site: ""))
+    check_repair("site", "go", entry({ "action" => "open", "url" => "https://example.org/path" }, site: ""))
+    check_repair("word", "go", entry({ "action" => "type", "text" => "orchid" }))
+  end
+
+  def check_repair(model, request, later)
+    offset = pi_log.size
+    responses([{ "code" => 8, "err" => "private page output" }])
+    steps = [entry({ "action" => "click", "says" => "Blue" }), later]
+    with_session do |input, output, _, _|
+      send_line(input, { type: "replay", id: 1, name: "sample", app: "Safari",
+                         routine: routine(steps).merge("request" => request) })
+      collect(output) { %w[done failed].include?(_1["type"]) }
+    end
+    log = pi_log.drop(offset)
+    assert_equal model, log.take_while { _1["type"] != "prompt" }.last["modelId"]
+    refute_includes log.find { _1["type"] == "prompt" }["message"], "private page output"
   end
 
   def test_a_correction_in_the_middle_hands_over_to_pi

@@ -8,6 +8,26 @@ public enum Sound: Equatable, Sendable {
     /// Nobody looked, or not closely enough: never taken for quiet.
     case unknown
 
+    public static let callBundle = "com.apple.avconferenced"
+
+    public static func callClient(_ bundle: String?) -> Bool {
+        ["com.apple.FaceTime", "com.apple.mobilephone", "com.apple.ScreenContinuity"].contains(bundle)
+    }
+
+    /// The system relay may leave its output running for days. Even an all-zero tap (possible
+    /// without permission) cannot clear a running client or a live input.
+    public static func call(_ bundle: String, path: String?, input: Bool?, client: Bool?, heard: Bool?) -> Sound {
+        guard let path else { return .unknown }
+        guard bundle == callBundle, path == "/usr/libexec/avconferenced" else { return .playing("Another app") }
+        guard let input, let client, let heard else { return .unknown }
+        return input || client || heard ? .playing("a call") : .quiet
+    }
+
+    public static func displayName(_ name: String?) -> String {
+        guard let name, !name.isEmpty, name.wholeMatch(of: /[\w-]+(?:\.[\w-]+)+/) == nil else { return "Another app" }
+        return name
+    }
+
     /// Whether this program only passes on what others play, and keeps an output open for it even in silence (as
     /// SoundSource's helper does). The one that plays is seen by itself, also when it plays into such a program.
     public static func passesOn(_ bundle: String?) -> Bool {

@@ -1,5 +1,67 @@
 import Foundation
+import Synchronization
 import VoiceCore
+
+/// The watcher keeps dates and one peak per question. Keep evidence beyond the timeline's one-second window,
+/// even if a route change empties it before the answer. Never infer silence from missing buffers.
+final class PlaybackActivity: Sendable {
+    typealias Instant = ContinuousClock.Instant
+    private struct Span {
+        var first, end, lastSound, question: Instant?
+        var peak: Float?
+    }
+    private let span = Mutex(Span())
+
+    func beginQuestion(_ start: Instant?) {
+        span.withLock { $0.question = start; $0.peak = nil }
+    }
+
+    func append(_ samples: [Float], at: Instant) {
+        guard !samples.isEmpty else { return }
+        // -80 dBFS peak: allow dither, but never count NaN as silence.
+        let last = samples.lastIndex { !(abs($0) <= 0.0001) }
+        let until = at + .seconds(Double(samples.count) / 16_000)
+        span.withLock { span in
+            if let start = span.question, until > start {
+                let first = at >= start ? 0 : samples.indices.first { at + .seconds(Double($0) / 16_000) >= start } ?? samples.count
+                for sample in samples[first...] {
+                    let level = abs(sample)
+                    if level.isNaN || level > (span.peak ?? -1) { span.peak = level }
+                }
+            }
+            if let last {
+                let when = at + .seconds(Double(last) / 16_000)
+                span.lastSound = max(when, span.lastSound ?? when)
+            }
+            if let end = span.end, at <= end + .milliseconds(1) {
+                guard until > end else { return }
+            } else { span.first = at }
+            span.end = until
+        }
+    }
+
+    func reset() { span.withLock { $0.first = nil; $0.end = nil } }
+
+    // A late callback can catch up. Require complete coverage at decision time, not on each poll.
+    func poll(since start: Instant, now: Instant = .now) -> Bool {
+        heard(since: start, now: now) ?? false
+    }
+
+    func evidence(since start: Instant, through: Instant? = nil, now: Instant = .now)
+        -> (peak: Float?, covered: Bool, heard: Bool?) {
+        span.withLock { span in
+            let covered = span.first.map { $0 <= start } == true && span.end.map { end in
+                now - end <= SoundLog.gap && (through.map { end >= $0 } ?? true)
+            } == true
+            let sound = span.lastSound.map { $0 >= start } == true
+            return (span.question == start ? span.peak : nil, covered, sound ? true : covered ? false : nil)
+        }
+    }
+
+    func heard(since start: Instant, through: Instant? = nil, now: Instant = .now) -> Bool? {
+        evidence(since: start, through: through, now: now).heard
+    }
+}
 
 /// Both captures date the first sample from the HAL host clock. Re-anchor at every
 /// buffer, rather than accumulating drift between independent hardware clocks.
@@ -48,6 +110,7 @@ struct PlaybackTimeline {
     private var generation = 0
     private var failures = 0, warned = false, listening = false
     private var recoveredSince: ContinuousClock.Instant?
+    let activity = PlaybackActivity()
     private var timeline = PlaybackTimeline()
     private var filter: PlaybackFilter?
     private var silence = 0
@@ -79,6 +142,7 @@ struct PlaybackTimeline {
             guard let self, generation == self.generation else { return }
             switch event {
             case let .audio(samples, at):
+                activity.append(samples, at: at)
                 timeline.append(samples, at: at)
                 running = true
                 if recoveredSince == nil { recoveredSince = at }
@@ -116,6 +180,7 @@ struct PlaybackTimeline {
         generation += 1
         close?(); close = nil
         timeline = PlaybackTimeline()
+        activity.reset()
         running = false
         misses.removeAll()
         bypassRemainder = 0

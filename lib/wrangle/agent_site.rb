@@ -8,10 +8,11 @@ module Wrangle
     # Routing must cover variants too; do not grant them the guard's permission to open addresses.
     EXTRA = %w[com.duckduckgo.macos.browser org.mozilla.nightly org.mozilla.firefoxdeveloperedition
                org.waterfox.waterfox io.gitlab.librewolf-community.librewolf net.imput.helium
-               com.pushplaylabs.sidekick].freeze
+               com.pushplaylabs.sidekick com.operasoftware.operagx com.operasoftware.operadeveloper
+               com.operasoftware.operanext com.vivaldi.vivaldisnapshot].freeze
     BROWSER_APPS = /\A(?:browser|safari(?:\ technology\ preview)?|google\ chrome|chrome|chromium|firefox|
-                     microsoft\ edge|brave(?:\ browser)?|arc|dia|vivaldi|opera|kagi|orion|zen(?:\ browser)?|
-                     duckduckgo|waterfox|librewolf|helium|sidekick)\z/ix
+                     microsoft\ edge|brave(?:\ browser)?|arc|dia|vivaldi|opera(?:\ (?:gx|developer|next))?|
+                     kagi|orion|zen(?:\ browser)?|duckduckgo|waterfox|librewolf|helium|sidekick)\z/ix
 
     module_function
 

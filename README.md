@@ -936,7 +936,8 @@ words could go to the usual model before you say the word that would switch it.
 `sites` requires `unknown_site` for a browser with no readable address, including a blank start page.
 Routing recognizes the Safari, Chrome, Chromium, Firefox, Edge, Brave, Arc, Dia, Vivaldi, Opera, Orion,
 Zen, DuckDuckGo, Waterfox, LibreWolf, Helium and Sidekick families, including editions and web apps
-with a dot after their browser’s bundle identifier. Other browsers need an app rule. Only the top page counts:
+with a dot after their browser’s bundle identifier, plus Opera GX, Developer and Next and Vivaldi Snapshot.
+Other browsers need an app rule. Only the top page counts:
 embedded frames can show other sites, and the picture may include other windows of the same app.
 Use an app rule for the entire browser if those matter. Wrangle checks each picture’s source before and after
 capture and again after reading icon names. It withholds the picture and associated text if those readings

@@ -49,7 +49,8 @@ class AgentModelsTest < Minitest::Test
   def test_browser_families
     %w[com.google.Chrome.beta com.apple.Safari.WebApp.demo com.google.Chrome.app.demo
        org.mozilla.firefoxdeveloperedition com.duckduckgo.macos.browser com.microsoft.edgemac.Dev
-       org.mozilla.nightly].each do |id|
+       com.operasoftware.OperaGX com.operasoftware.OperaDeveloper com.operasoftware.OperaNext
+       com.vivaldi.VivaldiSnapshot org.mozilla.nightly].each do |id|
       assert_equal "sample/private", @rules.match(["Viewer", id], "", site: "example.com"), id
     end
   end

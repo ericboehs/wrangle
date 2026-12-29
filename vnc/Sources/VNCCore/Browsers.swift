@@ -18,7 +18,9 @@ public enum Browsers {
         func matches(_ family: String) -> Bool { id == family || id.hasPrefix(family + ".") }
         return known.contains(where: matches) || ["com.duckduckgo.macos.browser", "org.mozilla.nightly",
             "org.mozilla.firefoxdeveloperedition", "org.waterfox.waterfox", "io.gitlab.librewolf-community.librewolf",
-            "net.imput.helium", "com.pushplaylabs.sidekick"].contains(where: matches)
+            "net.imput.helium", "com.pushplaylabs.sidekick", "com.operasoftware.operagx",
+            "com.operasoftware.operadeveloper", "com.operasoftware.operanext", "com.vivaldi.vivaldisnapshot",
+        ].contains(where: matches)
     }
 
     /// How long the app in front has to have been there before the address counts as opened in it, when the app that

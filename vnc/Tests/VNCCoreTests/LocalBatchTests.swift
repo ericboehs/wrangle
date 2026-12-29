@@ -5,6 +5,11 @@ import XCTest
 final class LocalBatchTests: XCTestCase {
     func testBrowserBundleBoundaries() {
         XCTAssertTrue(Browsers.canReadSite("org.mozilla.firefoxdeveloperedition"))
+        for id in ["com.operasoftware.OperaGX", "com.operasoftware.OperaDeveloper",
+                   "com.operasoftware.OperaNext", "com.vivaldi.VivaldiSnapshot"] {
+            XCTAssertTrue(Browsers.canReadSite(id), id)
+            XCTAssertFalse(Browsers.isKnown(id), id)
+        }
         XCTAssertTrue(Browsers.canReadSite("com.google.Chrome.beta"))
         XCTAssertFalse(Browsers.canReadSite("com.google.ChromeRemoteDesktop"))
         XCTAssertFalse(Browsers.canReadSite("com.apple.SafariHelper"))

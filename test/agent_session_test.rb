@@ -100,6 +100,31 @@ class AgentSessionTest < Minitest::Test
   def types = File.readlines("#{@fake}.types", chomp: true)
   def seen = File.readlines("#{@fake}.seen").map { JSON.parse(_1) }
 
+  def test_draft_reply_is_hidden_until_the_same_request_arrives
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        command = { text: "describe the page", app: "Notes" }
+        input.puts JSON.generate(command.merge(type: "think"))
+        sleep 0.02 until File.exist?("#{@fake}.seen")
+        refute output.wait_readable(0.2)
+        input.puts JSON.generate(command.merge(type: "request", id: 42))
+        assert_equal 42, JSON.parse(output.gets)["request"]
+        assert_equal 1, types.count("prompt")
+      end
+    end
+  end
+
+  def test_a_different_final_sentence_discards_the_entire_draft
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, _|
+      Timeout.timeout(10) do
+        input.puts JSON.generate(type: "think", text: "delete this note", app: "Notes")
+        sleep 0.02 until File.exist?("#{@fake}.seen")
+        input.puts JSON.generate(type: "request", text: "delete this note no keep it", app: "Notes", id: 42)
+        assert_empty output.read
+      end
+    end
+  end
+
   def test_no_device_request_or_correction_reaches_pi
     replies, status = session({ type: "request", id: 1, text: "On my iPhone mini, tap Save", app: "Notes" },
                               { type: "request", id: 2, text: "wait", app: "Notes" },

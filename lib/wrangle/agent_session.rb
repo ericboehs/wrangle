@@ -344,4 +344,4 @@ module Wrangle
   end
 end
 
-Wrangle::AgentSession.prepend(Wrangle::AgentSessionReplay, Wrangle::AgentRouting)
+Wrangle::AgentSession.prepend(Wrangle::AgentThinking, Wrangle::AgentSessionReplay, Wrangle::AgentRouting)

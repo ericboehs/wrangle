@@ -393,6 +393,7 @@ public enum AgentReply: Equatable, Sendable {
     /// carries its number.
     /// `sounds`: names on the screen that sound like the words of a click that were not there.
     case request(Int, String, app: String, sounds: [String] = [])
+    case think(String, app: String)
     /// A saved routine to run in the session's agent, without pi, in the app in front now.
     case replay(Int, name: String, app: String, routine: ReplayRoutine, agent: Bool = true)
 
@@ -403,6 +404,7 @@ public enum AgentReply: Equatable, Sendable {
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]
+        case let .think(text, app): ["type": "think", "text": text, "app": app]
         case let .request(id, text, app, sounds):
             ["type": "request", "id": id, "text": text, "app": app].merging(sounds.isEmpty ? [:] : ["sounds": sounds]) { $1 }
         case let .replay(id, name, app, routine, agent):

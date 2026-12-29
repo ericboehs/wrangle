@@ -16,6 +16,7 @@ public struct Launch: Equatable, Sendable {
     public private(set) var speak = true, echoFilter = true, dry = false, direct = false, mouse = false
     /// The model for the agent, empty for pi's own choice; nil without --agent.
     public private(set) var agent: String?
+    public private(set) var thinkAhead = true
 
     public init(_ args: [String], test: Bool) throws {
         var rest = args[...]
@@ -25,6 +26,7 @@ public struct Launch: Equatable, Sendable {
             case "--no-echo-filter": echoFilter = false
             case "--dry-run": dry = true
             case "--agent-direct": direct = true
+            case "--no-think-ahead": thinkAhead = false
             case "--mouse": mouse = true
             case "--key", "--agent", "--heard", "--audio":
                 guard let value = rest.popFirst() else { throw Refusal("\(flag) needs a value") }

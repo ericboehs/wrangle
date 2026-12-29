@@ -906,6 +906,11 @@ the screen, or in several places, before anything was sent; with `--agent` alone
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
 on your PATH or set `WRANGLE_PI` to its executable, then run `wrangle voice` again: the app keeps to the one found then.
 
+With `--agent-direct`, when a pause sounds like the end of a request the local planner cannot handle, Wrangle
+may send the words so far to a fresh agent. That means an unfinished sentence can reach the model. No picture
+or action goes with this preview. The agent waits for the same final words and front app before any tool runs
+or answer appears. A changed request discards the preview. Use `--no-think-ahead` to wait for the final words.
+
 **Choosing a voice model.** By default pi chooses. To change that or restrict where a request goes, create
 `~/.wrangle/voice.json` with `chmod 600` (private to you, at most 32 KiB). Restart the session after editing.
 Invalid settings stop the agent. For example:

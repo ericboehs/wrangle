@@ -9,6 +9,14 @@ final class PointerHomeTests: XCTestCase {
     private let button = CGPoint(x: 100, y: 80)
     private let next = CGPoint(x: 300, y: 600)
 
+    func testAnswerStartsANewPointerWatch() {
+        XCTAssertTrue(PointerHome.still(user, sinceAnswer: user, movedTo: nil))
+        let drift = CGPoint(x: 701, y: 500)
+        XCTAssertFalse(PointerHome.still(drift, sinceAnswer: user, movedTo: nil))
+        XCTAssertTrue(PointerHome.still(CGPoint(x: 100.5, y: 80), sinceAnswer: user, movedTo: button))
+        XCTAssertFalse(PointerHome.still(user, sinceAnswer: user, movedTo: button))
+    }
+
     func testGoesBackToWhereItWasBeforeTheFirstStep() {
         var home = PointerHome()
         XCTAssertNil(home.back(from: user, displays: [main]))

@@ -59,6 +59,8 @@ module Wrangle
       "ctrl" => "ctrl", "control" => "ctrl", "shift" => "shift", "alt" => "alt", "option" => "alt",
       "super" => "super", "cmd" => "super", "command" => "super", "win" => "super"
     }.freeze
+    DIGITS = %w[zero one two three four five six seven eight nine]
+             .each_with_index.to_h.merge("to" => 2, "too" => 2).freeze
     CLICKS = { "click" => {}, "double click" => { "count" => 2 }, "right click" => { "button" => "right" } }.freeze
     FILLER = /\A(?:(?:please|now|go to|go|switch to|open|do|the|an?)\s+)+/
     LEAD_IN = Spoken::LEAD_IN
@@ -139,21 +141,16 @@ module Wrangle
     def plan_parts(parts, by_sound)
       raise NotUnderstood, "nothing to do" if parts.empty?
 
+      parts = scroll_in(parts) || parts
       @now = @front
       @alone = parts.one?
       @spoken_open = by_sound && @alone
       parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
     end
 
-    # Make the destination an ordinary first step, so preview and execution agree even
-    # when a speaker pauses between the direction and the destination.
+    # A correction can arrive with or without commas from the recognizer.
     def named_opening(words)
       case words
-      when /\Ain ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4}),? (scroll .+)\z/i
-        "open #{Regexp.last_match(1)} then #{Regexp.last_match(2)}"
-      when /\A(scroll (?:down|up)) in ([\p{L}\p{N} _-]+?)([,.]| then | and |\z)(.*)\z/i
-        move, app, join, rest = Regexp.last_match.captures
-        "open #{app} then #{move}#{join}#{rest}"
       when /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
         "open #{Regexp.last_match(1)}"
       else words
@@ -187,6 +184,25 @@ module Wrangle
       RequestSplit.parts(masked.gsub(ScrollPhrase::PAUSE, '\k<scroll> '))
                   .map { |part| part.gsub(/\u0000(\d+)\u0000/) { quotes[Integer(Regexp.last_match(1))] }.strip }
                   .reject(&:empty?)
+    end
+
+    # Only a complete scroll with an app, never an address or a fragment of a longer order.
+    def scroll_in(parts)
+      return unless @here && @mac
+
+      if parts.one?
+        phrase = parts.first.delete_suffix(".")
+        scroll, app = phrase.match(/\A(scroll .+?) in (.+)\z/i)&.captures
+        app, scroll = phrase.match(/\Ain (.+?) (scroll .+)\z/i)&.captures unless app
+      elsif parts.size == 2
+        app = parts.first[/\Ain (.+)\z/i, 1]
+        scroll = parts.last.delete_suffix(".")
+      end
+      return unless app&.match?(APP) && !app.match?(HOST) && ScrollPhrase.step(scroll.downcase)
+      return if app.match?(/\A(?:case|there|here|(?:\d+|a|an|one|two|five|ten) (?:seconds?|minutes?|hours?|days?))\z/i)
+      return unless opened("open #{app}") == [{ "action" => "open", "app" => app }]
+
+      ["open #{app}", scroll]
     end
 
     def part_steps(part)
@@ -288,6 +304,7 @@ module Wrangle
       words = phrase[/\A(?:press|hit)\s+(?:the\s+)?(.+?)(?:\s+key)?\z/, 1] or return
       *held, last = words.include?("+") ? words.split(/\s*\+\s*/) : modified(words)
       held = held.map { |name| MODIFIERS[name] }
+      last = spoken_digit(last) if held.any?
       key = KEY_NAMES[last] || (last if last&.match?(/\A(?:[a-z0-9]|f(?:[1-9]|1[0-2]))\z/))
       return unless key && held.all?
 
@@ -295,6 +312,10 @@ module Wrangle
       key = "BackSpace" if @mac && last == "delete"
       key = key.upcase if key.match?(/\Af\d/)
       [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
+    end
+
+    def spoken_digit(word)
+      @here && @mac && DIGITS.key?(word) ? DIGITS[word].to_s : word
     end
 
     def modified(words)

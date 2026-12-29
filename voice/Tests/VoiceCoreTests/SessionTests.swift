@@ -533,11 +533,15 @@ private func log(_ looks: [(Sound, Double, Double)]) -> SoundLog {
     #expect(session.phase == .working(.local))
     // One press, one answer.
     do { let r = session.confirm(now: at(4)); #expect(r.isEmpty) }
-    // During a call the agent is held before it hears the yes.
+    // Don't consume a shortcut while the agent would be held.
     var agent = working()
     _ = agent.ask(.agent(1), now: at(1))
     _ = agent.microphone(busy: true)
-    do { let r = agent.confirm(now: at(3)); #expect(r == [.hold, .answer(.agent(1), yes: true)]) }
+    do { let r = agent.confirm(now: at(3)); #expect(r == [.sayAgain]) }
+    _ = agent.microphone(busy: false)
+    _ = agent.speechStarted(now: at(4))
+    do { let r = agent.confirm(now: at(5)); #expect(r == [.sayAgain]) }
+    #expect(agent.question == .agent(1))
 }
 
 @Test func oneYesAnswersOneQuestion() {

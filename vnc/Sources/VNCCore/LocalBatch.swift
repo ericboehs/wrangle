@@ -24,6 +24,12 @@ public enum LocalPart: Equatable, Sendable {
 public enum WheelMove: String, Sendable {
     case down, up, top, bottom
 
+    /// A scrollbar can prove direction, not an amount or that a long page reached its end.
+    public func proven(from before: Double, to after: Double) -> Bool {
+        guard (0...1).contains(before), (0...1).contains(after) else { return false }
+        return self == .down && after > before || self == .up && after < before
+    }
+
     /// How far a plain scroll goes, and the most one step may, in window heights.
     public static let plain = 2.0 / 3
     public static let most = 10.0

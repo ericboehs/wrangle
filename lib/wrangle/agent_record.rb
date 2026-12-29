@@ -17,6 +17,11 @@ module Wrangle
     def dispatch(checked, args)
       browser = tell_site?(checked)
       out, err, status = super(checked, browser ? args + ["--tell-site"] : args)
+      observation(checked, out, err, status)
+    end
+
+    def observation(checked, out, err, status)
+      browser = tell_site?(checked)
       action = checked.step["action"]
       @observed = err == (action == "click" ? "Observed click effect\n" : "Observed step: #{action}\n")
       return [out, err, status] unless browser

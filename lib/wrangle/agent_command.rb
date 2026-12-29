@@ -258,6 +258,7 @@ module Wrangle
         when :end then break
         when :pi then pi_event(JSON.parse(value))
         when :app then app_event(parse_line(value))
+        when :prepared then prepared_question(*value)
         when :tool then tool_done(*value)
         when :line then answered(@asked[:id], value.match?(/\Ay/i)) if @asked
         else answered(value, false)
@@ -403,17 +404,12 @@ module Wrangle
     def answered(id, yes)
       return unless @asked && @asked[:id] == id
 
+      return answer_prepared(yes) if @asked[:tell]
+
       @run.no! unless yes
       @run.approved = yes ? @asked[:digest] : nil
       to_pi(type: "extension_ui_response", id: @asked[:pi], confirmed: yes)
       @asked = nil
-    end
-
-    # While the user speaks no further step runs: the tool is told, and the extension waits for this file to go.
-    def hold(held)
-      @held = held
-      tell_tool(held ? "hold" : "resume")
-      held ? File.write(path("hold"), "", perm: 0o600) : FileUtils.rm_f(path("hold"))
     end
 
     # What the user says in a correction counts as said, for secrets and sites. It reaches the model as steering. A yes

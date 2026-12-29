@@ -21,6 +21,11 @@ module Wrangle
   class AgentSession < AgentCommand
     SILENT = "(silent)"
     PROMPT = <<~TEXT.freeze
+      The attached picture is your first look. Do not call screen again for the same view. When no new information
+      is needed, act immediately without a progress message. For “scroll down in APP” use one act: open APP then
+      scroll down. For two independent harmless clicks already visible, use click "A" then click "B". Still stop
+      before any step needing permission, a new target or the previous result. Set final: true on the last act
+      of a complete action-only order, never when the user also wants information.
       This is a spoken conversation: each user message is one sentence the user said, while looking at their Mac.
       A sentence may follow up on or correct an earlier one ("no, the other one"); act on the latest. If you need
       to know something, ask one short question in your answer and stop; their next sentence answers it. Never
@@ -148,9 +153,10 @@ module Wrangle
         when :app
           @saw_event = true
           session_event(parse_line(value))
+        when :prepared then prepared_question(*value)
         when :tool then tool_done(*value)
         when :timeout then answered(value, false)
-        when :replay then @replay&.tick(value)
+        when :replay then replay_tick(value)
         when :replay_read then replay_read_done(*value)
         when :limit then return give_up("Agent timed out after #{@limit} seconds") if @request.equal?(value)
         when :wedged then return give_up("The agent did not stop") if wedged?(value)
@@ -159,6 +165,8 @@ module Wrangle
     rescue JSON::ParserError
       give_up("Invalid JSON from pi")
     end
+
+    def replay_tick(value) = @replay&.tick(value)
 
     def wedged?(value) = !value.nil? && @request.equal?(value)
 

@@ -360,10 +360,10 @@ public struct Session: Equatable, Sendable {
     }
 
     /// The key for yes, held only while a question is up. As for a spoken one, a press too soon after the question
-    /// appeared was meant for something else. During a call the agent stays held, with this step allowed.
+    /// appeared was meant for something else. Keep asking while another voice could be correcting the request.
     public mutating func confirm(now: ContinuousClock.Instant = .now) -> [Effect] {
         guard case let .question(ask, shown, until, work) = phase else { return [] }
-        guard now - shown >= Session.arming, now < until else { return remind(at: now) }
+        guard now - shown >= Session.arming, now < until, speaking.isEmpty, !micBusy else { return remind(at: now) }
         userPaused = false
         return resolve(ask, yes: true, work: work)
     }

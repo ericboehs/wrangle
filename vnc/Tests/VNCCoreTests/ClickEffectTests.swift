@@ -18,6 +18,13 @@ final class ClickEffectTests: XCTestCase {
         ClickEffect.changed(before: screen(), after: after, x: x, y: y, ignoringTop: 24)
     }
 
+    func testPreparedRowReadsAgainForCaretButNotTinyColourChanges() {
+        let mark = Framebuffer.Rect(x: 40, y: 40, width: 1, height: 18)
+        let ink = screen().cropped(to: mark)
+        XCTAssertTrue(ClickEffect.reuse(ink, in: screen([mark], colour: 0xFFFE_FFFF), strip: mark))
+        XCTAssertFalse(ClickEffect.reuse(ink, in: screen([mark]), strip: mark))
+    }
+
     func testOnlyAnObservedReactionShortensTheResultWait() {
         XCTAssertEqual(ClickEffect.resultDelay(effect: true), 0.15)
         XCTAssertEqual(ClickEffect.resultDelay(effect: false), 0.4)

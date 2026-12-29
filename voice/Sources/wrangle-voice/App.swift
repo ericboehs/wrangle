@@ -53,6 +53,7 @@ final class App: NSObject {
     private var attempts = 0
     /// A running `wrangle do`, and the agent.
     private var local: Process?
+    private var preparedPlan: PreparedPlan?
     var agentProcess: Process?
     /// What the app tells the agent: `wrangle agent --session`, one for the whole session.
     var agentInput: FileHandle?
@@ -525,11 +526,12 @@ final class App: NSObject {
             case .start: startSession()
             case .end: endSession(); return
             case let .act(text, answering):
+                discardPreparedPlan()
                 current += 1
                 let number = current
                 jobs.start { [weak self] in await self?.act(text, answering: answering, number: number, early: early) }
             case .stopAction: stopAction()
-            case .hold: tell(.hold); showAgent()
+            case .hold: discardPreparedPlan(); tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
             case let .say(text): tell(.say(text, app: spokenIn)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
             case let .device(reply):
@@ -588,6 +590,7 @@ final class App: NSObject {
     /// Tells the local command and the agent to stop, whatever the app believes is running. Returns the local job,
     /// which ends once its tools have exited.
     private func stopWork() -> Task<Void, Never>? {
+        discardPreparedPlan()
         overlay.clear()
         let work = jobs.work
         planned.drop()
@@ -741,7 +744,13 @@ final class App: NSObject {
         }
     }
 
+    private func discardPreparedPlan() {
+        preparedPlan?.cancel()
+        preparedPlan = nil
+    }
+
     func putQuestion(_ question: String, detail: String) {
+        discardPreparedPlan()
         trace("ask \(question) / \(detail)")
         overlay.clear()
         // No words of an agent beside a question.
@@ -954,11 +963,20 @@ final class App: NSObject {
         }
         guard session.ask(.plan(plan)) else { return .finished }
         putQuestion(plan.summary, detail: secret ? "In \(plan.app). The clipboard holds something marked secret, such as a password." : "In \(plan.app)")
+        if !dry, !carefulClicks, plan.preparesClick {
+            preparedPlan = PreparedPlan(plan, runner: runner) { [weak self] in
+                guard let self else { return false }
+                let (batch, code) = try await self.invoke(self.preview(plan.request, plan.app), expected: plan.batch)
+                return plan.checkedPreview(batch, status: code)
+            }
+        }
         return .finished
     }
 
     @discardableResult
-    private func run(_ plan: Plan, allowing: [String] = [], number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
+    private func run(_ plan: Plan, allowing: [String] = [], number: Int, fallbackOnNotFound: Bool = false,
+                     prepared: PreparedPlan? = nil) async -> RunResult {
+        defer { prepared?.cancel() }
         // Never in the way of a click.
         panel.unsay()
         panel.show(.working, plan.request)
@@ -968,7 +986,7 @@ final class App: NSObject {
             var clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             if let pid = plan.openedPID { clicking["WRANGLE_VOICE_OPENED_PID"] = String(pid) }
             unproven = nil
-            if plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
+            if prepared == nil, plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
                let front = NSWorkspace.shared.frontmostApplication,
                front.localizedName == plan.app, front.bundleIdentifier == plan.bundle {
                 let groups = !ScreenNames.hasMessages(app: plan.app, bundle: plan.bundle)
@@ -979,7 +997,25 @@ final class App: NSObject {
                     return .finished
                 }
             }
-            let (said, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
+            var released: (String, Int32)?
+            if let prepared {
+                // The planner ran beside preparation. Check the seal again at release.
+                _ = try await runner.ready([])
+                guard try await prepared.preview.value, number == current, prepared.plan == plan,
+                      prepared.sameWindow else {
+                    throw Problem("The plan or app changed. Nothing was clicked.")
+                }
+                released = try await prepared.release()
+                if released == nil || released.map({ Plan.retryPrepared($0.0, status: $0.1) }) == true {
+                    guard number == current, prepared.sameWindow else {
+                        throw Problem("The window changed. Nothing was clicked.")
+                    }
+                    released = nil
+                }
+            }
+            let (said, status) = if let released { released } else {
+                try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
+            }
             let (output, ways) = Plan.traced(said)
             ways.forEach { trace($0) }
             if Plan.unproven(output) { unproven = plan }
@@ -1061,7 +1097,14 @@ final class App: NSObject {
             tell(.answer(id, yes: yes))
             showAgent(yes ? "Allowed: that one step" : "Not allowed")
         case let .plan(plan):
-            if yes { jobs.start { [weak self] in _ = await self?.run(plan, number: number) } } else { done("Not done.", as: .done, number: number) }
+            let prepared = preparedPlan
+            preparedPlan = nil
+            if yes {
+                jobs.start { [weak self] in _ = await self?.run(plan, number: number, prepared: prepared) }
+            } else {
+                prepared?.cancel()
+                done("Not done.", as: .done, number: number)
+            }
         case let .waive(plan, reasons):
             if yes { jobs.start { [weak self] in _ = await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
         case let .offer(request, app):

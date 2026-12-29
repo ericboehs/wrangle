@@ -55,5 +55,9 @@ public struct PointerHome: Equatable, Sendable {
         return home
     }
 
+    public static func still(_ now: CGPoint, sinceAnswer start: CGPoint, movedTo target: CGPoint?) -> Bool {
+        target.map { near(now, $0) } ?? (now == start)
+    }
+
     static func near(_ one: CGPoint, _ other: CGPoint) -> Bool { hypot(one.x - other.x, one.y - other.y) <= slack }
 }

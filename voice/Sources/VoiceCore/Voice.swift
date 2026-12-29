@@ -148,6 +148,16 @@ public struct Plan: Equatable, Sendable {
     /// Playback or a menu command: when it is not there, nothing was pressed and the agent may be offered.
     public let offersAgent: Bool
     public let risky: Bool
+    /// A local question that can prepare one ordinary left-click, never a paste, replay or batch.
+    public let preparesClick: Bool
+
+    public func checkedPreview(_ output: String, status: Int32) -> Bool {
+        status == 0 && output.utf8.elementsEqual(batch.utf8)
+    }
+
+    public static func retryPrepared(_ output: String, status: Int32) -> Bool {
+        status == 5 && output == "what is under the pointer changed; nothing was clicked"
+    }
     /// It pastes, so what is on the clipboard matters.
     public let pastes: Bool
     /// The first Return comes with no paste of its own before it, so one from an earlier request counts.
@@ -317,6 +327,8 @@ public struct Plan: Equatable, Sendable {
         self.risky = risky
         messages = ScreenNames.hasMessages(app: app, bundle: bundle)
         let only = steps.count == 1 ? steps[0] : nil
+        preparesClick = risky && !pasting && said == nil && requireSite == nil && only?.action == "click" &&
+            only?.says?.isEmpty == false && only?.button == nil && only?.count == nil && only?.number == nil
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
         appAlone = lone && only?.action == "open" ? only?.app : nil
         // Words that were tried as an app's name already have to be there as they were heard.

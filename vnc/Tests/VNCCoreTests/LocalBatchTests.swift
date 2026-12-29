@@ -3,6 +3,16 @@ import XCTest
 @testable import VNCCore
 
 final class LocalBatchTests: XCTestCase {
+    func testOnlyPlainScrollProofInTheRequestedDirection() {
+        XCTAssertTrue(WheelMove.down.proven(from: 0.1, to: 0.3))
+        XCTAssertTrue(WheelMove.up.proven(from: 0.3, to: 0.1))
+        XCTAssertFalse(WheelMove.down.proven(from: 0.3, to: 0.1))
+        XCTAssertFalse(WheelMove.up.proven(from: 0.1, to: 0.1))
+        XCTAssertFalse(WheelMove.up.proven(from: 0.1, to: -1))
+        XCTAssertFalse(WheelMove.bottom.proven(from: 0.1, to: 0.9))
+        XCTAssertFalse(WheelMove.top.proven(from: 0.2, to: 0.1))
+    }
+
     func testBrowserBundleBoundaries() {
         XCTAssertTrue(Browsers.canReadSite("org.mozilla.firefoxdeveloperedition"))
         for id in ["com.operasoftware.OperaGX", "com.operasoftware.OperaDeveloper",

@@ -38,9 +38,18 @@ class AgentPreparedTest < Minitest::Test
       script = <<~'RUBY'
         abort unless ARGV.include?("--prepare-click") && !ARGV.include?("--allow-ask")
         report = IO.for_fd(4, "w")
+        report.sync = true
+        if ARGV.include?("--ordinary")
+          warn "Ask: a control asks"
+          exit 4
+        end
         report.puts '["one-use",["a control asks"]]'
-        report.close
         exit 1 unless STDIN.gets == "go one-use\n"
+        if ARGV.include?("--interrupted")
+          report.puts "not pressed"
+          exit 5
+        end
+        report.close
         if ARGV.include?("--changed")
           warn "what is under the pointer changed; nothing was clicked"
           exit 5
@@ -48,7 +57,7 @@ class AgentPreparedTest < Minitest::Test
         warn "Observed click effect"
         puts "step 1 ok"
       RUBY
-      flags = change ? ["--changed"] : []
+      flags = change ? ["--#{change}"] : []
       self.change = false
       [RbConfig.ruby, "-e", script, "--", *flags, *preparation_args(guard, checked)]
     end
@@ -58,43 +67,63 @@ class AgentPreparedTest < Minitest::Test
     front = %w[Mail com.apple.mail]
     @run.pin(*front)
     guard = -> { Wrangle::AgentGuard.new(front:, run: @run, spoken: "click Send", asks: true) }
-    tool = FakeClick.new(run: @run, guard:, shot: "unused", mac: ->(*) { flunk "unexpected retry" })
-    tool.change = answer == :stale
-    reply = Thread.new { reply_to_click(answer) }
+    check = lambda do |args|
+      flunk "duplicate check" if answer == :ordinary
+      assert_includes args, "--check-only"
+      ["", "Ask: a control asks\n", Struct.new(:exitstatus, :success?).new(4, false)]
+    end
+    tool = FakeClick.new(run: @run, guard:, shot: "unused", mac: check)
+    tool.change = { stale: :changed, interrupted: :interrupted, ordinary: :ordinary }[answer]
+    reply = Thread.new { reply_to_click(answer) } unless answer == :ordinary
     code = nil
     capture_io { Timeout.timeout(5) { code = tool.run('click "Send"') } }
+    return code if answer == :ordinary
+
     assert_includes reply.value["reasons"], "a control asks"
-    assert_nil @run.pending
+    assert_nil @run.pending unless %i[stale held].include?(answer)
     code
   ensure
     reply&.kill
   end
 
   def reply_to_click(answer)
-    first = nil
     loop do
       question = JSON.parse(@reports.gets)["prepared"] or next
       digest = question.fetch("digest")
-      if answer == :stale && !first
-        first = digest
-        @writer.puts "yes #{digest}"
-        next
+      if answer == :held
+        @writer.puts "hold", "resume", "yes #{digest}"
+      else
+        @writer.puts(answer.is_a?(Symbol) ? "yes #{digest}" : answer)
       end
-      refute_equal first, digest if first
-      reply = first ? "yes #{first}" : answer
-      @writer.puts(answer == :yes ? "yes #{digest}" : reply)
       break question
     end
   end
 
+  def test_no_second_check_when_helper_finished_check_only
+    assert_equal 4, fake_click(:ordinary)
+    assert_includes @run.pending["reasons"], "a control asks"
+  end
+
+  def test_held_answer_gets_a_fresh_question_after_resume
+    assert_equal 4, fake_click(:held)
+    assert @run.pending
+    assert_empty @run.ran
+  end
+
   def test_changed_control_requires_a_fresh_answer
-    assert_equal 2, fake_click(:stale)
+    assert_equal 4, fake_click(:stale)
+    assert @run.pending
     assert_empty @run.ran
   end
 
   def test_child_only_runs_once_for_the_current_digest
     assert_equal 0, fake_click(:yes)
     assert_equal 1, @run.ran.size
+  end
+
+  def test_interrupted_before_press_does_not_poison_future_steps
+    assert_equal 5, fake_click(:interrupted)
+    refute @run.playback_pending
   end
 
   def test_wrong_digest_never_reaches_the_child

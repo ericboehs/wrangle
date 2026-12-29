@@ -25,6 +25,14 @@ class InstantTest < Minitest::Test
     refused("scroll down in Reader")
   end
 
+  def test_scroll_prepositions_do_not_always_name_apps
+    rules = Wrangle::Instant.new(here: true)
+    ["in 5 minutes, scroll down", "scroll up in case", "scroll down in there",
+     "press command to open", "press recommendation to"].each do |text|
+      assert_raises(Wrangle::Instant::NotUnderstood, text) { rules.steps(text) }
+    end
+  end
+
   def test_spoken_digit_immediately_after_a_modifier
     rules = Wrangle::Instant.new(here: true)
     %w[two to too].each do |word|

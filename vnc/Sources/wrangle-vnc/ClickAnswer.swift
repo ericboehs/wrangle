@@ -5,6 +5,10 @@ import Darwin
 enum ClickAnswer {
     struct Cancelled: Error {}
 
+    static func notPressed() {
+        try? FileHandle(fileDescriptor: 4, closeOnDealloc: false).write(contentsOf: Data("not pressed\n".utf8))
+    }
+
     static func live(parent: pid_t, until deadline: ContinuousClock.Instant) throws {
         var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         guard parent > 1, getppid() == parent, ContinuousClock.now < deadline,
@@ -23,8 +27,10 @@ enum ClickAnswer {
             try report.write(contentsOf: Data("Prepared \(token)\n".utf8))
         } else {
             try report.write(contentsOf: JSONSerialization.data(withJSONObject: [token, reasons] as [Any]) + Data([10]))
-            try report.close()
+            // Keep the private pipe for a possible pre-press refusal.
         }
+        var accepted = false
+        defer { if !accepted && !local { notPressed() } }
         var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
         for expected in "go \(token)\n".utf8 {
             while true {
@@ -38,5 +44,6 @@ enum ClickAnswer {
             }
         }
         try live(parent: parent, until: deadline)
+        accepted = true
     }
 }

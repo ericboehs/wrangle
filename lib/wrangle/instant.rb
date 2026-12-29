@@ -129,7 +129,7 @@ module Wrangle
       parts = split(words)
       raise NotUnderstood, "nothing to do" if parts.empty?
 
-      parts = scroll_in(parts) || parts if @here && @mac
+      parts = scroll_in(parts) || parts
       @now = @front
       @alone = parts.one?
       @spoken_open = by_sound && @alone
@@ -174,6 +174,8 @@ module Wrangle
 
     # Only a complete scroll with an app, never an address or a fragment of a longer order.
     def scroll_in(parts)
+      return unless @here && @mac
+
       if parts.one?
         scroll, app = parts.first.delete_suffix(".").match(/\A(scroll .+?) in (.+)\z/i)&.captures
       elsif parts.size == 2
@@ -181,6 +183,7 @@ module Wrangle
         scroll = parts.last.delete_suffix(".")
       end
       return unless app&.match?(APP) && !app.match?(HOST) && ScrollPhrase.step(scroll.downcase)
+      return if app.match?(/\A(?:case|there|here|(?:\d+|a|an|one|two|five|ten) (?:seconds?|minutes?|hours?|days?))\z/i)
       return unless opened("open #{app}") == [{ "action" => "open", "app" => app }]
 
       ["open #{app}", scroll]

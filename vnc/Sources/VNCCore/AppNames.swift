@@ -15,6 +15,11 @@ public struct NamedApp: Equatable, Sendable {
 /// letter case; every letter must still be there, so for a typed name a near miss never opens another app. Only what
 /// was said to Wrangle Voice may go by its sound, with `bySound`, and only when no app has the name.
 public enum AppNames {
+    public static func opened(_ bundle: URL, running: URL?) -> Bool {
+        guard let running else { return false }
+        return running.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path
+    }
+
     public static func key(_ name: String) -> String {
         String(String.UnicodeScalarView(name.lowercased().unicodeScalars.filter {
             !$0.properties.isWhitespace && $0.properties.generalCategory != .dashPunctuation

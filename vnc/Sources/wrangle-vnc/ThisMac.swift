@@ -480,11 +480,12 @@ enum ThisMac {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         let running = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
-        if strict || targeted, running.localizedName?.caseInsensitiveCompare(app) != .orderedSame {
+        let matched = AppNames.opened(bundle, running: running.bundleURL)
+        if strict || targeted, !matched {
             throw VNCTransportError("opened app does not match \(app)")
         }
         try await settle(on: running.processIdentifier, named: app, targeted: targeted, lastLocal: lastLocal)
-        if pinned, frontmost() == running.processIdentifier, running.localizedName?.caseInsensitiveCompare(app) == .orderedSame {
+        if pinned, frontmost() == running.processIdentifier, matched {
             observedStep = "open"
         }
         if announced { print("open \"\(running.localizedName ?? app)\" ok") }
@@ -1036,12 +1037,24 @@ enum ThisMac {
                     remark = nil
                     // Several places alike have the picture before read last; the checks need the one just looked at.
                     if case .click = step.action, let latest { onScreen = try await read(latest) }
-                    if preparing {
-                        guard let target = targets.first, checkOnly else { throw changed }
-                        try await prepareClick(step, target: target)
+                    do {
+                        if preparing {
+                            guard let target = targets.first, checkOnly else { throw changed }
+                            try await prepareClick(step, target: target)
+                        }
+                        if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
+                        try await send(step, to: targets.first)
+                    } catch {
+                        if preparing, !checkOnly, !isDown, !inputSent {
+                            if !localQuestion { ClickAnswer.notPressed() }
+                            // A reason or hover check can stop us before the final identity check.
+                            // Never offer local fallback on a replacement, takeover or cancelled question.
+                            if localQuestion, (error as? VNCTransportError)?.message == changed.message {
+                                try verifyPrepared?(hasArrived)
+                            }
+                        }
+                        throw error
                     }
-                    if checkOnly { throw CheckedOnly(reasons: try await preInput(step, to: targets.first)) }
-                    try await send(step, to: targets.first)
                     SystemDialogs.end()
                 },
                 refresh: {
@@ -1171,52 +1184,71 @@ enum ThisMac {
     /// Only the child that resolved the words can use this answer. Never send its challenge to the model.
     private static func prepareClick(_ step: VNCBatchStep, target: VNCBatchPoint) async throws {
         let reasons = try await preInput(step, to: target)
+        lap("check")
+        // The ordinary check is complete even if we cannot keep this element for a fast answer.
+        let ordinary = CheckedOnly(reasons: reasons)
         let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
         guard let window = onceWindow, let picture = latest, SystemDialogs.shown == nil, picturedMenus.isEmpty,
               let strip = ClickPlace.strip(target, lines: onScreen, width: picture.width, height: picture.height,
                                            step: Int(scale.rounded(.up))),
               let hit = hitElement(at: point), let box = frame(of: hit), box.contains(point),
-              let path = ancestors(of: hit, limit: 200), !path.isEmpty else { throw changed }
-        guard let originalRole = role(hit) else { throw changed }
+              let path = ancestors(of: hit, limit: 200), !path.isEmpty else { throw ordinary }
+        guard let originalRole = role(hit) else { throw ordinary }
         let words = controlTexts(of: hit)
         let destination = attribute(hit, kAXURLAttribute) as? URL
         let urls = path.map { attribute($0, kAXURLAttribute) as? URL }
         if Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
-            guard let page = path.firstIndex(where: { role($0) == "AXWebArea" }), urls[page] != nil else { throw changed }
+            guard let page = path.firstIndex(where: { role($0) == "AXWebArea" }), urls[page] != nil else { throw ordinary }
         }
         let geometry = (origin, scale)
         let parent = getppid()
         let challenge = UUID().uuidString
         let deadline = ContinuousClock.now + .seconds(60)
+        var answeredAt: CGPoint?
         let verify: (Bool) throws -> Void = { moved in
             try checkFront()
-            guard geometry == (origin, scale), !mouse.isTheUsers, let now = clickWindow(),
+            guard geometry == (origin, scale), let now = clickWindow(),
                   CFEqual(window.window, now.window), window.bounds == now.bounds,
-                  now.cursor == (moved ? point : window.cursor), SystemDialogs.find(front: expected) == nil,
+                  SystemDialogs.find(front: expected) == nil,
                   !children(now.window).contains(where: { role($0) == kAXSheetRole }), menuWindows().isEmpty,
                   topWindow(at: point, in: windows()) == expected, let current = hitElement(at: point),
-                  CFEqual(hit, current), role(current) == originalRole, frame(of: current) == box,
+                  CFEqual(hit, current), role(current) == originalRole,
                   controlTexts(of: current) == words,
                   attribute(current, kAXURLAttribute) as? URL == destination,
                   let chain = ancestors(of: current, limit: 200), chain.count == path.count,
                   zip(chain, path).allSatisfy({ CFEqual($0.0, $0.1) }),
-                  chain.map({ attribute($0, kAXURLAttribute) as? URL }) == urls else { throw changed }
+                  chain.map({ attribute($0, kAXURLAttribute) as? URL }) == urls else {
+                if localQuestion { throw VNCTransportError("the question's target changed; nothing was clicked") }
+                throw changed
+            }
+            if let answeredAt {
+                guard !mouse.isTheUsers, !MacCursor.pressed, let cursor = MacCursor.place,
+                      PointerHome.still(cursor, sinceAnswer: answeredAt, movedTo: moved ? point : nil) else {
+                    throw VNCTransportError("you moved the mouse; nothing was clicked")
+                }
+            }
             try ClickAnswer.live(parent: parent, until: deadline)
+            guard frame(of: current) == box else { throw changed }
         }
         try verify(false)
+        lap("prepared")
         try ClickAnswer.wait(challenge, reasons: reasons, local: localQuestion, parent: parent, until: deadline)
+        checkOnly = false
+        guard let cursor = MacCursor.place, !MacCursor.pressed else {
+            throw VNCTransportError("you moved the mouse; nothing was clicked")
+        }
+        answeredAt = cursor
+        verifyPrepared = verify
         let ink = picture.cropped(to: strip)
         let fresh = try await capture(only: strip)
-        guard fresh.width == ink.width, fresh.height == ink.height, fresh.pixels == ink.pixels else { throw changed }
+        guard fresh.width == ink.width, fresh.height == ink.height else { throw changed }
         preparedStrip = { frame in
             geometry == (origin, scale) && picture.width == frame.width && picture.height == frame.height &&
-                frame.cropped(to: strip).pixels == ink.pixels
+                ClickEffect.reuse(ink, in: frame, strip: strip)
         }
         // send() resets the page cache and recomputes all reasons before moving, then again after hover.
         NamedElements.firstPage = nil
-        verifyPrepared = verify
         allowedAsks = reasons
-        checkOnly = false
     }
 
     private static var onceWindow: ClickWindow?
@@ -2401,7 +2433,7 @@ enum ThisMac {
                     if try await submenuOpened(at: point) { remark = "its submenu is open"; return }
                 }
             }
-            if oncePicture == nil, (strict || (webClick && button != 4)), count == 1, hovered != nil {
+            if oncePicture == nil, (strict || localQuestion || (webClick && button != 4)), count == 1, hovered != nil {
                 // The picture taken right before the button also tells whether the page stood still.
                 effect = try await ClickEffect.watchFromLastLook(
                     x: target.x, y: target.y, scale: max(1, Int(scale)), ignoringTop: ignoringTop,
@@ -2688,7 +2720,7 @@ enum ThisMac {
             showingTarget = agent
             lap("glide")
             let due = ContinuousClock.now + .milliseconds(pointer.milliseconds)
-            if agent { arrivalDue = due } else { try await Task.sleep(until: due, clock: .continuous) }
+            if agent || localQuestion { arrivalDue = due } else { try await Task.sleep(until: due, clock: .continuous) }
         }
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
         try checkLink()
@@ -2707,9 +2739,9 @@ enum ThisMac {
             picture = try await compare(with: named)
         } else {
             picture = try await capture()
-            if webClick || agent { self.hovered = (picture, .now) }
+            if webClick || agent || localQuestion { self.hovered = (picture, .now) }
             lap("hover")
-            // An answered click still hovers and takes a last look. Reuse only the exact ink of its row.
+            // An answered click still hovers and takes a last look. Read again if the row looks different.
             if !preparing || !preparedStrip(picture) {
                 onScreen = try await read(picture)
                 lap("read again")
@@ -2780,13 +2812,13 @@ enum ThisMac {
         var texts: [OCRLine]?
         var reads = 0
         var renewed = false
-        let waitForCaret = agent || webClick || before.role == "AXTextArea"
+        let waitForCaret = agent || localQuestion || webClick || before.role == "AXTextArea"
         return {
             try checkLink()
             // What never stands still, such as a progress bar, is read twice and no more.
             for last in [false, true] where reads < 2 || waitForCaret {
                 var strip: Framebuffer
-                if webClick || (agent && lastLook == nil), let arrival {
+                if webClick || ((agent || localQuestion) && lastLook == nil), let arrival {
                     // The whole screen from before the click, for `ClickEffect`.
                     try await Task.sleep(for: ClickEffect.remaining(since: arrival.at))
                     let whole = try await capture(only: wholeScreen)

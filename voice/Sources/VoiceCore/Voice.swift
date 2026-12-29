@@ -148,6 +148,14 @@ public struct Plan: Equatable, Sendable {
     public let risky: Bool
     /// A local question that can prepare one ordinary left-click, never a paste, replay or batch.
     public let preparesClick: Bool
+
+    public func checkedPreview(_ output: String, status: Int32) -> Bool {
+        status == 0 && output.utf8.elementsEqual(batch.utf8)
+    }
+
+    public static func retryPrepared(_ output: String, status: Int32) -> Bool {
+        status == 5 && output == "what is under the pointer changed; nothing was clicked"
+    }
     /// It pastes, so what is on the clipboard matters.
     public let pastes: Bool
     /// The first Return comes with no paste of its own before it, so one from an earlier request counts.

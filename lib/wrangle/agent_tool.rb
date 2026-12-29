@@ -7,11 +7,38 @@ require_relative "agent_record"
 require_relative "agent_tool_replay"
 
 module Wrangle
+  # The helper's report is private. Drain stdout and stderr even when an answer is cancelled.
+  module ClickPipes
+    private
+
+    def with_click_pipes(command)
+      reader, writer = IO.pipe
+      Open3.popen3(*command, 4 => writer) do |input, output, errors, child|
+        writer.close
+        out = drain_click(output)
+        err = drain_click(errors)
+        begin
+          yield reader, input, child, out, err
+        ensure
+          input.close
+          [out, err].each(&:join)
+        end
+      end
+    ensure
+      reader&.close
+      writer&.close
+    end
+
+    def drain_click(io) = Thread.new { io.read.force_encoding(Encoding::UTF_8).scrub }
+  end
+
   # `wrangle agent-tool act REQUEST [--from N]`, which the agent's extension runs: the batch is checked whole, then
   # carried out one checked step at a time. A risky step stops the call before it runs, with a question for
   # `wrangle agent` (AgentRun); after a yes the extension calls again from that step, so a step already done never runs
   # twice. Only `wrangle agent` gives the yes, bound to the digest of that one step; the model only ever sets REQUEST.
   class AgentTool
+    include ClickPipes
+
     # How the Mac tool ends the line of a step that showed nothing (VNCBatchReport.nothingChanged).
     NOTHING_CHANGED = ", but nothing on the screen changed"
     ASK = 4
@@ -163,13 +190,12 @@ module Wrangle
         if result == :changed
           return paused(index) if @run.held?
 
-          # A new target or reason needs a new question, nonce and challenge, never the first yes.
+          # Ask again via the ordinary check, never reuse the first yes or prepare a second time.
           guard = @guard.call
           checked = guard.checked(@request, from: index, selected: checked.selected).first
           return declined unless preparable?(checked.step) && checked.asks.any?
 
-          result = prepare_click(guard, checked, index)
-          return declined if result == :changed
+          return check_before_asking(guard, checked, index)
         end
         return result if result
       end
@@ -199,32 +225,33 @@ module Wrangle
 
     # Only a failure before the private handshake can take the ordinary check-only route.
     def prepare_click(guard, checked, index)
-      reader, writer = IO.pipe
-      Open3.popen3(*prepared_command(guard, checked), 4 => writer) do |input, output, errors, child|
-        writer.close
-        out = drain_click(output)
-        err = drain_click(errors)
-        begin
-          line = reader.gets or return nil
-          token, reasons = JSON.parse(line.force_encoding(Encoding::UTF_8))
-          return declined unless approve_click?(guard, checked, index, reasons)
+      with_click_pipes(prepared_command(guard, checked)) do |reader, input, child, out, err|
+        unless (line = reader.gets)
+          found = completed_check(child.value, out.value, err.value)
+          return ask(guard, checked, index, checked.asks | found) if found
 
-          release_click(input, child, token)
-          finish_click(checked, out.value, err.value, child.value)
-        ensure
-          # EOF cancels a waiting helper. Drain both pipes before Open3 closes them under the readers.
-          input.close
-          [out, err].each(&:join)
+          return nil
         end
+        token, reasons = JSON.parse(line.force_encoding(Encoding::UTF_8))
+        unless approve_click?(guard, checked, index, reasons)
+          # Close this child's input before waiting out speech and checking again.
+          return @run.take_waited ? :changed : declined
+        end
+
+        release_click(input, child, token)
+        @run.playback_pending = false if reader.gets == "not pressed\n"
+        finish_click(checked, out.value, err.value, child.value)
       end
     rescue Errno::EPIPE
       refuse("the prepared click ended; do not retry")
-    ensure
-      reader&.close
-      writer&.close
     end
 
-    def drain_click(io) = Thread.new { io.read.force_encoding(Encoding::UTF_8).scrub }
+    # The helper can finish the ordinary check without a stable element to keep.
+    def completed_check(status, out, err)
+      return self.class.asked(err) if status.exitstatus == ASK
+
+      [] if status.success? && out.lines.last == "step 1 nothing to ask; not sent\n"
+    end
 
     def prepared_command(guard, checked) = [VncTool.binary, *preparation_args(guard, checked)]
 

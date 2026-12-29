@@ -214,6 +214,10 @@ public enum ClickEffect {
         return .init(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
     }
 
+    public static func reuse(_ ink: Framebuffer, in frame: Framebuffer, strip: Framebuffer.Rect) -> Bool {
+        alike(ink, frame.cropped(to: strip))
+    }
+
     /// Whether two pictures of the same place look the same.
     public static func alike(_ one: Framebuffer, _ other: Framebuffer) -> Bool {
         guard one.width == other.width, one.height == other.height else { return false }

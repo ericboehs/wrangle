@@ -243,6 +243,8 @@ module Wrangle
       @run = AgentRun.new(said: text, pins: [front], asks: true)
       @turn = @turn.to_i + 1
       File.write(path("turn"), @turn.to_s, perm: 0o600)
+      @acts = 0
+      @completion = @final_act = nil
       @corrections = 0
       @held = false
       @asked = nil
@@ -269,6 +271,9 @@ module Wrangle
     # The request is over: pi has nothing more to do for it.
     def settle(data)
       @failure ||= "Stopped" if data["aborted"]
+      if @completion && @corrections.zero? && @message&.dig("stopReason") == "toolUse"
+        @message = { "content" => [{ "type" => "text", "text" => @completion }] }
+      end
       @pi_turn = false
       finish
     end
@@ -313,6 +318,10 @@ module Wrangle
 
     # A prompt pi refused ends that request only. One stopped before pi began it is stopped again when it begins.
     def pi_event(data)
+      if data["type"] == "tool_execution_start"
+        calls = Array(@message&.dig("content")).count { _1["type"] == "toolCall" }
+        @final_act = calls == 1 && data["toolName"] == "act" && data.dig("args", "final") == true
+      end
       @pi_turn = true if %w[agent_start tool_execution_start].include?(data["type"])
       abort_pi if @request&.dig(:halted) && %w[agent_start tool_execution_start].include?(data["type"])
       if data["type"] == "response" && data["command"] == "prompt" && !data["success"]

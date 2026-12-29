@@ -14,6 +14,7 @@ module Wrangle
 
     attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven, :playback_pending, :searches,
                 :last_all, :cleared, :ran
+    attr_reader :observed
     attr_writer :approved
     attr_accessor :granted
 
@@ -24,6 +25,7 @@ module Wrangle
                    menu: false, unproven: nil, playback_pending: false, searches: 0, last_all: nil, cleared: nil,
                    input: nil, report: nil, granted: [], replay: false) # rubocop:disable Metrics/ParameterLists
       @ran = []
+      @observed = 0
       @refused = false
       @granted = granted
       @replay = replay
@@ -71,6 +73,7 @@ module Wrangle
       report.each_line do |line|
         change = JSON.parse(line)
         learn_fields(change)
+        @observed += 1 if change["observed_click"] == true
         @pins += [change["pin"]] if change["pin"]
         @pending = change["pending"] if change.key?("pending")
         @ran << change["ran"] if change["ran"]
@@ -109,6 +112,8 @@ module Wrangle
       @ran << entry
       tell(ran: entry)
     end
+
+    def observed_click = tell(observed_click: true)
 
     def take_drawing
       @drawing.tap { @drawing = nil }

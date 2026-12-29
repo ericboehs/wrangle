@@ -42,6 +42,7 @@ module Wrangle
         args && working? && !@replay && !group(0, tool_group)
 
       Sealed.unchanged!
+      @acts = @acts.to_i + 1 if args.first == "act"
       outputs = start_tool(args)
       Thread.new(data["id"], @run, @tool, @tell_tool) do |id, run, tool, tell|
         @queue << [:tool, [id, run, *finished(outputs, tool), tell]]
@@ -81,7 +82,22 @@ module Wrangle
       forget_tool(tell)
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")
-      to_pi(type: "extension_ui_response", id:, value: JSON.generate({ stdout:, stderr:, code:, pending: }.compact))
+      done = final_clicks(run) if code == 0 && @final_act && working? && @run.equal?(run)
+      @completion = done
+      to_pi(type: "extension_ui_response", id:, value: JSON.generate({ stdout:, stderr:, code:, pending:, done: }.compact))
+    end
+
+    # An observed effect proves a click, not what the page did with it. Require a literal click-only order,
+    # in full: a description, a question, an extra clause or even one unobserved step goes back to the model.
+    def final_clicks(run)
+      return if @held || @asked || @acts != 1 || @corrections != 0 || run.pending || run.refused?
+      return unless run.observed.positive? && run.observed == run.ran.size
+
+      names = run.ran.map { _1.dig("step", "says").to_s }
+      return unless names.all? { /\A[\p{L}\d -]{1,50}\z/.match?(_1) }
+      return unless names.map { "click #{_1}" }.join(" then ").casecmp?(run.said.delete_suffix("."))
+
+      "Clicked #{names.map { "“#{_1}”" }.join(", then ")}."
     end
 
     # Its process group may be another program's once it has gone, so a later stop must not signal it. pi may have asked

@@ -305,6 +305,7 @@ enum ThisMac {
             }
         }
         if let shot {
+            if pinned, parts.count == 1, singleClickEffect == true { WrangleVNC.output.err("Observed click effect") }
             try await pause(ClickEffect.resultDelay(effect: pinned && parts.count == 1 ? singleClickEffect : nil))
             do { try await save(to: shot) } catch {
                 // The press is done and seen: a failure here would read as if it were not.

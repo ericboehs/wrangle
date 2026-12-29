@@ -32,11 +32,11 @@ export default function (pi: ExtensionAPI) {
   async function call(args: string[], ctx: ExtensionContext, signal?: AbortSignal) {
     const answer = await ctx.ui.input("wrangle-tool", JSON.stringify(args), { signal });
     if (answer === undefined || signal?.aborted) throw new Error("Stopped");
-    const { stdout, stderr, code, pending } = JSON.parse(answer) as {
-      stdout: string; stderr: string; code: number | null;
+    const { stdout, stderr, code, pending, done } = JSON.parse(answer) as {
+      stdout: string; stderr: string; code: number | null; done?: string;
       pending?: { from: number; question: string; detail: string; done: string };
     };
-    if (code === 0 || code === PAUSED || (code === ASK && pending)) return { stdout, pending: code === ASK ? pending : undefined };
+    if (code === 0 || code === PAUSED || (code === ASK && pending)) return { stdout, done, pending: code === ASK ? pending : undefined };
     // Both: stdout says which step stopped and lists the places to choose from, stderr what else went wrong.
     const why = [stdout.replace(/^(shot|display|icons) .*$/gm, ""), stderr].map((text) => text.trim()).filter(Boolean).join("\n");
     throw new Error(why || `Exit ${code}`);
@@ -146,7 +146,9 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "act", label: "Act", executionMode: "sequential",
     description: 'Act and see the result. Use click "words on screen" (when several places say them: click the second "words", counted from the top, then left to right; also first, 4th, last), double click, right click "words" (opens the menu there; pick from it in the next action), type "text", select "words" (or select from "words" to "words", select the second paragraph), copy, cut, paste, press cmd+f, YouTube playback (play, pause, skip forward 45 seconds, rewind a minute; by itself: mute, unmute, turn it up, turn it down), scroll down/up (also with an amount: a little, half a page, two pages, a lot; or to the top/bottom), window positions (left half, top right quarter, first third, center, maximize, next display, restore…), open APP or URL (with a path or query, in full: https://site.com/path?q=1). Batch independent steps with then in one call. A step needing confirmation always goes alone.',
-    parameters: Type.Object({ request: Type.String({ minLength: 1 }) }),
+    parameters: Type.Object({ request: Type.String({ minLength: 1 }),
+      final: Type.Optional(Type.Literal(true, { description: "Set true on the last act if it completes the entire order. Never for a question or a request for information." })),
+    }),
     async execute(_, { request }, signal, __, ctx) {
       const now = await read("turn");
       if (now !== turn) { turn = now; actions = 0; }
@@ -156,7 +158,8 @@ export default function (pi: ExtensionAPI) {
       let output = "";
       let args = ["act", request];
       for (;;) {
-        const { stdout, pending } = await call(args, ctx, signal);
+        const { stdout, pending, done } = await call(args, ctx, signal);
+        if (done) return { content: [{ type: "text" as const, text: done }], details: {}, terminate: true };
         output += stdout;
         if (!pending) return result(output, signal);
         // The words are the guard's, from the step it checked; `wrangle agent` shows its own copy of them.

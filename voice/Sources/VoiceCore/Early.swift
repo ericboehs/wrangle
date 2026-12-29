@@ -17,14 +17,17 @@ public struct EarlyDestinations: Codable, Equatable, Sendable {
 public struct Opening {
     private var previous: String?
     public private(set) var possible = true
-    public init() {}
+    private let names: Set<String>
+
+    public init(names: [String]) { self.names = Set(names.map { $0.lowercased() }) }
 
     private static let veto = Set("""
-        no not dont never instead unless without if when before after later tomorrow remind tell ask say type write
-        search stop wait actually cancel maybe perhaps might could would should why what who how where whether really
-        phone iphone mobile dictate dictation draft compose quote unquote text message send email record remember
+        no not dont never instead unless without if when before after later tomorrow
+        stop wait actually cancel maybe perhaps might could would should why what who how where whether really
+        phone iphone mobile dictate dictation quote unquote
         forget except avoid unsure possibly think doubt uncertain someday eventually postpone skip undo
         """.split(whereSeparator: \.isWhitespace).map(String.init))
+    private static let work: Set<String> = ["remind", "tell", "ask", "say", "type", "write", "search", "draft", "compose"]
     private static let verbs: Set<String> = ["open", "launch", "switch", "bring", "go", "in", "scroll"]
 
     public mutating func observe(_ text: String) -> String? {
@@ -32,8 +35,15 @@ public struct Opening {
         let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = lower.hasSuffix(".") ? String(lower.dropLast()) : lower
         var words = raw.split { $0.isWhitespace || $0 == "," }.map(String.init)[...]
+        // After “and ask” or “then write”, words like “what” and “tomorrow” can be
+        // the content of the next task, not a qualification on the opening.
+        let task = words.indices.first { index in
+            index > words.startIndex && Self.work.contains(words[index]) && ["and", "then"].contains(words[index - 1])
+        }
         guard raw.allSatisfy({ $0.isLetter || $0.isNumber || $0 == " " || $0 == "," }),
-              Self.veto.isDisjoint(with: words) else { possible = false; return nil }
+              Self.veto.isDisjoint(with: words[..<(task ?? words.endIndex)]),
+              Set(["phone", "iphone", "mobile", "stop", "cancel", "wait", "actually"]).isDisjoint(with: words)
+        else { possible = false; return nil }
         while words.first == "okay" || words.first == "please" { words = words.dropFirst() }
         for prefix in [["can", "you"], ["i", "want", "you", "to"]] {
             if words.starts(with: prefix) { words = words.dropFirst(prefix.count) }
@@ -54,14 +64,17 @@ public struct Opening {
             guard let direction = words.popFirst(), ["up", "down"].contains(direction), words.popFirst() == "in" else { return nil }
         default: break
         }
-        let boundaries = verb == "in" ? ["scroll"] : ["and", "then"]
-        guard let end = words.firstIndex(where: boundaries.contains), end != words.startIndex else {
+        // Match the longest exact name. A partial next word may still be part of a longer name.
+        let phrase = words.joined(separator: " ")
+        guard !names.contains(where: { $0.hasPrefix(phrase) }) else { return nil }
+        guard let name = names.filter({ phrase.hasPrefix($0 + " ") }).max(by: { $0.count < $1.count }) else {
             if words.count > 5 { possible = false }
             return nil
         }
-        let name = words[..<end].joined(separator: " ")
-        guard !name.hasSuffix(" app"), !name.hasSuffix(" store"), name.count <= 41,
-              !words[..<end].contains("and"), !words[..<end].contains("then") else { return nil }
+        let tail = words.dropFirst(name.split(separator: " ").count)
+        guard let next = tail.first, !["app", "store", "dot", "slash", "settings", "preferences"].contains(next),
+              !name.hasSuffix(" app"), !name.hasSuffix(" store"), name.count <= 41 else { return nil }
+        guard !Self.work.contains(next) else { return nil }
         previous = name
         guard old == name else { return nil }
         possible = false
@@ -74,13 +87,31 @@ public enum Continuation {
     /// words into a bare confirmation, or repeat an already performed opening.
     public static func after(_ previous: String, _ text: String) -> String {
         let words = Heard.words(text)
-        if words.hasPrefix("in "), Heard.words(previous).hasPrefix("scroll ") {
-            return previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " " + text
+        let first = Heard.words(previous)
+        let joined = previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " " + text
+        if first.hasPrefix("scroll ") {
+            if words.hasPrefix("in ") { return joined }
+            if ["to the bottom", "to the top", "to bottom", "to top"].contains(words) { return "scroll " + words }
+            if ["scroll down", "scroll up"].contains(first),
+               words.wholeMatch(of: /(?:just )?a (?:little(?: bit)?|bit)(?: more)?/) != nil { return first + " a little" }
         }
+        if first.hasPrefix("open "), words.hasPrefix("no ") { return joined }
         guard words.hasPrefix("and ") || words.hasPrefix("then ") else { return text }
         let rest = text.replacingOccurrences(of: #"(?i)^\s*(?:and\s+then|and|then)[,\s]+"#, with: "", options: .regularExpression)
         guard Heard.words(rest).contains(" ") else { return text }
+        if first.contains(/^(?:okay |please |can you |i want you to )*(?:open|switch to|launch|go to|bring up)\s/) { return joined }
         return rest
+    }
+
+    public static func remainder(_ text: String, after previous: String) -> String? {
+        let prefix = previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " "
+        guard text.hasPrefix(prefix), let match = text.dropFirst(prefix.count)
+            .wholeMatch(of: /(?i)(?:and then|and|then)[,\s]+(.+)/) else { return nil }
+        return String(match.1)
+    }
+
+    public static func agentRequest(_ text: String, opened app: String) -> String {
+        "\(text)\n[First step already done: \(app) is in front. Continue there without reopening it.]"
     }
 }
 
@@ -105,16 +136,10 @@ extension Plan {
         guard !words.contains(where: { ",?!:;…\"“”".contains($0) }), !words.hasSuffix(".."),
               !words.contains(/\b(?:and|then|actually|the|to|in|or|but|for|with)\.?$/) else { return false }
         switch step.action {
-        case "wheel":
-            // A direction alone often acquires an amount or a different destination.
-            // Once the wheel has moved in the wrong window there is no reliable undo.
-            return !words.contains(/\bscroll (?:down|up)\.?$/)
+        case "wheel": return true
         case "play": return step.app != nil
         case "volume", "mute", "unmute", "pause": return true
         case "open", "hide":
-            // A common start of a longer drafting request. Unlike a complete switch,
-            // let the rest arrive before changing either the app or the speech context.
-            if words.wholeMatch(of: /(?:please )?open notes\.?/) != nil { return false }
             return step.url == nil && step.app != nil
         case "key":
             return ["ctrl+Tab", "ctrl+shift+Tab", "super+bracketleft", "super+bracketright", "super+h",

@@ -2,24 +2,38 @@ import Testing
 @testable import VoiceCore
 
 @Test func completeOpening() {
-    var opening = Opening()
+    var opening = Opening(names: ["Atlas"])
     #expect(opening.observe("Okay, please open Atlas") == nil)
     #expect(opening.observe("Okay, please open Atlas and") == nil)
     #expect(opening.observe("Okay, please open Atlas and scroll") == "atlas")
     #expect(opening.observe("open Atlas and scroll down") == nil)
     for phrase in ["in Atlas, scroll down", "scroll down in Atlas then", "can you bring up Atlas Blue and"] {
-        var trial = Opening()
+        var trial = Opening(names: ["Atlas", "Atlas Blue"])
         #expect(trial.observe(phrase) == nil)
         #expect(trial.observe(phrase) == (phrase.contains("Blue") ? "atlas blue" : "atlas"))
     }
 }
 
+@Test func installedNamesCloseOnlyWhenUnambiguous() {
+    for tail in ["and write hello", "and search for something", "then ask what time it is", "and tell someone", "on the left", "so I can work"] {
+        var trial = Opening(names: ["Atlas", "Atlas Pro", "Atlas On Call"])
+        let phrase = "Open Atlas " + tail
+        #expect(trial.observe(phrase) == nil)
+        #expect(trial.observe(phrase) == "atlas", "\(phrase)")
+    }
+    for phrase in ["Open Atlas Pro", "Open Atlas P", "Open Atlas on", "Open Atlas app", "Open Atlas store", "Open Atlas, no, Mail", "He told me to open Atlas and", "Open Atlas tomorrow", "Open Atlas when ready", "Open Atlas and don't write"] {
+        var trial = Opening(names: ["Atlas", "Atlas Pro", "Atlas On Call"])
+        #expect(trial.observe(phrase) == nil)
+        #expect(trial.observe(phrase) == nil, "\(phrase)")
+    }
+}
+
 @Test func neverOpen() {
-    for phrase in ["don't open Atlas and", "open Atlas app", "open Atlas and type", "open Atlas and ask",
+    for phrase in ["don't open Atlas and", "open Atlas app", "open Atlas and wait", "open Atlas and actually",
                    "open Atlas and scroll?", "open Atlas and later", "open Atlas and stop", "open Atlas if",
-                   "open Atlas/file and", "open ‘Atlas’ and", "open Atlas then search", "open Atlas on my phone",
-                   "say open Atlas and", "open Atlas instead of", "open Atlas and then write", "open Atlas and not"] {
-        var trial = Opening()
+                   "open Atlas/file and", "open ‘Atlas’ and", "open Atlas then don't", "open Atlas on my phone",
+                   "say open Atlas and", "open Atlas instead of", "open Atlas and then tomorrow", "open Atlas and not"] {
+        var trial = Opening(names: ["Atlas"])
         #expect(trial.observe(phrase) == nil)
         #expect(trial.observe(phrase) == nil, "\(phrase)")
     }
@@ -38,8 +52,19 @@ import Testing
     #expect(cut.feed(voice, probability: 1, at: end) == [.started])
     #expect(cut.sofar == quiet + voice)
     #expect(Continuation.after("Scroll down.", "In Atlas") == "Scroll down In Atlas")
-    #expect(Continuation.after("Open Atlas", "And write hello") == "write hello")
+    #expect(Continuation.after("Open Atlas.", "And write hello") == "Open Atlas And write hello")
+    #expect(Continuation.after("Scroll down", "a bit") == "scroll down a little")
+    #expect(Continuation.after("Scroll down", "a little more") == "scroll down a little")
+    #expect(Continuation.after("Scroll down", "to the bottom") == "scroll to the bottom")
+    #expect(Continuation.after("Open Atlas.", "No, Mail.") == "Open Atlas No, Mail.")
     #expect(Continuation.after("Open Atlas", "And yes") == "And yes")
+    for prefix in ["Please open Atlas", "Go to Atlas", "Bring up Atlas", "Switch to Atlas", "Launch Atlas"] {
+        let sentence = Continuation.after(prefix, "and then scroll down.")
+        #expect(Continuation.remainder(sentence, after: prefix) == "scroll down.")
+    }
+    let full = Continuation.after("Open Notes.", "and write hello")
+    #expect(Continuation.remainder(full, after: "Open Notes.") == "write hello")
+    #expect(Continuation.agentRequest(full, opened: "Notes").hasPrefix("Open Notes and write hello\n[First step already done:"))
 }
 
 @Test func earlySwitchAndBlockedTargets() throws {
@@ -57,9 +82,9 @@ import Testing
         try Plan(request: words, batch: "[\(step)]", app: "Atlas", bundle: "").shortPause
     }
     let wheel = #"{"action":"wheel","to":"down"}"#
-    #expect(try !quick("Scroll down.", wheel))
+    #expect(try quick("Scroll down.", wheel))
     #expect(try quick("Scroll down one page.", #"{"action":"wheel","to":"down","by":1}"#))
-    #expect(try !quick("Open Notes", #"{"action":"open","app":"Notes"}"#))
+    #expect(try quick("Open Notes", #"{"action":"open","app":"Notes"}"#))
     #expect(try quick("Open Atlas", #"{"action":"open","app":"Atlas"}"#))
     #expect(try quick("Next tab", #"{"action":"key","key":"ctrl+Tab"}"#))
     for text in ["scroll down,", "scroll down and", "scroll down then", "scroll down actually", "scroll down?"] {

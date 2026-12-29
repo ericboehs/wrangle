@@ -942,7 +942,10 @@ or answer appears. A changed request discards the preview. Use `--no-think-ahead
 With Parakeet, two matching live transcripts can bring an exactly named app or a listed site forward
 while you finish an opening command. Nothing else in the request runs on partial words. Use
 `--no-early-open` to wait for the whole sentence instead. A correction can leave the first app open.
-Short, low-risk local commands can finish after one quiet chunk instead of three.
+Short, low-risk local commands such as “scroll down” and “open Notes” can finish after one quiet
+chunk instead of three. If you continue within the old pause, “in Mail” scrolls there too (the first
+scroll isn't undone), and “a little more” adds a small scroll. After an opening, “and write hello”
+continues in that app. If the agent is needed, it gets the whole request with the opening marked done.
 
 **Choosing a voice model.** By default pi chooses. To change that or restrict where a request goes, create
 `~/.wrangle/voice.json` with `chmod 600` (private to you, at most 32 KiB). Restart the session after editing.

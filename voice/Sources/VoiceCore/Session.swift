@@ -4,6 +4,8 @@ import Foundation
 /// pre-roll included: nothing captured before it can be in `text`. `speech` is when the detector heard speech.
 public struct Heard: Equatable, Sendable {
     public let text: String
+    /// Only for a joined opening cut at a short pause, never inferred from the words alone.
+    public var following: String?
     public let started, speech, ended: ContinuousClock.Instant
 
     public init(_ text: String, started: ContinuousClock.Instant, speech: ContinuousClock.Instant? = nil,

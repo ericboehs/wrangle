@@ -19,7 +19,9 @@ class InstantTest < Minitest::Test
     want = rules.steps("open Atlas then scroll down")
     assert_equal want, rules.steps("in Atlas, scroll down")
     assert_equal want, rules.steps("scroll down in Atlas")
-    assert_equal rules.steps("open Atlas"), rules.steps("open Book, no, Atlas")
+    ["open Book, no, Atlas", "open Book no Atlas", "open Book, no Atlas"].each do |correction|
+      assert_equal rules.steps("open Atlas"), rules.steps(correction)
+    end
     refused("in Atlas, scroll down")
   end
 

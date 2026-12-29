@@ -6,7 +6,7 @@ import VoiceCore
 final class EarlyOpen {
     let original: NSRunningApplication
     private let rules: EarlyDestinations
-    private var prefix = Opening()
+    private var prefix: Opening
     private var touched = false
     private var target: (name: String, id: String, url: URL?)?
     private var launch: Task<NSRunningApplication?, Never>?
@@ -15,6 +15,7 @@ final class EarlyOpen {
     init(_ original: NSRunningApplication, rules: EarlyDestinations, trace: @escaping (String) -> Void) {
         self.original = original
         self.rules = rules
+        prefix = Opening(names: Parakeet.apps() + Array(rules.sites.keys))
         self.trace = trace
     }
 
@@ -76,6 +77,16 @@ final class EarlyOpen {
         for _ in 0..<25 where !original.isActive && !touched && !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(20))
         }
+    }
+
+    /// A compound command outside the local planner can still agree on its first step.
+    func continuing(_ request: String) async -> NSRunningApplication? {
+        guard let target, target.url == nil,
+              let match = Heard.words(request).wholeMatch(of: /(?:open|launch|switch to|bring up|go to) (.+?) (?:and|then) .+/),
+              match.1 == target.name, let running = await launch?.value,
+              running.isActive, !touched, running.bundleIdentifier == target.id else { return nil }
+        trace("early agreed: \(target.name), continuing in opened app")
+        return running
     }
 
     func reconcile(_ plan: Plan) async throws -> Plan {

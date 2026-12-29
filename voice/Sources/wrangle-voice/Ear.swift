@@ -374,6 +374,7 @@ final class Ear {
                     for event in sentences.feed(speech, probability: probability, at: chunkAt) {
                         switch event {
                         case .started:
+                            if let prior = follow, chunkAt - prior.end >= .milliseconds(512) { follow = nil }
                             lastGuess = .now
                             self.speaking = true
                             self.started()
@@ -424,7 +425,8 @@ final class Ear {
         pause = pauses
         early.begin(pauses) { [weak self] in
             guard let self, let text = await recognize(samples), !Task.isCancelled else { return nil }
-            paused(text)
+            // A fragment such as “and write hello” must not go to an agent preview by itself.
+            if follow == nil { paused(text) }
             return text
         }
     }
@@ -466,7 +468,11 @@ final class Ear {
             // Keep preflight in transcript order. No head start for the next sentence until the device is known.
             var result = heard(text)
             if let prior, result.speech - prior.end < .milliseconds(512) {
-                result = heard(Continuation.after(prior.text, text))
+                let joined = Continuation.after(prior.text, text)
+                result = heard(joined)
+                if joined != text, Continuation.remainder(joined, after: prior.text) != nil {
+                    result.following = prior.text
+                }
             }
             await sentence(result)
             guard self.generation == generation else { return }

@@ -154,7 +154,7 @@ module Wrangle
       when /\A(scroll (?:down|up)) in ([\p{L}\p{N} _-]+?)([,.]| then | and |\z)(.*)\z/i
         move, app, join, rest = Regexp.last_match.captures
         "open #{app} then #{move}#{join}#{rest}"
-      when /\Aopen [\p{L}\p{N} _-]+, no, ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
+      when /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
         "open #{Regexp.last_match(1)}"
       else words
       end

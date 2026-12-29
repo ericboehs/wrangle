@@ -25,6 +25,8 @@ final class App: NSObject {
     private let earlyOpen: Bool
     private var utterances = [EarlyOpen?]()
     private weak var actingOpening: EarlyOpen?
+    private var continuation: (words: String, previous: String)?
+    private var completedOpening: (number: Int, words: String, app: NSRunningApplication)?
     private var opening: EarlyOpen? { utterances.last ?? nil }
     private var canStartEarly: Bool {
         session.phase == .listening && !session.asked && !session.micBusy && !ear.muted && ear.checkedForCall
@@ -311,6 +313,8 @@ final class App: NSObject {
             guard let self else { return }
             for case let item? in utterances where item.opened { Task { await item.restore() } }
             utterances.removeAll()
+            continuation = nil
+            completedOpening = nil
         }
         ear.started = { [weak self] in
             guard let self else { return }
@@ -493,6 +497,9 @@ final class App: NSObject {
         if heard.words.isEmpty, before == .working(.agent), let note = Hearing.shared.take() {
             appNote = note
             apply(session.userInput())
+        }
+        if let previous = heard.following, session.question == nil, reply == nil {
+            continuation = (heard.words, previous)
         }
         let effects = session.heard(heard, sound: sound, device: reply)
         attempts = 0
@@ -766,7 +773,18 @@ final class App: NSObject {
 
     // MARK: Requests
 
-    private func act(_ request: String, answering: Bool, number: Int, early: EarlyOpen?) async {
+    private func act(_ spoken: String, answering: Bool, number: Int, early: EarlyOpen?) async {
+        let follow = continuation
+        continuation = nil
+        let completed = completedOpening
+        completedOpening = nil
+        var request = spoken
+        var continuedIn: NSRunningApplication?
+        if !answering, let follow, follow.words == Heard.words(spoken), let completed, completed.number == number - 1,
+           completed.words == Heard.words(follow.previous), let rest = Continuation.remainder(spoken, after: follow.previous) {
+            request = rest
+            continuedIn = completed.app
+        }
         defer { if number == current { discardThought() } }
         overlay.clear()
         panel.show(.working, request)
@@ -774,6 +792,7 @@ final class App: NSObject {
         await leaving?.value
         do {
             try Task.checkCancellation()
+            if let continuedIn, !continuedIn.isActive { throw Problem("The opened app is no longer in front.") }
             if let early, case let .success(saved)? = kept,
                Replay.command(request, kept: saved) != nil || saved.routine(named: request) != nil {
                 await early.restore()
@@ -792,7 +811,7 @@ final class App: NSObject {
             }
             try Task.checkCancellation()
             // Settled now, for every sentence, and named in any question: the run happens there, or not at all.
-            let front = early?.original ?? NSWorkspace.shared.frontmostApplication
+            let front = continuedIn ?? early?.original ?? NSWorkspace.shared.frontmostApplication
             guard let app = front?.localizedName, !app.isEmpty else {
                 throw Problem("Cannot tell which app is in front.")
             }
@@ -806,15 +825,20 @@ final class App: NSObject {
             if known != nil { trace("planned in the pause") }
             let (batch, status) = if let known { (known.output, known.status) } else { try await invoke(preview(request, app)) }
             try Task.checkCancellation()
-            if status != 0, let early {
+            let ongoing = status == 2 ? await early?.continuing(request) : nil
+            if status != 0, ongoing == nil, let early {
                 await early.restore()
                 guard early.original.isActive else { throw Problem("The original app is no longer in front.") }
                 try Task.checkCancellation()
             }
-            if status == 2, !answering, !dry, !mouse, let front,
+            if status == 2, ongoing == nil, !answering, !dry, !mouse, let front,
                let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
                try await press(click, pid: front.processIdentifier, number: number) { return }
             if status == 2, agent != nil, !dry {
+                let destination = ongoing ?? continuedIn
+                if let destination, !destination.isActive { throw Problem("The opened app is no longer in front.") }
+                let app = destination?.localizedName ?? app
+                let request = destination == nil ? request : Continuation.agentRequest(spoken, opened: app)
                 if direct, session.delegate() {
                     startAgent(request, app: app, number: number)
                     return
@@ -996,6 +1020,10 @@ final class App: NSObject {
                 return .finished
             }
             let front = NSWorkspace.shared.frontmostApplication
+            if let name = plan.firstOpening?.app, let front, front.localizedName?.lowercased() == name.lowercased(),
+               plan.shortPause, number == current {
+                completedOpening = (number, Heard.words(plan.request), front)
+            }
             let end = ReplayEnd(app: front?.localizedName ?? plan.app,
                                 bundle: front?.bundleIdentifier ?? plan.bundle, site: "")
             let endSiteTask = FrontSiteRead.start()

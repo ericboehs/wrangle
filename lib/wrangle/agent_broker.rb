@@ -164,7 +164,7 @@ module Wrangle
       name = clause[/\A(?:open|launch|switch to|go to) ([\p{L}\d .-]{1,60})\z/i, 1]
       return "opened #{name}" if !step["url"] && name&.casecmp?(step["app"])
 
-      address = clause[%r{\A(?:open|go to) (https?://[a-z0-9./_-]+)\z}i, 1]
+      address = clause[%r{\A(?:open|go to) (https?://[a-z0-9.-]+(?::\d{1,5})?(?:/[a-z0-9./_-]*)?)\z}i, 1]
       "the address is in the browser" if address && address == step["url"] && !step["app"]
     end
 

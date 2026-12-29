@@ -59,8 +59,9 @@ class AgentResultTest < Minitest::Test
   end
 
   def test_address
-    url = "https://example.com/a"
-    assert_equal "The address is in the browser.", complete("open #{url}", { action: "open", url: })
+    %w[https://example.com/a http://127.0.0.1:18838/a].each do |url|
+      assert_equal "The address is in the browser.", complete("open #{url}", { action: "open", url: })
+    end
   end
 
   def test_open_and_click

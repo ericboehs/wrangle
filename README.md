@@ -949,10 +949,10 @@ required model stops the agent instead of sending the conversation elsewhere.
 
 **Finishing an order.** On a final act, Wrangle can report a simple order itself when every step matches
 your words and the Mac tool saw its effect: the named app came forward, the exact address appeared, a
-named click had a visible effect, the view moved on a scroll, the player showed the requested state, or
-literal text was appended to the focused field. A click does not prove what the page did with it. Key
-shortcuts (including changing tabs), descriptions, writing, questions, corrections, confirmations and
-unverified or incomplete orders leave the answer to the model.
+named click had a visible effect, the player showed the requested state, or literal text was appended to
+the focused field. An address does not prove that the page loaded. A click does not prove what the page did
+with it. Scrolling, key shortcuts (including changing tabs), descriptions, writing, questions, corrections,
+confirmations, repaired saved tasks and unverified or incomplete orders leave the answer to the model.
 
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the

@@ -41,6 +41,16 @@ final class NamesFirstTests: XCTestCase {
         try tree.certain(query, loaded: { _ in true }).get()
     }
 
+    func testPageDialogExcludesEvenBackgroundWordsMissingFromAccessibility() throws {
+        for role in ["AXApplicationDialog", "AXApplicationAlertDialog"] {
+            let dialog = Item("AXGroup", subrole: role, holds: [link("Details")])
+            let tree = walk(page([link("News"), dialog]))
+            XCTAssertEqual(why("News", tree), .pageDialog)
+            XCTAssertEqual(why("Invisible", tree), .pageDialog)
+            XCTAssertNoThrow(try target("Details", tree))
+        }
+    }
+
     // MARK: The tree
 
     func testTheOnlyLinkThatHasTheWordsIsCertain() throws {

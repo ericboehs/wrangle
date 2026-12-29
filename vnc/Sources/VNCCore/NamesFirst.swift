@@ -25,6 +25,7 @@ public enum NamesDecline: String, Error, Equatable, Sendable {
     case size = "too large or too small"
     case risky = "it says more that is risky"
     case covered = "something else is at its middle"
+    case pageDialog = "a page dialog is open; choose something inside it"
     case noPicture = "no picture of it"
     case unread = "its text could not be read for sure"
     case otherWords = "it shows other words"
@@ -51,6 +52,16 @@ public struct NamedTarget: Equatable, Sendable {
 }
 
 extension NamedTree {
+    /// WebKit can omit the entire background of a modal dialog from the tree,
+    /// even though its words are still readable in the picture.
+    public var pageDialogs: [Int] {
+        nodes.indices.filter { index in
+            let node = nodes[index]
+            return node.shown != nil && FocusGuard.dialogSubroles.contains(node.subrole)
+                && ancestors(of: index).contains { nodes[$0].role == "AXWebArea" }
+        }
+    }
+
     /// Ordinary controls. A lone text label has a narrower rule below.
     static let clicked = pressed.union(["AXPopUpButton", "AXMenuButton"])
 
@@ -119,14 +130,16 @@ extension NamedTree {
         let shown = nodes.indices.filter { nodes[$0].shown != nil }
         guard !awaitsPage, shown.allSatisfy({ nodes[$0].role != "AXWebArea" || loaded($0) }) else { return .failure(.loading) }
         guard !shown.contains(where: { nodes[$0].role == "AXMenu" }) else { return .failure(.menu) }
+        let dialogs = pageDialogs
         let index: Int
         switch choose(query, strict: false) {
         case .found(let found): index = found
         case .several: return .failure(.several)
-        case .none: return .failure(.noName)
+        case .none: return .failure(dialogs.isEmpty ? .noName : .pageDialog)
         case .refused: return .failure(candidates(query).off ? .disabled : .risky)
         }
         let path = [index] + ancestors(of: index)
+        guard dialogs.allSatisfy(path.contains) else { return .failure(.pageDialog) }
         let nearest = path.first(where: isOther)
         let control: Int
         let label = nearest.map { Self.rows.contains(nodes[$0].role) } ?? true

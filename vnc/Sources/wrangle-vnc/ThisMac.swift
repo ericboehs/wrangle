@@ -1122,7 +1122,9 @@ enum ThisMac {
             guard !hasArrived else { throw changed }
             NamedElements.picked = nil
             onScreen = []
-            if WebReach.scrolled != nil { throw VNCTransportError("\(why.rawValue); nothing was clicked") }
+            if WebReach.scrolled != nil || why == .covered || why == .pageDialog {
+                throw VNCTransportError("\(why.rawValue); nothing was clicked")
+            }
             lap("not by name as \(why.rawValue)")
             if why == .offscreen { certainName = query }
             if why == .portrait, WebReach.scrolled == nil, menuWindows().isEmpty,
@@ -1659,6 +1661,10 @@ enum ThisMac {
         case .click:
             guard let target else { break }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            if case .click(.says(let words), _, _) = step.action, close == nil, SystemDialogs.root == nil,
+                picturedMenus.isEmpty, Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
+                try NamedElements.checkPage(words, at: point, in: AXUIElementCreateApplication(expected), display: display)
+            }
             reasons += try namedReasons(at: point)
             reasons += try SystemDialogs.clickReasons(
                 at: point, lines: linesAt(target), front: expected, agent: strict,

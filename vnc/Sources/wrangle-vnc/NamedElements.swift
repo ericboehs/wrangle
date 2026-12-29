@@ -251,8 +251,26 @@ enum NamedElements {
                                texts: tree.texts(of: target.index), target: target, beside: beside, neighbours: tree.neighbours(of: target))
             if let scroll = WebReach.scrolled, !scroll.matches(found) { return .failure(.changed) }
             guard let hit = ThisMac.hitElement(at: target.point), isReached(found, by: hit, display: display)
-            else { return .failure(target.requiresWhole ? .contested : .covered) }
+            else { return .failure(.covered) }
             return .success(found)
+        }
+    }
+
+    /// OCR can see through a cover. It must not overrule a known control at
+    /// this position, nor choose the background of a web dialog.
+    static func checkPage(_ words: String, at point: CGPoint, in app: AXUIElement, display: CGRect) throws {
+        guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { throw NamesDecline.unreadable }
+        let (tree, elements) = walk([window], display: display, query: words)
+        let hit = ThisMac.hitElement(at: point)
+        for dialog in tree.pageDialogs {
+            guard let hit, climbs(from: hit, to: elements[dialog]), tree.nodes[dialog].shown?.contains(point) == true else {
+                throw VNCTransportError("\(NamesDecline.pageDialog.rawValue); nothing was clicked")
+            }
+        }
+        if case .found(let index) = tree.choose(words, strict: ThisMac.strict), let control = tree.control(of: index),
+            tree.nodes[control].shown?.contains(point) == true, inPage(elements[control]),
+            hit.map({ climbs(from: $0, to: elements[control]) }) != true {
+            throw VNCTransportError("\(NamesDecline.covered.rawValue); nothing was clicked")
         }
     }
 

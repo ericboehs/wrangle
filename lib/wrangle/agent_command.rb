@@ -245,7 +245,7 @@ module Wrangle
       dispatch
       _, status = Process.wait2(@pid)
       @pid = nil
-      return failed(@failure || "pi failed") if @failure || !(status.success? || @settled)
+      return pi_failed if @failure || !(status.success? || @settled)
 
       answer
     ensure

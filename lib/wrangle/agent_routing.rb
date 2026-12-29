@@ -177,13 +177,20 @@ module Wrangle
       elsif target && fallback?
         fallback
       else
-        raise DriverError, "The required agent model is unavailable. Nothing else was sent."
+        raise DriverError, "Cannot use agent model #{target || @usual}. Nothing else was sent."
       end
       release_messages
     end
 
+    def pi_failed = failed(@failure || model_failure || "pi failed")
+
+    def model_failure
+      name = @restricted || @override
+      "Could not use agent model #{name}." if name
+    end
+
     def fallback?
-      !@restricted && @usual && @default && @usual != @default && @acts.zero? && @run.ran.empty? &&
+      !@override && !@restricted && @usual && @default && @usual != @default && @acts.zero? && @run.ran.empty? &&
         @corrections.zero? && !@repaired && !@held && !@asked && working?
     end
 
@@ -199,6 +206,7 @@ module Wrangle
         @message = nil
         return to_pi(@original_prompt)
       end
+      @failure ||= model_failure if @message&.dig("stopReason") == "error"
       super
     end
 
@@ -212,9 +220,12 @@ module Wrangle
     def pi_event(data)
       return model_response(data) if @switch && data["type"] == "response" && data["id"] == @switch.first
 
-      if data["type"] == "response" && data["command"] == "prompt" && !data["success"] && fallback?
-        fallback
-        return to_pi(@original_prompt)
+      if data["type"] == "response" && data["command"] == "prompt" && !data["success"]
+        if fallback?
+          fallback
+          return to_pi(@original_prompt)
+        end
+        @failure ||= model_failure
       end
 
       super

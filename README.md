@@ -942,9 +942,11 @@ embedded frames can show other sites, and the picture may include other windows 
 Use an app rule for the entire browser if those matter. Wrangle checks each picture’s source before and after
 capture and again after reading icon names. It withholds the picture and associated text if those readings
 change or it cannot identify the source. On an unreadable page, `unknown_site` gets the request and
-conversation, but not that page’s picture, labels or icons. Without routing rules no address is needed
+conversation, but not that page’s picture, labels or icons. Without `unknown_site` no address is needed
 for a picture. A named rule can take over from `unknown_site`, not vice versa.
-`--agent-model provider/id` changes only the usual choice. If that model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
+`--agent-model` changes only the usual choice. With no rules or model in the file, pi resolves the name as
+usual. Otherwise give an exact `provider/id`. Wrangle never falls back from an explicit override. If the
+file’s usual model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
 sticks for the rest of the conversation, even after leaving the app or page. A conflicting rule or unavailable
 required model stops the agent instead of sending the conversation elsewhere.
 

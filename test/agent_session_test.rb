@@ -190,11 +190,35 @@ class AgentSessionTest < Minitest::Test
     refute_includes prompt, "nothing you answer can be replied to"
     assert_includes prompt, "compose and type text"
     assert_equal "screen,act,draw", args[args.index("--tools") + 1]
-    assert_equal ["model"], File.readlines("#{@fake}.models", chomp: true)
+    assert_equal "test/model", args[args.index("--model") + 1]
   end
 
   def configure(agent)
     File.write(File.join(@env.fetch("WRANGLE_HOME"), "voice.json"), JSON.generate(agent:), perm: 0o600)
+  end
+
+  def test_cli_keeps_pi_aliases_and_names_a_failed_selection
+    replies, = session({ type: "request", text: "outage", app: "Notes" }, args: %w[--model Sample/ShOrt])
+    args = JSON.parse(File.read("#{@fake}.args"))
+    assert_includes args, "Sample/ShOrt"
+    assert_includes replies.first["text"], "Sample/ShOrt"
+    assert_equal 1, types.count("prompt")
+  end
+
+  def test_missing_override_never_uses_default
+    configure(model: "sample/fast")
+    replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--model sample/missing])
+    assert_equal "failed", replies.first["type"]
+    assert_includes replies.first["text"], "sample/missing"
+    refute_includes types, "prompt"
+  end
+
+  def test_rules_require_a_qualified_override
+    configure(rules: [{ words: ["orchid"], model: "sample/private" }])
+    replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--model Short])
+    assert_equal "failed", replies.first["type"]
+    assert_includes replies.first["text"], "Short"
+    refute_path_exists "#{@fake}.seen"
   end
 
   def test_routing_before_prompt_is_sticky_even_with_an_override

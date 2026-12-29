@@ -45,12 +45,7 @@ module Wrangle
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
       @models = AgentModels.load
-      @usual = model == true ? @models.model : model
-      # Keep pi's own resolution for short CLI model aliases.
-      if @usual && !@usual.include?("/")
-        alias_name = @usual
-        @usual = nil
-      end
+      alias_name = choose_model(model == true ? nil : model)
       # Nothing of Wrangle is read again later, when it may have changed.
       Wrangle.eager_load if Sealed.on?
       Sealed.unchanged!
@@ -103,7 +98,7 @@ module Wrangle
       if !@pi_started && !@saw_event && @pi_problem
         failed(@pi_problem) || 5
       else
-        @request ? failed(@failure || "The agent stopped") : status
+        @request ? failed(@failure || model_failure || "The agent stopped") : status
       end
     ensure
       clean_up(threads, traps)

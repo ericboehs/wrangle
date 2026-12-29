@@ -105,10 +105,18 @@ module Wrangle
       extend AgentRouting
 
       @acts = @corrections = 0
-      model = override || @models.model
-      return model unless (@models.restricted? || @models.model) && model&.include?("/")
+      choose_model(override)
+    end
 
-      @usual = model
+    def choose_model(override)
+      @override = override
+      return override unless @models.restricted? || @models.model
+
+      if override && !AgentModels::MODEL.match?(override)
+        raise DriverError, "Cannot use #{override} with voice.json. Give the full provider/model name."
+      end
+
+      @usual = override || @models.model
       nil
     end
   end

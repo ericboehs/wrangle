@@ -1,0 +1,45 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "wrangle/instant"
+require "wrangle/agent_guard"
+
+class AddressPhraseTest < Minitest::Test
+  def here(words) = Wrangle::Instant.new(here: true).steps(words)
+
+  def test_address_is_one_local_step
+    ["Okay, go to the URL bar and just type hacky, H-A-C-K-I.", "type hacki in the address bar",
+     "please type H-A-C-K-I in the URL bar", "type hacky in the address bar, H-A-C-K-I"].each do |words|
+      assert_equal [{ "action" => "address", "text" => "hacki" }], here(words)
+    end
+    assert_equal [{ "action" => "address", "text" => "Mixed Case", "enter" => true }],
+                 here("type Mixed Case in the address bar and press enter")
+    ["go to", "open", "focus"].each do |verb|
+      assert_equal [{ "action" => "address" }], here("#{verb} the address bar, please.")
+    end
+  end
+
+  def test_bad_address_never_falls_back_to_plain_typing
+    ["JaVaScript:alert(1)", "data:text/plain,hello", "file:///tmp/a", "a\nb", "java script:foo"].each do |bad|
+      assert_raises(Wrangle::Instant::Never) { here("type #{bad} in the address bar") }
+    end
+    assert_raises(Wrangle::Instant::Never) { here("go to the URL bar and type cats then click Save") }
+    assert_equal "type", here('type "in the address bar"').first["action"]
+  end
+
+  def test_the_agent_can_open_a_named_site_but_not_type_in_the_bar
+    guard = Wrangle::AgentGuard.new(front: "Safari", run: nil, spoken: "Open Hacker News")
+    assert_equal "https://news.ycombinator.com", guard.checked("open Hacker News").first.step["url"]
+    error = assert_raises(Wrangle::AgentGuard::Refused) { guard.checked("type cats in the URL bar") }
+    assert_includes error.message, "type WORDS in the address bar"
+  end
+
+  def test_site_names
+    Wrangle::AgentGuard::SITES.each do |name, hosts|
+      assert_equal [{ "action" => "open", "url" => "https://#{hosts.first}" }], here("open #{name.upcase}")
+    end
+    assert_equal "https://news.ycombinator.com", here("Open Hacker News.").first["url"]
+    assert_equal "News", here("open News").first["app"]
+    assert_equal "Amazon", here("launch Amazon").first["app"]
+  end
+end

@@ -74,7 +74,9 @@ module Wrangle
     # A site said by name alone. Any other must be said as name plus ending, such as "example.org".
     SITES = { "github" => ["github.com"], "gitlab" => ["gitlab.com"], "google" => ["google.com"],
               "youtube" => ["youtube.com"], "wikipedia" => ["wikipedia.org"], "apple" => ["apple.com"],
-              "amazon" => ["amazon.com"], "reddit" => ["reddit.com"], "bbc" => ["bbc.co.uk", "bbc.com"] }.freeze
+              "amazon" => ["amazon.com"], "reddit" => ["reddit.com"], "bbc" => ["bbc.co.uk", "bbc.com"],
+              "hacker news" => ["news.ycombinator.com"], "stack overflow" => ["stackoverflow.com"],
+              "internet archive" => ["archive.org"], "openstreetmap" => ["openstreetmap.org"] }.freeze
     # Return and newlines are refused everywhere else: in a browser, a chat or a web app they send.
     RETURN_OK = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"].freeze
     # Generic buttons (OK, Yes, Continue, Confirm, Accept, Agree, Approve) are not here: the Mac tool reads the
@@ -306,6 +308,7 @@ module Wrangle
       when "click", "choose" then check_target(step, app, bundle)
       when "key" then check_key(step["key"], app, bundle)
       when "type" then check_typing(step["text"], app, bundle)
+      when "address" then refuse("only a direct voice command can do that: say ‘type WORDS in the address bar’")
       when "open" then check_open(step)
       # Playback only acts on a verified YouTube player or running music app, without changing the front app.
       when "wheel", "select", "place", "play", "pause", "seek", "mute", "unmute", "volume" then nil

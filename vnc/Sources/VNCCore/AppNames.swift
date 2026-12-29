@@ -49,7 +49,8 @@ public enum AppNames {
 
     /// For a name heard that no app has (`match` comes first): the app that sounds like it.
     public static func bySound(_ heard: String, in apps: [NamedApp], identity: (NamedApp) -> String = { $0.path }) -> Heard {
-        guard SoundMatch.harmless(heard) else { return .near([]) }
+        // Common controls that sound like installed apps (Cancel / Console, Skip / Skype).
+        guard !["cancel", "skip", "settings", "inbox"].contains(key(heard)), SoundMatch.harmless(heard) else { return .near([]) }
         var found: [(app: NamedApp, identity: String, score: Double)] = []
         for (name, score) in SoundMatch.ranked(heard, among: apps.map(\.name)) {
             // Two apps may have one name, and one app two.
@@ -59,7 +60,7 @@ public enum AppNames {
             }
         }
         guard let best = found.first, best.score >= SoundMatch.clear,
-            found.count == 1 || best.score - found[1].score >= SoundMatch.ahead,
+            found.count == 1 || (found[1].score < SoundMatch.clear && best.score - found[1].score >= SoundMatch.ahead),
             SoundMatch.mayBeApp(heard, best.app.name),
             SoundMatch.same(heard, best.app.name), SoundMatch.harmless(best.app.name)
         else { return .near(found.prefix(SoundMatch.mostLikely).map(\.app.name)) }

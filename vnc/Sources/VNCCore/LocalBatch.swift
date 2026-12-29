@@ -4,6 +4,7 @@ import Foundation
 /// an app or a web address, which a Mac can do itself without a launcher.
 public enum LocalPart: Equatable, Sendable {
     case openApp(String)
+    case address(String?, enter: Bool)
     /// In the browser named, or else the default one.
     case openURL(URL, in: String? = nil)
     case hideApp(String)
@@ -127,6 +128,18 @@ public enum LocalBatch {
             pending = []
         }
         for (index, item) in list.enumerated() {
+            if item["action"] as? String == "address" {
+                guard !guarded, list.count == 1 else { throw VNCUsageError("address takes one direct local command") }
+                if item.count == 1 { return [.address(nil, enter: false)] }
+                let enter = item["enter"] as? NSNumber
+                guard let text = item["text"] as? String, item.count == (enter == nil ? 2 : 3),
+                    enter == nil || (CFGetTypeID(enter!) == CFBooleanGetTypeID() && enter == true),
+                    !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.union(.newlines).contains($0) }),
+                    !text.allSatisfy(\.isWhitespace),
+                    !text.filter({ !$0.isWhitespace }).contains(/(?i)^(?!https?:\/\/)[a-z][a-z0-9+.\-]*:/)
+                else { throw VNCUsageError("address takes literal text without special URL schemes") }
+                return [.address(text, enter: enter != nil)]
+            }
             if item["action"] as? String == "choose" {
                 guard list.count == 1, item.count == 3, let menu = item["menu"] as? String, let title = item["says"] as? String,
                       let choice = MenuChoice(menu: menu, item: title) else {

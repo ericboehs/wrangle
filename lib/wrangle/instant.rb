@@ -120,7 +120,11 @@ module Wrangle
       request = request.to_s.dup.force_encoding(Encoding::UTF_8)
       raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
 
-      parts = split(without_lead_in(request.strip))
+      words = without_lead_in(request.strip)
+      bar = AddressPhrase.step(words) if @here && @mac
+      return [bar] if bar
+
+      parts = split(words)
       raise NotUnderstood, "nothing to do" if parts.empty?
 
       @now = @front
@@ -318,7 +322,15 @@ module Wrangle
       [{ "action" => "hide", "app" => target }] if target.match?(APP)
     end
 
+    def named_site(part)
+      name = part[/\Aopen\s+(.+)\z/i, 1] if @here && @mac
+      AgentGuard::SITES[name.downcase]&.first if name
+    end
+
     def opened(part)
+      host = named_site(part)
+      return opened_here(host) if host
+
       place = address(part[OPEN, 1]) if @here
       return opened_here(*place) if place
 

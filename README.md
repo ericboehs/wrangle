@@ -848,6 +848,17 @@ it asks first when the clipboard is marked secret (as password managers mark it)
 never pastes into a password field. Return after a paste is asked about. Only the kinds of data on the clipboard are
 looked at, never what it holds. Selecting never presses on anything that can be clicked, or on a table row or cell.
 
+**Use the browser’s own suggestions.** With Safari in front, say “focus the address bar”, “type green in the URL bar”
+or “go to the address bar and just type green, G-R-E-E-N”. A final spelling wins, even if it disagrees. This is a
+single local command, also available with `wrangle do --front` (put the request before `--front`). It replaces only
+the address field, without the clipboard, and leaves the suggestions up. Say “press enter” when ready, or end the
+request with “and press enter”. If the browser completes the address differently, check it and press Enter yourself.
+Wrangle requires a recognized browser and a verified toolbar field in the front window. It refuses special URL schemes
+and never lets the agent type there.
+
+**Sites by name.** “Open Hacker News” opens `https://news.ycombinator.com` in the default browser. Other names include
+Wikipedia, YouTube, GitHub, Stack Overflow, Internet Archive and OpenStreetMap. Say “launch” for an app of the same name.
+
 **A name heard as other words.** When a spoken “click …” is the whole request and its words are nowhere on the screen, in
 a control's name neither, they are compared by sound with the names of the controls there. If exactly one is a clear
 match it is clicked, with every usual check before a click, and the card says so: `Heard “rows”, clicked “Rose”`. Two
@@ -865,11 +876,11 @@ or if the text cannot be read, the click goes there by the mouse as before. That
 looking again, so words that only come up a moment later no longer win over a name that sounds like them. In any doubt
 the mouse way does it all, those two seconds included.
 
-The same holds for an app. When the whole spoken request opens, switches to or hides one and no app has that name, the
-name is compared by sound with your installed and running apps: `Heard “Botswana”, opened “Botsun”`. An app that has the
-name always wins. If two sound alike, or none is close enough, nothing opens and you are told which come near: `there is
-no app named "Boston"; near it: "Botsun"`. The app you meant may not
-be installed, so a short name must sound the same (“Box” never opens Books), and the names of some other apps are left out.
+For a spoken “open …”, a whole control name found in a quick accessibility read of the front window takes precedence
+over guessing. That read can miss controls. With no exact app or site, installed and running apps and named sites compete
+by sound: `Heard “Hacky News”, opened “Hacker News”`. Switching and hiding are for apps. Blocked apps and password stores
+never open by sound. With no clear winner Voice can still try the words on screen. The app you meant may not be installed,
+so a short name must sound the same (“Box” never opens Books), and the names of some other apps are left out.
 A real app with an almost identical name could still be taken for one you have.
 
 **A “click” heard as another word.** “Click Study Bible” may come out as “Collect Study Bible”. When no command begins like

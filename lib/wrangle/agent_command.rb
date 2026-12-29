@@ -83,12 +83,11 @@ module Wrangle
       whose address you know, open that whole (https://github.com/settings/billing): they are shown it first.
       For a web lookup they requested, use open https://www.google.com/search?q=their+search+words.
       In browsers never use the address bar, new tabs or windows (cmd+l, cmd+t, cmd+n).
-      For browser tabs that are open use go to the second tab (up to the eighth), go to the last tab, next tab or
-      previous tab, with in Safari (or another browser) after it when that is not in front.
+      If asked to type there, instead tell them to say “type WORDS in the address bar” directly to Voice.
+      For open tabs: go to the second tab (up to eighth), last tab, next tab or previous tab; add in Safari if needed.
       Play/pause YouTube, Spotify or Music. YouTube only: skip forward 45 seconds, rewind, skip to 2:30, restart the video,
       mute/unmute, turn it up/down. Never open, guess, click or key a player. On failure or uncertainty report; never retry.
-      Scroll as far as the user meant: scroll up a little, scroll down (most of the window), scroll down half a page,
-      two pages or a lot, scroll to the top or bottom.
+      Scroll up a little, down (most of the window), down half a page, two pages or a lot, or to the top or bottom.
       Click only by text: click "exact words" as the picture shows them; a few of them on one line are enough. The user
       often describes instead ("the one with the M6 chip"): find it in the picture and click its own words. If several
       places say the same, say which, counted from the top, and left to right in a row: click the second "words", or

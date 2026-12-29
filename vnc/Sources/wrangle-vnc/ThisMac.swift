@@ -107,6 +107,7 @@ enum ThisMac {
         var front = false
         var locate: String?
         var heard: String?
+        var destinations: Destinations?
         while let first = args.first {
             args.removeFirst()
             let (flag, inline) = WrangleVNC.splitOption(first)
@@ -125,7 +126,7 @@ enum ThisMac {
                 requireSite = args.removeFirst()
                 continue
             }
-            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard"].contains(flag), !args.isEmpty else {
+            guard ["--app", "--batch", "--shot", "--refuse-text", "--allow-ask", "--locate", "--owners", "--misheard", "--destinations"].contains(flag), !args.isEmpty else {
                 throw VNCUsageError(usage)
             }
             let value = args.removeFirst()
@@ -137,6 +138,7 @@ enum ThisMac {
             case "--batch": batch = value
             case "--locate": locate = value
             case "--misheard": heard = value
+            case "--destinations": destinations = try JSONDecoder().decode(Destinations.self, from: Data(value.utf8))
             default: shot = value
             }
         }
@@ -188,8 +190,14 @@ enum ThisMac {
             guard let click = MisheardClick(heard, clicks: lone) else { return LocalBatch.unfound }
             misheard = click
         }
-        if NamedElements.bySound, let name = LocalBatch.appToFind(parts[0]), let app = try heardApp(name, part: parts[0]) {
-            if case .hideApp = parts[0] { parts[0] = .hideApp(app.name) } else { parts[0] = .openApp(app.name) }
+        if NamedElements.bySound, let destinations, let name = LocalBatch.appToFind(parts[0]),
+            let match = try heardApp(name, part: parts[0], destinations: destinations) {
+            if case .hideApp = parts[0] { parts[0] = .hideApp(match.name) }
+            else if let url = destinations.site(match) { parts[0] = .openURL(url) }
+            else { parts[0] = .openApp(match.name) }
+        }
+        if case .address = parts[0], !(front || pinned) {
+            throw VNCUsageError("the address bar needs --front or --app NAME --require-front")
         }
         switch parts[0] {
         case .steps, .wheel, .select, .place, .playback, .seek, .seekTo, .videoSound, .choose:
@@ -234,9 +242,14 @@ enum ThisMac {
             inputSent = false
             if pinned { try checkFront() }
             switch part {
+            case .address(let text, let enter):
+                if expected == 0 { expected = frontmost() }
+                try await address(text, enter: enter)
+                print("address ok")
             case .openApp(let name): try await open(app: name, announced: name != app)
             case .openURL(let url, let browser):
                 let sure = try await open(url: url, in: browser)
+                if let soundedApp { sayHeard("opened", soundedApp.app.name) }
                 if !sure, index + 1 < parts.count {
                     WrangleVNC.output.err("the steps after opening the address were not done: another app may still come to the front")
                     if let shot { try await save(to: shot) }
@@ -363,15 +376,20 @@ enum ThisMac {
     private static func identity(_ app: NamedApp) -> String { Bundle(path: app.path)?.bundleIdentifier ?? app.path }
 
     /// With --by-sound: nil when an app has the name, else the one that sounds like it. Throws when that is not clear.
-    private static func heardApp(_ name: String, part: LocalPart) throws -> NamedApp? {
+    private static func heardApp(_ name: String, part: LocalPart, destinations: Destinations) throws -> NamedApp? {
         let running = regular()
         if case .hideApp = part, try find(name, among: running) != nil { return nil }
         guard try installedPath(of: name) == nil else { return nil }
         let there = running.compactMap { app in
             app.bundleURL.map { NamedApp(name: app.localizedName ?? "", path: $0.path) }
         }
-        switch AppNames.bySound(name, in: there + installed(), identity: identity) {
+        let apps = there + installed()
+        let sites = if case .openApp = part { destinations.names } else { [NamedApp]() }
+        switch AppNames.bySound(name, in: apps + sites, identity: identity) {
         case .clear(let app):
+            guard destinations.site(app) != nil || destinations.permits(app, aliases: apps, bundle: identity(app)) else {
+                throw VNCUsageError("That app cannot be opened or hidden by sound. Say its exact name.")
+            }
             soundedApp = (FocusGuard.quoteLine(name), app)
             return app
         case .near(let names):

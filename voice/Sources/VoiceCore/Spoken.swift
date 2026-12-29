@@ -3,6 +3,8 @@ import Foundation
 /// Writes a recognizer's punctuation and spelling the way `wrangle do` reads a request. Parakeet writes sentences:
 /// "Press Command-Shift-T.", "Double-click Save.", "Open GitHub dot com. Then hide Slack." Quoted text is kept as said.
 public func spoken(_ transcript: String) -> String {
+    // No rewriting “dot com” or key names inside literal address-bar text.
+    if transcript.contains(/(?i)\b(?:address|url)\s+bar\b/), transcript.contains(/(?i)\btype\b/) { return transcript }
     let rules: [(String, String)] = [
         (#"(?i)\b(double|right)-(click)\b"#, "$1 $2"),
         // "github dot com", at the end of a clause: an address, not words to type.

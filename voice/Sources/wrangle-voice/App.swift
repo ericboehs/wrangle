@@ -873,6 +873,16 @@ final class App: NSObject {
             let beforeSiteTask = dry ? nil : FrontSiteRead.start()
             let clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             unproven = nil
+            if plan.checksScreenNames, let front = NSWorkspace.shared.frontmostApplication,
+               front.localizedName == plan.app, front.bundleIdentifier == plan.bundle {
+                let groups = !ScreenNames.hasMessages(app: plan.app, bundle: plan.bundle)
+                let names = await NameWatch.now(front.processIdentifier, groups: groups)
+                try Task.checkCancellation()
+                if let click = plan.control(in: names) {
+                    try await clickInstead(click, of: plan, number: number)
+                    return .finished
+                }
+            }
             let (said, status) = try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
             let (output, ways) = Plan.traced(said)
             ways.forEach { trace($0) }

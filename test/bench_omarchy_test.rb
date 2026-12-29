@@ -25,11 +25,12 @@ class BenchOmarchyTest < Minitest::Test
   end
 
   def test_it_is_not_a_tart_vm
-    assert_predicate self, :omarchy?
+    assert omarchy?
     assert_nil vm
     ENV["WRANGLE_VM"] = "wrangle-bench"
 
-    refute_predicate self, :omarchy?
+    # Private here, which refute_predicate accepts only in newer Minitest versions.
+    refute omarchy?
     assert_equal "wrangle-bench", vm
   end
 

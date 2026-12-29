@@ -48,6 +48,8 @@ class SealedTest < Minitest::Test
 
   def test_a_change_after_the_start_is_noticed
     2.times { Wrangle::Sealed.unchanged! }
+    # The same size, so only the time tells, and Linux may stamp files by a clock tick of up to 10 ms.
+    sleep 0.02
     File.write(@tool, "evil")
     assert_raises(Wrangle::DriverError) { Wrangle::Sealed.unchanged! }
   end

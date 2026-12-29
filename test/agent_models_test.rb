@@ -24,7 +24,7 @@ class AgentModelsTest < Minitest::Test
   end
 
   def test_browser
-    front = %w[browser demo.browser]
+    front = ["browser", ""]
     %w[example.com app.example.com.].each { assert_equal "sample/private", @rules.match(front, "", site: _1) }
     %w[notexample.com example.com.other].each { assert_nil @rules.match(front, "", site: _1) }
     assert_equal "sample/unknown", @rules.match(front, "", site: "")
@@ -35,6 +35,15 @@ class AgentModelsTest < Minitest::Test
       Wrangle::AgentModels.new("agent" => { "rules" => [{ "model" => "sample/private", "sites" => ["example.com"] }] })
     end
     assert_includes error.message, "unknown_site"
+  end
+
+  def test_unrelated_apps_are_not_browsers
+    ["Zen Timer", "Arc Studio", "Dia Editor", "Chrome Remote Desktop"].each do |name|
+      refute Wrangle::AgentSite.browser?(name, "")
+      refute Wrangle::AgentSite.browser?(name, "com.google.ChromeRemoteDesktop")
+    end
+    refute Wrangle::AgentSite.browser?("Safari", "demo.editor")
+    assert Wrangle::AgentSite.browser?("Safari", "")
   end
 
   def test_browser_families
@@ -64,7 +73,7 @@ class AgentModelsTest < Minitest::Test
   def test_open_is_not_an_unreadable_site_and_a_known_rule_supersedes_unknown
     session = Wrangle::AgentSession.new
     session.instance_variable_set(:@models, @rules)
-    front = %w[Browser demo.browser]
+    front = ["Browser", ""]
     session.send(:route_for, front, "", site: :opening)
     assert_nil session.instance_variable_get(:@restricted)
     session.send(:route_for, front, "", site: "")

@@ -6,17 +6,20 @@ module Wrangle
   # The page host in front, from the Mac tool's `--front-site`. Only known browsers are asked.
   module AgentSite
     # Routing must cover variants too; do not grant them the guard's permission to open addresses.
-    EXTRA = %w[com.duckduckgo.macos.browser org.mozilla.nightly org.waterfox.waterfox
-               io.gitlab.librewolf-community.librewolf net.imput.helium com.pushplaylabs.sidekick].freeze
-    BROWSER_APPS = /\A(?:browser|safari|google\ chrome|chrome|chromium|firefox|microsoft\ edge|brave|arc|dia|
-                     vivaldi|opera|kagi|orion|zen|duckduckgo|waterfox|librewolf|helium|sidekick)(?:\s|$)/ix
+    EXTRA = %w[com.duckduckgo.macos.browser org.mozilla.nightly org.mozilla.firefoxdeveloperedition
+               org.waterfox.waterfox io.gitlab.librewolf-community.librewolf net.imput.helium
+               com.pushplaylabs.sidekick].freeze
+    BROWSER_APPS = /\A(?:browser|safari(?:\ technology\ preview)?|google\ chrome|chrome|chromium|firefox|
+                     microsoft\ edge|brave(?:\ browser)?|arc|dia|vivaldi|opera|kagi|orion|zen(?:\ browser)?|
+                     duckduckgo|waterfox|librewolf|helium|sidekick)\z/ix
 
     module_function
 
     def browser?(app, bundle)
-      return true if bundle.to_s.downcase.start_with?(*AgentGuard::BROWSERS, *EXTRA)
+      id = bundle.to_s.downcase
+      return BROWSER_APPS.match?(app.to_s.strip) if id.empty?
 
-      BROWSER_APPS.match?(app.to_s.strip)
+      (AgentGuard::BROWSERS + EXTRA).any? { id == _1 || id.start_with?("#{_1}.") }
     end
 
     # Retry only a live reading. Never replace a missing capture-time address with a later one.

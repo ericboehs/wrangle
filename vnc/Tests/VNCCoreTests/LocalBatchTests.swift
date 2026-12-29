@@ -3,6 +3,13 @@ import XCTest
 @testable import VNCCore
 
 final class LocalBatchTests: XCTestCase {
+    func testBrowserBundleBoundaries() {
+        XCTAssertTrue(Browsers.canReadSite("org.mozilla.firefoxdeveloperedition"))
+        XCTAssertTrue(Browsers.canReadSite("com.google.Chrome.beta"))
+        XCTAssertFalse(Browsers.canReadSite("com.google.ChromeRemoteDesktop"))
+        XCTAssertFalse(Browsers.canReadSite("com.apple.SafariHelper"))
+    }
+
     func testOnlyGuardedTypingCanAskAboutTab() throws {
         let batch = #"[{"action":"type","text":"a\t "}]"#
         XCTAssertThrowsError(try LocalBatch.parse(batch))

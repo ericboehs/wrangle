@@ -15,9 +15,10 @@ public enum Browsers {
     /// Routing is deliberately broader than the permission to open a URL (AgentSite in Ruby).
     public static func canReadSite(_ bundle: String?) -> Bool {
         guard let id = bundle?.lowercased() else { return false }
-        return known.contains(where: id.hasPrefix) || ["com.duckduckgo.macos.browser", "org.mozilla.nightly",
-            "org.waterfox.waterfox", "io.gitlab.librewolf-community.librewolf", "net.imput.helium",
-            "com.pushplaylabs.sidekick"].contains(where: id.hasPrefix)
+        func matches(_ family: String) -> Bool { id == family || id.hasPrefix(family + ".") }
+        return known.contains(where: matches) || ["com.duckduckgo.macos.browser", "org.mozilla.nightly",
+            "org.mozilla.firefoxdeveloperedition", "org.waterfox.waterfox", "io.gitlab.librewolf-community.librewolf",
+            "net.imput.helium", "com.pushplaylabs.sidekick"].contains(where: matches)
     }
 
     /// How long the app in front has to have been there before the address counts as opened in it, when the app that

@@ -71,6 +71,14 @@ class ReplayStepsTest < Minitest::Test
     assert_equal(%w[open click], steps.map { _1["action"] })
   end
 
+  def test_non_browser_before_an_unnamed_address_is_saved_and_replays_without_a_site
+    saved = check([ran(click("Blue"), app: "Arc Studio", bundle: "demo.studio", site: ""),
+                   ran({ "action" => "open", "url" => "https://example.org" }, app: "browser", bundle: "", site: "")])
+    routine = saved["routine"]
+    assert_equal(%w[open click open], routine["steps"].map { _1["step"]["action"] })
+    Wrangle::ReplaySteps.validate(routine)
+  end
+
   def test_an_open_with_an_address_drops_earlier_steps_in_that_browser_only
     steps = [
       ran(click("Two"), app: "Notes", bundle: "com.apple.Notes", site: ""),

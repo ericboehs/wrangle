@@ -35,18 +35,37 @@ public enum LookOnce {
         verwijderen wissen kopen verzenden versturen sturen betalen afmelden uitschrijven opzeggen
         """.split(whereSeparator: \.isWhitespace))
 
-    public static func harmless(_ words: [String], address: URL?, refused: NSRegularExpression?) -> Bool {
+    private static let ambiguous = "open copy post order run continue"
+
+    public static func harmless(_ words: [String], address: URL?, refused: NSRegularExpression?, neighbour: Bool = false) -> Bool {
         guard !FocusGuard.nonBlank(words).isEmpty else { return false }
         var labels = words + [words.joined(separator: " ")]
+        let titleCount = labels.count
         if let address {
-            guard ["http", "https"].contains(address.scheme?.lowercased() ?? ""), address.fragment != "",
+            guard ["http", "https"].contains(address.scheme?.lowercased() ?? ""), neighbour || address.fragment != "",
                 let decoded = address.absoluteString.removingPercentEncoding else { return false }
             labels += [decoded, decoded.replacingOccurrences(of: #"([a-z])([A-Z])"#, with: "$1 $2", options: .regularExpression)
                 .replacingOccurrences(of: #"[^\p{L}]+"#, with: " ", options: .regularExpression)]
         }
-        return labels.allSatisfy { label in
-            !label.lowercased().split(whereSeparator: { !$0.isLetter }).contains(where: careful.contains) && SoundMatch.harmless(label)
+        // Only navigation links get the prose exception. Keep short labels,
+        // leading imperatives and action endpoints careful. Never mask a
+        // configured refusal or change the confirmation rules.
+        return labels.enumerated().allSatisfy { index, label in
+            let tokens = label.lowercased().split(whereSeparator: { !$0.isLetter })
+            guard !tokens.contains(where: careful.contains) else { return false }
+            guard let address else { return SoundMatch.harmless(label) }
+            let prose = index >= titleCount
+                ? !["post", "order", "run"].contains(address.lastPathComponent.lowercased())
+                : tokens.count > 4 && !["post", "order", "run", "continue"].contains(tokens.first ?? "")
+            if !prose { return SoundMatch.harmless(label) }
+            return [true, false].allSatisfy { NamedTree.unsaid(ambiguous, in: [label], strict: $0) == nil }
         } && refused.map { FocusGuard.risky(labels, refused: $0) == nil } != false
+    }
+
+    public static func changedHost(intended: URL, before: URL?, after: URL?) -> String? {
+        guard let before, let after, before != after, let host = after.host,
+            host.lowercased() != intended.host?.lowercased(), !host.isEmpty else { return nil }
+        return host
     }
 
     public static func nearby(_ box: CGRect, _ other: CGRect) -> Bool {
@@ -94,11 +113,11 @@ extension NamedTree {
             }
             let words = texts(of: i)
             let url = node.role == "AXLink" ? address(i) : nil
-            if node.role == "AXLink" {
+            if node.role == "AXLink", i == target {
                 guard let url, let page = ancestors(of: i).first(where: { nodes[$0].role == "AXWebArea" }),
                     ClickPlace.leads(url, from: address(page)) else { return false }
             }
-            guard LookOnce.harmless(words, address: url, refused: refused) else { return false }
+            guard LookOnce.harmless(words, address: url, refused: refused, neighbour: i != target) else { return false }
         }
         return true
     }

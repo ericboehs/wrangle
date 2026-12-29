@@ -1094,7 +1094,8 @@ enum ThisMac {
     private static var onceWindow: ClickWindow?
     private static var ordinaryPage = false
     private static var oncePicture: Framebuffer?
-    private static var intendedLink: (element: AXUIElement, address: URL)?
+    private static var intendedLink: (element: AXUIElement, address: URL, before: URL?)?
+    private static var linkChanged = false
     private static var close: Close?
     private static var leadUntil: ContinuousClock.Instant?
     /// The whole screen right before the button of a web click goes down, and the picture before that one.
@@ -1412,7 +1413,9 @@ enum ThisMac {
 
     static func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        let result = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        if result == .cannotComplete { unansweredReads &+= 1 }
+        guard result == .success else { return nil }
         return value
     }
 
@@ -1493,6 +1496,7 @@ enum ThisMac {
     /// A slow or hung app must not stall a check: each accessibility call gives up after a moment, and a
     /// dialog read gives up after a wall-clock budget. Either reads as unreadable, which asks.
     private static var timeoutSet = false
+    private static var unansweredReads = 0
     private static var accessibilityLimit: Float?
     static func limitAccessibility() {
         guard !timeoutSet else { return }
@@ -2149,8 +2153,10 @@ enum ThisMac {
         precondition(!checkOnly, "--check-only never sends")
         inputSent = false
         ordinaryPage = false
+        NamedElements.pageCheck = nil
+        defer { NamedElements.pageCheck = nil }
         oncePicture = nil
-        defer { NamedElements.picked = nil; oncePicture = nil; intendedLink = nil }
+        defer { NamedElements.picked = nil; oncePicture = nil; intendedLink = nil; linkChanged = false }
         // Waited for here, so that nothing comes between the last check and the key.
         await overlayStarted()
         lap("overlay")
@@ -2279,6 +2285,13 @@ enum ThisMac {
             if agentClick && count == 1 { singleClickEffect = effect }
             lap("effect")
             if effect == false { remark = VNCBatchReport.nothingChanged }
+            if linkChanged, let intendedLink, frontmost() == expected,
+                let window = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedWindowAttribute)),
+                let host = LookOnce.changedHost(intended: intendedLink.address, before: intendedLink.before,
+                                                after: address(in: window).flatMap(URL.init(string:))) {
+                remark = "the link changed when the mouse arrived; it led to \(host). Say “go back” to return"
+                return
+            }
             // A redirect alone proves nothing. A different link with focus at the
             // landing point while the original link is still there is stronger evidence.
             if let intendedLink, frontmost() == expected,
@@ -2425,7 +2438,10 @@ enum ThisMac {
             }
             if ordinary {
                 let address = directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL }
-                if let address, let link = directLink(under) { intendedLink = (link, address) }
+                if let address, let link = directLink(under) {
+                    let page = ancestors(of: link, limit: 100)?.first { role($0) == "AXWebArea" }
+                    intendedLink = (link, address, page.flatMap { attribute($0, kAXURLAttribute) as? URL })
+                }
                 oncePicture = latest
                 let own = mouse.last
                 if pointer.leads { mouse.hide() }
@@ -2450,19 +2466,24 @@ enum ThisMac {
                     let previous = accessibilityLimit
                     limitAccessibility(to: 0.008)
                     defer { limitAccessibility(to: previous) }
-                    let hit = hitElement(at: point)
-                    if LookOnce.needsHover(answered: hit != nil, age: pictureAt.duration(to: .now)) { throw OldPicture() }
-                    if let hit {
-                        let hit = namedHit(hit)
-                        guard role(hit) == initial.role, controlTexts(of: hit) == initial.said,
-                            directLink(hit).flatMap({ attribute($0, kAXURLAttribute) as? URL }) == address else { throw changed }
+                    let failures = unansweredReads
+                    let hit = hitElement(at: point).map(namedHit)
+                    let currentRole = hit.flatMap(role)
+                    let names = controlTexts(of: hit)
+                    let destination = directLink(hit).flatMap { attribute($0, kAXURLAttribute) as? URL }
+                    let answered = currentRole != nil && failures == unansweredReads
+                    if LookOnce.needsHover(answered: answered, age: pictureAt.duration(to: .now)) { throw OldPicture() }
+                    if answered {
+                        guard currentRole == initial.role, names == initial.said, destination == address else { throw changed }
                     } else { lap("no hit") }
                     // Don't post a separate move: Safari can retarget the link
                     // in response before AX reports the new address. The down
                     // event itself brings the mouse; check the URL last.
                     if let intendedLink, numbered || named?.numberAddress != nil || words.allSatisfy(\.isNumber) {
                         lap("link check")
-                        guard attribute(intendedLink.element, kAXURLAttribute) as? URL == intendedLink.address else { throw changed }
+                        if let current = attribute(intendedLink.element, kAXURLAttribute) as? URL {
+                            guard current == intendedLink.address else { throw changed }
+                        } else { throw OldPicture() }
                         lap("link address")
                     }
                     return true
@@ -2992,7 +3013,16 @@ enum ThisMac {
                 mouse.put(at: point)
                 post(event)
                 held.mouse(right ? 1 : 0, down: type == .rightMouseDown || type == .leftMouseDown)
-                try await pause(0.02)
+                if type == .leftMouseDown, let intendedLink {
+                    // Observe during the existing pause. Nothing here can cancel mouse-up.
+                    try await pause(0.012)
+                    let previous = accessibilityLimit
+                    limitAccessibility(to: 0.008)
+                    let current = attribute(intendedLink.element, kAXURLAttribute) as? URL
+                    limitAccessibility(to: previous)
+                    linkChanged = current != nil && current != intendedLink.address
+                    try await pause(0.008)
+                } else { try await pause(0.02) }
             }
             markInputSent()
         }

@@ -262,6 +262,17 @@ enum NamedElements {
         }
     }
 
+    // Scoped to one click. Reuse the first walk only while the same real
+    // control still receives the hit; a backdrop or dialog needs a fresh walk.
+    struct PageCheck {
+        let window: AXUIElement
+        let hit: AXUIElement
+        let point: CGPoint
+        let words: String
+        let ordinary: Bool
+    }
+    static var pageCheck: PageCheck?
+
     /// OCR can see through a cover. It must not overrule a known control at
     /// this position, nor choose the background of a web dialog.
     static func checkPage(_ words: String, at point: CGPoint, in app: AXUIElement, display: CGRect,
@@ -270,9 +281,16 @@ enum NamedElements {
             VNCTransportError("\(reason.rawValue); nothing was clicked")
         }
         guard let window = element(copy(app, kAXFocusedWindowAttribute)) else { throw stop(.unreadable) }
+        var hit = ThisMac.hitElement(at: point)
+        if let pageCheck, pageCheck.point == point, pageCheck.words == words,
+            CFEqual(pageCheck.window, window), let hit, CFEqual(pageCheck.hit, hit) {
+            return pageCheck.ordinary
+        }
+        pageCheck = nil
         let (tree, elements) = walk([window], display: display, query: words)
-        let hit = ThisMac.hitElement(at: point)
+        hit = ThisMac.hitElement(at: point)
         let dialogs = tree.pageDialogs
+        let real = hit.map { tree.realPageHit(role: ThisMac.role($0), subrole: copy($0, kAXSubroleAttribute) as? String) } ?? false
         // A wrapped link can have an empty middle. Check the OCR point, including
         // when two controls have the same name and an ordinal picked one of them.
         let candidates: [Int]
@@ -281,22 +299,31 @@ enum NamedElements {
         case .several(let indices): candidates = indices
         default: candidates = tree.nodes.indices.filter { NamedTree.names(words, tree.nodes[$0]) }
         }
-        let controls = candidates.compactMap { tree.control(of: $0) }.filter {
+        let labels = candidates.filter { !dialogs.contains($0) && tree.nodes[$0].role != "AXWebArea" }
+        let controls = labels.compactMap { tree.control(of: $0) }.filter {
             tree.nodes[$0].shown?.contains(point) == true && inPage(elements[$0])
         }
         if !controls.isEmpty || !dialogs.isEmpty {
+            for _ in 0..<3 where hit == nil {
+                usleep(50_000)
+                hit = ThisMac.hitElement(at: point)
+            }
             guard let hit else { throw stop(.unreadable) }
             let reachesControl = controls.contains { climbs(from: hit, to: elements[$0]) }
             if !controls.isEmpty && !reachesControl { throw stop(.covered) }
             if !dialogs.isEmpty {
                 let inside = dialogs.contains { tree.nodes[$0].shown?.contains(point) == true && climbs(from: hit, to: elements[$0]) }
-                let reachesWords = reachesControl || candidates.contains {
+                let reachesWords = reachesControl || tree.realPageHit(role: ThisMac.role(hit), subrole: copy(hit, kAXSubroleAttribute) as? String) || labels.contains {
                     tree.nodes[$0].shown?.contains(point) == true && climbs(from: hit, to: elements[$0])
                 }
                 guard tree.dialogAllows(hitInside: inside, reachesWords: reachesWords) else { throw stop(.pageDialog) }
             }
         }
-        return tree.ordinary(at: point, refused: refused) { copy(elements[$0], kAXURLAttribute) as? URL }
+        let ordinary = tree.ordinary(at: point, refused: refused) { copy(elements[$0], kAXURLAttribute) as? URL }
+        if dialogs.isEmpty, real, let hit, !controls.isEmpty {
+            pageCheck = PageCheck(window: window, hit: hit, point: point, words: words, ordinary: ordinary)
+        }
+        return ordinary
     }
 
     /// Reads the picked element again: it must still be there, still have that name, and be what a click there

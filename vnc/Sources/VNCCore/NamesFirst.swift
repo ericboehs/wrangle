@@ -68,6 +68,13 @@ extension NamedTree {
         }
     }
 
+    /// A canvas or placeholder may have no matching AX name. A bare
+    /// document or dialog, however, can be answering for its backdrop.
+    public func realPageHit(role: String?, subrole: String?) -> Bool {
+        guard let role, !["", "AXUnknown", "AXWindow", "AXWebArea", "AXApplication"].contains(role) else { return false }
+        return !FocusGuard.dialogSubroles.contains(subrole ?? "")
+    }
+
     /// WebKit may prune the background of showModal() without exposing AXModal.
     /// In that case even the dialog itself can answer for its empty backdrop.
     public func dialogAllows(hitInside: Bool, reachesWords: Bool) -> Bool {

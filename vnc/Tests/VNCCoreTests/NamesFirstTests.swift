@@ -66,6 +66,38 @@ final class NamesFirstTests: XCTestCase {
         XCTAssertNoThrow(try target("Cookies", walk(page([cookie, chat]))))
     }
 
+    func testUnnamedControlsButNotBackdropsCanAnswerForDialogWords() {
+        let tree = walk(page([]))
+        XCTAssertTrue(tree.realPageHit(role: "AXTextField", subrole: nil))
+        XCTAssertTrue(tree.realPageHit(role: "AXImage", subrole: nil))
+        XCTAssertFalse(tree.realPageHit(role: "AXGroup", subrole: "AXApplicationDialog"))
+        XCTAssertFalse(tree.realPageHit(role: "AXWebArea", subrole: nil))
+        XCTAssertFalse(tree.realPageHit(role: nil, subrole: nil))
+    }
+
+    func testChangedLinkWarningNeedsANewPageOnAnotherHost() throws {
+        let target = try XCTUnwrap(url(2))
+        let other = URL(string: "https://other.example/article")
+        XCTAssertEqual(LookOnce.changedHost(intended: target, before: url(1), after: other), "other.example")
+        XCTAssertNil(LookOnce.changedHost(intended: target, before: other, after: other))
+        XCTAssertNil(LookOnce.changedHost(intended: target, before: other, after: url(1)))
+    }
+
+    func testNavigationProseAndSamePageNeighbours() throws {
+        let point = CGPoint(x: 130, y: 110)
+        let tree = walk(page([link("Details"), link("Home", in: at(264, 100))]))
+        XCTAssertTrue(tree.ordinary(at: point, refused: nil) { self.url($0 == 2 ? 2 : 1) })
+        XCTAssertFalse(tree.ordinary(at: point, refused: nil) { _ in self.url(1) })
+        let article = URL(string: "https://example.org/open/post/how-to-run")
+        for word in ["open", "copy", "post", "order", "run", "continue"] {
+            XCTAssertTrue(LookOnce.harmless(["Article about the \(word) of events"], address: article, refused: nil))
+            XCTAssertFalse(LookOnce.harmless([word], address: article, refused: nil))
+        }
+        XCTAssertFalse(LookOnce.harmless(["Run this job in production"], address: article, refused: nil))
+        XCTAssertFalse(LookOnce.harmless(["Article about how to delete files"], address: article, refused: nil))
+        XCTAssertFalse(LookOnce.harmless(["Details"], address: article, refused: try NSRegularExpression(pattern: "open")))
+    }
+
     func testWrongMiddleIsNotAProvenCover() {
         XCTAssertEqual(NamesDecline.missedMiddle(whole: true, answered: true), .contested)
         XCTAssertEqual(NamesDecline.missedMiddle(whole: false, answered: false), .unreadable)

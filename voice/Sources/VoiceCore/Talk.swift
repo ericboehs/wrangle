@@ -17,19 +17,26 @@ public enum Talk {
     /// Why it asks, without what the question already says: that the text there reads “Delete” when it is “Delete” that
     /// gets the click. One that reads anything else stays, word for word.
     private static func reason(_ whole: String, step: String) -> String {
-        var why = whole
-        if let label = step.wholeMatch(of: /(?:Click|Right-click) “([^“”]+)”/)?.output.1 {
-            for known in ["the text and control there read \"\(label)\"", "the text there reads \"\(label)\"",
-                          "the control there reads \"\(label)\"", "it picks \"\(label)\" in a menu"] {
-                let code = "(?: \\(#[0-9a-f]{6}\\))?"
-                why = why.replacingOccurrences(of: "(^|; )" + NSRegularExpression.escapedPattern(for: known) + code + "(?=; |$)",
-                                               with: "", options: .regularExpression)
+        // A semicolon or a code inside the page's quoted reading is part of the reading.
+        var parts = [String](), start = whole.startIndex, quoted = false
+        for match in whole.matches(of: #/\\.|"|; /#) {
+            if match.output == "\"" { quoted.toggle() } else if match.output == "; ", !quoted {
+                parts.append(String(whole[start..<match.range.lowerBound]))
+                start = match.range.upperBound
             }
         }
-        why = why.replacingOccurrences(of: "^; ", with: "", options: .regularExpression)
-        if why == "the label may send, delete or buy" { return "This may send, delete or buy something." }
-        if why.isEmpty { why = whole }
-        return why.prefix(1).uppercased() + why.dropFirst()
+        parts.append(String(whole[start...]))
+        var seen = Set<String>()
+        let unique = parts.map { $0.replacing(/\ \(#[0-9a-f]{6}\)$/, with: "") }.filter { seen.insert($0).inserted }
+        var reasons = unique
+        if let label = step.wholeMatch(of: /(?:Click|Right-click) “([^“”]+)”/)?.output.1 {
+            let known = ["the text and control there read \"\(label)\"", "the text there reads \"\(label)\"",
+                         "the control there reads \"\(label)\"", "it picks \"\(label)\" in a menu"]
+            reasons.removeAll { known.contains($0) }
+        }
+        let why = (reasons.isEmpty ? unique : reasons).joined(separator: "; ")
+        if why.lowercased() == "the label may send, delete or buy" { return "This may send, delete or buy something." }
+        return why.prefix(1).uppercased() + why.dropFirst() + (reasons.count > 1 && !why.hasSuffix(".") ? "." : "")
     }
 
     /// Whether the words in quotes, which a page may have drawn, hold nothing that could end the quote or the question

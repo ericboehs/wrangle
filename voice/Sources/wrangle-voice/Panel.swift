@@ -2,8 +2,8 @@ import AppKit
 import VoiceCore
 
 /// The app's icon and a bubble beside it with what it says: that it listens, what runs, an answer, or a question.
-/// A dot on the icon tells which: red while it listens, orange with a question. Only the app's own question is
-/// bold and has the two buttons below it; no words of an agent can bring those. Only while they are up does it take
+/// A dot on the icon tells which: red while it listens, orange with a question. Only the app's own question has
+/// the two buttons below it; no words of an agent can bring those. Only while they are up does it take
 /// clicks, and only the user's own. Never key, and never in the agent's pictures (they hold only the app in front and
 /// the menu bar).
 final class Panel: NSPanel {
@@ -181,11 +181,16 @@ final class Panel: NSPanel {
         let author = answer.map { $0.agent && $0.title != Said.usual ? $0.title : "" } ?? ""
         name.stringValue = [device ?? "", author].filter { !$0.isEmpty }.joined(separator: " · ")
         name.isHidden = name.stringValue.isEmpty
-        words.stringValue = answer.map { $0.agent ? $0.text : $0.title } ?? now.words
-        // The dots beside them say that it goes on.
-        if now.style.works, words.stringValue.hasSuffix("…") { words.stringValue.removeLast() }
+        let color: NSColor = now.style.works || now.style == .paused ? Self.quiet : .labelColor
         words.font = .systemFont(ofSize: 15, weight: ask ? .semibold : .regular)
-        words.textColor = now.style.works || now.style == .paused ? Self.quiet : .labelColor
+        words.textColor = color
+        if let markdown = answer?.markdown {
+            words.attributedStringValue = Self.styled(markdown, color: color)
+        } else {
+            words.stringValue = answer?.title ?? now.words
+            // The dots beside them say that it goes on.
+            if now.style.works, words.stringValue.hasSuffix("…") { words.stringValue.removeLast() }
+        }
         words.isHidden = words.stringValue.isEmpty
         let extra = answer.map { [$0.agent ? "" : $0.text, now.more] } ?? [now.more]
         more.stringValue = extra.filter { !$0.isEmpty }.joined(separator: "\n")
@@ -210,14 +215,48 @@ final class Panel: NSPanel {
         place()
     }
 
-    private func place() {
-        guard let area = NSScreen.main?.visibleFrame else { return }
+    static func styled(_ markdown: Markdown, color: NSColor) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        var paragraph = NSMutableParagraphStyle()
+        for run in markdown.runs {
+            let weight: NSFont.Weight = run.style.contains(.stronglyEmphasized) ? .bold : .regular
+            var font: NSFont = run.style.contains(.code) ? .monospacedSystemFont(ofSize: 15, weight: weight)
+                : .systemFont(ofSize: 15, weight: weight)
+            if run.style.contains(.emphasized) { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+            if run.marker {
+                paragraph = NSMutableParagraphStyle()
+                paragraph.headIndent = min(Talk.textWidth / 2, (run.text as NSString).size(withAttributes: [.font: font]).width)
+            }
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
+            if run.style.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            text.append(NSAttributedString(string: run.text, attributes: attributes))
+            if run.text == "\n" { paragraph = NSMutableParagraphStyle() }
+        }
+        return text
+    }
+
+    private func fitting(in area: CGRect) -> NSSize {
+        let height = Talk.tallest(in: area), layout = NSLayoutManager()
         for label in [words, more] {
-            let line = NSLayoutManager().defaultLineHeight(for: label.font ?? .systemFont(ofSize: 15))
-            label.maximumNumberOfLines = max(3, Int((Talk.tallest(in: area) - 90) / line))
+            let value = label.attributedStringValue
+            var line = layout.defaultLineHeight(for: label.font ?? .systemFont(ofSize: 15))
+            value.enumerateAttribute(.font, in: NSRange(location: 0, length: value.length)) { font, _, _ in
+                if let font = font as? NSFont { line = max(line, layout.defaultLineHeight(for: font)) }
+            }
+            label.maximumNumberOfLines = max(3, Int((height - 90) / line))
         }
         whole.layoutSubtreeIfNeeded()
-        let place = Talk.place(whole.fittingSize, in: area)
+        // Fallback fonts and a second label can take more room than the line estimate.
+        while said != nil, now.style != .ask, whole.fittingSize.height > height, words.maximumNumberOfLines > 1 {
+            words.maximumNumberOfLines -= 1
+            whole.layoutSubtreeIfNeeded()
+        }
+        return whole.fittingSize
+    }
+
+    private func place() {
+        guard let area = NSScreen.main?.visibleFrame else { return }
+        let place = Talk.place(fitting(in: area), in: area)
         if !isVisible || alphaValue < 1 {
             if !isVisible { alphaValue = 0 }
             setFrame(place.offsetBy(dx: 0, dy: 12), display: true)

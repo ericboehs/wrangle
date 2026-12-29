@@ -317,7 +317,8 @@ public enum Hint {
     /// listens.
     public static func question(spoken: Bool, sound: Sound = .quiet) -> String {
         guard spoken, case let .playing(app) = sound else { return "" }
-        return "\(Talk.program(app)) is playing sound, so a spoken yes does not count."
+        let name = app == "a call" ? "A call" : Talk.program(app)
+        return "\(name) is playing sound, so a spoken yes does not count."
     }
     /// During a call, with a question up.
     public static let pausedQuestion = "Not listening during the call, so use the keys."

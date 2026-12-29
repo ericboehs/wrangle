@@ -3,6 +3,14 @@ import ApplicationServices
 import FluidAudio
 import VoiceCore
 
+extension AgentMessage {
+    var forTrace: String {
+        guard case let .done(text, ran, end, replayed, repaired) = self else { return String(describing: self) }
+        let plain = Markdown(String(text.prefix(20_000))).text
+        return String(describing: AgentMessage.done(plain, ran: ran, end: end, replayed: replayed, repaired: repaired))
+    }
+}
+
 @MainActor
 final class App: NSObject {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -227,7 +235,7 @@ final class App: NSObject {
             guard let self else { return }
             timer?.cancel()
             // An agent's words, and in a session they stay while it listens on.
-            let said = Said(agent: detail, heading: heading, failed: style == .failure)
+            let said = Said(agent: detail, heading: heading, failed: style == .failure, quoted: style == .agent)
             panel.unsay()
             say(said, for: seconds)
             if said == nil || style == .ask { panel.show(style, heading, more: hint) } else {
@@ -257,7 +265,7 @@ final class App: NSObject {
         micWatch.changed = { [weak self] recording in
             guard let self, session.active else { return }
             let other = recording.other
-            trace("other microphone user: \(other ?? (recording == .unknown ? "unknown" : "none"))")
+            trace("other microphone user: \(other ?? (recording == .unknown ? "unknown" : "none"))\(micWatch.source.map { " (\($0))" } ?? "")")
             otherMic = other
             ear.checkedForCall = recording == .idle
             ear.muted = other != nil
@@ -456,7 +464,9 @@ final class App: NSObject {
         attempts = 0
         if case let .act(text, false)? = effects.first { validateThought(text) } else { discardThought() }
         var timing = ""
-        if case let .question(_, shown, _, _) = before { timing = " (begun \(heard.started - shown) after the question, sound: \(sound))" }
+        if tracing, case let .question(_, shown, _, _) = before {
+            timing = " (begun \(heard.started - shown) after the question, sound: \(sound)\(soundWatch.diagnostics(through: heard.ended)))"
+        }
         trace("heard \"\(heard.text)\"\(timing) -> \(effects) now \(session.phase)")
         // Nothing made of it because the speech model is not ready, or failed: said, not swallowed.
         if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
@@ -503,7 +513,9 @@ final class App: NSObject {
         let chord = yesChord(besides: self.chord)
         yesKey = hotKeys.enableYes(asks, chord) ? chord : nil
         // Fed words have nobody to say yes, and files cannot hear the Mac.
-        if !asks { soundWatch.stop() } else if heard == nil, !session.echoFree { soundWatch.start() }
+        if heard == nil, !session.echoFree, case let .question(_, since, _, _) = session.phase {
+            soundWatch.start(ear.playback.activity, since: since)
+        } else { soundWatch.stop() }
         try? hotKeys.enableEscape(session.holdsEscape || desk.wantsEscape || Drawing.holdsEscape(session)
             || Said.holdsEscape(up: panel.answers, until: answerEscape))
     }
@@ -1056,7 +1068,7 @@ final class App: NSObject {
         guard let request = line.request, request == agentRequest?.number else {
             // About no request at all: the agent could not start, and ends now. Shown once it has.
             if line.request == nil, case let .failed(text) = line.message, !text.isEmpty { agentProblem = text }
-            trace("ignored, not about this request: \(line)")
+            trace("ignored, not about this request: (request: \(String(describing: line.request)), message: \(line.message.forTrace))")
             if case let .ask(id, _, _) = line.message { tell(.answer(id, yes: false)) }
             return
         }
@@ -1077,28 +1089,28 @@ final class App: NSObject {
             if status == 0, !text.isEmpty { finishedAnyway = text }
             return
         }
-        var shown = text
+        var hint = ""
         if status == 0, let ran = ended.ran, let end = ended.end, let request {
             replayState.finished(LastGood(request: request.text, ran: ran, end: end))
             if ended.repaired, let name = request.replayName {
                 replayState.repaired(name)
-                shown += "\n" + Replay.saveNewWayHint
+                hint = Replay.saveNewWayHint
             } else if !ended.replayed, request.replayName == nil, let asked,
                       let button = Replay.buttonCandidate(asked: asked, ran: ran) {
                 replayState.foundButton(button)
-                shown += "\n" + Replay.buttonHint(asked)
+                hint = Replay.buttonHint(asked)
             }
         } else if status != 0 {
             replayState.failed()
         }
-        if status == 0, shown.isEmpty { done(nil, number: number, reply: ""); return }
-        let said = shown.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
-        done(Said(agent: said, failed: status != 0), number: number, reply: status == 0 ? text : nil)
+        let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
+        done(Said(agent: said, failed: status != 0, note: hint), number: number, reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
     private func hear(_ message: AgentMessage) -> AgentEnd? {
-        trace("agent says \(message)")
+        // A stop can discard the answer before it reaches done().
+        trace("agent says \(message.forTrace)")
         switch message {
         case .step(let text), .other(let text):
             // Never up while the agent clicks: it could stand in the way of the click.

@@ -125,7 +125,7 @@ public enum Agents {
             heading = visible(wire.heading ?? name)
             let text = wire.text ?? ""
             detail = replied ? Agents.quoted(text) : visible(text)
-            spoken = replied ? visible(wire.speak ?? "").replacingOccurrences(of: "\n", with: " ") : ""
+            spoken = replied ? Markdown(visible(wire.speak ?? "")).text.replacingOccurrences(of: "\n", with: " ") : ""
         }
     }
 

@@ -46,7 +46,7 @@ public struct Plan: Equatable, Sendable {
         let action: String
         let says, key, text, app, url, to, button, unit, menu: String?
         let count, number, seconds, points, at: Int?
-        let play: Bool?
+        let play, enter: Bool?
         let by: Double?
 
         // The step in words: what the panel shows before it happens.
@@ -71,6 +71,9 @@ public struct Plan: Equatable, Sendable {
             case "place":
                 if to == "exit-fullscreen" { return "Leave full screen" }
                 return to == "full" ? "Maximize the window" : "Window: \((to ?? "").replacingOccurrences(of: "-", with: " "))"
+            case "address":
+                guard let text else { return "Focus the address bar" }
+                return "Type “\(text)” in the address bar" + (enter == true ? " and press Enter" : "")
             case "type": return "Type “\((text ?? "").replacingOccurrences(of: "\n", with: "⏎"))”"
             case "wheel":
                 if to == "top" || to == "bottom" { return "Scroll to the \(to ?? "")" }
@@ -115,6 +118,7 @@ public struct Plan: Equatable, Sendable {
         /// Whether it can send what is there: Return, however it is held, or typed.
         var returns: Bool {
             switch action {
+            case "address": enter == true
             case "key": (key ?? "").lowercased().split(separator: "+").last == "return"
             case "type": (text ?? "").contains(where: \.isNewline) || (text ?? "").contains("\\n")
             default: false
@@ -161,6 +165,22 @@ public struct Plan: Equatable, Sendable {
 
     /// For `wrangle do`: only in the app that was in front for the preview, which must still be in front.
     public var arguments: [String] { [request, "--app", app, "--require-front"] }
+
+    /// Decide before starting the accessibility read. Settings can mean the front app's own settings.
+    public func checksScreenNames(installed: (String) -> Bool) -> Bool {
+        guard canOpenControl, let appAlone else { return false }
+        return Heard.words(appAlone) == Heard.words("Settings") || !installed(appAlone)
+    }
+
+    private var canOpenControl: Bool {
+        bySound && appAlone != nil && request.contains(/(?i)\bopen\s/) && ScreenNames.mayRead(app: app, bundle: bundle)
+    }
+
+    public func control(in screen: [String]) -> String? {
+        guard canOpenControl, let appAlone, Heard.words(appAlone) != Heard.words(app),
+            screen.contains(where: { Heard.words($0) == Heard.words(appAlone) }) else { return nil }
+        return clickInstead
+    }
 
     /// After a yes to exactly these reasons of the Mac tool's; without one, a lone plain click or app may go by sound.
     public func arguments(allowing reasons: [String]) -> [String] {
@@ -302,7 +322,7 @@ public struct Plan: Equatable, Sendable {
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
         appAlone = lone && only?.action == "open" ? only?.app : nil
         // Words that were tried as an app's name already have to be there as they were heard.
-        bySound = said == nil && (lone && !risky || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
+        bySound = said == nil && (lone && !risky && !Risk.mentions(request) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
             && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle))
         pastes = pasting
         returnsUnpasted = unpasted

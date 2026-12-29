@@ -231,16 +231,31 @@ module Wrangle
       watch = -> { Open3.capture2(Wrangle::VncTool.binary, "this-mac", "--watch-front").last.success? }
       rules = Wrangle::Instant.new(mac:, here:, linux:, watch:, front: front_app(argv, look: !linux),
                                    launcher: ENV.fetch("WRANGLE_VNC_LAUNCHER", nil))
-      steps = rules.steps(request)
+      steps = rules.steps(request, by_sound: argv.include?("--by-sound"))
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
       return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
       return Wrangle::HereCommand.new.steps(steps, argv) if linux
 
       Wrangle::MenuPhrase.pin(argv) if steps.first["action"] == "choose"
+      destinations(argv, steps.first, request) if here && argv.include?("--by-sound")
       exec(Wrangle::VncTool.binary, *instant_tool(here), "--batch", batch, *argv)
+    rescue Wrangle::AddressPhrase::Invalid => e
+      warn("#{e.message}; nothing was sent") || 1
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE
+    end
+
+    def destinations(argv, step, request)
+      return unless %w[open hide].include?(step["action"]) && step["app"]
+
+      guard = Wrangle::AgentGuard
+      opening = step["action"] == "open" && request.strip.sub(Wrangle::Spoken::LEAD_IN, "").match?(/\Aopen\s/i)
+      sites = opening ? guard::SITES.to_h { |name, hosts| [name, "https://#{hosts.first}"] } : {}
+      allow_editors = opening || step["action"] == "hide"
+      blocked = allow_editors ? guard::BLOCKED_OPEN : guard::BLOCKED
+      families = allow_editors ? guard::OPEN_BLOCK_PREFIXES : guard::BLOCKED_FAMILIES
+      argv.push("--destinations", JSON.generate(sites:, blocked:, families:, spokenOpen: opening))
     end
 
     def front_app(argv, look:)

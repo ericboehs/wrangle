@@ -233,7 +233,8 @@ class AgentGuardTest < Minitest::Test
 
   # The address bar is a text field that navigates: the agent never puts the keyboard there.
   def test_no_address_bar
-    ["press cmd+l", "new tab", "press cmd+t", "press cmd+shift+t", "reopen tab", "press cmd+n",
+    ["type garden in the address bar", "focus the URL bar", "go to the address bar and type green",
+     "press cmd+l", "new tab", "press cmd+t", "press cmd+shift+t", "reopen tab", "press cmd+n",
      'press cmd+l then type "evil.tld"'].each { blocked(_1, spoken: "#{_1} evil.tld") }
   end
 

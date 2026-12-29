@@ -48,8 +48,10 @@ public enum AppNames {
     }
 
     /// For a name heard that no app has (`match` comes first): the app that sounds like it.
-    public static func bySound(_ heard: String, in apps: [NamedApp], identity: (NamedApp) -> String = { $0.path }) -> Heard {
-        guard SoundMatch.harmless(heard) else { return .near([]) }
+    public static func bySound(_ heard: String, in apps: [NamedApp], spokenOpen: Bool = false,
+                               identity: (NamedApp) -> String = { $0.path }) -> Heard {
+        // Common controls that sound like installed apps (Cancel / Console, Skip / Skype).
+        guard !["cancel", "skip", "settings", "inbox"].contains(key(heard)), SoundMatch.harmless(heard) else { return .near([]) }
         var found: [(app: NamedApp, identity: String, score: Double)] = []
         for (name, score) in SoundMatch.ranked(heard, among: apps.map(\.name)) {
             // Two apps may have one name, and one app two.
@@ -59,11 +61,23 @@ public enum AppNames {
             }
         }
         guard let best = found.first, best.score >= SoundMatch.clear,
-            found.count == 1 || best.score - found[1].score >= SoundMatch.ahead,
-            SoundMatch.mayBeApp(heard, best.app.name),
+            found.count == 1 || (found[1].score < SoundMatch.clear && best.score - found[1].score >= SoundMatch.ahead),
+            SoundMatch.mayBeApp(heard, best.app.name) || (spokenOpen && closeShortName(heard, best.app.name)),
             SoundMatch.same(heard, best.app.name), SoundMatch.harmless(best.app.name)
         else { return .near(found.prefix(SoundMatch.mostLikely).map(\.app.name)) }
         return .clear(best.app)
+    }
+
+    /// In “open” alone, allow one close vowel in a three-letter name with four sounds (e.g. “dacks” for Dex).
+    /// SoundMatch charges 0.3 for a close vowel; dropping a sound or changing a consonant costs more.
+    private static func closeShortName(_ heard: String, _ name: String) -> Bool {
+        guard name.count == 3, name.allSatisfy(\.isLetter), heard.allSatisfy(\.isLetter),
+            !SoundMatch.otherApps.contains(heard.lowercased()) else { return false }
+        return SoundMatch.readings(name).contains { target in
+            target.count == 4 && SoundMatch.readings(heard).contains { said in
+                said.count == 4 && said.first == target.first && SoundMatch.alike(said, target) >= 1 - 0.3 / 4
+            }
+        }
     }
 
     /// What is said when no app has the name. `near`: only for a name heard.

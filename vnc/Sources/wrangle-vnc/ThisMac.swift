@@ -2408,6 +2408,7 @@ enum ThisMac {
                                  beside: before.beside, lines: before.lines, role: "AXCell")
         } else { initial = before }
         if once, let original = onceWindow, let latest, let under = aimed, let words = pinned?.query ?? query,
+            topBounds(at: point, of: expected).map({ WindowFrames.same($0, original.bounds) }) == true,
             close?.wordless != true, initial.reachesWebText(words, enclosing: { enclosingLabels(under) }),
             menuWindows().isEmpty, !SystemDialogs.passwordPrompt(front: expected),
             !passwordFocused(), !FocusGuard.textRoles.contains(initial.role ?? ""),

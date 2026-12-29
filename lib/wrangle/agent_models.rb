@@ -1,0 +1,104 @@
+# frozen_string_literal: true
+
+require "json"
+
+module Wrangle
+  # A private, session-long snapshot. Bad permissions or a typo must never silently remove a routing constraint.
+  class AgentModels
+    ERROR = "Cannot use voice.json. Check the settings and make it a private file (chmod 600)."
+    LIMIT = 32_768
+    MODEL = %r{\A[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+\z}
+    SITE = /\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+\z/i
+    LISTS = %w[apps sites words].freeze
+
+    class Unique < Hash
+      def []=(key, value)
+        raise DriverError, ERROR if key?(key)
+
+        super
+      end
+    end
+
+    def self.load(home = ENV.fetch("WRANGLE_HOME") { File.join(Dir.home, ".wrangle") })
+      text = File.open(File.join(home, "voice.json"), File::RDONLY | File::NOFOLLOW | File::NONBLOCK) do |file|
+        stat = file.stat
+        raise DriverError, ERROR unless stat.file? && stat.owned? && stat.mode & 0o7777 == 0o600
+
+        file.read(LIMIT + 1).to_s
+      end
+      raise DriverError, ERROR if text.bytesize > LIMIT
+
+      new(JSON.parse(text, object_class: Unique, max_nesting: 6, allow_duplicate_key: false))
+    rescue Errno::ENOENT
+      new({})
+    rescue SystemCallError, JSON::ParserError, ArgumentError
+      raise DriverError, ERROR
+    end
+
+    attr_reader :model
+
+    def initialize(config)
+      keys(config, %w[agent])
+      agent = config.fetch("agent", {})
+      keys(agent, %w[model rules unknown_site])
+      @model = model_name(agent, "model") if agent.key?("model")
+      @unknown = model_name(agent, "unknown_site") if agent.key?("unknown_site")
+      @rules = agent.fetch("rules", [])
+      raise DriverError, ERROR unless @rules.is_a?(Array)
+
+      @rules.each { check_rule(_1) }
+    end
+
+    def restricted? = @unknown || @rules.any?
+
+    def match(front, words, site: nil)
+      app, bundle = front
+      browser = AgentSite.browser?(app, bundle)
+      site = (site || AgentSite.front_site).to_s.downcase.delete_suffix(".") if browser
+      @rules.each do |rule|
+        return rule["model"] if rule.fetch("apps", []).any? { |name| [app, bundle].compact.any? { name.casecmp?(_1) } }
+        return rule["model"] if rule.fetch("words", []).any? do |word|
+          /(?<![[:alnum:]_])#{Regexp.escape(word)}(?![[:alnum:]_])/i.match?(words)
+        end
+        next unless browser
+
+        return rule["model"] if rule.fetch("sites", []).any? do |host|
+          site == host.downcase || site.end_with?(".#{host.downcase}")
+        end
+      end
+      @unknown if browser && !SITE.match?(site)
+    end
+
+    private
+
+    def keys(hash, allowed)
+      raise DriverError, ERROR unless hash.is_a?(Hash) && (hash.keys - allowed).empty?
+    end
+
+    def model_name(hash, key)
+      value = hash[key]
+      raise DriverError, ERROR unless value.is_a?(String) && MODEL.match?(value)
+
+      value
+    end
+
+    def check_rule(rule)
+      keys(rule, LISTS + ["model"])
+      model_name(rule, "model")
+      lists = rule.keys & LISTS
+      raise DriverError, ERROR if lists.empty?
+
+      lists.each do |key|
+        entries = rule[key]
+        raise DriverError, ERROR unless entries.is_a?(Array) && entries.any?
+
+        entries.each do |value|
+          unless value.is_a?(String) && !value.empty? && value.strip == value && !value.match?(/[[:cntrl:]]/)
+            raise DriverError, ERROR
+          end
+          raise DriverError, ERROR if key == "sites" && !SITE.match?(value)
+        end
+      end
+    end
+  end
+end

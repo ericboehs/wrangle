@@ -13,8 +13,7 @@ module Wrangle
     PIPES = "WRANGLE_AGENT_PIPES"
 
     attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven, :playback_pending, :searches,
-                :last_all, :cleared, :ran
-    attr_reader :observed
+                :last_all, :cleared, :ran, :observed
     attr_writer :approved
     attr_accessor :granted
 

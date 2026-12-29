@@ -44,6 +44,13 @@ module Wrangle
       model = session_model(argv) or return warn(USAGE) || 2
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
+      @models = AgentModels.load
+      @usual = model == true ? @models.model : model
+      # Keep pi's own resolution for short CLI model aliases.
+      if @usual && !@usual.include?("/")
+        alias_name = @usual
+        @usual = nil
+      end
       # Nothing of Wrangle is read again later, when it may have changed.
       Wrangle.eager_load if Sealed.on?
       Sealed.unchanged!
@@ -51,7 +58,7 @@ module Wrangle
         @dir = dir
         @run = AgentRun.new
         @pi_env = pi_env(draws: true).merge("WRANGLE_AGENT_VOICE" => "1")
-        session(command(model == true ? nil : model))
+        session(command(alias_name))
       end
     rescue Errno::ENOENT, Errno::EACCES
       failed("Cannot run pi (#{@pi}); install pi on PATH or set WRANGLE_PI.") || 5
@@ -76,6 +83,8 @@ module Wrangle
       args[prompt] = args[prompt].sub(/Never ask for permission\s+yourself.*?what\s+they\s+asked\.\s*/m, "") + PROMPT
       args
     end
+
+    alias raw_send to_pi
 
     def working? = @request && !@request[:halted]
 
@@ -229,6 +238,7 @@ module Wrangle
       return refused.call("#{app} is no longer in front; nothing was sent") unless front
       return refused.call(@pi_problem) unless ensure_pi
 
+      route_for(front, text)
       fresh(front, text)
       @request = { id:, used: 0.0, held: 0.0 }
       # A correction that arrived just as pi finished would otherwise be read after this request.
@@ -334,4 +344,4 @@ module Wrangle
   end
 end
 
-Wrangle::AgentSession.prepend(Wrangle::AgentSessionReplay)
+Wrangle::AgentSession.prepend(Wrangle::AgentSessionReplay, Wrangle::AgentRouting)

@@ -30,7 +30,7 @@ class AgentSessionTest < Minitest::Test
   end
 
   # Answers each prompt with what it saw of the request's folder; "wait" waits for an abort, "crash" exits.
-  def fake
+  def fake # rubocop:disable Metrics/MethodLength
     File.write(@fake, <<~RUBY)
       #!#{RbConfig.ruby}
       require 'json'
@@ -41,6 +41,13 @@ class AgentSessionTest < Minitest::Test
         message = JSON.parse(line)
         File.open(__FILE__ + '.types', 'a') { _1.puts(message['type']) }
         case message['type']
+        when 'get_state'
+          puts JSON.generate(type: 'response', id: message['id'], success: true,
+                             data: { model: { provider: 'sample', id: 'standard' } })
+        when 'set_model'
+          File.open(__FILE__ + '.models', 'a') { _1.puts(message['modelId']) }
+          puts JSON.generate(type: 'response', id: message['id'], success: message['modelId'] != 'missing',
+                             data: { provider: message['provider'], id: message['modelId'] })
         when 'prompt'
           text = message['message']
           seen = [text, File.read(File.join(dir, 'turn')), File.exist?(File.join(dir, 'hold')), Dir.children(dir)]
@@ -125,7 +132,35 @@ class AgentSessionTest < Minitest::Test
     refute_includes prompt, "nothing you answer can be replied to"
     assert_includes prompt, "compose and type text"
     assert_equal "screen,act,draw", args[args.index("--tools") + 1]
-    assert_equal ["--model", "test/model"], args.last(2)
+    assert_equal ["model"], File.readlines("#{@fake}.models", chomp: true)
+  end
+
+  def configure(agent)
+    File.write(File.join(@env.fetch("WRANGLE_HOME"), "voice.json"), JSON.generate(agent:), perm: 0o600)
+  end
+
+  def test_routing_before_prompt_is_sticky_even_with_an_override
+    configure(rules: [{ words: ["orchid"], model: "sample/special" }])
+    replies, = session({ type: "request", text: "open orchid", app: "Notes" },
+                       { type: "request", text: "go back", app: "Notes" }, args: %w[--model sample/ordinary])
+    assert_equal(%w[done done], replies.map { _1["type"] })
+    assert_equal ["special"], File.readlines("#{@fake}.models", chomp: true)
+    assert_operator types.index("set_model"), :<, types.index("prompt")
+  end
+
+  def test_rule_failure_sends_no_prompt
+    configure(rules: [{ words: ["orchid"], model: "sample/missing" }])
+    replies, = session({ type: "request", text: "open orchid", app: "Notes" })
+    assert_equal "failed", replies.first["type"]
+    refute_includes types, "prompt"
+  end
+
+  def test_unavailable_usual_model_falls_back_once
+    configure(model: "sample/missing")
+    replies, = session({ type: "request", text: "go back", app: "Notes" }, :read_step,
+                       { type: "request", text: "go forward", app: "Notes" })
+    assert_equal(%w[step done done], replies.map { _1["type"] })
+    assert_equal 1, types.count("set_model")
   end
 
   # Nor does anything the guard goes by carry over: the apps, the words, the question and its yes.

@@ -82,9 +82,10 @@ module Wrangle
       forget_tool(tell)
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")
-      done = final_clicks(run) if code == 0 && @final_act && working? && @run.equal?(run)
+      done = final_clicks(run) if code&.zero? && @final_act && working? && @run.equal?(run)
       @completion = done
-      to_pi(type: "extension_ui_response", id:, value: JSON.generate({ stdout:, stderr:, code:, pending:, done: }.compact))
+      to_pi(type: "extension_ui_response", id:,
+            value: JSON.generate({ stdout:, stderr:, code:, pending:, done: }.compact))
     end
 
     # An observed effect proves a click, not what the page did with it. Require a literal click-only order,

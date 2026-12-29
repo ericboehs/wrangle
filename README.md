@@ -906,6 +906,30 @@ the screen, or in several places, before anything was sent; with `--agent` alone
 the app in front, so a misheard sentence reaches the model too. Use `--agent-model M` to override pi's model. Install and configure pi
 on your PATH or set `WRANGLE_PI` to its executable, then run `wrangle voice` again: the app keeps to the one found then.
 
+**Choosing a voice model.** By default pi chooses. To change that or restrict where a request goes, create
+`~/.wrangle/voice.json` with `chmod 600` (private to you, at most 32 KiB). Restart the session after editing.
+Invalid settings stop the agent. For example:
+
+```json
+{
+  "agent": {
+    "model": "sample/quick",
+    "rules": [
+      { "apps": ["Example Writer", "com.example.editor"], "sites": ["example.com"],
+        "words": ["orchid"], "model": "sample/private" }
+    ],
+    "unknown_site": "sample/private"
+  }
+}
+```
+
+All three settings are optional. Replace these made-up names with your own. The first rule matching **any**
+app name or bundle identifier, site (including subdomains), or whole word wins, ignoring case. `unknown_site`
+covers a browser with no readable address when no rule matches. `--agent-model provider/id` changes only the
+usual choice. If that model is unavailable before acting, Wrangle announces a switch to pi’s default. A rule
+sticks for the rest of the conversation, even after leaving the app or page. A conflicting rule or unavailable
+required model stops the agent instead of sending the conversation elsewhere.
+
 **A conversation.** One pi runs for the whole session, so a later sentence can build on an earlier one (“no, the
 other one”), and the agent may ask you something in its reply: your next sentence goes straight to it as the
 answer. It is told to answer nothing when a sentence was clearly not meant for it. Each sentence is still a request

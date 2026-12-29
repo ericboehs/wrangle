@@ -246,6 +246,34 @@ class AgentSessionTest < Minitest::Test
     assert_operator types.index("set_model"), :<, types.index("prompt")
   end
 
+  def test_opened_app_does_not_replace_speech_origins
+    configure(rules: [{ apps: ["Writer"], model: "sample/private" }])
+    check_opened_route(app: "Writer", bundle: "org.writer", site: "")
+  end
+
+  def test_opened_app_preserves_site_rule
+    configure(unknown_site: "sample/unknown", rules: [{ sites: ["example.com"], model: "sample/private" }])
+    check_opened_route(app: "Safari", bundle: "com.apple.Safari", site: "sub.example.com")
+  end
+
+  def check_opened_route(origin)
+    command = { type: "request", app: "Notes", text: "open Notes and write hello", opened: true }
+    [[], [{ app: "Notes", bundle: "com.apple.Notes", site: "" }]].each do |later|
+      replies, = session(command.merge(origins: [origin, *later]))
+      assert_equal "done", replies.first["type"]
+      assert_includes seen.last.first, "open Notes and write hello\n[First step already done: Notes"
+    end
+    assert_equal %w[private private], File.readlines("#{@fake}.models", chomp: true)
+  end
+
+  def test_conflicting_opening_rules_stop_before_prompt
+    configure(rules: [{ apps: ["org.writer"], model: "sample/private" }, { apps: ["Notes"], model: "sample/other" }])
+    replies, = session({ type: "request", app: "Notes", text: "read", opened: true,
+                         origins: [{ app: "Writer", bundle: "org.writer", site: "" }] })
+    assert_includes replies.first["text"], "conflict"
+    refute_path_exists "#{@fake}.seen"
+  end
+
   def test_no_early_words_with_word_rules
     configure(rules: [{ words: ["orchid"], model: "sample/private" }])
     replies, = session({ type: "think", text: "show", app: "Notes" },

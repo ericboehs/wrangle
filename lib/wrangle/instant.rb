@@ -151,7 +151,10 @@ module Wrangle
     # A correction can arrive with or without commas from the recognizer.
     def named_opening(words)
       correction = /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
-      words.sub(correction, 'open \1')
+      name = words[correction, 1] or return words
+      raise NotUnderstood if name.match?(/\A(?:stop|wait|cancel|never ?mind|leave it|delete it|send it)\b/i)
+
+      "open #{name}"
     end
 
     # Which app the next step acts in: an address opens in a browser.

@@ -376,6 +376,7 @@ final class Ear {
                         case .started:
                             if let prior = follow, chunkAt - prior.end >= .milliseconds(512) { follow = nil }
                             lastGuess = .now
+                            lastWords = lastGuess
                             self.speaking = true
                             self.started()
                         case let .paused(samples):
@@ -387,7 +388,7 @@ final class Ear {
                             self.transcribe(keep ? samples : [], ended: self.pause) { Heard($0, started: started, speech: speech, ended: ended) }
                         }
                     }
-                    let cadence: Duration = wantsGuesses() ? .milliseconds(240) : .seconds(1)
+                    let cadence: Duration = wantsGuesses() && ContinuousClock.now - lastWords < .seconds(2) ? .milliseconds(240) : .seconds(1)
                     if keep, sentences.speaking, ContinuousClock.now - lastGuess > cadence {
                         lastGuess = .now
                         self.guess(sentences.sofar)
@@ -405,6 +406,7 @@ final class Ear {
 
     // Cancellation does not interrupt an inference already in the speech engine. Join it
     // before guessing again, even on a pause immediately followed by more speech.
+    private var lastWords = ContinuousClock.now
     private var inference: Task<String?, Never>?
     private func recognize(_ samples: [Float]) async -> String? {
         let previous = inference
@@ -470,7 +472,7 @@ final class Ear {
             if let prior, result.speech - prior.end < .milliseconds(512) {
                 let joined = Continuation.after(prior.text, text)
                 result = heard(joined)
-                if joined != text, Continuation.remainder(joined, after: prior.text) != nil {
+                if joined != text {
                     result.following = prior.text
                 }
             }
@@ -492,6 +494,7 @@ final class Ear {
             defer { if self?.generation == generation { self?.guessing = nil } }
             guard let self, let text = await recognize(samples), !Task.isCancelled,
                   self.generation == generation else { return }
+            if !Heard.words(text).isEmpty { lastWords = .now }
             partial(text)
         }
     }

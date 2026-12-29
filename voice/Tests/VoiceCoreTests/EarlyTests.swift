@@ -69,7 +69,39 @@ import Testing
     }
     let full = Continuation.after("Open Notes.", "and write hello")
     #expect(Continuation.remainder(full, after: "Open Notes.") == "write hello")
-    #expect(Continuation.agentRequest(full, opened: "Notes").hasPrefix("Open Notes and write hello\n[First step already done:"))
+    #expect(Continuation.after("Open Atlas.", "on the left") == "Open Atlas on the left")
+    #expect(Continuation.remainder("Open Atlas on the left", after: "Open Atlas.") == "on the left")
+    for control in ["stop", "cancel", "wait", "never mind", "leave it", "delete it", "send it"] {
+        #expect(Continuation.after("Open Atlas.", "No, \(control).") == "No, \(control).")
+    }
+}
+
+@Test func openingBoundaries() throws {
+    let sites = ["Google", "Apple", "Amazon", "YouTube"]
+    for name in ["Google Calendar", "Google Docs", "Apple Music", "Amazon Prime", "YouTube Music", "Notes app", "Mail merge"] {
+        var trial = Opening(names: ["Notes", "Mail"], sites: sites)
+        for _ in 0..<2 { #expect(trial.observe("Open \(name) and scroll") == nil) }
+    }
+    var trial = Opening(names: [], sites: sites)
+    #expect(trial.observe("Can you open Google and?") == nil)
+    #expect(trial.observe("Can you open Google and scroll?") == "google")
+    let corrected = try Plan(request: "Open Atlas, no, Book", batch: #"[{"action":"open","app":"Book"}]"#, app: "Finder")
+    #expect(corrected.clickInstead == nil)
+}
+
+@Test func joinedOriginsStaySeparateFromSpokenWords() {
+    let browser = ReplayEnd(app: "Browser", bundle: "org.browser", site: "example.org")
+    let target = ReplayEnd(app: "Book", bundle: "org.book", site: "")
+    let text = "Open Book on the left"
+    for origins in [[browser], [browser, target]] {
+        var route = AgentRoute(origins)
+        route.opened = true
+        let line = AgentReply.request(1, text, app: target.app, route: route).line
+        #expect(line.contains(#""opened":true"#))
+        #expect(line.contains(#""site":"example.org""#))
+        #expect(line.contains(#""text":"Open Book on the left""#))
+        #expect(!line.contains("already done"))
+    }
 }
 
 @Test func earlySwitchAndBlockedTargets() throws {

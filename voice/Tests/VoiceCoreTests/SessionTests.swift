@@ -235,11 +235,14 @@ private func risky() throws -> Plan {
 @Test func aSentenceDuringALocalCommandRunsNext() throws {
     var session = started()
     _ = session.heard(said("open safari", from: 1))
-    do { let r = session.heard(said("New tab.", from: 2)); #expect(r.isEmpty) }
+    var next = said("New tab.", from: 2)
+    next.route = AgentRoute([ReplayEnd(app: "Browser", bundle: "org.browser", site: "example.org")])
+    do { let r = session.heard(next); #expect(r.isEmpty) }
     do { let r = session.heard(said("uh", from: 2.5)); #expect(r.isEmpty) }
     do { let r = session.next(); #expect(r == nil) }
     session.finished()
     do { let r = session.next(); #expect(r == .act("New tab", answering: false)) }
+    #expect(session.queuedRoute == next.route)
     #expect(session.phase == .working(.local))
     // One waits; a later one takes its place, and that is said. A leftover yes never waits.
     _ = session.heard(said("open mail", from: 4))

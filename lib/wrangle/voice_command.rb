@@ -178,7 +178,7 @@ module Wrangle
     end
 
     def click_options(parser, options)
-      parser.on("--no-early-open", "Wait for final words before opening an app or site") { options[:late] = true }
+      parser.on("--no-early-open", "Disable early opening and shorter pauses") { options[:late] = true }
       parser.on("--careful-clicks", "Wait for hover and recheck before clicking") { options[:careful_clicks] = true }
       parser.on("--mouse", "Click with the mouse only, never by accessibility") { options[:mouse] = true }
     end

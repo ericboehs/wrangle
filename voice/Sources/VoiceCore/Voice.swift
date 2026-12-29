@@ -139,6 +139,7 @@ public struct Plan: Equatable, Sendable {
     public let request, batch, app, summary: String
     /// Only after the final preview agrees with the opening, including across a confirmation.
     public var openedPID: Int32? = nil
+    public var route = AgentRoute()
     /// What the user said, and the front app's bundle id.
     public let said, bundle: String
     /// A saved button's site: the Mac tool checks the front page still has it right before the press.
@@ -289,7 +290,7 @@ public struct Plan: Equatable, Sendable {
     /// For then: the same name as a click on the screen, as “go to billing” may mean a link there. Nil when it can only
     /// have been an app, or when there was more to do.
     public var clickInstead: String? {
-        guard let appAlone, request.range(of: #"\b(launch|start)\b"#, options: [.regularExpression, .caseInsensitive]) == nil,
+        guard let appAlone, request.range(of: #"\b(launch|start|no)\b"#, options: [.regularExpression, .caseInsensitive]) == nil,
               !appAlone.contains(where: { "\"“”".contains($0) }) else { return nil }
         return "click \"\(appAlone)\""
     }
@@ -427,25 +428,26 @@ public enum AgentMessage: Equatable, Sendable {
 public enum AgentReply: Equatable, Sendable {
     case answer(Int, yes: Bool), hold, resume, stop
     /// `app`: the bundle id of the app in front when the user began to speak, where the agent may act from then on.
-    case say(String, app: String = "")
+    case say(String, app: String = "", route: AgentRoute = AgentRoute())
     /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
     /// carries its number.
     /// `sounds`: names on the screen that sound like the words of a click that were not there.
-    case request(Int, String, app: String, sounds: [String] = [])
-    case think(String, app: String)
+    case request(Int, String, app: String, sounds: [String] = [], route: AgentRoute = AgentRoute())
+    case think(String, app: String, route: AgentRoute = AgentRoute())
     /// A saved routine to run in the session's agent, without pi, in the app in front now.
     case replay(Int, name: String, app: String, routine: ReplayRoutine, agent: Bool = true)
 
     public var line: String {
         let object: [String: Any] = switch self {
         case let .answer(id, yes): ["type": "answer", "id": id, "yes": yes]
-        case let .say(text, app): ["type": "say", "text": text].merging(app.isEmpty ? [:] : ["app": app]) { $1 }
+        case let .say(text, app, route): route.fields.merging(["type": "say", "text": text]) { $1 }.merging(app.isEmpty ? [:] : ["app": app]) { $1 }
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]
-        case let .think(text, app): ["type": "think", "text": text, "app": app]
-        case let .request(id, text, app, sounds):
-            ["type": "request", "id": id, "text": text, "app": app].merging(sounds.isEmpty ? [:] : ["sounds": sounds]) { $1 }
+        case let .think(text, app, route): route.fields.merging(["type": "think", "text": text, "app": app]) { $1 }
+        case let .request(id, text, app, sounds, route):
+            route.fields.merging(["type": "request", "id": id, "text": text, "app": app]) { $1 }
+                .merging(sounds.isEmpty ? [:] : ["sounds": sounds]) { $1 }
         case let .replay(id, name, app, routine, agent):
             ["type": "replay", "id": id, "name": name, "app": app, "routine": routine.any]
                 .merging(agent ? [:] : ["agent": false]) { $1 }

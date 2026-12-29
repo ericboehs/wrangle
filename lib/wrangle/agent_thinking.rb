@@ -22,6 +22,8 @@ module Wrangle
       front = pinned_front(app)
       return unless front && ensure_pi
 
+      route_origins(data, text)
+      route_for(front, text)
       @draft = { text:, front:, events: [] }
       fresh(front, text)
       @request = { used: 0.0, held: 0.0 }
@@ -33,9 +35,10 @@ module Wrangle
     def accept_draft(data)
       front = pinned_front(data["app"].to_s)
       before = @restricted
+      route_origins(data, @run.said)
       route_for(front, @run.said) if front
       unless front == @draft[:front] && data["text"] == @draft[:text] && Array(data["sounds"]).empty? &&
-             @restricted == before
+             !data["opened"] && @restricted == before
         @queue << [:quit]
         return
       end

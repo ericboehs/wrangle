@@ -23,11 +23,12 @@ final class App: NSObject {
     private let hotKeys = HotKeys()
     private let ear = Ear()
     private let earlyOpen: Bool
-    private var utterances = [EarlyOpen?]()
+    private var utterances = [(early: EarlyOpen?, origin: Task<ReplayEnd, Never>)]()
     private weak var actingOpening: EarlyOpen?
     private var continuation: (words: String, previous: String)?
     private var completedOpening: (number: Int, words: String, app: NSRunningApplication)?
-    private var opening: EarlyOpen? { utterances.last ?? nil }
+    private var previousOrigin: ReplayEnd?
+    private var opening: EarlyOpen? { utterances.last?.early }
     private var canStartEarly: Bool {
         session.phase == .listening && !session.asked && !session.micBusy && !ear.muted && ear.checkedForCall
             && !dry && agentRequest == nil && agentProcess == nil && !session.device.waiting && session.device.label == nil
@@ -122,6 +123,7 @@ final class App: NSObject {
         let number: Int
         let text, app: String
         var sounds = [String]()
+        var route = AgentRoute()
         var replayName: String? = nil
         /// What he asked to click, kept with this request alone.
         var click: String?
@@ -131,11 +133,12 @@ final class App: NSObject {
         /// A saved routine never turns into an ordinary spoken request.
         var mayStartAgain: Bool { replayName == nil }
 
-        init(number: Int, text: String, app: String, sounds: [String] = [], replayName: String? = nil) {
+        init(number: Int, text: String, app: String, sounds: [String] = [], route: AgentRoute = AgentRoute(), replayName: String? = nil) {
             self.number = number
             self.text = text
             self.app = app
             self.sounds = sounds
+            self.route = route
             self.replayName = replayName
             click = Replay.askedClick(text)
         }
@@ -291,17 +294,14 @@ final class App: NSObject {
         inputWatch.used = { [weak self] moved in
             // The pointer on its way from Yes takes nothing over.
             guard let self, !moved || .now >= clickedUntil else { return }
-            for item in utterances { item?.userInput() }
-            actingOpening?.userInput()
+            for item in utterances { item.early?.userInput(moved: moved) }
+            actingOpening?.userInput(moved: moved)
             let effects = session.userInput()
             guard !effects.isEmpty else { return }
             trace("the user used the mouse or keyboard")
             apply(effects)
         }
     }
-
-    /// The app in front when the user last began to speak.
-    private var spokenIn = ""
 
     private func connectEar() {
         ear.playback.unavailable = { [weak self] in
@@ -312,8 +312,9 @@ final class App: NSObject {
         ear.wantsGuesses = { [weak self] in self?.opening?.fast == true }
         ear.dropped = { [weak self] in
             guard let self else { return }
-            for case let item? in utterances where item.opened { Task { await item.restore() } }
+            for case let item? in utterances.map(\.early) where item.opened { Task { await item.restore() } }
             utterances.removeAll()
+            previousOrigin = nil
             continuation = nil
             completedOpening = nil
         }
@@ -322,10 +323,14 @@ final class App: NSObject {
             nameWatch.refresh()
             trace("speech starts")
             let front = NSWorkspace.shared.frontmostApplication
-            spokenIn = front?.bundleIdentifier ?? ""
+            let app = front?.localizedName ?? "", bundle = front?.bundleIdentifier ?? ""
+            let pid = front?.processIdentifier ?? 0
+            let origin = Task { ReplayEnd(app: app, bundle: bundle, site: await FrontSiteRead.read(bundle: bundle, pid: pid)) }
+            var early: EarlyOpen?
             if earlyOpen, canStartEarly, let front, let rules = runner.seal.destinations {
-                utterances.append(EarlyOpen(front, rules: rules) { [weak self] line in self?.trace(line) })
-            } else { utterances.append(nil) }
+                early = EarlyOpen(front, rules: rules) { [weak self] line in self?.trace(line) }
+            }
+            utterances.append((early, origin))
             desk.hush()
             apply(session.speechStarted())
             textWarmup.speechStarted()
@@ -482,7 +487,12 @@ final class App: NSObject {
 
     private func hear(_ heard: Heard) async {
         let item = utterances.isEmpty ? nil : utterances.removeFirst()
-        let early = item?.opened == true ? item : nil
+        let early = item?.early?.opened == true ? item?.early : nil
+        let origin = await item?.origin.value ?? ReplayEnd(app: "", bundle: "", site: "")
+        var heard = heard
+        if heard.following != nil, let previousOrigin { heard.route.origins.append(previousOrigin) }
+        heard.route.origins.append(origin)
+        previousOrigin = origin
         if let early {
             actingOpening = early
             if session.request(in: heard.text) == nil { await early.restore() }
@@ -514,11 +524,13 @@ final class App: NSObject {
         if heard.words.isEmpty, session.phase == .listening, let note = Hearing.shared.take() {
             appNote = note
         }
-        apply(effects, early: early)
+        apply(effects, early: early, route: heard.route)
         if effects.isEmpty { refreshPanel() }
     }
 
-    func apply(_ effects: [Session.Effect], early: EarlyOpen? = nil) {
+    func apply(_ effects: [Session.Effect], early: EarlyOpen? = nil, route spoken: AgentRoute? = nil) {
+        // A delayed act or correction belongs to the queued sentence, not today's front app.
+        let route = spoken ?? session.queuedRoute
         panel.device = session.device.label
         for effect in effects {
             trace("do \(effect)")
@@ -529,11 +541,11 @@ final class App: NSObject {
                 discardPreparedPlan()
                 current += 1
                 let number = current
-                jobs.start { [weak self] in await self?.act(text, answering: answering, number: number, early: early) }
+                jobs.start { [weak self] in await self?.act(text, answering: answering, number: number, early: early, route: route) }
             case .stopAction: stopAction()
             case .hold: discardPreparedPlan(); tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
-            case let .say(text): tell(.say(text, app: spokenIn)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
+            case let .say(text): tell(.say(text, app: route.origins.last?.bundle ?? "", route: route)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
             case let .device(reply):
                 if session.question != nil { questionNote = reply.message; showQuestion() }
                 else if session.phase == .working(.agent) { showAgent(reply.message) }
@@ -782,7 +794,8 @@ final class App: NSObject {
 
     // MARK: Requests
 
-    private func act(_ spoken: String, answering: Bool, number: Int, early: EarlyOpen?) async {
+    private func act(_ spoken: String, answering: Bool, number: Int, early: EarlyOpen?, route: AgentRoute) async {
+        var route = route
         let follow = continuation
         continuation = nil
         let completed = completedOpening
@@ -825,7 +838,7 @@ final class App: NSObject {
                 throw Problem("Cannot tell which app is in front.")
             }
             if answering, agent != nil, session.delegate() {
-                startAgent(request, app: app, number: number)
+                startAgent(request, app: app, number: number, route: route)
                 return
             }
             let known = await planned.take(PlanKey(request: request, app: app, bundle: front?.bundleIdentifier ?? "",
@@ -847,20 +860,23 @@ final class App: NSObject {
                 let destination = ongoing ?? continuedIn
                 if let destination, !destination.isActive { throw Problem("The opened app is no longer in front.") }
                 let app = destination?.localizedName ?? app
-                let request = destination == nil ? request : Continuation.agentRequest(spoken, opened: app)
+                route.opened = destination != nil
+                let request = destination == nil ? request : spoken
                 if direct, session.delegate() {
-                    startAgent(request, app: app, number: number)
+                    startAgent(request, app: app, number: number, route: route)
                     return
                 }
                 guard request == brief(request, lines: 3, characters: 300) else {
                     throw Problem("Too long to confirm. Try a shorter request.")
                 }
-                guard session.ask(.offer(request, app: app)) else { return }
+                guard session.ask(.offer(request, app: app, route: route)) else { return }
                 putQuestion("Ask the agent?", detail: "“\(request)”\nIt looks at \(app) and acts there.")
                 return
             }
             guard status == 0 else { throw Problem(batch) }
-            let plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "")
+            var plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "", said: continuedIn == nil ? nil : spoken)
+            route.opened = continuedIn != nil
+            plan.route = route
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
             let final = try await early?.reconcile(plan) ?? plan
             try Task.checkCancellation()
@@ -900,7 +916,7 @@ final class App: NSObject {
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
     private func plan(ahead text: String) {
         let complete = !text.contains(where: { ",?!:;…\"“”".contains($0) })
-        if complete, canStartEarly, Heard.words(text) == "stop" { ear.shorten(text); return }
+        let origin = utterances.last?.origin
         let early = opening?.opened == true ? opening : nil
         guard let request = session.request(in: text), let front = early?.original ?? NSWorkspace.shared.frontmostApplication,
               let app = front.localizedName, !app.isEmpty else { return planned.drop() }
@@ -908,7 +924,7 @@ final class App: NSObject {
         planned.begin(key) { [weak self] in
             guard let self, let child = try? await runner.ready(["do"] + preview(request, app)),
                   let (output, status) = try? await Self.finish(child) else { return nil }
-            if status == 0, complete, !Task.isCancelled, canStartEarly, early == nil, front.isActive,
+            if earlyOpen, status == 0, complete, !Task.isCancelled, canStartEarly, early == nil, front.isActive,
                session.request(in: text) == request, case let .success(saved)? = kept,
                Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
                let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
@@ -919,14 +935,14 @@ final class App: NSObject {
                 ear.shorten(text)
             }
             if status == 2, early == nil, !Task.isCancelled, session.request(in: text) == request {
-                think(request, app: app, key: key)
+                if let source = await origin?.value, !Task.isCancelled { think(request, app: app, key: key, route: AgentRoute([source])) }
             }
             return Previewed(output: output, status: status)
         }
     }
 
     // Only a fresh process is disposable. Never replace an existing conversation, or guess at a saved command.
-    private func think(_ request: String, app: String, key: PlanKey) {
+    private func think(_ request: String, app: String, key: PlanKey, route: AgentRoute) {
         guard thinkAhead, direct, !dry, let agent, agentProcess == nil, agentRequest == nil,
               attempts < 2, thinking == nil, case let .success(saved)? = kept,
               Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
@@ -935,7 +951,7 @@ final class App: NSObject {
         do {
             try launchAgent(agent)
             thinking = key
-            tell(.think(request, app: app))
+            tell(.think(request, app: app, route: route))
         } catch { discardThought() }
     }
 
@@ -1033,20 +1049,20 @@ final class App: NSObject {
                 }
                 if agent != nil, direct, session.delegate() {
                     trace("no app has that name, so to the agent")
-                    startAgent(plan.said, app: plan.app, number: number)
+                    startAgent(plan.said, app: plan.app, number: number, route: plan.route)
                     return .finished
                 }
             }
             // As for a request without a local plan, offer the agent only when no press was attempted.
             if status == Plan.unfound, plan.offersAgent, agent != nil, !direct, !dry, allowing.isEmpty,
-               plan.said == brief(plan.said, lines: 3, characters: 300), session.ask(.offer(plan.said, app: plan.app)) {
+               plan.said == brief(plan.said, lines: 3, characters: 300), session.ask(.offer(plan.said, app: plan.app, route: plan.route)) {
                 putQuestion("Ask the agent?", detail: "“\(plan.said)”\nIt looks at \(plan.app) and acts there.")
                 return .finished
             }
             // Never after a yes: that was to one button in one dialog, and the agent was not asked for.
             if agent != nil, !dry, allowing.isEmpty, Plan.handsOver(status, direct: direct), session.delegate() {
                 trace("not found on the screen, so to the agent: \(output.split(separator: "\n").first ?? "")")
-                startAgent(plan.said, app: plan.app, number: number, sounds: Plan.sounds(output))
+                startAgent(plan.said, app: plan.app, number: number, sounds: Plan.sounds(output), route: plan.route)
                 return .finished
             }
             guard status == 0 else { throw Problem(Plan.failure(output)) }
@@ -1107,8 +1123,8 @@ final class App: NSObject {
             }
         case let .waive(plan, reasons):
             if yes { jobs.start { [weak self] in _ = await self?.run(plan, allowing: reasons, number: number) } } else { done("Not done.", as: .done, number: number) }
-        case let .offer(request, app):
-            if yes { startAgent(request, app: app, number: number) } else { done("Not sent to the agent.", as: .done, number: number) }
+        case let .offer(request, app, route):
+            if yes { startAgent(request, app: app, number: number, route: route) } else { done("Not sent to the agent.", as: .done, number: number) }
         case let .desk(id):
             let question = deskQuestions.removeValue(forKey: id)
             let waiting = yes ? question.map(desk.send) : nil
@@ -1131,13 +1147,13 @@ final class App: NSObject {
     // MARK: The agent
 
     /// `sounds`: names on the screen that sound like what was to be clicked.
-    private func startAgent(_ request: String, app: String, number: Int, sounds: [String] = []) {
+    private func startAgent(_ request: String, app: String, number: Int, sounds: [String] = [], route: AgentRoute = AgentRoute()) {
         guard let agent, !dry else { return }
         steps = []
         // What was heard stays in view: with --agent-direct this is the first sight of it.
         panel.show(.agent, brief(request, lines: 3, characters: 300))
         do {
-            try send(Request(number: number, text: request, app: app, sounds: sounds), to: agent)
+            try send(Request(number: number, text: request, app: app, sounds: sounds, route: route), to: agent)
             apply(session.agentStarted())
         } catch {
             done(error.localizedDescription, as: .failure, number: number)
@@ -1150,7 +1166,7 @@ final class App: NSObject {
         thinking = nil
         if agentProcess?.isRunning != true { try launchAgent(agent) }
         agentRequest = request
-        tell(.request(request.number, request.text, app: request.app, sounds: request.sounds))
+        tell(.request(request.number, request.text, app: request.app, sounds: request.sounds, route: request.route))
     }
 
     func tell(_ reply: AgentReply) {

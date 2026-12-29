@@ -17,9 +17,12 @@ public struct EarlyDestinations: Codable, Equatable, Sendable {
 public struct Opening {
     private var previous: String?
     public private(set) var possible = true
-    private let names: Set<String>
+    private let names, sites: Set<String>
 
-    public init(names: [String]) { self.names = Set(names.map { $0.lowercased() }) }
+    public init(names: [String], sites: [String] = []) {
+        self.sites = Set(sites.map { $0.lowercased() })
+        self.names = self.sites.union(names.map { $0.lowercased() })
+    }
 
     private static let veto = Set("""
         no not dont never instead unless without if when before after later tomorrow
@@ -33,7 +36,8 @@ public struct Opening {
     public mutating func observe(_ text: String) -> String? {
         guard possible else { return nil }
         let lower = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let raw = lower.hasSuffix(".") ? String(lower.dropLast()) : lower
+        let polite = lower.contains(/^(?:okay[, ]+|please[, ]+)*can you\s/)
+        let raw = lower.hasSuffix(".") || (polite && lower.hasSuffix("?")) ? String(lower.dropLast()) : lower
         var words = raw.split { $0.isWhitespace || $0 == "," }.map(String.init)[...]
         // After “and ask” or “then write”, words like “what” and “tomorrow” can be
         // the content of the next task, not a qualification on the opening.
@@ -72,10 +76,9 @@ public struct Opening {
             return nil
         }
         let tail = words.dropFirst(name.split(separator: " ").count)
-        guard let next = tail.first,
-              !["app", "store", "dot", "slash", "settings", "preferences"].contains(where: { $0.hasPrefix(next) }),
-              !name.hasSuffix(" app"), !name.hasSuffix(" store"), name.count <= 41 else { return nil }
-        guard !Self.work.contains(next) else { return nil }
+        let boundaries = sites.contains(name) ? ["and", "then"] : ["and", "then", "on", "so", "in", "to", "scroll", "up", "down"]
+        guard let next = tail.first, boundaries.contains(next), !name.hasSuffix(" app"),
+              !name.hasSuffix(" store"), name.count <= 41 else { return nil }
         previous = name
         guard old == name else { return nil }
         possible = false
@@ -99,23 +102,38 @@ public enum Continuation {
             if ["scroll down", "scroll up"].contains(first),
                words.wholeMatch(of: /(?:just )?a (?:little(?: bit)?|bit)(?: more)?/) != nil { return first + " a little" }
         }
-        if first.hasPrefix("open "), words.hasPrefix("no ") { return joined }
+        guard !words.contains(/^(?:no |and |then )*(?:stop|cancel|wait|never mind|nevermind|leave it|delete it|send it)\b/) else { return text }
+        if first.contains(/^(?:okay |please |can you |i want you to )*(?:open|switch to|launch|go to|bring up)\s/) {
+            guard words.contains(" "), !["and yes", "and no", "then yes", "then no"].contains(words) else { return text }
+            return joined
+        }
         guard words.hasPrefix("and ") || words.hasPrefix("then ") else { return text }
         let rest = text.replacingOccurrences(of: #"(?i)^\s*(?:and\s+then|and|then)[,\s]+"#, with: "", options: .regularExpression)
         guard Heard.words(rest).contains(" ") else { return text }
-        if first.contains(/^(?:okay |please |can you |i want you to )*(?:open|switch to|launch|go to|bring up)\s/) { return joined }
         return rest
     }
 
     public static func remainder(_ text: String, after previous: String) -> String? {
         let prefix = previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " "
-        guard text.hasPrefix(prefix), let match = text.dropFirst(prefix.count)
-            .wholeMatch(of: /(?i)(?:and then|and|then)[,\s]+(.+)/) else { return nil }
-        return String(match.1)
+        guard text.hasPrefix(prefix) else { return nil }
+        let tail = String(text.dropFirst(prefix.count))
+        guard !Heard.words(tail).hasPrefix("no ") else { return nil }
+        return tail.replacing(/^(?i:and then|and|then)[,\s]+/, with: "")
     }
+}
 
-    public static func agentRequest(_ text: String, opened app: String) -> String {
-        "\(text)\n[First step already done: \(app) is in front. Continue there without reopening it.]"
+/// Sources of spoken words constrain model choice, never the apps the agent may act in.
+public struct AgentRoute: Sendable, Equatable {
+    public var origins: [ReplayEnd]
+    public var opened = false
+
+    public init(_ origins: [ReplayEnd] = []) { self.origins = origins }
+
+    var fields: [String: Any] {
+        var fields = [String: Any]()
+        if !origins.isEmpty { fields["origins"] = origins.map { ["app": $0.app, "bundle": $0.bundle, "site": $0.site] } }
+        if opened { fields["opened"] = true }
+        return fields
     }
 }
 

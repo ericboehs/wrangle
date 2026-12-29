@@ -182,7 +182,7 @@ module Wrangle
       target = DeviceRequest.read(text)
       return emit("failed", request: data["id"], text: target.message) if target
 
-      start(data["id"], text, data["app"].to_s, likely(data["sounds"]))
+      start(data, text, data["app"].to_s)
     end
 
     def likely(sounds)
@@ -200,7 +200,10 @@ module Wrangle
     def app_event(data)
       return if !@request || @request[:halted]
 
-      @spoken_in = data["app"] if data["type"] == "say"
+      if data["type"] == "say"
+        route_origins(data, data["text"].to_s)
+        @spoken_in = data["app"]
+      end
       return super unless data["type"] == "stop"
 
       halt("Stopped")
@@ -250,7 +253,16 @@ module Wrangle
       to_pi(type: "abort")
     end
 
-    def start(id, text, app, sounds = "")
+    # Model constraints only, never additional pins. Do not substitute a later page
+    # for a site that was unreadable when speech began.
+    def route_origins(data, words)
+      Array(data["origins"]).each do |source|
+        route_for([source["app"], source["bundle"]], words, site: source["site"].to_s)
+      end
+    end
+
+    def start(data, text, app)
+      id = data["id"]
       refused = ->(reason) { emit("failed", **{ request: id }.compact, text: reason) }
       return refused.call("The agent is still at work") if @request
       return refused.call("Nothing was said") if text.empty? || app.empty?
@@ -259,14 +271,16 @@ module Wrangle
       return refused.call("#{app} is no longer in front; nothing was sent") unless front
       return refused.call(@pi_problem) unless ensure_pi
 
+      route_origins(data, text)
       route_for(front, text)
       fresh(front, text)
       @request = { id:, used: 0.0, held: 0.0 }
       # A correction that arrived just as pi finished would otherwise be read after this request.
       to_pi(type: "clear_queue")
       # Similar-sounding control names came from an earlier, unbound look.
-      sounds = "" if @models.restricted?
-      to_pi(type: "prompt", message: "Spoken request: #{text}#{sounds}")
+      sounds = @models.restricted? ? "" : likely(data["sounds"])
+      note = "\n[First step already done: #{app} is in front. Continue there without reopening it.]" if data["opened"]
+      to_pi(type: "prompt", message: "Spoken request: #{text}#{note}#{sounds}")
       @pi_turn = true
     end
 

@@ -257,6 +257,7 @@ enum ThisMac {
             case .openApp, .openURL: break
             default: throw VNCUsageError("Expected an opening step")
             }
+            try await settle(on: resumed, named: name(of: resumed))
             expected = resumed
         } else if let app, pinned || choosing {
             expected = frontmost()

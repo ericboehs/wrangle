@@ -15,13 +15,21 @@ final class EarlyOpen {
     init(_ original: NSRunningApplication, rules: EarlyDestinations, trace: @escaping (String) -> Void) {
         self.original = original
         self.rules = rules
-        prefix = Opening(names: Parakeet.apps() + Array(rules.sites.keys))
+        prefix = Opening(names: Parakeet.apps(), sites: Array(rules.sites.keys))
         self.trace = trace
     }
 
     var fast: Bool { !touched && prefix.possible }
     var opened: Bool { target != nil }
-    func userInput() { touched = true }
+    func userInput(moved: Bool = false) { if !moved { touched = true } }
+
+    private func ready(_ running: NSRunningApplication) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !running.isActive, !running.isTerminated, !touched, !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return running.isActive && !touched && !Task.isCancelled && running.bundleIdentifier == target?.id
+    }
 
     static func installed(_ name: String) -> URL? {
         guard let path = NSWorkspace.shared.fullPath(forApplication: name) else { return nil }
@@ -66,7 +74,7 @@ final class EarlyOpen {
 
     /// Only restore focus we took ourselves. Never compete with the user's next action.
     func restore() async {
-        guard let running = await launch?.value, !touched, running.isActive, !original.isTerminated else { return }
+        guard let running = await launch?.value, await ready(running), !original.isTerminated else { return }
         trace("early disagreed; restoring original app")
         if let url = original.bundleURL {
             let config = NSWorkspace.OpenConfiguration()
@@ -84,7 +92,7 @@ final class EarlyOpen {
         guard let target, target.url == nil,
               let match = Heard.words(request).wholeMatch(of: /(?:open|launch|switch to|bring up|go to) (.+?) (?:and|then) .+/),
               match.1 == target.name, let running = await launch?.value,
-              running.isActive, !touched, running.bundleIdentifier == target.id else { return nil }
+              await ready(running) else { return nil }
         trace("early agreed: \(target.name), continuing in opened app")
         return running
     }
@@ -98,7 +106,7 @@ final class EarlyOpen {
             return plan
         }
         trace("early agreed: \(target.name)")
-        guard running.isActive, !touched, running.bundleIdentifier == target.id else {
+        guard await ready(running) else {
             throw Problem("The app opened earlier is no longer in front or you took over.")
         }
         var result = plan

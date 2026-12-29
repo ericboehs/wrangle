@@ -14,6 +14,15 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_controls_are_not_corrected_app_names
+    rules = Wrangle::Instant.new(here: true)
+    ["stop", "wait", "cancel", "never mind", "leave it", "delete it", "send it"].each do |control|
+      ["open Atlas, no, ", "open Atlas no "].each do |prefix|
+        assert_raises(Wrangle::Instant::NotUnderstood, control) { rules.steps(prefix + control, by_sound: true) }
+      end
+    end
+  end
+
   def test_named_scroll_begins_with_an_open
     rules = Wrangle::Instant.new(here: true)
     want = rules.steps("open Atlas then scroll down")

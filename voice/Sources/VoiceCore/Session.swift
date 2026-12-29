@@ -6,6 +6,7 @@ public struct Heard: Equatable, Sendable {
     public let text: String
     /// Only for a joined opening cut at a short pause, never inferred from the words alone.
     public var following: String?
+    public var route = AgentRoute()
     public let started, speech, ended: ContinuousClock.Instant
 
     public init(_ text: String, started: ContinuousClock.Instant, speech: ContinuousClock.Instant? = nil,
@@ -33,7 +34,7 @@ public enum Ask: Equatable, Sendable {
     /// The Mac tool met something only it could see, such as a system dialog: its reasons, each allowed by a yes.
     case waive(Plan, [String])
     /// "Ask the agent?" for a sentence no local command understood.
-    case offer(String, app: String)
+    case offer(String, app: String, route: AgentRoute = AgentRoute())
     /// A question to one of the user's agent sessions (AgentDesk); the desk keeps it under this number.
     case desk(Int)
     /// One yes or no to save exactly the card shown.
@@ -117,6 +118,7 @@ public struct Session: Equatable, Sendable {
     public private(set) var micBusy = false
     /// Said while a local command ran: runs next.
     public private(set) var queued: String?
+    public private(set) var queuedRoute = AgentRoute()
     /// The audio comes from files (test build), which cannot hear the Mac. Otherwise a spoken yes counts only
     /// while the Mac plays nothing.
     public var echoFree = false
@@ -221,10 +223,10 @@ public struct Session: Equatable, Sendable {
             if Session.stops(words) { return stop(.local) }
             // The agent may take this request over: then it is held.
             if !words.isEmpty { userPaused = Session.isWait(words) }
-            return queue(text, words)
+            return queue(text, words, sentence.route)
         case .stopping:
             if Session.stops(words) { queued = nil; return [] }
-            return queue(text, words)
+            return queue(text, words, sentence.route)
         case .listening:
             // Nothing should be running; if an agent is after all, it stops.
             if Session.isStop(words) { return [.stopAction] }
@@ -262,7 +264,7 @@ public struct Session: Equatable, Sendable {
             return remind(at: now)
         }
         // Begun before the question was up: it cannot be about it, so it neither answers nor corrects.
-        guard sentence.speech >= shown else { return work == .local ? queue(text, words) : [] }
+        guard sentence.speech >= shown else { return work == .local ? queue(text, words, sentence.route) : [] }
         let corrects = !Session.leansYes(words) && !Session.isNo(words)
         var effects = resolve(ask, yes: false, work: work)
         if case .agent = ask, corrects {
@@ -311,8 +313,9 @@ public struct Session: Equatable, Sendable {
     }
 
     /// One sentence waits for the local command to end; a later one takes its place.
-    private mutating func queue(_ text: String, _ words: String) -> [Effect] {
+    private mutating func queue(_ text: String, _ words: String, _ route: AgentRoute) -> [Effect] {
         guard Session.request(words), !Session.filler(words) else { return [] }
+        queuedRoute = route
         defer { queued = text }
         return queued.map { [.skipped($0)] } ?? []
     }

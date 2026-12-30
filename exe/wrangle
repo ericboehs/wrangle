@@ -243,7 +243,7 @@ module Wrangle
 
       Wrangle::MenuPhrase.pin(argv) if steps.first["action"] == "choose"
       destinations(argv, steps.first, request) if here && by_sound
-      exec(Wrangle::VncTool.binary, *instant_tool(here), "--batch", batch, *argv)
+      exec(Wrangle::VncTool.binary, *instant_tool(here, steps), "--batch", batch, *argv)
     rescue Wrangle::AddressPhrase::Invalid, Wrangle::SpokenCommands::Invalid => e
       warn("#{e.message}; nothing was sent") || 1
     rescue Wrangle::Instant::NotUnderstood => e
@@ -278,10 +278,10 @@ module Wrangle
       name
     end
 
-    def instant_tool(here)
+    def instant_tool(here, steps)
       return ["steps", "--watch-clicks"] unless here
 
-      Wrangle::Pointer.show_here
+      Wrangle::Pointer.show_here(steps:)
       ["this-mac"]
     end
 

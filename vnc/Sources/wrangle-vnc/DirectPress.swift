@@ -121,6 +121,7 @@ private final class FrontApp: PressWorld {
     var toolbar: AXUIElement?
     var chrome = false
     var cellValues = false
+    var followsRows: Bool { judge == nil && prepare == nil && toolbar == nil && !chrome }
     private var chromeTarget: AXUIElement?
     private let cursor = MacCursor.place
     var prepare: (() async throws -> Void)?
@@ -198,9 +199,9 @@ private final class FrontApp: PressWorld {
         var found = walk(roots, query, until: deadline)
         // A row can disappear during the walk. Never fall through to OCR at an old
         // coordinate on the strength of that partial read.
-        if !found.tree.complete, found.tree.nodes.contains(where: { $0.liveTitle(query, refused: nil) }) {
+        if followsRows, !found.tree.complete, found.tree.nodes.contains(where: { $0.liveTitle(query, refused: nil) }) {
             found = walk(roots, query, until: Date().addingTimeInterval(Self.budget))
-            guard found.tree.complete, found.tree.liveRow(query) != nil else {
+            guard found.tree.complete else {
                 throw VNCTransportError("what is under the pointer changed; nothing was clicked")
             }
         }

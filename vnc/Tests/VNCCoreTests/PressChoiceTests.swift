@@ -21,6 +21,7 @@ private struct WentAway: Error {}
 @MainActor
 private final class World: PressWorld {
     var windows: [Item]
+    var followsRows = true
     var number = 1
     var prompt: PressDecline?
     var limit = 1000
@@ -132,6 +133,28 @@ final class PressChoiceTests: XCTestCase {
 
     private func sidebar(_ rows: [Item]) -> Item {
         Item("AXScrollArea", in: at(10, 10, 200, 300), holds: [Item("AXOutline", ["Sidebar"], in: at(10, 10, 200, 300), holds: rows)])
+    }
+
+    func testFixedChecksKeepPictureDecline() async throws {
+        let world = World([Item("AXGenericElement", ["Rose"], presses: true),
+                           Item("AXGenericElement", ["Lily"], in: at(10, 50), presses: true)])
+        world.followsRows = false
+        world.picture = false
+        try await declines(.noPicture, world)
+    }
+
+    func testFixedChecksNeverFollowMovedRow() async throws {
+        let item = Item("AXGenericElement", ["Rose"], presses: true)
+        let world = World([item, Item("AXGenericElement", ["Lily"], in: at(10, 50), presses: true)])
+        world.followsRows = false
+        world.meanwhile = { item.node.frame.origin.y = 100 }
+        try await declines(.changed, world)
+    }
+
+    func testClippedTitleIsNotALiveRow() {
+        let world = World([Item("AXGenericElement", ["Rose"], in: at(-10, 10), presses: true),
+                           Item("AXGenericElement", ["Lily"], in: at(-10, 50), presses: true)])
+        XCTAssertNil(world.read("Rose").tree.liveRow("Rose"))
     }
 
     func testLiveRowKeepsItsNameWhileStatusAndNeighboursChange() async throws {

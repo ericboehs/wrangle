@@ -296,6 +296,7 @@ extension NamedTree {
     public func liveRow(_ query: String, refused: NSRegularExpression? = nil) -> (index: Int, list: Int)? {
         guard complete, !deferred, !query.isEmpty,
               case .target(.press(let index)) = press(query, rows: true),
+              nodes[index].shown == nodes[index].frame,
               nodes[index].liveTitle(query, refused: refused), within(index).count == 1,
               !ancestors(of: index).contains(where: { nodes[$0].role == "AXWebArea" || nodes[$0].role == "AXSheet" })
         else { return nil }
@@ -358,6 +359,8 @@ public protocol PressWorld: AnyObject {
     /// All that tells that a press did something, but for the window's picture.
     associatedtype State: Equatable
 
+    /// False when additional checks are tied to the original coordinates.
+    var followsRows: Bool { get }
     func scene() -> Scene
     /// A dialog, prompt, menu or modal window, or an app this is not for.
     func blocked() -> PressDecline?
@@ -569,7 +572,7 @@ public enum DirectPress {
             case .select(let row, let table): (row, table)
             }
             guard let shown = tree.nodes[index].shown else { throw PressDecline.covered }
-            if next == nil, written == nil, table == nil, tree.nodes[index].liveTitle(query, refused: nil),
+            if world.followsRows, next == nil, written == nil, table == nil, tree.nodes[index].liveTitle(query, refused: nil),
                let row = tree.liveRow(query), row.index == index {
                 return try await pressLiveRow(query, world: world, list: elements[row.list], scene: scene,
                                               first: elements[index], role: tree.nodes[index].role, box: shown)

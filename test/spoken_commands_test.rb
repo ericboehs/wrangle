@@ -22,7 +22,8 @@ class SpokenCommandsTest < Minitest::Test
   end
 
   def test_pause_policy_fails_closed_for_invalid_config
-    [-> { Wrangle::AgentModels.new("agent" => false) }, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
+    invalid = -> { Wrangle::AgentModels.new("agent" => false) }
+    [invalid, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
       rules = Wrangle::Instant.new(here: true, front: "Editor", voice:)
       rules.steps("open Glim", by_sound: true)
       assert_nil rules.pause_rules

@@ -74,12 +74,11 @@ module Wrangle
                   company.thebrowser.dia com.vivaldi.vivaldi com.operasoftware.opera com.kagi.kagimacos
                   app.zen-browser.zen].freeze
     # A site said by name alone. Any other must be said as name plus ending, such as "example.org".
-    SITES = { "github" => ["github.com"], "gitlab" => ["gitlab.com"], "google" => ["google.com"],
+    SITES = { "github" => ["github.com"], "gitlab" => ["gitlab.com"], "google" => ["google.com"], "x.com" => ["x.com"],
               "youtube" => ["youtube.com"], "wikipedia" => ["wikipedia.org"], "apple" => ["apple.com"],
               "amazon" => ["amazon.com"], "reddit" => ["reddit.com"], "bbc" => ["bbc.co.uk", "bbc.com"],
               "hacker news" => ["news.ycombinator.com"], "stack overflow" => ["stackoverflow.com"],
-              "internet archive" => ["archive.org"], "openstreetmap" => ["openstreetmap.org"],
-              "x.com" => ["x.com"] }.freeze
+              "internet archive" => ["archive.org"], "openstreetmap" => ["openstreetmap.org"] }.freeze
     # Return and newlines are refused everywhere else: in a browser, a chat or a web app they send.
     RETURN_OK = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"].freeze
     # Generic buttons (OK, Yes, Continue, Confirm, Accept, Agree, Approve) are not here: the Mac tool reads the
@@ -397,7 +396,7 @@ module Wrangle
 
       said = spoken_addresses.map { _1.split("/", 2).first }
       # Dotted entries must match a whole spoken address, never part of another host.
-      named = SITES.select { |name, _| !name.include?(".") && spoken_words.match?(/\b#{Regexp.escape(name)}\b/) }.values.flatten
+      named = SITES.select { |n, _| !n.include?(".") && spoken_words.match?(/\b#{Regexp.escape(n)}\b/) }.values.flatten
       [host, host.delete_prefix("www.")].any? { said.include?(_1) || named.include?(_1) }
     end
 

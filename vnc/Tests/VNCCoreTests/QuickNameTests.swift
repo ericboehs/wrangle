@@ -62,6 +62,19 @@ final class QuickNameTests: XCTestCase {
         }
     }
 
+    func testUnnamedFrontButtonIsNotProofOfAbsence() {
+        let front = tree([(nil,"AXWindow",""),(0,"AXButton","")])
+        XCTAssertEqual(front.press("Next", rows: true), .mouse(.noName))
+        XCTAssertFalse(front.clearMiss("Next", browser: false, loaded: { _ in false }))
+    }
+
+    func testCommonPageWordsMustNotChooseATab() {
+        for word in ["Next", "Back", "Continue", "Settings", "OK", "Done", "Share", "Join", "Start", "Call", "Cancel", "Finish"] {
+            let page = tree([(nil,"AXWindow",""),(0,"AXTabGroup",""),(1,"AXRadioButton",word),(0,"AXWebArea",""),(3,"AXButton","")])
+            XCTAssertNil(page.browserControl(word.lowercased(), loaded: { _ in true }), word)
+        }
+    }
+
     func testSwitchRequiresARealMiss() {
         var front = tree([(nil,"AXWindow",""),(0,"AXWebArea",""),(1,"AXButton","Delta")])
         func miss() -> Bool { front.clearMiss("Grove", browser: true, loaded: { _ in true }) }

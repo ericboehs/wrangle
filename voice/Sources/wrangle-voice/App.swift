@@ -855,6 +855,7 @@ final class App: NSObject {
     private func showFullAuto() {
         let on = fullAuto.isOn()
         autoItem.state = on ? .on : .off
+        status.length = on ? NSStatusItem.variableLength : NSStatusItem.squareLength
         status.button?.title = on ? " Auto" : ""
         status.button?.imagePosition = on ? .imageLeading : .imageOnly
     }

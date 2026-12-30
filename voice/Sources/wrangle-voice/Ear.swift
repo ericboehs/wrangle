@@ -21,6 +21,7 @@ final class Ear {
     var hint: (String?) -> Void = { _ in }
     private var scouting: Task<Void, Never>?
     private var ready: (() -> Void)?
+    private var checkingChunk = false
     var pauseTrace: (String) -> Void = { _ in }
     /// It was not the end, or what was said is dropped: whatever was planned from those words is void.
     var resumed: () -> Void = {}
@@ -293,6 +294,7 @@ final class Ear {
         dropped()
         follow = nil
         sentences.reset()
+        checkingChunk = false
         cancelScout()
         ready = nil
         transcribing?.cancel(); guessing?.cancel()
@@ -384,10 +386,12 @@ final class Ear {
                     let (strong, speech, ratios) = pending.take(Sentences.chunk)
                     let chunkAt = pendingAt
                     pendingAt = chunkAt + .seconds(Double(Sentences.chunk) / Double(Sentences.rate))
-                    guard let probability = try? await detector.detect(strong, speech, ratios, speaking: sentences.speaking)
-                    else { self.cancelScout(); self.goesOn(); continue }
+                    checkingChunk = true
+                    let verdict = try? await detector.detect(strong, speech, ratios, speaking: sentences.speaking)
                     // Muted, stopped or reopened while the detector ran.
                     guard generation == self.generation, !Task.isCancelled else { break }
+                    checkingChunk = false
+                    guard let probability = verdict else { self.cancelScout(); self.goesOn(); continue }
                     let keep = detector.keep
                     for event in sentences.feed(speech, probability: probability, at: chunkAt) {
                         switch event {
@@ -480,7 +484,7 @@ final class Ear {
     /// Recheck the request and front app at the audio boundary, not on a wall-clock timer.
     func whenSettled(_ work: @escaping () -> Void) {
         guard pause != nil else { return }
-        if sentences.settled { work() } else { ready = work }
+        if sentences.settled, !checkingChunk { work() } else { ready = work }
     }
 
     /// Called by the matching dry run only. A resumed sentence cancels the dry run.
@@ -518,6 +522,9 @@ final class Ear {
             await previous?.value
             guard !Task.isCancelled else { return }
             let known: String? = if let pause { await self?.early.take(pause) } else { nil }
+            guard !Task.isCancelled else { return }
+            // A cancelled scout may still be inside the model. Join it before a full decode.
+            if known == nil { _ = await self?.inference?.value }
             guard !Task.isCancelled else { return }
             let text = samples.isEmpty ? "" : await Hearing.shared.transcribe(samples, known: known)
             guard let self, !Task.isCancelled, self.generation == generation else { return }

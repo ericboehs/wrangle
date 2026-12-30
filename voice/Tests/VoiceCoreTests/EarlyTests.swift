@@ -133,6 +133,9 @@ import Testing
     #expect(cut.sofar == quiet + voice)
     #expect(Continuation.after("Scroll down.", "In Atlas") == "Scroll down In Atlas")
     #expect(Continuation.after("Open Atlas.", "And write hello") == "Open Atlas And write hello")
+    let polite = Continuation.after("Can you open Atlas?", "And write hello")
+    #expect(polite == "Can you open Atlas And write hello")
+    #expect(Continuation.remainder(polite, after: "Can you open Atlas?") == "write hello")
     #expect(Continuation.after("Scroll up.", "One page.") == "scroll up one page")
     #expect(Continuation.after("Scroll down", "a bit") == "scroll down a little")
     #expect(Continuation.after("Scroll down", "a little more") == "scroll down a little")
@@ -215,7 +218,8 @@ import Testing
     for text in ["Okay, go to atlas.example.", "Now, open Atlas!", "Hey, open Atlas?", "Can you open Atlas?"] {
         #expect(try quick(text, site))
     }
-    for text in ["Open Atlas, please", "Open Atlas...", "Open Atlas…", "Open Atlas and Book", "Open Atlas no Book", "Open Atlas. Open Book."] {
+    for text in ["Open Atlas, please", "Open Atlas...", "Open Atlas…", "Open Atlas and Book", "Open Atlas no Book",
+                 "Open Atlas. Open Book.", "Okay, open Delete!", "Open Atlas, no, Book", "Open Atlas then Book"] {
         #expect(try !quick(text, site))
     }
     #expect(try quick("Open display settings", #"{"action":"settings","to":"displays"}"#))

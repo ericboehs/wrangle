@@ -146,7 +146,7 @@ public enum Continuation {
                words.wholeMatch(of: /(?:just )?a (?:little(?: bit)?|bit)(?: more)?/) != nil { return first + " a little" }
         }
         guard !words.contains(/^(?:no |and |then )*(?:stop|cancel|wait|never mind|nevermind|leave it|delete it|send it)\b/) else { return text }
-        if first.contains(/^(?:okay |please |can you |i want you to )*(?:open|switch to|launch|go to|bring up)\s/) {
+        if first.contains(/^(?:okay |now |hey |please |can you |i want you to )*(?:open|switch to|launch|go to|bring up)\s/) {
             guard words.contains(" "), !["and yes", "and no", "then yes", "then no"].contains(words) else { return text }
             return joined
         }
@@ -199,7 +199,7 @@ extension Plan {
         if let last = words.last, ".?!".contains(last) { words.removeLast() }
         words = words.replacing(/^(?:(?:okay|now|hey),?\s+)+/, with: "")
         return !words.isEmpty && !words.contains(where: { ",?!:;…\"“”".contains($0) })
-            && !words.contains(/\.(?:\.|\s|$)|\b(?:no|not|never|instead|and|then|actually|or|but|wait|cancel|stop)\b/)
+            && !words.contains(/\.(?:\.|\s|$)|\b(?:no|not|don['’]?t|never|instead|and|then|actually|or|but|wait|cancel|stop)\b/)
             && !words.contains(/\b(?:the|to|in|for|with)$/)
     }
 

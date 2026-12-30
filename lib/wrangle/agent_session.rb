@@ -213,10 +213,16 @@ module Wrangle
     # What the user says while it works is about the window they look at, as a new request would be: the run may act
     # there too. Only the app that was in front when they began to speak and still is, so none that came up by itself.
     def correct(text)
-      name, bundle = @front.call unless text.empty? || @spoken_in.to_s.empty?
-      here = [name.to_s, bundle.to_s]
-      @run.pin(*here) if bundle.to_s.casecmp?(@spoken_in.to_s) && !@run.pins.include?(here) && allowed?(here)
+      pin_spoken_app(@spoken_in) unless text.empty?
       super
+    end
+
+    def pin_spoken_app(app)
+      return if app.to_s.empty?
+
+      name, bundle = @front.call
+      here = [name.to_s, bundle.to_s]
+      @run.pin(*here) if bundle.to_s.casecmp?(app.to_s) && !@run.pins.include?(here) && allowed?(here)
     end
 
     def allowed?(front)

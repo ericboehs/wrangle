@@ -96,6 +96,58 @@ class AgentAsideTest < Minitest::Test
     refute File.exist?(File.join(@dir, "corrections"))
   end
 
+  def test_only_a_directed_addition_pins_the_same_front_app
+    @session.instance_variable_set(:@front, -> { %w[Ivy garden.ivy] })
+    event("remark", text: "purple rain", directed: false, app: "garden.ivy")
+    event("remark", text: "click Daisy", directed: true, fallback: true, app: "garden.ivy")
+    event("remark", text: "write here", directed: true, app: "garden.rose")
+    assert_equal [%w[Leaf garden.leaf]], @run.pins
+    guard = Wrangle::AgentGuard.new(front: %w[Ivy garden.ivy], spoken: "", run: @run)
+    assert_raises(Wrangle::AgentGuard::Refused) { guard.look }
+    reply = event("remark", text: "write here", directed: true, app: "garden.ivy")
+    assert_includes guard.look, "Ivy"
+    assert_equal "received", JSON.parse(reply)["type"]
+  end
+
+  def test_look_during_aside_is_not_a_stop
+    event("hold")
+    event("aside", id: 1)
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["look"]), "id" => "look" })
+    assert_equal "The user did something meanwhile. Look again.", JSON.parse(@sent.pop.fetch(:value))["stdout"]
+  end
+
+  def test_withdrawal_releases_a_pending_or_late_grant
+    event("hold")
+    event("aside", id: 1)
+    event("withdraw", id: 1)
+    event("resume")
+    refute File.exist?(File.join(@dir, "hold"))
+    assert_empty @sent
+  end
+
+  def test_withdrawal_before_ready_cannot_grant_after_tool_exit
+    reader, writer = IO.pipe
+    @session.instance_variable_set(:@tell_tool, writer)
+    event("hold")
+    assert_empty event("aside", id: 4)
+    event("withdraw", id: 4)
+    event("resume")
+    out, = capture_io { @session.send(:tool_done, "old", @run, "", "", "", 0, writer) }
+    assert_empty out
+    refute File.exist?(File.join(@dir, "hold"))
+  ensure
+    reader.close
+    writer.close
+  end
+
+  def test_timeout_never_suggests_repeating_a_step
+    event("hold")
+    event("aside", id: 1)
+    event("changed", id: 1, action: "unknown")
+    assert_match(/may or may not have run/i, @sent.fetch(0)[:message])
+    assert_match(/do not repeat/i, @sent.fetch(0)[:message])
+  end
+
   def test_uncertain_words_do_not_cancel_or_grant
     event("hold")
     event("remark", text: "purple rain")

@@ -11,10 +11,11 @@ module Wrangle
     def app_event(data)
       return super unless working?
       return if data.key?("request") && data["request"] != @request[:id]
-      return if @request[:aside] && !%w[stop changed].include?(data["type"])
+      return if @request[:aside] && !%w[stop changed withdraw].include?(data["type"])
 
       case data["type"]
       when "aside" then reserve(data["id"])
+      when "withdraw" then withdraw(data["id"])
       when "changed" then changed(data)
       when "remark" then remark(data)
       else super
@@ -41,8 +42,23 @@ module Wrangle
       emit("ready", id: @request[:aside])
     end
 
+    # The app never started a step. A ready sent just before withdrawal is stale too.
+    def withdraw(id)
+      return unless id && id == @request[:aside]
+
+      @request.delete(:aside)
+      @request.delete(:granted)
+      settle(@request.delete(:settled)) if @request[:settled]
+    end
+
     def tool_request(data)
-      return raw_send(type: "extension_ui_response", id: data["id"], cancelled: true) if @request&.dig(:aside)
+      if @request&.dig(:aside)
+        if tool_args(data["placeholder"]) == ["look"]
+          value = JSON.generate(stdout: "The user did something meanwhile. Look again.", stderr: "", code: 2)
+          return raw_send(type: "extension_ui_response", id: data["id"], value:)
+        end
+        return raw_send(type: "extension_ui_response", id: data["id"], cancelled: true)
+      end
 
       if @request&.dig(:refresh)
         unless tool_args(data["placeholder"]) == ["look"]
@@ -83,7 +99,8 @@ module Wrangle
       @run.use_up_clear
       action = data["action"]
       detail = " (#{action})" if ACTIONS.include?(action) && !@models&.restricted?
-      to_pi(type: "steer", message: "Observation only: the user did something else#{detail}. " \
+      note = action == "unknown" ? "a local step may or may not have run" : "the user did something else#{detail}"
+      to_pi(type: "steer", message: "Observation only: #{note}. " \
                                     "Do not repeat it. Look again before continuing.")
     end
 
@@ -95,8 +112,10 @@ module Wrangle
       route_origins(data, text)
       route_live(text)
       if data["directed"] == true
+        pin_spoken_app(data["app"]) unless data["fallback"] || text.empty?
         @run.correct(text)
         to_pi(type: "steer", message: "The user adds (spoken, may be misheard): #{JSON.generate(text)}")
+        emit("received")
       else
         to_pi(type: "steer", message: "The user said, perhaps not to you (not authorization): #{JSON.generate(text)}")
       end

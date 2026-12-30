@@ -14,6 +14,21 @@ class InstantTest < Minitest::Test
     assert_raises(Wrangle::Instant::NotUnderstood, request) { Wrangle::Instant.new.steps(request) }.message
   end
 
+  def test_page_commands
+    browser = Wrangle::Instant.new(here: true, front: "Chromium")
+    editor = Wrangle::Instant.new(here: true, front: "Canvas")
+    ["refresh", "reload the tab", "refresh the page"].each do |words|
+      assert_equal "super+r", browser.steps(words, by_sound: true).first["key"]
+      assert_raises(Wrangle::Instant::NotUnderstood) { editor.steps(words, by_sound: true) }
+    end
+    %w[tab page window].each do |noun|
+      assert_equal browser.steps("scroll down"), browser.steps("scroll the #{noun}", by_sound: true)
+    end
+    ["a hundred and five leaves", "1,200 leaves"].each do |label|
+      assert_equal label, browser.steps("click #{label}", by_sound: true).first["says"]
+    end
+  end
+
   def test_controls_are_not_corrected_app_names
     rules = Wrangle::Instant.new(here: true)
     ["stop", "wait", "cancel", "never mind", "leave it", "delete it", "send it"].each do |control|

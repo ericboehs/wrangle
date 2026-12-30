@@ -225,6 +225,12 @@ class VoiceCommandTest < Minitest::Test
     assert_includes app, Wrangle::VoiceCommand::TEST_MARK
   end
 
+  def test_each_session_counts_as_input_before_watching_for_more
+    app = File.read(File.join(Wrangle::VoiceCommand::ROOT, "Sources/wrangle-voice/App.swift"))
+    start = app[/private func startSession\(\) \{(.*?)inputWatch.start/m, 1]
+    assert_includes start, "lastInput = Date()"
+  end
+
   def test_linux_and_the_mac_ignore_the_same_sounds_and_phrases
     session = File.read(File.join(Wrangle::VoiceCommand::ROOT, "Sources/VoiceCore/Session.swift"))
     words = session[/static let fillers = \[(.*?)\]\n/m, 1]

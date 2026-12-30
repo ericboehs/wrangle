@@ -397,6 +397,8 @@ final class App: NSObject {
 
     private func startSession() {
         trace("session starts")
+        // Input between sessions is unobserved. Never carry the undo shortcut across that gap.
+        lastInput = Date()
         attempts = 0
         // Whatever still reports for the last session is about none of this one's requests.
         current += 1

@@ -35,7 +35,13 @@ import Testing
     #expect(try !accepts("open Glim on the left", app + #",{"action":"place","to":"left-half"}"#))
     #expect(try accepts("open garden.example", #"{"action":"open","url":"https://garden.example"}"#))
     #expect(try accepts("open my guide", #"{"action":"open","url":"https://guide.example/start"}"#))
-    #expect(try !accepts("open other.example", #"{"action":"open","url":"https://other.example"}"#))
+    let address = #"{"action":"open","url":"https://other.example"}"#
+    #expect(try accepts("open other.example", address))
+    #expect(try accepts("open other dot example", address))
+    #expect(try !accepts("open other", address))
+    #expect(try !accepts("open other.example/start", #"{"action":"open","url":"https://other.example/start"}"#))
+    #expect(try !accepts("open other.example", #"{"action":"open","url":"https://other.example/"}"#))
+    #expect(try !accepts("open other.example", #"{"action":"open","url":"http://other.example"}"#))
     #expect(try !accepts("search for garden", #"{"action":"open","url":"https://garden.example"}"#))
 }
 

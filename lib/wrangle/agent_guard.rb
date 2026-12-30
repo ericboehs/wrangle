@@ -78,7 +78,8 @@ module Wrangle
               "youtube" => ["youtube.com"], "wikipedia" => ["wikipedia.org"], "apple" => ["apple.com"],
               "amazon" => ["amazon.com"], "reddit" => ["reddit.com"], "bbc" => ["bbc.co.uk", "bbc.com"],
               "hacker news" => ["news.ycombinator.com"], "stack overflow" => ["stackoverflow.com"],
-              "internet archive" => ["archive.org"], "openstreetmap" => ["openstreetmap.org"] }.freeze
+              "internet archive" => ["archive.org"], "openstreetmap" => ["openstreetmap.org"],
+              "x.com" => ["x.com"] }.freeze
     # Return and newlines are refused everywhere else: in a browser, a chat or a web app they send.
     RETURN_OK = ["textedit", "notes", "com.apple.textedit", "com.apple.notes"].freeze
     # Generic buttons (OK, Yes, Continue, Confirm, Accept, Agree, Approve) are not here: the Mac tool reads the
@@ -395,7 +396,8 @@ module Wrangle
       return false if host.empty?
 
       said = spoken_addresses.map { _1.split("/", 2).first }
-      named = SITES.select { |name, _| spoken_words.match?(/\b#{name}\b/) }.values.flatten
+      # Dotted entries must match a whole spoken address, never part of another host.
+      named = SITES.select { |name, _| !name.include?(".") && spoken_words.match?(/\b#{Regexp.escape(name)}\b/) }.values.flatten
       [host, host.delete_prefix("www.")].any? { said.include?(_1) || named.include?(_1) }
     end
 

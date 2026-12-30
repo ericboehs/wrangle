@@ -37,6 +37,10 @@ export default function (pi: ExtensionAPI) {
       pending?: { from: number; question: string; detail: string; done: string };
     };
     if (code === 0 || code === PAUSED || (code === ASK && pending)) return { stdout, done, pending: code === ASK ? pending : undefined };
+    // Throwing discards the image. Keep a verified observation alongside the failed step.
+    if (args[0] === "act" && /^shot /m.test(stdout)) {
+      return { stdout: `Step failed (exit ${code}).\n${stdout}\n${stderr}`, done: undefined, pending: undefined };
+    }
     // Both: stdout says which step stopped and lists the places to choose from, stderr what else went wrong.
     const why = [stdout.replace(/^(shot|display|icons) .*$/gm, ""), stderr].map((text) => text.trim()).filter(Boolean).join("\n");
     throw new Error(why || `Exit ${code}`);

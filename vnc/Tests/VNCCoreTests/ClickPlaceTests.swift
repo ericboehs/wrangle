@@ -10,6 +10,21 @@ final class ClickPlaceTests: XCTestCase {
         ClickPlace(frame: frame ?? box, said: said, row: row, lines: lines)
     }
 
+    func testRowLabelIgnoresOnlySurroundingMovement() {
+        let first = ClickPlace(frame: box, said: ["Blue River"], row: ["Busy"], lines: ["Blue River"], role: "AXStaticText")
+        var now = first
+        now.row = ["Waiting"]
+        XCTAssertTrue(now.unchangedLabel("Blue River", from: first, element: true, refused: nil))
+        XCTAssertFalse(now.unchangedLabel("Blue River", from: first, element: false, refused: nil))
+        XCTAssertFalse(now.unchangedLabel("River", from: first, element: true, refused: nil))
+        now.frame = box.offsetBy(dx: 0, dy: 1)
+        XCTAssertFalse(now.unchangedLabel("Blue River", from: first, element: true, refused: nil))
+        now = first
+        now.said = ["Delete"]
+        XCTAssertFalse(now.unchangedLabel("Delete", from: now, element: true, refused: nil))
+        XCTAssertFalse(now.unchangedLabel("Blue River", from: first, element: true, refused: nil))
+    }
+
     func testCoverArrivingDuringLastLookStopsThePress() async throws {
         enum Stop: Error { case changed }
         var owner: pid_t?

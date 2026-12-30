@@ -477,6 +477,7 @@ public enum VNCBatchRunner {
         reviewExact: Bool = false,
         named: ((String, Int?, [VNCSaysMatch]) async throws -> NamedFind)? = nil,
         certainName: String? = nil,
+        singleRead: Bool = false,
         isolation: isolated (any Actor)? = #isolation
     ) async throws -> VNCBatchOutcome {
         var completed = 0
@@ -520,7 +521,7 @@ public enum VNCBatchRunner {
                 var resolution = try await resolveSays(
                     query: query, number: step.number, frame: startFrame, previousFrame: previousStepFrame,
                     recognize: recognize, refresh: refresh, refreshQuick: refreshQuick, reviewExact: reviewExact,
-                    certainName: early)
+                    certainName: early || singleRead)
                 var find: NamedFind?
                 if early, resolution.decision == .none, let named, case .click = step.action {
                     let quick = try await named(query, nil, [])

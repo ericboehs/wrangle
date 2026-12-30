@@ -845,10 +845,7 @@ final class App: NSObject {
             guard let app = front?.localizedName, !app.isEmpty else {
                 throw Problem("Cannot tell which app is in front.")
             }
-            if answering, agent != nil, session.delegate() {
-                startAgent(request, app: app, number: number, route: route)
-                return
-            }
+            let replying = answering && agent != nil
             let known = await planned.take(PlanKey(request: request, app: app, bundle: front?.bundleIdentifier ?? "",
                                                    process: front?.processIdentifier ?? 0))
             try Task.checkCancellation()
@@ -861,9 +858,13 @@ final class App: NSObject {
                 guard early.original.isActive else { throw Problem("The original app is no longer in front.") }
                 try Task.checkCancellation()
             }
-            if status == 2, ongoing == nil, !answering, !dry, !mouse, let front,
+            if status == 2, ongoing == nil, !dry, !mouse, let front,
                let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
                try await press(click, pid: front.processIdentifier, number: number) { return }
+            if replying, status != 0, session.delegate() {
+                startAgent(request, app: app, number: number, route: route)
+                return
+            }
             if status == 2, agent != nil, !dry {
                 let destination = ongoing ?? continuedIn
                 if let destination, !destination.isActive { throw Problem("The opened app is no longer in front.") }
@@ -883,12 +884,19 @@ final class App: NSObject {
             }
             guard status == 0 else { throw Problem(batch) }
             var plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "", said: continuedIn == nil ? nil : spoken)
+            if replying, !plan.interruptsAnswer(sites: runner.seal.destinations?.sites ?? [:]), session.delegate() {
+                startAgent(request, app: app, number: number, route: route)
+                return
+            }
             route.opened = continuedIn != nil
             plan.route = route
+            plan.spokenClick = plan.searchesOtherWindows
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
             let final = try await early?.reconcile(plan) ?? plan
             try Task.checkCancellation()
-            _ = await runOrAsk(final, number: number)
+            if await runOrAsk(final, number: number, fallbackOnNotFound: replying) == .notFound, session.delegate() {
+                startAgent(request, app: app, number: number, route: route)
+            }
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
@@ -1002,7 +1010,7 @@ final class App: NSObject {
         }
         guard session.ask(.plan(plan)) else { return .finished }
         putQuestion(plan.summary, detail: secret ? "In \(plan.app). The clipboard holds something marked secret, such as a password." : "In \(plan.app)")
-        if !dry, !carefulClicks, plan.preparesClick {
+        if !dry, !carefulClicks, !plan.spokenClick, plan.windowTarget == nil, plan.preparesClick {
             preparedPlan = PreparedPlan(plan, runner: runner) { [weak self] in
                 guard let self else { return false }
                 let (batch, code) = try await self.invoke(self.preview(plan.request, plan.app), expected: plan.batch)
@@ -1024,8 +1032,18 @@ final class App: NSObject {
             let beforeSiteTask = dry ? nil : FrontSiteRead.start()
             var clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             if let pid = plan.openedPID { clicking["WRANGLE_VOICE_OPENED_PID"] = String(pid) }
+            if let target = plan.windowTarget { clicking["WRANGLE_VOICE_WINDOW"] = target }
+            if plan.spokenClick, allowing.isEmpty, let rules = runner.seal.destinations {
+                let allowed = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
+                    guard app.activationPolicy == .regular, !app.isHidden, let name = app.localizedName,
+                          let bundle = app.bundleIdentifier, let file = app.bundleURL?.deletingPathExtension().lastPathComponent,
+                          ScreenNames.maySearch(name, file: file, bundle: bundle, rules: rules) else { return nil }
+                    return String(app.processIdentifier)
+                }
+                clicking["WRANGLE_VOICE_WINDOWS"] = allowed.joined(separator: ",")
+            }
             unproven = nil
-            if prepared == nil, plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
+            if !fallbackOnNotFound, prepared == nil, plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
                let front = NSWorkspace.shared.frontmostApplication,
                front.localizedName == plan.app, front.bundleIdentifier == plan.bundle {
                 let groups = !ScreenNames.hasMessages(app: plan.app, bundle: plan.bundle)
@@ -1057,8 +1075,22 @@ final class App: NSObject {
             }
             let (output, ways) = Plan.traced(said)
             ways.forEach { trace($0) }
+            if status == 9, plan.spokenClick, let line = output.split(separator: "\n").last,
+               line.hasPrefix("voice-window "), let pid = line.dropFirst("voice-window ".count).split(separator: ":").first.flatMap({ pid_t($0) }),
+               let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,
+               let name = front.localizedName, let bundle = front.bundleIdentifier,
+               runner.seal.destinations?.allows(name, bundle: bundle) == true {
+                // Recompute risk for the new app. Never carry a confirmation or hand this window to the agent.
+                var next = try Plan(request: plan.request, batch: plan.batch, app: name, bundle: bundle)
+                next.route = plan.route
+                next.windowTarget = String(line.dropFirst("voice-window ".count))
+                if await runOrAsk(next, number: number, fallbackOnNotFound: true) == .notFound {
+                    throw Problem("The named control is no longer there. Nothing was clicked.")
+                }
+                return .finished
+            }
             if Plan.unproven(output) { unproven = plan }
-            if status == Plan.unfound, fallbackOnNotFound, allowing.isEmpty { return .notFound }
+            if fallbackOnNotFound, allowing.isEmpty, status == Plan.unfound || status == Plan.noApp { return .notFound }
             if status == Plan.asks, let reasons = Plan.reasons(output) {
                 guard session.ask(.waive(plan, reasons)) else { return .finished }
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))

@@ -36,6 +36,13 @@ public enum ScreenNames {
         return !plainStores.contains(plain(app)) && !plainStores.contains(plain(bundle))
     }
 
+    /// Looking outside the front app requires the sealed block list as well as the local name rules.
+    public static func maySearch(_ app: String, file: String, bundle: String, rules: EarlyDestinations) -> Bool {
+        [app, file].allSatisfy { name in
+            mayRead(app: name, bundle: bundle) && rules.allows(name, bundle: bundle) && !Risk.App(name: name, bundle: bundle).terminal
+        }
+    }
+
     /// An element as the app reads it, without its value.
     public struct Element: Sendable {
         public var role, subrole: String

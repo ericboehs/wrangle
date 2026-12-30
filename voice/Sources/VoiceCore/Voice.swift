@@ -303,6 +303,36 @@ public struct Plan: Equatable, Sendable {
         return click
     }
 
+    public var spokenClick = false
+    public var windowTarget: String?
+    public var searchesOtherWindows: Bool {
+        guard said == request, requireSite == nil, let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
+              steps.count == 1, let step = steps.first else { return false }
+        return step.action == "click" && step.says != nil && step.button == nil && step.count == nil && step.number == nil
+    }
+
+    /// A question is still waiting. Only an explicit, self-contained command can interrupt it.
+    public func interruptsAnswer(sites: [String: [String]]) -> Bool {
+        guard let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)), steps.count == 1,
+              let step = steps.first else { return false }
+        let words = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.contains(/\b(?:first|second|third|last|other|that|this) one\b|\b(?:and then|then|instead of)\b/) else { return false }
+        switch step.action {
+        case "open":
+            guard words.contains(/^(?:please )?(?:open|launch|start|focus|switch to|go to)\s/) else { return false }
+            if let url = step.url {
+                guard let host = URL(string: url)?.host?.lowercased() else { return false }
+                return sites.values.contains { $0.contains(host) }
+            }
+            return step.app != nil
+        case "click": return words.contains(/^(?:please )?(?:(?:double|right)[ -])?click\s/) && step.says != nil
+        case "wheel": return words.contains(/^(?:please )?scroll\b/)
+        case "key": return words.contains(/^(?:please )?(?:press|hit|command|control|option|shift|escape|return|tab)\b/)
+        case "play", "pause": return words.contains(/^(?:please )?(?:play|pause)\b/)
+        default: return false
+        }
+    }
+
     /// Whether a run that ended so goes to the agent, which can see the screen, instead of being shown as not done.
     public static func handsOver(_ status: Int32, direct: Bool) -> Bool { direct && status == unfound }
 

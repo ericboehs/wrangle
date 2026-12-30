@@ -108,6 +108,16 @@ public struct ClickPlace: Equatable, Sendable {
         return element || !Self.steady(row).isEmpty || Self.steady(beside) == Self.steady(other.beside)
     }
 
+    /// An independently identified list label can outlive a status update next to it. Only
+    /// the very same accessibility object, with its entire harmless name and bounds, qualifies.
+    public func unchangedLabel(_ query: String, from first: ClickPlace, element: Bool, refused: NSRegularExpression?) -> Bool {
+        guard element, let frame, !frame.isEmpty, frame == first.frame, role == first.role,
+              ["AXStaticText", "AXButton"].contains(role), said == first.said,
+              NamedTree.match(query, anyOf: said) == .exact else { return false }
+        return LookOnce.harmless(said + [query], address: nil, refused: refused,
+                                 surrounding: first.row + row + first.lines + lines)
+    }
+
     /// Whether this, read with the mouse over it, is still what was found before the mouse came. A hover may show or
     /// hide a time, or lift a card by a few points, but only when accessibility gives the very same thing, it says the
     /// same, and so do the letters of its row: anything else may be another row.

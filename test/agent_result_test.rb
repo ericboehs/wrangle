@@ -119,13 +119,45 @@ class AgentResultTest < Minitest::Test
     refute_path_exists photo
   end
 
+  def test_failed_click_stops_after_two_attempts
+    @session.prepare("act", @dir)
+    twice = -> { @session.send(:repeated_failure?, ["act", "click Blue"]) }
+    refute twice.call
+    refute_includes @session.result("", code: 7)["stdout"], "failed twice"
+    refute twice.call
+    assert_includes @session.result("", code: 7)["stdout"], "failed twice"
+    assert twice.call
+    refute @session.send(:repeated_failure?, ["act", "click the second Blue"])
+    @session.prepare("act", @dir)
+    refute twice.call
+  end
+
+  def test_unverified_failure_drops_picture_and_diagnostics
+    @session.prepare("act", @dir, restricted: true)
+    photo = source("Safari", "com.apple.Safari", "")
+    refute_includes @session.result("", code: 5).to_s, "private"
+    refute_path_exists photo
+  end
+
+  def test_verified_failure_keeps_picture_and_diagnostics
+    [5, 7].each do |code|
+      @session.prepare("act", @dir, restricted: true)
+      photo = source("Writer", "demo.writer", "")
+      result = @session.result("", code:)
+      assert_equal "private label", result["stdout"]
+      assert_equal "private error", result["stderr"]
+      assert_path_exists photo
+    end
+  end
+
   def test_failure_reasons_without_unbound_labels
     { 1 => "Step failed", 2 => "Blocked", 5 => "Could not confirm", 6 => "Paused",
       7 => "Nothing was clicked" }.each do |code, reason|
       @session.prepare("act", @dir, restricted: true)
-      source("Writer", "demo.writer", "")
+      photo = source("Writer", "demo.writer", "")
       report = JSON.generate(ran: { app: "Writer", bundle: "demo.writer", step: { action: "click", says: "Blue" } })
       value = @session.result(report, code:)
+      refute_path_exists photo
       assert_includes value["stdout"], reason
       assert_includes value["stdout"], "Already done"
       refute_includes value.to_s, "private"

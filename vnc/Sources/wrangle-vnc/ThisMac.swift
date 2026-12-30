@@ -339,6 +339,9 @@ enum ThisMac {
                 try await place(to)
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
+                if let lone, let target = ProcessInfo.processInfo.environment["WRANGLE_VOICE_WINDOW"] {
+                    try verifyWindow(target, query: lone)
+                }
                 if !checkOnly, !afterRightClick, misheard == nil, allowedAsks.isEmpty,
                     let action = Playback.frontClick(lone),
                     Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
@@ -360,6 +363,10 @@ enum ThisMac {
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
+                    if unfound, absentInFront, pinned, !strict, !preparing, !checkOnly, !afterRightClick,
+                       shot == nil, misheard == nil, allowedAsks.isEmpty, let lone, let allowed = otherApps,
+                       SystemDialogs.shown == nil, menuWindows().isEmpty, NamedElements.near.isEmpty,
+                       try await bringForward(lone, allowed: allowed, sound: NamedElements.bySound) { return 9 }
                     return index == 0 && unfound ? LocalBatch.unfound : 1
                 }
             }
@@ -484,7 +491,7 @@ enum ThisMac {
     }
 
     /// The app that has the keyboard. NSWorkspace only learns of a switch when the run loop turns.
-    private static func frontmost() -> pid_t {
+    static func frontmost() -> pid_t {
         CFRunLoopRunInMode(.defaultMode, 0.005, false)
         return NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
     }
@@ -1010,6 +1017,7 @@ enum ThisMac {
     /// The steps just run stopped at their first one, whose words are nowhere or in several places, by the names of
     /// controls too, with no check in the way: nothing was sent.
     static var unfound = false
+    private static var absentInFront = false
 
     /// `previous`: the picture from before the direct press that came right before these steps.
     static func run(_ steps: [VNCBatchStep], first: Int, previous: Framebuffer? = nil) async throws -> Bool {
@@ -1090,12 +1098,15 @@ enum ThisMac {
                     return onScreen
                 },
                 remark: { remark },
-                reviewExact: reviewWebText,
+                reviewExact: reviewWebText || (strict && onlyClick && !checkOnly && allowedAsks.isEmpty && SystemDialogs.shown == nil),
                 named: {
                     lap("waited")
                     defer { lap("names") }
-                    return try await findNamed($0, number: $1, places: $2)
-                }, certainName: opening ? certainName : nil)
+                    let found = try await findNamed($0, number: $1, places: $2)
+                    absentInFront = $2.isEmpty && found.decision == .none && found.note == nil && !found.refused
+                    return found
+                }, certainName: opening ? certainName : nil,
+                singleRead: opening && onlyClick && !strict && otherApps != nil && menuWindows().isEmpty && SystemDialogs.shown == nil)
             // Not after a yes, which was to this very step, nor with a password prompt up: that is the user's alone.
             // Nor after a direct press before it: whoever takes over would do that again.
             unfound = outcome.unresolved && outcome.completed == 0 && opening && allowedAsks.isEmpty
@@ -1149,14 +1160,14 @@ enum ThisMac {
         var part: Framebuffer.Rect { .init(x: small.x, y: 0, width: small.width, height: small.height) }
 
         /// The text of the small part, once nothing about it is in doubt.
-        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil) async throws -> [OCRLine] {
+        @MainActor func read(_ strip: Framebuffer, resized: CGRect? = nil, isolate: Bool = false) async throws -> [OCRLine] {
             let picture = strip.cropped(to: part)
             // Text that cannot be read is no refusal: the other way reads it anew.
             let inside = (resized ?? box).offsetBy(dx: -Double(small.x), dy: -Double(small.y))
-            guard let crop = requiresWhole ? NamesFirst.isolated(inside, in: picture) : picture,
+            guard let crop = requiresWhole || isolate ? NamesFirst.isolated(inside, in: picture) : picture,
                 let lines = try? await WrangleVNC.recognizeText(crop) else { throw NamesDecline.unread }
             if let why = NamesFirst.doubts(query, lines: lines, picture: picture, box: inside, scale: scale,
-                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole,
+                                           wordless: wordless, labelPoint: labelPoint, requiresWhole: requiresWhole || isolate,
                                            numberedLink: numberAddress.map { LinkHover.safe(lines.map(\.text), address: $0, strict: strict) } ?? false) {
                 guard let link, resized == nil,
                     LinkHover.canReuse(why, query: query, was: self.lines, now: lines, address: link.address, strict: strict,
@@ -1339,6 +1350,7 @@ enum ThisMac {
                 !SystemDialogs.passwordPrompt(front: expected) {
                 try checkFront()
                 unfound = true
+                absentInFront = true
                 print("step \(number) STOPPED: no control has that name")
                 return false
             }
@@ -1445,7 +1457,14 @@ enum ThisMac {
         let numberedLink = !target.requiresWhole && !target.wordless && !query.isEmpty && query.allSatisfy(\.isNumber)
             && role(picked.control) == "AXLink"
         now.numberAddress = numberedLink ? attribute(picked.control, kAXURLAttribute) as? URL : nil
-        do { lines = try await now.read(strip) } catch where picked.beside != nil {
+        do { lines = try await now.read(strip) } catch NamesDecline.unread where picked.beside != nil {
+            // A neighbouring badge can be joined to the title by OCR. All other occurrences
+            // were accounted for above. Require an exact, independent reading of this button.
+            guard role(picked.control) == "AXButton", picked.ordinary,
+                  LookOnce.harmless(picked.texts + [query], address: nil, refused: refused),
+                  let own = try? await now.read(strip, isolate: true) else { throw NamesDecline.competing }
+            lines = own
+        } catch where picked.beside != nil {
             throw NamesDecline.competing
         } catch NamesDecline.unread where target.requiresWhole {
             throw NamesDecline.contested
@@ -2712,6 +2731,21 @@ enum ThisMac {
             direct.said = Self.texts(of: under)
             return direct.reachesWebText(query) ? url : nil
         }()
+        // A status beside a list entry is not part of its identity. Pin both the hit and
+        // its row; neither a recycled cell nor a different button in it can stand in.
+        let listRow: AXUIElement? = {
+            guard let query, !numbered, !joinedRow, !preparing, allowedAsks.isEmpty, SystemDialogs.target == nil,
+                  let under, directLink(under) == nil, before.frame?.contains(point) == true,
+                  before.unchangedLabel(query, from: before, element: true, refused: refused),
+                  pinned != nil || ClickPlace.unique(query, at: target, in: was) != nil,
+                  let path = ancestors(of: under, limit: 12) else { return nil }
+            return path.first { role($0) == "AXRow" }
+        }()
+        func stableLabel(_ current: ClickPlace, same: Bool) -> Bool {
+            guard let listRow, let query, let under, current.unchangedLabel(query, from: before, element: same, refused: refused),
+                  let path = ancestors(of: under, limit: 12) else { return false }
+            return path.contains { CFEqual(listRow, $0) }
+        }
         let dialog = SystemDialogs.target
         let shows = (origin, scale)
         func sample() throws -> (ClickPlace, Bool) {
@@ -2744,7 +2778,7 @@ enum ThisMac {
         var alike = query.map { ClickPlace.several($0, was) } ?? numbered
         try checkLink()
         let (there, same) = try sample()
-        guard there.same(as: before, element: same, alike: alike) else { throw changed }
+        guard there.same(as: before, element: same, alike: alike) || stableLabel(there, same: same) else { throw changed }
         try checkFront()
         try verifyPrepared?(false)
         hasArrived = true
@@ -2779,7 +2813,7 @@ enum ThisMac {
         if let query { alike = ClickPlace.several(query, was, onScreen) }
         try checkLink()
         let (hovered, still) = try sample()
-        guard hovered.hovered(from: before, element: still, alike: alike, at: point) else { throw changed }
+        guard hovered.hovered(from: before, element: still, alike: alike, at: point) || stableLabel(hovered, same: still) else { throw changed }
         arrived = before
         defer { arrived = nil }
         lap("place again")
@@ -2821,8 +2855,21 @@ enum ThisMac {
             guard let video = playing(at: CGPoint(x: box.midX, y: box.midY), beside: protectedTitle, url: titleURL) else { return nil }
             return (video, box)
         }
+        var usedLabel = false
         func unchanged(_ strip: Framebuffer) -> Bool {
             if ClickEffect.alike(strip, known) { return true }
+            if listRow != nil, same, still, let box = before.frame, stableLabel(hovered, same: still) {
+                let rect = CGRect(x: (box.minX - origin.x) * scale - Double(area.x),
+                                  y: (box.minY - origin.y) * scale - Double(area.y),
+                                  width: box.width * scale, height: box.height * scale).integral
+                if CGRect(x: 0, y: 0, width: strip.width, height: strip.height).contains(rect) {
+                    let own = Framebuffer.Rect(x: Int(rect.minX), y: Int(rect.minY), width: Int(rect.width), height: Int(rect.height))
+                    if ClickEffect.alike(strip.cropped(to: own), first.cropped(to: own)) {
+                        usedLabel = true
+                        return true
+                    }
+                }
+            }
             // Every pixel outside the video must match the last picture actually read.
             guard let match = preview(strip), match.video.contains(match.changes) else { return false }
             usedPreview = true
@@ -2918,6 +2965,10 @@ enum ThisMac {
             }
             let (now, element) = try sample()
             if usedPreview, !element || now.frame != before.frame || now.said != before.said { throw changed }
+            if usedLabel {
+                guard stableLabel(now, same: element) else { throw changed }
+                return true
+            }
             // Also with the first record, so that small changes do not add up.
             guard now.hovered(from: hovered, element: element, alike: alike, at: point),
                 now.hovered(from: before, element: element, alike: alike, at: point), now.provable(element: element)

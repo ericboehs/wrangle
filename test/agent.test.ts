@@ -235,10 +235,9 @@ test("a failed step says why, with the places to choose from", async () => {
   const tools = await load();
   (globalThis as any).respond = (cmd: string) => cmd === "/usr/bin/sips" ? undefined
     : { code: 7, stdout: "step 1 click \"M6\" STOPPED: 2 places\n  1. \"M6\" at 1,2 3x4\nshot /run/screen.jpg 9x9\n", stderr: "no picture: gone\n" };
-  await assert.rejects(run(tools.get("act"), { request: 'click "M6"' }), (error: Error) => {
-    assert.equal(error.message, "step 1 click \"M6\" STOPPED: 2 places\n  1. \"M6\" at 1,2 3x4\nno picture: gone");
-    return true;
-  });
+  const reply = await run(tools.get("act"), { request: 'click "M6"' });
+  assert.match(reply.content[0].text, /Step failed .*\nstep 1 click .* STOPPED: 2 places\n  1\. "M6" at 1,2 3x4/);
+  assert.match(reply.content[0].text, /no picture: gone/);
 });
 
 // `wrangle agent` ends the tool and waits for it; here the call only has to fail, and nothing starts afterwards.

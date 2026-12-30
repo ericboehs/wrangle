@@ -59,11 +59,10 @@ module Wrangle
       end
 
       owned = @sources
-      verified = working? && safe_sources?(stdout, report)
-      if working? && !(verified && code&.zero?)
+      if working? && !safe_sources?(stdout, report, code)
         FileUtils.rm_f(path("screen.jpg"))
         @uncertain = @withheld = true
-        stdout = withheld_result(code, report, verified)
+        stdout = withheld_result(code, report, fixed_failure(stderr))
         stderr = ""
       end
       super
@@ -76,19 +75,15 @@ module Wrangle
     end
 
     # Never forward a line merely because it starts like one of our own: it can contain page text.
-    def withheld_result(code, report, verified)
+    def withheld_result(code, report, failure)
       reason = case code
                when 2 then "Blocked: this step was refused. Do not try another way."
-               when 5 then "Could not confirm the step. Check what happened before continuing."
+               when 5 then failure || "Could not confirm the step. Check what happened before continuing."
                when AgentTool::PAUSED then "Paused before the next step. Follow the user's correction."
                when AgentTool::UNFOUND then "Nothing was clicked. Look again; specify which match."
                when AgentTool::ASK then "Waiting for permission."
-               else
-                 if verified
-                   "Step failed. Check what happened before continuing."
-                 else
-                   "The source could not be verified. Do not repeat any step."
-                 end
+               when 1 then "Step failed. Check what happened before continuing."
+               else "The source could not be verified. Do not repeat any step."
                end
       count = report.each_line.count do |line|
         JSON.parse(line)["ran"]
@@ -99,7 +94,7 @@ module Wrangle
       "No picture available. #{reason}#{done}"
     end
 
-    def safe_sources?(stdout, report)
+    def safe_sources?(stdout, report, code)
       return true unless @models&.restricted?
 
       groups = File.readlines(@sources).map { JSON.parse(_1) }
@@ -109,7 +104,8 @@ module Wrangle
       return false if stdout.lines.count { _1.start_with?("shot ") } > groups.size
 
       # A later step can fail before its own capture, leaving an older JPEG and fresh, unbound text.
-      groups.any? && report.each_line.count { JSON.parse(_1).key?("ran") } <= groups.size
+      completed = report.each_line.count { JSON.parse(_1).key?("ran") }
+      groups.any? && completed + (code&.zero? ? 0 : 1) <= groups.size
     rescue JSON::ParserError, SystemCallError
       false
     end

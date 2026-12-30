@@ -62,7 +62,8 @@ module Wrangle
     def problem(result)
       content = result.is_a?(Hash) ? Array(result["content"]) : []
       text = content.filter_map { _1["text"] if _1.is_a?(Hash) && _1["type"] == "text" }.join("\n")
-      emit("problem", text: text.lines.grep_v(/\A\s/).join.strip[0, 600])
+      safe = text.lines.map(&:chomp).grep(/\A(?:step \d+ click STOPPED: \d+ places say that|Nothing was clicked\.)\z/)
+      emit("problem", text: safe.join("\n")) if safe.any?
     end
   end
 

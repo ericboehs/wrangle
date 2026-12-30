@@ -14,6 +14,7 @@ module Wrangle
 
     TOOL = "wrangle-tool"
     VERBS = %w[look act draw].freeze
+    STOP_REPEAT = "The same step failed twice. Do not repeat it; report the failure or choose a different match."
 
     private
 
@@ -56,6 +57,8 @@ module Wrangle
       args = tool_args(data["placeholder"])
       return to_pi(type: "extension_ui_response", id: data["id"], cancelled: true) unless
         args && working? && !@replay && !group(0, tool_group)
+
+      return repeat_refused(data) if repeated_failure?(args)
 
       Sealed.unchanged!
       @acts = @acts.to_i + 1 if %w[act draw].include?(args.first)
@@ -161,6 +164,39 @@ module Wrangle
   module AgentBroker
     private
 
+    def repeat_refused(data)
+      to_pi(type: "extension_ui_response", id: data["id"],
+            value: JSON.generate(stdout: STOP_REPEAT, stderr: "", code: 2))
+    end
+
+    def repeated_failure?(args)
+      if @failure_run != @run
+        @failure_run = @run
+        @failures = Hash.new(0)
+      end
+      @attempt = args.first == "act" && args[1].to_s.downcase.split.join(" ")
+      @attempt && @failures[@attempt] >= 2
+    end
+
+    def fixed_failure(stderr)
+      ["what is under the pointer changed; nothing was clicked", "you moved the mouse; nothing was clicked",
+       "cannot verify what receives the click over those words; nothing was clicked",
+       "what has that name is not visible; nothing was clicked"].find { stderr.chomp == _1 }
+    end
+
+    def record_failure(code, stderr)
+      attempt = @attempt
+      @attempt = nil
+      return unless attempt
+
+      @failures.delete(attempt) if code&.zero?
+      return if code&.zero?
+      return if [AgentTool::ASK, AgentTool::PAUSED].include?(code)
+
+      emit("problem", text: fixed_failure(stderr) || "Step failed (exit #{code.to_i}).") if @protocol
+      (@failures[attempt] += 1) >= 2
+    end
+
     # tell: the stdin of the tool that ended, if one was started.
     def tool_done(id, run, stdout, stderr, report, code, tell = nil)
       run.learn(report)
@@ -168,6 +204,7 @@ module Wrangle
       forget_tool(tell)
       return to_pi(type: "extension_ui_response", id:, cancelled: true) unless working? && @run.equal?(run)
 
+      stdout = "#{stdout}\n#{STOP_REPEAT}" if record_failure(code, stderr)
       report_click(report, code)
       # For pi to put the question and go on from there; the yes stays here.
       pending = run.pending&.slice("from", "question", "detail", "done")

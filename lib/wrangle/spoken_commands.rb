@@ -63,6 +63,14 @@ module Wrangle
       @voice = voice
     end
 
+    # Use the same validated snapshot as the planner, never a second read after planning.
+    def pause_rules
+      settings = config
+      return unless settings && !settings.restricted?
+
+      { links: settings.links, pages: PAGES }
+    end
+
     def steps(words)
       words = words.sub(/[?!.]\z/, "")
       return undo(words) if words.match?(UNDO)

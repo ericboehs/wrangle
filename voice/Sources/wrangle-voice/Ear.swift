@@ -19,8 +19,9 @@ final class Ear {
     /// The words said before a pause that may be the end. The sentence is not over: only for planning.
     var paused: (String) -> Void = { _ in }
     var hint: (String?) -> Void = { _ in }
-    private var scouting: Task<Void, Never>?
-    private var ready: (() -> Void)?
+    private(set) var scouting: Task<Void, Never>?
+    private var onPause: (() -> Void)?
+    private var ready: (() -> Void)? { didSet { if ready == nil { onPause = nil } } }
     private var checkingChunk = false
     var pauseTrace: (String) -> Void = { _ in }
     /// It was not the end, or what was said is dropped: whatever was planned from those words is void.
@@ -418,6 +419,10 @@ final class Ear {
                         self.guess(sentences.sofar)
                     }
                 }
+                if sentences.openingPause, let work = onPause {
+                    onPause = nil
+                    work()
+                }
                 if sentences.settled, let work = ready {
                     ready = nil
                     work()
@@ -449,11 +454,18 @@ final class Ear {
 
     /// The shorter sample is never a transcript. It can only prime a local dry run.
     private func scout(_ samples: [Float]) {
+        scout { [weak self] in await self?.recognize(samples) }
+    }
+
+    func scout(_ decode: @escaping @MainActor () async -> String?) {
         guessing?.cancel()
         cancelScout()
         pauseTrace("level recognition started")
         scouting = Task { [weak self] in
-            guard let self, let text = await recognize(samples), !Task.isCancelled else { return }
+            let words = await decode()
+            guard let self, !Task.isCancelled else { return }
+            scouting = nil
+            guard let text = words else { return }
             pauseTrace("level recognition finished")
             hint(text)
         }
@@ -482,8 +494,9 @@ final class Ear {
     }
 
     /// Recheck the request and front app at the audio boundary, not on a wall-clock timer.
-    func whenSettled(_ work: @escaping () -> Void) {
+    func whenSettled(open: @escaping () -> Void, _ work: @escaping () -> Void) {
         guard pause != nil else { return }
+        if sentences.openingPause, !checkingChunk { open() } else { onPause = open }
         if sentences.settled, !checkingChunk { work() } else { ready = work }
     }
 

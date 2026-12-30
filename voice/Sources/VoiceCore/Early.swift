@@ -39,6 +39,10 @@ public struct Opening {
         self.names = self.sites.union(names.map { $0.lowercased() })
     }
 
+    func longerName(than name: String) -> Bool {
+        names.contains { $0 != name && $0.hasPrefix(name) }
+    }
+
     private static let veto = Set("""
         no not dont never instead unless without if before after later tomorrow
         stop wait actually cancel maybe perhaps might could would should why what who how where whether really
@@ -180,7 +184,54 @@ public struct AgentRoute: Sendable, Equatable {
     }
 }
 
+/// Only available when the local planner could validate its configuration and no model rules apply.
+public struct PauseRules: Decodable, Sendable {
+    let links, pages: [String: String]
+}
+
 extension Plan {
+    public var settingsPage: String? {
+        guard let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
+              steps.count == 1, steps.first?.action == "settings" else { return nil }
+        return steps.first?.to
+    }
+
+    public func completedOpening(app: String, bundle: String, browsers: [String]) -> Bool {
+        guard shortPause else { return false }
+        if settingsPage != nil { return bundle == "com.apple.systempreferences" }
+        if firstOpening?.url != nil { return browsers.contains(bundle.lowercased()) }
+        return firstOpening?.app?.lowercased() == app.lowercased()
+    }
+
+    /// Do not let normalization hide a correction or let a placement count as a bare opening.
+    public func pauseName(_ heard: String, names: Opening, sites: [String: [String]], rules: PauseRules) -> String? {
+        func command(_ words: String) -> String { Self.command(words).replacing(/[.?!]$/, with: "") }
+        let words = command(heard)
+        guard words == command(request), Self.complete(words), shortPause,
+              let match = words.wholeMatch(of: /(?:i want you to )?(open|launch|switch to|go to|bring up) (.+)/),
+              let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
+              steps.count == 1, let step = steps.first else { return nil }
+        let spoken = String(match.2)
+        var name = spoken
+        if step.action == "settings", let page = step.to {
+            name = spoken.replacing(/^the\s/, with: "")
+            guard name.hasSuffix(" settings"), rules.pages[String(name.dropLast(9))] == page else { return nil }
+        } else if let url = step.url, step.app == nil {
+            let host = spoken.replacing(" dot ", with: ".")
+            let listed = sites.values.contains { $0.contains(host) } && url == "https://" + host
+            let own = rules.links[spoken] == url || (rules.links.values.contains(url) && url == "https://" + host)
+            guard listed || own, URL(string: url)?.scheme == "https" else { return nil }
+        } else if let app = step.app?.lowercased(), step.url == nil {
+            guard spoken == app || spoken == app + " app" || spoken == "the " + app + " app",
+                  app != "settings", !app.hasSuffix(" store") else { return nil }
+            name = app
+        } else { return nil }
+        guard !names.longerName(than: name), !rules.links.keys.contains(where: { $0 != name && $0.hasPrefix(name) }),
+              !rules.pages.keys.contains(where: { $0 + " settings" != name && ($0 + " settings").hasPrefix(name) })
+        else { return nil }
+        return name
+    }
+
     public var firstOpening: (app: String?, url: String?)? {
         guard let first = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)).first,
               first.action == "open" else { return nil }

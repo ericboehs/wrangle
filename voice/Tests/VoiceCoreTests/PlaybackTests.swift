@@ -108,6 +108,18 @@ struct PlaybackTests {
         }
     }
 
+    @MainActor @Test func missingAudioBudgetIsIndependentOfPieceSize() async {
+        let fake = Fake(), playback = fake.playback, start = ContinuousClock.now - .seconds(5)
+        playback.listen(true)
+        let piece = [Float](repeating: 0.1, count: 512)
+        fake.reports[0](.audio(piece, start))
+        for i in 1...6 {
+            _ = await playback.process(piece, at: start + .milliseconds(32 * i))
+            #expect(fake.closes == (i == 6 ? 1 : 0))
+        }
+        playback.listen(false)
+    }
+
     @MainActor @Test func intermittentMissesFlushThenReopenOnRawAudio() async throws {
         let fake = Fake(), playback = fake.playback, start = ContinuousClock.now - .seconds(5)
         playback.listen(true)

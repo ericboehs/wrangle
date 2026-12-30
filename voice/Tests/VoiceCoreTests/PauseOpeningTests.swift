@@ -1,0 +1,53 @@
+import Testing
+@testable import VoiceCore
+@testable import wrangle_voice
+
+@MainActor @Test func aFinishedScoutReleasesLiveGuesses() async {
+    let ear = Ear()
+    ear.scout { nil }
+    await ear.scouting?.value
+    #expect(ear.scouting == nil)
+}
+
+@Test func continuedPagesAreNotOpenedTwice() throws {
+    let page = try Plan(request: "open display settings", batch: #"[{"action":"settings","to":"display"}]"#, app: "Editor")
+    let site = try Plan(request: "open garden.example", batch: #"[{"action":"open","url":"https://garden.example"}]"#, app: "Editor")
+    #expect(page.completedOpening(app: "Settings", bundle: "com.apple.systempreferences", browsers: []))
+    #expect(site.completedOpening(app: "Viewer", bundle: "example.viewer", browsers: ["example.viewer"]))
+    #expect(!site.completedOpening(app: "Editor", bundle: "example.editor", browsers: ["example.viewer"]))
+}
+
+@Test func pauseOpensOnlyTheExactWholeDestination() throws {
+    let names = Opening(names: ["Atlas", "Atlas Pro", "Glim", "Display"], sites: ["garden"])
+    let rules = PauseRules(links: ["my guide": "https://guide.example/start"], pages: ["display": "display"])
+    func accepts(_ words: String, _ step: String, heard: String? = nil) throws -> Bool {
+        let plan = try Plan(request: words, batch: "[\(step)]", app: "Editor")
+        return plan.pauseName(heard ?? words, names: names, sites: ["garden": ["garden.example"]], rules: rules) != nil
+    }
+    let app = #"{"action":"open","app":"Glim"}"#
+    #expect(try accepts("Okay, go to Glim app", app, heard: "Okay, go to Glim app!"))
+    #expect(try accepts("Can you open Glim", app, heard: "Can you open Glim?"))
+    #expect(try !accepts("open Glim", app, heard: "Open Atlas, no, Glim."))
+    #expect(try !accepts("open Glimm", app))
+    #expect(try !accepts("open Atlas", #"{"action":"open","app":"Atlas"}"#))
+    #expect(try !accepts("open Display", #"{"action":"open","app":"Display"}"#))
+    #expect(try accepts("open display settings", #"{"action":"settings","to":"display"}"#))
+    #expect(try !accepts("open Glim on the left", app + #",{"action":"place","to":"left-half"}"#))
+    #expect(try accepts("open garden.example", #"{"action":"open","url":"https://garden.example"}"#))
+    #expect(try accepts("open my guide", #"{"action":"open","url":"https://guide.example/start"}"#))
+    #expect(try !accepts("open other.example", #"{"action":"open","url":"https://other.example"}"#))
+    #expect(try !accepts("search for garden", #"{"action":"open","url":"https://garden.example"}"#))
+}
+
+@Test func pauseNeedsBothSignalsAndKeepsListening() {
+    var s = Sentences()
+    let quiet = [Float](repeating: 0, count: Sentences.chunk)
+    _ = s.feed(quiet.map { _ in 1 }, probability: 1, at: .now)
+    _ = s.watch(quiet)
+    _ = s.feed(quiet, probability: 0, at: .now)
+    #expect(!s.openingPause)
+    _ = s.watch(Array(quiet.prefix(2 * Sentences.frame)))
+    #expect(s.openingPause && s.speaking && !s.settled)
+    _ = s.watch([1])
+    #expect(!s.openingPause && s.speaking)
+}

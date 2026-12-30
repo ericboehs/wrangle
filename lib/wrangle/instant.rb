@@ -120,6 +120,7 @@ module Wrangle
     end
 
     def voice_warning = @commands&.warning
+    def pause_rules = @commands&.pause_rules
 
     def steps(request, by_sound: false, spoken: by_sound)
       # Ruby reads the command line as plain bytes when the shell names no language.
@@ -227,9 +228,7 @@ module Wrangle
       clicked(phrase == "press pause" ? "click pause" : "click play") if @alone
     end
 
-    def unknown(part)
-      raise NotUnderstood, "#{part.inspect} is not something wrangle does without a model"
-    end
+    def unknown(part) = raise NotUnderstood, "#{part.inspect} is not something wrangle does without a model"
 
     # Linux browsers take Alt and a digit; the Command key's place there belongs to the desktop.
     def tab(phrase)

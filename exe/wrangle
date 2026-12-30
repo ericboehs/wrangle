@@ -235,7 +235,7 @@ module Wrangle
       by_sound = argv.include?("--by-sound")
       steps = rules.steps(request, by_sound:, spoken: [by_sound, ENV.key?("WRANGLE_VOICE_EXPECTED_BATCH")].any?)
       batch = JSON.generate(steps)
-      return puts(batch) || OK if dry_run
+      return dry_preview(rules, steps, batch) if dry_run
       return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
 
       warn(*Array(rules.voice_warning))
@@ -248,6 +248,13 @@ module Wrangle
       warn("#{e.message}; nothing was sent") || 1
     rescue Wrangle::Instant::NotUnderstood => e
       warn("#{e.message}; nothing was sent") || USAGE
+    end
+
+    def dry_preview(rules, steps, batch)
+      return puts(batch) || OK unless ENV["WRANGLE_VOICE_PAUSE"] == "1"
+
+      policy = rules.pause_rules if steps.one? && %w[open settings].include?(steps.first["action"])
+      puts(JSON.generate(batch:, policy:)) || OK
     end
 
     def destinations(argv, step, request)

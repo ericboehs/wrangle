@@ -10,6 +10,7 @@ final class EarlyOpen {
     private var touched = false
     private var target: (name: String, id: String, url: URL?)?
     private var launch: Task<NSRunningApplication?, Never>?
+    private var page: String?
     private let trace: (String) -> Void
 
     init(_ original: NSRunningApplication, rules: EarlyDestinations, trace: @escaping (String) -> Void) {
@@ -19,7 +20,9 @@ final class EarlyOpen {
         self.trace = trace
     }
 
-    var fast: Bool { !touched && prefix.possible }
+    private var prefixDeclined = false
+    func declinePrefix() { prefixDeclined = true }
+    var fast: Bool { !touched && !opened && !prefixDeclined && prefix.possible }
     var opened: Bool { target != nil }
     func userInput(moved: Bool = false) {
         guard !moved else { return }
@@ -54,11 +57,39 @@ final class EarlyOpen {
             trace(prefix.possible ? "early declined: incomplete or unstable prefix" : "early declined: prefix veto")
             return
         }
+        open(name, text: text)
+    }
+
+    func pause(_ plan: Plan, heard: String, policy: PauseRules, settings: @escaping @MainActor () async -> Bool) {
+        guard !touched, !opened, original.isActive,
+              let name = plan.pauseName(heard, names: prefix, sites: rules.sites, rules: policy) else { return }
+        if let page = plan.settingsPage {
+            let id = "com.apple.systempreferences"
+            // Only the pinned settings action can resolve an installed pane. Never
+            // send the blocked Settings app through the ordinary app opener.
+            guard original.bundleIdentifier != id else { return }
+            self.page = page
+            target = (name, id, nil)
+            trace("early opening \(name) on “\(heard)”")
+            launch = Task { [weak self] in
+                guard let self, !touched, original.isActive, await settings() else { return nil }
+                return NSRunningApplication.runningApplications(withBundleIdentifier: id).first
+            }
+        } else {
+            open(name, text: heard, address: plan.firstOpening?.url)
+        }
+    }
+
+    private func open(_ name: String, text: String, address: String? = nil) {
         guard original.isActive else { trace("early declined: focus changed"); return }
         let workspace = NSWorkspace.shared
         let app: URL
         let site: URL?
-        if let host = rules.sites[name]?.first, let url = URL(string: "https://" + host),
+        if let address {
+            guard let url = URL(string: address), let browser = workspace.urlForApplication(toOpen: url) else { return }
+            app = browser
+            site = url
+        } else if let host = rules.sites[name]?.first, let url = URL(string: "https://" + host),
            text.lowercased().contains("open " + name), let browser = workspace.urlForApplication(toOpen: url) {
             app = browser
             site = url
@@ -106,7 +137,7 @@ final class EarlyOpen {
 
     /// A compound command outside the local planner can still agree on its first step.
     func continuing(_ request: String) async -> NSRunningApplication? {
-        guard let target, target.url == nil,
+        guard let target, page == nil,
               Opening.agrees(request, with: target.name), let running = await launch?.value,
               await ready(running) else { return nil }
         trace("early agreed: \(target.name), continuing in opened app")
@@ -115,9 +146,11 @@ final class EarlyOpen {
 
     func reconcile(_ plan: Plan) async throws -> Plan {
         guard let target, let running = await launch?.value else { return plan }
-        guard let opening = plan.firstOpening,
-              (opening.url == nil && opening.app?.lowercased() == target.name) ||
-                (opening.app == nil && opening.url != nil && opening.url == target.url?.absoluteString) else {
+        let opening = plan.firstOpening
+        let matches = page.map { plan.settingsPage == $0 } ??
+            ((opening?.url == nil && opening?.app?.lowercased() == target.name) ||
+             (opening?.app == nil && opening?.url != nil && opening?.url == target.url?.absoluteString))
+        guard matches else {
             await restore()
             return plan
         }

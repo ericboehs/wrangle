@@ -974,9 +974,9 @@ may send the words so far to a fresh agent. That means an unfinished sentence ca
 or action goes with this preview. The agent waits for the same final words and front app before any tool runs
 or answer appears. A changed request discards the preview. Use `--no-think-ahead` to wait for the final words.
 
-With Parakeet, two matching live transcripts can bring an exactly named app or a listed site forward
-while you finish an opening command. Nothing else in the request runs on partial words. Use
-`--no-early-open` to disable both early opening and the shorter pause. A correction can leave the first app open.
+With Parakeet, an exactly named app, listed site, personal link or settings page can open during a pause
+while Wrangle keeps listening; a correction can leave the first app or tab open.
+Use `wrangle voice --no-early-open` to disable both early opening and the shorter pause.
 Short, low-risk local commands such as “scroll down” and “open Notes” can finish after one quiet
 chunk instead of three. If you continue within the old pause, “in Mail” scrolls there too (the first
 scroll isn't undone), and “a little more” adds a small scroll. After an opening, “and write hello”

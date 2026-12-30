@@ -35,6 +35,21 @@ public struct WheelTarget: Sendable {
         }
     }
 
+    /// Whether nothing between a point and its pane takes the wheel for itself. What is above the pane doesn't matter,
+    /// however deep the page is. Without a pane the whole path counts, and an app that tells nothing is scrolled as it is.
+    public static func clearPath<Node>(from hit: Node?, pane: ((Node) -> Bool)?, blocks: (Node) -> Bool,
+                                       parent: (Node) -> Node?, expired: () -> Bool) -> Bool {
+        var current = hit
+        for _ in 0..<200 {
+            guard !expired() else { return false }
+            guard let node = current else { return pane == nil }
+            if let pane, pane(node) { return true }
+            if blocks(node) { return false }
+            current = parent(node)
+        }
+        return false
+    }
+
     /// Samples suggest a pane, never permission to send there. Even the cursor must pass the hit test.
     public static func safePoint(in box: CGRect, cursor: CGPoint?, accepts: (CGPoint) -> Bool) -> CGPoint? {
         if let cursor, box.contains(cursor) {

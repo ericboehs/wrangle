@@ -3622,22 +3622,31 @@ enum ThisMac {
             throw VNCTransportError("\(name(of: expected)) shows no window to scroll")
         }
         let sees = CGPreflightScreenCaptureAccess()
-        let previousLimit = accessibilityLimit
-        limitAccessibility(to: 0.025)
         let cursor = MacCursor.place
-        let pane = wheelPane(window: window, cursor: cursor, to: to)
+        // An app that hangs while it scrolls must not hold up a "stop".
+        func briefly<Value>(_ read: () -> Value) -> Value {
+            let previous = accessibilityLimit
+            limitAccessibility(to: 0.025)
+            defer { limitAccessibility(to: previous) }
+            return read()
+        }
+        let pane = briefly { wheelPane(window: window, cursor: cursor, to: to) }
         func landing(_ preferred: CGPoint?) -> CGPoint? {
-            WheelTarget.safePoint(in: pane?.target.box ?? window, cursor: preferred) {
-                wheelSafe(at: $0, in: pane, window: window)
+            let deadline = ContinuousClock.now + .milliseconds(250)
+            return briefly {
+                WheelTarget.safePoint(in: pane?.target.box ?? window, cursor: preferred) {
+                    wheelSafe(at: $0, in: pane, window: window, until: deadline)
+                }
             }
         }
         let safe = landing(pane == nil ? nil : cursor)
-        limitAccessibility(to: previousLimit)
         let unsafe = "Could not find a safe place to scroll"
         guard var point = safe else { return unsafe }
         let end = to == .top || to == .bottom
         let already = to == .top || to == .up ? "Already at the top" : "Already at the bottom"
-        if let pane, pane.target.atEnd(to) || pane.onlyOppositePage(to) {
+        // Up and down always turn the wheel: a program in a terminal, a box in a page or a page that loads more
+        // can move although the bar is at its end.
+        if end, let pane, pane.target.atEnd(to) || pane.onlyOppositePage(to) {
             try checkFront()
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
             return already
@@ -3709,6 +3718,10 @@ enum ThisMac {
             return "could not verify the \(to.rawValue)"
         }
         guard try await postTurns(turns[...]) else { return unsafe }
+        func still() -> String {
+            guard let pane, pane.refreshed().atEnd(to) || pane.onlyOppositePage(to) else { return "but nothing moved" }
+            return already
+        }
         back()
         home = nil
         let deadline = ContinuousClock.now + .milliseconds(250)
@@ -3720,7 +3733,7 @@ enum ThisMac {
                 } else if let content = pane.target.content, let now = frame(of: pane.element), now != content { return nil }
                 try await pause(0.04)
             } while ContinuousClock.now < deadline
-            return "but nothing moved"
+            return still()
         }
         var directional = false
         if let position {
@@ -3733,7 +3746,7 @@ enum ThisMac {
                     break
                 }
                 if ContinuousClock.now >= deadline {
-                    if !strict { return "but nothing moved" }
+                    if !strict { return still() }
                     break
                 }
                 try await pause(0.04)
@@ -3748,7 +3761,7 @@ enum ThisMac {
            frontmost() == expected, frontWindow(of: expected) == window,
            let position, let now = scrollPosition(at: point), CFEqual(position.bar, now.bar),
            to.proven(from: position.value, to: now.value) { observedStep = "wheel" }
-        return moved ? nil : "but nothing moved"
+        return moved ? nil : still()
     }
 
     /// More than a blinking cursor: over one in 200 of the window's pixels.

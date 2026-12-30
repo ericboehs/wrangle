@@ -49,6 +49,23 @@ final class WheelTargetTests: XCTestCase {
         XCTAssertEqual(WheelTarget.safePoint(in: box, cursor: cursor) { $0 == label }, label)
     }
 
+    func testDeepPagesControlsAndDeadlines() {
+        func clear(_ hit: Int?, pane: Int?, blocked: Set<Int> = [], expired: Bool = false) -> Bool {
+            WheelTarget.clearPath(from: hit, pane: pane.map { pane in { $0 == pane } }, blocks: { blocked.contains($0) },
+                                  parent: { $0 == 0 ? nil : $0 - 1 }, expired: { expired })
+        }
+        XCTAssertTrue(clear(150, pane: 40))
+        XCTAssertTrue(clear(60, pane: 40, blocked: [12]), "only what lies inside the pane counts")
+        XCTAssertFalse(clear(60, pane: 40, blocked: [55]))
+        XCTAssertFalse(clear(60, pane: 99), "another pane")
+        XCTAssertTrue(clear(150, pane: nil))
+        XCTAssertFalse(clear(150, pane: nil, blocked: [3]))
+        XCTAssertTrue(clear(nil, pane: nil), "an app that tells nothing")
+        XCTAssertFalse(clear(nil, pane: 40))
+        XCTAssertFalse(clear(60, pane: 40, expired: true))
+        XCTAssertFalse(clear(900, pane: 40))
+    }
+
     func testBarlessContentEndMustBeVisible() {
         let box = CGRect(x: 20, y: 60, width: 400, height: 500)
         let target = WheelTarget(box: box, content: CGRect(x: 20, y: -820, width: 400, height: 1300))

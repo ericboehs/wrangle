@@ -61,13 +61,14 @@ extension ThisMac {
         }
         if let cursor, window.contains(cursor) {
             // A nearby label can identify the pane when the cursor hits a gap.
+            let limit = ContinuousClock.now + .milliseconds(250)
             for offset in [0.0, -42, 42] {
                 let sample = CGPoint(x: cursor.x, y: cursor.y + offset)
                 guard window.contains(sample) else { continue }
                 var current = hitElement(at: sample)
                 var path: [WheelPane] = []
-                for _ in 0..<32 {
-                    guard let node = current, role(node) != "AXWindow" else { break }
+                for _ in 0..<200 {
+                    guard ContinuousClock.now < limit, let node = current, role(node) != "AXWindow" else { break }
                     if let found = pane(node), found.target.box.contains(cursor) {
                         path.append(found)
                         if path.count == 1, !found.target.atEnd(to), !found.onlyOppositePage(to) { return found }
@@ -99,31 +100,26 @@ extension ThisMac {
         return best.map { panes[$0] }
     }
 
-    /// Reject incomplete paths, embedded controls, and points inside a different scrolling pane.
-    static func wheelSafe(at point: CGPoint, in pane: WheelPane?, window: CGRect) -> Bool {
-        var current = hitElement(at: point)
-        var reached = false
-        for _ in 0..<32 {
-            guard let node = current, let kind = role(node) else { return false }
-            if kind == "AXWindow" { return reached || pane == nil }
-            if WheelTarget.takesWheel(kind) { return false }
+    /// Rejects embedded controls and points inside a different scrolling pane.
+    static func wheelSafe(at point: CGPoint, in pane: WheelPane?, window: CGRect, until deadline: ContinuousClock.Instant) -> Bool {
+        func blocks(_ node: AXUIElement) -> Bool {
+            guard let kind = role(node) else { return true }
+            if WheelTarget.takesWheel(kind) { return true }
             if ["AXGroup", "AXImage", "AXUnknown", "AXLayoutArea", "AXGenericElement"].contains(kind) {
                 let detail = [kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXDescriptionAttribute]
                     .compactMap { attribute(node, $0) as? String }.joined(separator: " ")
-                if WheelTarget.takesWheel(kind, detail: detail) { return false }
+                if WheelTarget.takesWheel(kind, detail: detail) { return true }
             }
-            if let pane, CFEqual(pane.element, node) { reached = true }
-            if !reached {
-                if kind == "AXScrollArea" { return false }
-                // Individual cells inherit page actions. Apply the same pane size test as discovery.
-                if kind == "AXGroup", let bounds = frame(of: node), bounds.intersection(window).height >= window.height / 3 {
-                    var names: CFArray?
-                    if AXUIElementCopyActionNames(node, &names) == .success, let actions = names as? [String],
-                       actions.contains("AXScrollDownByPage") || actions.contains("AXScrollUpByPage") { return false }
-                }
-            }
-            current = element(attribute(node, kAXParentAttribute))
+            guard pane != nil else { return false }
+            if kind == "AXScrollArea" { return true }
+            // Individual cells inherit page actions. Apply the same pane size test as discovery.
+            guard kind == "AXGroup", let bounds = frame(of: node), bounds.intersection(window).height >= window.height / 3 else { return false }
+            var names: CFArray?
+            guard AXUIElementCopyActionNames(node, &names) == .success, let actions = names as? [String] else { return false }
+            return actions.contains("AXScrollDownByPage") || actions.contains("AXScrollUpByPage")
         }
-        return false
+        return WheelTarget.clearPath(from: hitElement(at: point), pane: pane.map { pane in { CFEqual(pane.element, $0) } },
+                                     blocks: blocks, parent: { element(attribute($0, kAXParentAttribute)) },
+                                     expired: { ContinuousClock.now > deadline })
     }
 }

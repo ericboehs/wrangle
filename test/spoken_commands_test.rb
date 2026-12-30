@@ -6,15 +6,6 @@ require "wrangle/instant"
 require "wrangle/agent_models"
 
 class SpokenCommandsTest < Minitest::Test
-  def setup
-    @previous = ENV.fetch("WRANGLE_VOICE_APPS", nil)
-    ENV["WRANGLE_VOICE_APPS"] = JSON.generate(%w[Notes Safari Nimbus] + ["Left Bank", "Right Settings"])
-  end
-
-  def teardown
-    ENV["WRANGLE_VOICE_APPS"] = @previous
-  end
-
   def plan(words, front: "Notes")
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
@@ -33,25 +24,20 @@ class SpokenCommandsTest < Minitest::Test
     assert_equal pair.take(2), plan("Open Notes to the left")
   end
 
-  def test_only_known_apps_are_placed
-    ["put the file on the left", "put the imaginary app on the right",
-     "put Notes and Imaginary side by side"].each do |words|
-      assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
-    end
+  def test_mac_checks_names_before_placement
+    assert_equal "Imaginary", plan("put the Imaginary app on the right").first["app"]
+    assert_equal "Imaginary", plan("put Nimbus and Imaginary side by side")[2]["app"]
     assert_equal [{ "action" => "place", "to" => "left-half" }], plan("put this window on the left")
   end
 
-  def test_misheard_placement_requires_a_unique_running_match
-    ENV["WRANGLE_VOICE_APPS"] = '["GlimPad","GlockPen"]'
-    assert_equal "GlockPen", plan("Hoodlock bin on the right").first["app"]
-    assert_equal "GlimPad", plan("Hoodlim pet on the left").first["app"]
-    assert_equal "GlimPad", plan("Put Glim pet on the right").first["app"]
+  def test_placement_keeps_the_heard_name
+    assert_equal "lock bin", plan("Hoodlock bin on the right").first["app"]
+    assert_equal "lim pet", plan("Hoodlim pet on the left").first["app"]
+    assert_equal "Glim pet", plan("Put the Glim pet on the right").first["app"]
     ["Hoodlim pet on the left side", "Hoodlim pet on the left and type hi", "tell GlimPad on the right",
      "the file on the right", "put the file on the left"].each do |words|
       assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
     end
-    ENV["WRANGLE_VOICE_APPS"] = '["GlimPad","GlimPet"]'
-    assert_raises(Wrangle::Instant::NotUnderstood) { plan("Hoodlim pet on the left") }
   end
 
   def test_undo_only_when_there_is_a_layout

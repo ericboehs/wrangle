@@ -1358,12 +1358,7 @@ final class App: NSObject {
     }
 
     private var voiceEnvironment: [String: String] {
-        let names = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
-        var environment = ["WRANGLE_VOICE_INPUT": String(lastInput.timeIntervalSince1970)]
-        if let data = try? JSONEncoder().encode(names) {
-            environment["WRANGLE_VOICE_APPS"] = String(decoding: data, as: UTF8.self)
-        }
-        return environment
+        ["WRANGLE_VOICE_INPUT": String(lastInput.timeIntervalSince1970)]
     }
 
     private func invoke(_ args: [String], expected: String? = nil, _ extra: [String: String] = [:]) async throws -> (String, Int32) {

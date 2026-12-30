@@ -182,7 +182,7 @@ enum ThisMac {
             else { throw VNCUsageError("--check-only takes one step, --app NAME --require-front --refuse-text, and nothing else") }
         }
         guard !NamedElements.bySound || (!strict && allowedAsks.isEmpty && LocalBatch.mayGoBySound(parts)) else {
-            throw VNCUsageError("--by-sound takes one plain click by its words, or one app to open or hide, and nothing else")
+            throw VNCUsageError("--by-sound takes one plain click by its words, or one app to open, place or hide, and nothing else")
         }
         let lone = LocalBatch.loneClick(parts)
         onlyClick = lone != nil
@@ -203,7 +203,7 @@ enum ThisMac {
             misheard = click
         }
         if NamedElements.bySound, let destinations, let name = LocalBatch.appToFind(parts[0]),
-            let match = try heardApp(name, part: parts[0], destinations: destinations) {
+            let match = try heardApp(name, part: parts[0], placing: parts.count == 2, destinations: destinations) {
             if case .hideApp = parts[0] { parts[0] = .hideApp(match.name) }
             else if let url = destinations.site(match) { parts[0] = .openURL(url) }
             else { parts[0] = .openApp(match.name) }
@@ -445,18 +445,21 @@ enum ThisMac {
     private static func identity(_ app: NamedApp) -> String { Bundle(path: app.path)?.bundleIdentifier ?? app.path }
 
     /// With --by-sound: nil when an app has the name, else the one that sounds like it. Throws when that is not clear.
-    private static func heardApp(_ name: String, part: LocalPart, destinations: Destinations) throws -> NamedApp? {
+    private static func heardApp(_ name: String, part: LocalPart, placing: Bool, destinations: Destinations) throws -> NamedApp? {
         let running = regular()
         if case .hideApp = part, try find(name, among: running) != nil { return nil }
         guard try installedPath(of: name) == nil else { return nil }
-        let sites = if case .openApp = part { destinations.names } else { [NamedApp]() }
+        let sites = if case .openApp = part, !placing { destinations.names } else { [NamedApp]() }
         if let exact = sites.first(where: { $0.name.lowercased() == name.lowercased() }) { return exact }
         let there = running.compactMap { app in
             app.bundleURL.map { NamedApp(name: app.localizedName ?? "", path: $0.path) }
         }
-        let apps = there + installed()
+        let disk = installed()
+        let apps = there + disk
         let spokenOpen = if case .openApp = part { destinations.spokenOpen == true } else { false }
-        switch AppNames.bySound(name, in: apps + sites, spokenOpen: spokenOpen, identity: identity) {
+        let result = placing ? AppNames.forPlacement(name, running: there, installed: disk, identity: identity)
+            : AppNames.bySound(name, in: apps + sites, spokenOpen: spokenOpen, identity: identity)
+        switch result {
         case .clear(let app):
             guard destinations.site(app) != nil || destinations.permits(app, aliases: apps, bundle: identity(app)) else {
                 throw VNCUsageError("That app cannot be opened or hidden by sound. Say its exact name.")
@@ -465,6 +468,7 @@ enum ThisMac {
             return app
         case .near(let names):
             let missing = AppNames.missing(name, near: names)
+            if placing, !names.isEmpty { throw VNCUsageError(missing) }
             if case .hideApp = part { throw VNCUsageError(missing) }
             throw NoApp(description: missing)
         }

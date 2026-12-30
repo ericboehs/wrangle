@@ -82,10 +82,11 @@ public enum LocalBatch {
         }
     }
 
-    /// Only one plain click by its words, or one app to open or hide, may go by how it sounds: nothing after it lands in
-    /// a place guessed so.
+    /// Only an isolated click or app command. Placement is reversible; never
+    /// send a click, key or text into an app chosen by sound.
     public static func mayGoBySound(_ parts: [LocalPart]) -> Bool {
-        (parts.count == 1 && appToFind(parts[0]) != nil) || loneClick(parts) != nil
+        if parts.count == 2, case .openApp = parts[0], case .place = parts[1] { return true }
+        return (parts.count == 1 && appToFind(parts[0]) != nil) || loneClick(parts) != nil
     }
 
     /// The words of a request that is one plain click by its words.

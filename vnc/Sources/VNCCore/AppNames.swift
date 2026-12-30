@@ -52,6 +52,16 @@ public enum AppNames {
         case near([String])
     }
 
+    /// A placement prefers an already open window. Never break a tie by
+    /// dropping running candidates from the installed-app search.
+    public static func forPlacement(_ heard: String, running: [NamedApp], installed: [NamedApp],
+                                    identity: (NamedApp) -> String = { $0.path }) -> Heard {
+        let active = bySound(heard, in: running, identity: identity)
+        if case .clear = active { return active }
+        if case .near(let names) = active, names.count > 1 { return active }
+        return bySound(heard, in: running + installed, identity: identity)
+    }
+
     /// For a name heard that no app has (`match` comes first): the app that sounds like it.
     public static func bySound(_ heard: String, in apps: [NamedApp], spokenOpen: Bool = false,
                                identity: (NamedApp) -> String = { $0.path }) -> Heard {

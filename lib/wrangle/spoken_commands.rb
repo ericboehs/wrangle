@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "uri"
-require_relative "layout_apps"
 
 module Wrangle
   # Whole voice requests, before splitting at commas and conjunctions. Never used for agent steps.
@@ -107,16 +106,15 @@ module Wrangle
       short = words.match(/\A(.+?) (left|right),\s*(.+?) (left|right)\z/i)
       return place(short[1], short[2]) + place(short[3], short[4]) if short
 
-      heard = words.match(/\A(.+) on the (left|right)\z/i)
-      if heard && !words.match?(/\A(?:put|move|open) /i)
-        app = apps.sounding_like(heard[1])
-        return place(app, heard[2]) if app
-      end
+      # Recognition sometimes joins the verb to the name. Strip only the
+      # verb; the Mac tool resolves the remaining words before moving anything.
+      joined = words.match(/\A[phb](?:u|oo)[dt]([a-z]+(?: [a-z]+){0,2}) on the (left|right)\z/i)
+      return place(joined[1], joined[2]) if joined
 
-      named_moves(words, heard)
+      named_moves(words)
     end
 
-    def named_moves(words, heard)
+    def named_moves(words)
       parts = words.split(/,? and /i)
       return unless parts.size == 2 || (parts.one? && words.match?(/\A(?:move|put|open) /i))
 
@@ -125,7 +123,7 @@ module Wrangle
         return nil unless name && position && position_for(position)
         return nil if name.match?(/\A(?:it|this|that|(?:this |that |the )?window)\z/i)
 
-        place(name, position, heard: heard && parts.one? ? heard[1] : nil)
+        place(name, position)
       end
       moves.flatten(1)
     end
@@ -140,18 +138,16 @@ module Wrangle
       WindowWords::NAMES[said]
     end
 
-    def apps = @apps ||= LayoutApps.new
-
-    def place(name, position, heard: nil)
+    def place(name, position)
       app = name.sub(/\Athe /i, "").sub(/ (?:app|terminal)\z/i, "")
       if !app.match?(Instant::APP) || TabPhrase.not_an_app?(app) || app.match?(Instant::HOST) ||
          app.match?(/\b(?:if|never|not|then|and|don't|please|told|put|move|open|write|type|say|search|google for)\b/i)
         raise Instant::NotUnderstood
       end
 
+      raise Instant::NotUnderstood if app.match?(/\A(?:file|folder|document|selection|tab|link)\z/i)
+
       app = alias_for(app) || app
-      app = heard && apps.sounding_like(heard) unless apps.known?(app)
-      raise Instant::NotUnderstood unless app
 
       [{ "action" => "open", "app" => app }, { "action" => "place", "to" => position_for(position) }]
     end

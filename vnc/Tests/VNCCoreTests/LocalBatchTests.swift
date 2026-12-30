@@ -152,10 +152,21 @@ final class LocalBatchTests: XCTestCase {
         XCTAssertThrowsError(try LocalBatch.parse(#"[{"action":"hide"}]"#))
     }
 
+    func testPlacementResolvesRunningThenInstalledWithoutBreakingTies() {
+        let first = NamedApp(name: "Brindle", path: "first")
+        let second = NamedApp(name: "Brindle", path: "second")
+        XCTAssertEqual(AppNames.forPlacement("Brindle", running: [first], installed: [second]), .clear(first))
+        XCTAssertEqual(AppNames.forPlacement("Brindle", running: [], installed: [second]), .clear(second))
+        XCTAssertEqual(AppNames.forPlacement("Brindle", running: [first, second], installed: []), .near(["Brindle", "Brindle"]))
+    }
+
     func testOnlyALoneClickOrAppGoesBySound() throws {
         func may(_ steps: String) throws -> Bool { LocalBatch.mayGoBySound(try LocalBatch.parse("[\(steps)]")) }
         let click = #"{"action":"click","says":"Rose"}"#
         let open = #"{"action":"open","app":"Botswana"}"#, hide = #"{"action":"hide","app":"Botswana"}"#
+        let place = #"{"action":"place","to":"left-half"}"#
+        XCTAssertTrue(try may("\(open),\(place)"))
+        XCTAssertFalse(try may("\(open),\(place),\(click)"))
         for step in [click, open, hide] { XCTAssertTrue(try may(step), step) }
         for steps in ["\(open),\(click)", "\(hide),\(open)", "\(click),\(hide)", #"{"action":"open","url":"https://example.com"}"#,
                       #"{"action":"key","key":"super+q"}"#, #"{"action":"type","text":"a"}"#, #"{"action":"place","to":"left-half"}"#] {

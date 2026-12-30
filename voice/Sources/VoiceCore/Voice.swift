@@ -383,7 +383,8 @@ public struct Plan: Equatable, Sendable {
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
         appAlone = lone && only?.action == "open" ? only?.app : nil
         // Words that were tried as an app's name already have to be there as they were heard.
-        bySound = said == nil && (lone && !risky && !Risk.mentions(Self.command(request)) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
+        let placement = steps.count == 2 && steps[0].action == "open" && steps[0].app != nil && steps[0].url == nil && steps[1].action == "place"
+        bySound = said == nil && ((lone || placement) && !risky && !Risk.mentions(Self.command(request)) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
             && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle))
         pastes = pasting
         returnsUnpasted = unpasted

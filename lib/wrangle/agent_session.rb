@@ -4,6 +4,7 @@ require "json"
 require "tmpdir"
 require "fileutils"
 require_relative "agent_session_replay"
+require_relative "agent_aside"
 
 module Wrangle
   # `wrangle agent --session`: one pi for a whole voice session, so a later sentence can refer to an earlier one
@@ -382,4 +383,5 @@ module Wrangle
   end
 end
 
-Wrangle::AgentSession.prepend(Wrangle::AgentThinking, Wrangle::AgentSessionReplay, Wrangle::AgentRouting)
+Wrangle::AgentSession.prepend(Wrangle::AgentAside, Wrangle::AgentThinking, Wrangle::AgentSessionReplay,
+                              Wrangle::AgentRouting)

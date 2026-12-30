@@ -66,7 +66,7 @@ module Wrangle
     # Use the same validated snapshot as the planner, never a second read after planning.
     def pause_rules
       settings = config
-      return unless settings && !settings.restricted?
+      return unless settings
 
       { links: settings.links, pages: PAGES }
     end

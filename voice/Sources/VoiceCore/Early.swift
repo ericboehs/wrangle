@@ -184,7 +184,7 @@ public struct AgentRoute: Sendable, Equatable {
     }
 }
 
-/// Only available when the local planner could validate its configuration and no model rules apply.
+/// Validated local destinations only. Model rules still apply to any agent request.
 public struct PauseRules: Decodable, Sendable {
     let links, pages: [String: String]
 }

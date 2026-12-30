@@ -10,9 +10,19 @@ class SpokenCommandsTest < Minitest::Test
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
 
-  def test_pause_policy_fails_closed_for_model_rules_and_invalid_config
-    restricted = Wrangle::AgentModels.new("agent" => { "unknown_site" => "test/local" })
-    [-> { restricted }, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
+  def test_local_opening_policy_is_independent_of_model_selection
+    %w[apps sites words unknown_site].each do |key|
+      agent = { "unknown_site" => "test/local" }
+      agent["rules"] = [{ key => ["garden.example"], "model" => "test/private" }] unless key == "unknown_site"
+      voice = -> { Wrangle::AgentModels.new("agent" => agent) }
+      rules = Wrangle::Instant.new(here: true, front: "Editor", voice:)
+      rules.steps("open Glim", by_sound: true)
+      assert_equal({ links: {}, pages: Wrangle::SpokenCommands::PAGES }, rules.pause_rules, key)
+    end
+  end
+
+  def test_pause_policy_fails_closed_for_invalid_config
+    [-> { Wrangle::AgentModels.new("agent" => false) }, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
       rules = Wrangle::Instant.new(here: true, front: "Editor", voice:)
       rules.steps("open Glim", by_sound: true)
       assert_nil rules.pause_rules

@@ -188,6 +188,8 @@ import Testing
     let request = try #require(opening.clickInstead)
     let click = try opening.clicking(request, batch: #"[{"action":"click","says":"drafts"}]"#)
     #expect(click.route == opening.route)
+    #expect(click.screenFallback && !click.spokenClick)
+    #expect(!click.arguments(allowing: []).contains("--by-sound"))
     #expect(click.said == "Open Book and go to drafts")
     #expect(click.app == "Book" && click.bundle == "org.book" && click.request == request)
 }

@@ -1036,6 +1036,9 @@ final class App: NSObject {
             var clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             if let pid = plan.openedPID { clicking["WRANGLE_VOICE_OPENED_PID"] = String(pid) }
             if let target = plan.windowTarget { clicking["WRANGLE_VOICE_WINDOW"] = target }
+            // A missed app name gets the same single read as a spoken click,
+            // but an empty list keeps the exact-name fallback in this window.
+            if plan.screenFallback, allowing.isEmpty { clicking["WRANGLE_VOICE_WINDOWS"] = "" }
             if plan.spokenClick, allowing.isEmpty, let rules = runner.seal.destinations {
                 let allowed = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
                     guard app.activationPolicy == .regular, !app.isHidden, let name = app.localizedName,

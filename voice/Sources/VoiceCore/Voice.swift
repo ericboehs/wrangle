@@ -302,9 +302,11 @@ public struct Plan: Equatable, Sendable {
     public func clicking(_ request: String, batch: String) throws -> Plan {
         var click = try Plan(request: request, batch: batch, app: app, bundle: bundle, said: said)
         click.route = route
+        click.screenFallback = true
         return click
     }
 
+    public private(set) var screenFallback = false
     public var spokenClick = false
     public var windowTarget: String?
     public var searchesOtherWindows: Bool {

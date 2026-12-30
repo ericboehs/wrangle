@@ -40,6 +40,14 @@ class SpokenCommandsTest < Minitest::Test
     assert_equal [{ "action" => "place", "to" => "left-half" }], plan("put this window on the left")
   end
 
+  def test_arrow_keys_are_not_a_layout
+    assert_equal %w[Left Right], plan("press left, press right").map { _1["key"] }
+  end
+
+  def test_button_is_not_a_joined_placement_verb
+    assert_raises(Wrangle::Instant::NotUnderstood) { plan("button on the left") }
+  end
+
   def test_placement_keeps_the_heard_name
     assert_equal "lock bin", plan("Hoodlock bin on the right").first["app"]
     assert_equal "lim pet", plan("Hoodlim pet on the left").first["app"]

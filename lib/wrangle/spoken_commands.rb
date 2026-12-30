@@ -101,7 +101,7 @@ module Wrangle
     end
 
     def layout(words)
-      return if words.match?(/\A(?:click|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i)
+      return if words.match?(/\A(?:click|press|button|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i)
 
       pair = words.match(/\A(?:put|move|open) (.+?) and (.+?) side by side\z/i)
       return place(pair[1], "left") + place(pair[2], "right") if pair

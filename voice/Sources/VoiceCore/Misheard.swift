@@ -12,8 +12,8 @@ public struct Misheard: Equatable, Sendable {
 
     /// Nil when it cannot be one, or the app's names may not be read. Never for something risky, which has to be said.
     public init?(_ request: String, app: String, bundle: String) {
-        let parts = request.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
-        guard parts.count == 2, Self.mayBeClick(parts[0]), let name = ScreenNames.usable(parts[1]), name == parts[1],
+        let parts = SpecialName.good(request).map { ["good", $0] } ?? request.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
+        guard parts.count == 2, Self.mayBeClick(parts[0]) || SpecialName.good(request) != nil, let name = ScreenNames.usable(parts[1]), name == parts[1],
             !Risk.mentions(name), ScreenNames.mayRead(app: app, bundle: bundle),
             let batch = try? Self.encoder.encode([["action": "click", "says": name]]),
             let plan = try? Plan(request: "click \"\(name)\"", batch: String(decoding: batch, as: UTF8.self), app: app, bundle: bundle),

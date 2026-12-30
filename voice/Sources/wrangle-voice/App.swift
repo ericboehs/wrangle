@@ -34,7 +34,7 @@ final class App: NSObject {
         return session.earlyDecline(request: agentRequest != nil, thinking: thinking != nil,
                                     muted: ear.muted, checked: ear.checkedForCall, dry: dry)
     }
-    private var textWarmup = TextWarmup()
+    private let textWarmup = TextWarmup()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
     private var lastInput = Date.distantPast
@@ -346,7 +346,6 @@ final class App: NSObject {
             utterances.append((early, origin))
             desk.hush()
             apply(session.speechStarted())
-            textWarmup.speechStarted()
         }
         ear.partial = { [weak self] text in
             guard let self, session.phase == .listening, !session.micBusy else { return }
@@ -411,6 +410,13 @@ final class App: NSObject {
 
     private func startSession() {
         trace("session starts")
+        if !dry {
+            textWarmup.start { [weak self] in
+                let start = ContinuousClock.now
+                TextWarmup.readWords()
+                Task { @MainActor in self?.trace("reader warm-up in \(start.duration(to: .now))") }
+            }
+        }
         // Input between sessions is unobserved. Never carry the undo shortcut across that gap.
         lastInput = Date()
         attempts = 0
@@ -467,6 +473,7 @@ final class App: NSObject {
         // The session may already have ended itself ("stop listening", two quiet minutes): the rest still runs.
         let was = ticker != nil
         trace("session ends")
+        textWarmup.stop()
         session.end()
         panel.device = nil
         ticker?.cancel(); ticker = nil
@@ -838,7 +845,8 @@ final class App: NSObject {
             case .control, .correction:
                 tell(.say(text, app: route.origins.last?.bundle ?? "", route: route))
                 corrected = true
-            case .local:
+            case .local,
+                 .remark where SpecialName.good(text) != nil:
                 (switched, trouble) = await aside(text, route: route, number: number)
             case .remark, .agent:
                 if kind == .agent { awaitingReceipt.append(text) }
@@ -860,10 +868,11 @@ final class App: NSObject {
 
     private func aside(_ text: String, route: AgentRoute, number: Int) async -> (switched: Bool, trouble: String?) {
         let busy = "Couldn't do that now"
+        let good = SpecialName.good(text) != nil
         func passOn() -> (Bool, String?) {
             if !Task.isCancelled, agentRequest?.number == number {
-                awaitingReceipt.append(text)
-                tell(.remark(request: number, text: text, route: route, directed: true, fallback: true))
+                if !good { awaitingReceipt.append(text) }
+                tell(.remark(request: number, text: text, route: route, directed: !good, fallback: !good))
             }
             return (false, nil)
         }
@@ -872,11 +881,17 @@ final class App: NSObject {
         guard let previewed = await FollowUp.limited({ try? await self.invoke(self.preview(text, app)) }) else {
             return (false, busy)
         }
-        guard let (batch, status) = previewed, status == 0,
-              var plan = try? Plan(request: text, batch: batch, app: app, bundle: bundle),
-              let action = plan.asideAction, !Task.isCancelled, agentRequest?.number == number else { return passOn() }
-        plan.spokenClick = plan.searchesOtherWindows
-        plan.route = route
+        guard let (batch, status) = previewed, !Task.isCancelled, agentRequest?.number == number else { return passOn() }
+        var plan = status == 0 ? try? Plan(request: text, batch: batch, app: app, bundle: bundle) : nil
+        let special = status == 2 ? SpecialName.close(text).map { _ in "close" } ?? SpecialName.good(text).map { _ in "open" } : nil
+        guard let plannedAction = plan?.asideAction ?? special else { return passOn() }
+        if good {
+            guard status == 2, await goodTarget(text, front: front) != nil, !Task.isCancelled,
+                  agentRequest?.number == number, front.isActive else { return passOn() }
+        }
+        let spokenClick = plan?.searchesOtherWindows == true
+        plan?.spokenClick = spokenClick
+        plan?.route = route
         asideID += 1
         let id = asideID
         tell(.aside(request: number, id: id))
@@ -896,19 +911,28 @@ final class App: NSObject {
         }
         overlay.clear()
         runningAside = true
-        let result = await FollowUp.limited { [plan] in
-            await self.run(plan, number: number, fallbackOnNotFound: true, aside: true)
+        let outcome = await FollowUp.limited { [plan] in
+            if let plan { return await self.run(plan, number: number, fallbackOnNotFound: true, aside: true) }
+            do {
+                return try await self.special(text, front: front, number: number, aside: true)
+            } catch { return .uncertain }
         } ?? .uncertain
         guard !Task.isCancelled, agentRequest?.number == number else { return (false, nil) }
         runningAside = false
+        // The app lookup missed, but its click worked. Report what actually happened and
+        // resume as for a click, not as if we had switched the agent to another app.
+        let action = outcome == .clickedInstead ? "click" : plannedAction
+        let result = outcome == .clickedInstead ? RunResult.finished : outcome
         trace("local during agent: \(action) \(result)")
-        tell(.changed(request: number, id: id, action: result == .notFound ? nil : result == .uncertain ? "unknown" : action))
+        let unknown = action == "close" ? "unverified-close" : "unknown"
+        tell(.changed(request: number, id: id, action: result == .notFound ? nil : result == .uncertain ? unknown : action))
         if result == .notFound {
             _ = passOn()
             return (!front.isActive, nil)
         }
-        let trouble = result == .uncertain ? "That may have worked. Check before repeating it." : nil
-        guard !front.isActive || action == "settings" || plan.namedDestination != nil else { return (false, trouble) }
+        let warning = action == "close" ? Self.closeWarning : "That may have worked. Check before repeating it."
+        let trouble = result == .uncertain ? warning : nil
+        guard !front.isActive || action == "settings" || (action != "click" && plan?.namedDestination != nil) else { return (false, trouble) }
         switch Self.afterSwitch {
         case .pause: return (true, trouble)
         case .returnAndResume: return (!front.activate(), trouble)
@@ -974,7 +998,9 @@ final class App: NSObject {
                 guard early.original.isActive else { throw Problem("The original app is no longer in front.") }
                 try Task.checkCancellation()
             }
-            if status == 2, ongoing == nil, !dry, !mouse, let front,
+            if status == 2, ongoing == nil, !replying, !dry, let front,
+               try await special(request, front: front, number: number, aside: false) != .notFound { return }
+            if status == 2, ongoing == nil, !dry, !mouse, SpecialName.good(request) == nil, let front,
                let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
                try await press(click, pid: front.processIdentifier, number: number) { return }
             if replying, status != 0, session.delegate() {
@@ -1023,9 +1049,62 @@ final class App: NSObject {
         }
     }
 
+    private static let closeWarning = "Couldn't check whether it closed"
+    private enum GoodTarget { case app(String, URL), row(Misheard) }
+
+    private func searchable(_ front: NSRunningApplication) -> EarlyDestinations? {
+        guard let rules = runner.seal.destinations, let app = front.localizedName, let bundle = front.bundleIdentifier,
+              let file = front.bundleURL?.deletingPathExtension().lastPathComponent,
+              ScreenNames.maySearch(app, file: file, bundle: bundle, rules: rules), front.isActive else { return nil }
+        return rules
+    }
+
+    /// Check before reserving an aside, then check again with exclusive input.
+    private func goodTarget(_ text: String, front: NSRunningApplication) async -> GoodTarget? {
+        guard let rules = searchable(front), let app = front.localizedName, let bundle = front.bundleIdentifier,
+              let name = SpecialName.good(text), !mouse, EarlyOpen.installed(text) == nil else { return nil }
+        let names = await NameWatch.now(front.processIdentifier, groups: false)
+        guard !Task.isCancelled, front.isActive, !names.contains(where: { Heard.words($0) == Heard.words(text) }) else { return nil }
+        if let url = EarlyOpen.installed(name) {
+            guard let id = Bundle(url: url)?.bundleIdentifier, ScreenNames.maySearch(name, file: name, bundle: id, rules: rules),
+                  !names.contains(where: { Heard.words($0) == Heard.words(name) }) else { return nil }
+            return .app(name, url)
+        }
+        guard let click = Misheard(text, app: app, bundle: bundle), click.isAmong(names) else { return nil }
+        let rows = await NameWatch.now(front.processIdentifier, groups: false, rowsOnly: true)
+        guard rows.filter({ $0.caseInsensitiveCompare(name) == .orderedSame }).count == 1 else { return nil }
+        return .row(click)
+    }
+
+    private func special(_ text: String, front: NSRunningApplication, number: Int, aside: Bool) async throws -> RunResult {
+        if let name = SpecialName.close(text), let rules = searchable(front) {
+            _ = try await runner.ready([])
+            guard front.isActive, let verified = await NamedWindow.close(name, rules: rules) else { return .notFound }
+            if !aside {
+                done(verified ? "Closed the window in \(name)." : Self.closeWarning, as: verified ? .done : .failure, number: number)
+            }
+            return verified ? .finished : .uncertain
+        }
+        guard let target = await goodTarget(text, front: front), front.isActive else { return .notFound }
+        try Task.checkCancellation()
+        switch target {
+        case let .app(name, url):
+            _ = try await runner.ready([])
+            try Task.checkCancellation()
+            guard front.isActive else { return .notFound }
+            let config = NSWorkspace.OpenConfiguration()
+            config.promptsUserIfNeeded = false
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            if !aside { done("Opened \(name).", as: .done, number: number) }
+            return .finished
+        case let .row(click):
+            return try await press(click, pid: front.processIdentifier, number: number, aside: aside) ? .finished : .notFound
+        }
+    }
+
     /// Presses the control whose name is all but the first word, when that word may be a misheard “click”. False when
     /// nothing was pressed, and the request goes on as it was heard.
-    private func press(_ click: Misheard, pid: pid_t, number: Int) async throws -> Bool {
+    private func press(_ click: Misheard, pid: pid_t, number: Int, aside: Bool = false) async throws -> Bool {
         // Said again after a press that showed nothing: the agent can look.
         guard !click.plan.repeats(unproven) else { return false }
         let groups = !ScreenNames.hasMessages(app: click.plan.app, bundle: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
@@ -1040,7 +1119,7 @@ final class App: NSObject {
         guard status == 0 else { throw Problem(output) }
         if Plan.unproven(output) { unproven = click.plan }
         pasted = click.plan.leavesPaste(pasted)
-        done(click.plan.report(output), as: .done, number: number)
+        if !aside { done(click.plan.report(output), as: .done, number: number) }
         return true
     }
 
@@ -1164,7 +1243,7 @@ final class App: NSObject {
         if thinking != nil { endAgent() }
     }
 
-    enum RunResult { case finished, notFound, uncertain }
+    enum RunResult { case finished, clickedInstead, notFound, uncertain }
 
     @discardableResult
     func runOrAsk(_ plan: Plan, number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
@@ -1265,6 +1344,9 @@ final class App: NSObject {
                 return .finished
             }
             if Plan.unproven(output) { unproven = plan }
+            if aside, status == Plan.noApp, allowing.isEmpty, let click = plan.clickInstead {
+                return try await clickInstead(click, of: plan, number: number, aside: true)
+            }
             if fallbackOnNotFound, allowing.isEmpty, status == Plan.unfound || status == Plan.noApp { return .notFound }
             if aside {
                 if status == Plan.asks { return .notFound }
@@ -1341,11 +1423,18 @@ final class App: NSObject {
     }
 
     /// What was no app's name may be a link or a button: a click like any other, with the same questions.
-    private func clickInstead(_ request: String, of opening: Plan, number: Int) async throws {
+    @discardableResult
+    private func clickInstead(_ request: String, of opening: Plan, number: Int, aside: Bool = false) async throws -> RunResult {
         let (batch, status) = try await invoke(preview(request, opening.app))
         try Task.checkCancellation()
         guard status == 0 else { throw Problem(batch) }
-        _ = await runOrAsk(try opening.clicking(request, batch: batch), number: number)
+        let click = try opening.clicking(request, batch: batch)
+        if aside {
+            guard click.asideAction == "click", agentRequest?.number == number, !session.micBusy else { return .notFound }
+            let result = await run(click, number: number, fallbackOnNotFound: true, aside: true)
+            return result == .finished ? .clickedInstead : result
+        }
+        return await runOrAsk(click, number: number)
     }
 
     private func resolve(_ ask: Ask, yes: Bool) {

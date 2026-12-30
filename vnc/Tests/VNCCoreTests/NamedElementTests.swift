@@ -53,6 +53,24 @@ final class NamedElementTests: XCTestCase {
         return nil
     }
 
+    func testGoodOnlyNamesAnExactRow() throws {
+        let click = try XCTUnwrap(MisheardClick("Good Meadow", clicks: "Meadow"))
+        let row = Item("AXRow", ["Meadow"])
+        XCTAssertEqual(try tree([Item("AXTable", holds: [row])]).plain(click, groups: true).get(), 2)
+        XCTAssertThrowsError(try tree([Item("AXButton", ["Meadow"])]).plain(click, groups: true).get())
+        XCTAssertThrowsError(try tree([Item("AXTable", holds: [row, row])]).plain(click, groups: true).get())
+    }
+
+    func testNumberNames() {
+        let digit = Item("AXButton", ["1 new note"]), word = Item("AXButton", ["One new note"])
+        XCTAssertEqual(tree([digit]).choose("one new note", strict: false), .found(1))
+        XCTAssertEqual(tree([digit, word]).choose("one new note", strict: false), .found(2))
+        XCTAssertEqual(tree([digit, digit]).choose("one new note", strict: false), .several([1, 2]))
+        XCTAssertEqual(tree([word]).choose("1 new note", strict: false), .found(1))
+        XCTAssertNil(NamedTree.match("one", "10"))
+        XCTAssertNil(NamedTree.match("to", "2"))
+    }
+
     func testOtherWindowsNeedWholeVisibleControlNames() {
         let rose = Item("AXButton", ["Rose"])
         let page = tree([rose, Item("AXHeading", ["Rose"]), Item("AXButton", ["Rose Garden"])])

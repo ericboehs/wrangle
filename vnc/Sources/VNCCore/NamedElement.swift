@@ -149,7 +149,14 @@ public struct NamedTree: Sendable {
     static func match(_ query: String, _ text: String) -> Match? { match(Said(query), Said(text)) }
 
     static func match(_ query: Said, _ text: Said) -> Match? {
-        let wanted = query.words, there = text.words
+        if let literal = literalMatch(query, text) { return literal }
+        guard VNCSays.hasNumber(query.words) else { return nil }
+        return literalMatch(query, text, fold: true)
+    }
+
+    private static func literalMatch(_ query: Said, _ text: Said, fold: Bool = false) -> Match? {
+        let wanted = fold ? query.words.map(VNCSays.digit) : query.words
+        let there = fold ? text.words.map(VNCSays.digit) : text.words
         // A name that is only a sign, such as "+".
         if wanted.isEmpty || there.isEmpty {
             return wanted.isEmpty && there.isEmpty && !query.whole.isEmpty && query.whole == text.whole ? .exact : nil
@@ -260,19 +267,24 @@ public struct NamedTree: Sendable {
     typealias Texts = (names: [Said], help: Said)
 
     func candidates(_ query: Said, said: [Texts], twice: Set<Int>) -> (found: [Int], byHelp: Bool, off: Bool) {
-        var tiers: [[Int]] = [[], [], [], []]
+        let numbered = VNCSays.hasNumber(query.words)
+        var tiers = Array(repeating: [Int](), count: numbered ? 8 : 4)
         var off = tiers.count
         for (index, node) in nodes.enumerated() where node.shown != nil && node.subrole != "AXSecureTextField" {
             let named = Self.match(query, anyOf: said[index].names)
             guard !twice.contains(index), named != nil || Self.match(query, said[index].help) != nil else { continue }
             let control = control(of: index)
-            let tier: Int
+            var tier: Int
             switch (named, control) {
             case (.exact, .some): tier = 0
             case (.exact, nil) where Self.plain.contains(node.role): tier = 1
             case (.inside, .some): tier = 2
             case (nil, .some(index)): tier = 3
             default: continue
+            }
+            if numbered {
+                let texts = named == nil ? [said[index].help] : said[index].names
+                if !texts.contains(where: { Self.literalMatch(query, $0) != nil }) { tier += 4 }
             }
             if !node.enabled || control.map({ !nodes[$0].enabled }) == true {
                 off = min(off, tier)
@@ -290,7 +302,7 @@ public struct NamedTree: Sendable {
             guard let control = control(of: index), isWhole(control) else { return true }
             return pressed.insert(control).inserted
         }
-        return (found, at == 3, false)
+        return (found, at % 4 == 3, false)
     }
 
     public func choose(_ query: String, strict: Bool) -> Choice {

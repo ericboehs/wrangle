@@ -128,7 +128,7 @@ module Wrangle
       if spoken && @here && @mac
         original = SpokenCommands.corrected_action(original)
         @commands = SpokenCommands.new(@front, @voice)
-        direct = @commands.steps(original)
+        direct = @commands.steps(original, raw: request)
         return direct if direct
 
         original = original.sub(/\A((?:open|go to) .+)\?\z/i, '\1')

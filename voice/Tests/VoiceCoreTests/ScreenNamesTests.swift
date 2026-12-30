@@ -56,6 +56,14 @@ private func text(_ value: String) -> Item { Item("AXStaticText", value: value) 
     #expect(!ScreenNames.hasMessages(app: "Botsun", bundle: "com.example.botsun"))
 }
 
+@Test func onlyExactNativeRowsQualifyForGood() {
+    let tree = window([Item("AXButton", "Stuff"), Item("AXWebArea", [Item("AXRow", "Point")]),
+                       Item("AXRow", [Item("AXCell", [text("Meadow")])])])
+    let rows = ScreenNames.names(under: [tree], rowsOnly: true, expired: { false },
+                                 read: { ($0.element, $0.children) }, text: { $0.value })
+    #expect(rows == ["Meadow"])
+}
+
 @Test func aReadingHasItsBounds() {
     let many = window((0..<5000).map { Item("AXButton", "Name\($0)") })
     var read = 0

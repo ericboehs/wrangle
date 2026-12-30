@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "uri"
+require_relative "voice_plan"
 
 module Wrangle
   # Whole voice requests, before splitting at commas and conjunctions. Never used for agent steps.
@@ -30,6 +31,7 @@ module Wrangle
     end.freeze
     MORE = /\b(?:and|then|instead|afterwards|but|also)\b|[,;]|[.!?]\s/i
     OPEN = /\A(?:open|go to) (.+)\z/i
+    CHORD = /\A(?:(?:ok(?:ay)?|alright),? +)?(command|control|option) ([a-z]+|[0-9])[.!?]?\z/
     SEARCH = /\A(?:google |search (?:google|the web) for )(.+)\z|\Asearch (.+) on google\z/i
     UNDO = /\A(?:undo(?: that)?|put (?:it|them) back|restore)\z/i
 
@@ -94,7 +96,10 @@ module Wrangle
       { links: settings.links, pages: PAGES }
     end
 
-    def steps(words)
+    def steps(words, raw:)
+      shortcut = modifier_digit(self.class.utf8(raw).strip.downcase)
+      return shortcut if shortcut
+
       words = words.sub(/[?!.]\z/, "")
       return undo(words) if words.match?(UNDO)
       return search(words) if words.match?(/\A(?:google|search) /i)
@@ -103,6 +108,17 @@ module Wrangle
     end
 
     private
+
+    # Before removing fillers or splitting steps: homophones belong to this whole utterance only.
+    def modifier_digit(raw)
+      modifier, word = raw.match(CHORD)&.captures
+      return unless modifier
+      return if modifier == "control" && %w[for to too won ate].include?(word)
+      return if modifier != "command" && (!@front.is_a?(String) || @front.empty? || @front.match?(VoicePlan::TERMINAL))
+
+      digit = { "for" => 4, "ate" => 8, "won" => 1 }[word] || Instant::DIGITS[word] || word[/\A[0-9]\z/]
+      [{ "action" => "key", "key" => "#{Instant::MODIFIERS.fetch(modifier)}+#{digit}", "wait" => 0.2 }] if digit
+    end
 
     def config
       return if @warning

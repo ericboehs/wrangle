@@ -10,7 +10,7 @@ public struct MisheardClick: Equatable, Sendable {
     /// Nil unless the first word sounds like “click”, all the rest is `name`, and that is harmless.
     public init?(_ heard: String, clicks name: String) {
         let parts = heard.split(maxSplits: 1, whereSeparator: \.isWhitespace).map(String.init)
-        guard parts.count == 2, SoundMatch.soundsLikeClick(parts[0]),
+        guard parts.count == 2, SoundMatch.soundsLikeClick(parts[0]) || parts[0].lowercased() == "good",
             VNCSays.normalize(parts[1].trimmingCharacters(in: Self.ends)) == VNCSays.normalize(name.trimmingCharacters(in: Self.ends)),
             SoundMatch.usable(name), name.filter(\.isLetter).count >= 3, SoundMatch.harmless(name)
         else { return nil }
@@ -80,7 +80,15 @@ extension NamedTree {
         guard !nodes.contains(where: { $0.shown != nil && Self.match(click.heard, anyOf: $0.names + [$0.help]) != nil })
         else { return .failure(.otherWords) }
         guard spokenNames(groups: groups).contains(where: { Self.isWhole(click.name, $0) }) else { return .failure(.noName) }
-        return plain(click.name, rows: true)
+        let target = plain(click.name, rows: true)
+        // A mistaken “go to” can only select a native list row. Never activate a button,
+        // or accept a token, sound or number substitution for the row's actual name.
+        if click.heard.lowercased().hasPrefix("good ") {
+            guard case .success(let row) = target, nodes[row].role == "AXRow",
+                  written(click.name, in: row).caseInsensitiveCompare(click.name) == .orderedSame
+            else { return .failure(.noName) }
+        }
+        return target
     }
 
     /// The control's name as it is written there.

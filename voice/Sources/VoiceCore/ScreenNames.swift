@@ -76,10 +76,11 @@ public enum ScreenNames {
     /// the app did not answer. `groups`: a labelled group counts too, as a Catalyst app gives the items of a sidebar;
     /// never on a web page. `text`, a value, is only asked for where a plain text is all that names a control.
     public static func names<Node>(
-        under roots: [Node], groups: Bool = true, expired: () -> Bool,
+        under roots: [Node], groups: Bool = true, rowsOnly: Bool = false, expired: () -> Bool,
         read: (Node) -> (element: Element, children: [Node])?, text: (Node) -> String?
     ) -> [String] {
         var found: [String?] = []
+        var nativeRows = [Int]()
         var queue = roots.map { ($0, Place()) }
         var next = 0
         while next < queue.count, next < elements, !expired() {
@@ -98,6 +99,7 @@ public enum ScreenNames {
             if controls.contains(element.role) || (isRow && place.control == nil) {
                 let name = [element.title, element.description].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
                 if shows {
+                    if rowsOnly, element.role == "AXRow" { nativeRows.append(found.count) }
                     found.append(name)
                     place.control = found.count - 1
                 } else { place.control = nil }
@@ -111,7 +113,7 @@ public enum ScreenNames {
             if element.role == "AXMenuBarItem" { continue }
             queue += children.map { ($0, place) }
         }
-        return found.compactMap { $0 }
+        return rowsOnly ? nativeRows.compactMap { found[$0] } : found.compactMap { $0 }
     }
 
     /// A name short enough to say after “click”, without what a recognizer cannot write: up to three words, 3 to 30

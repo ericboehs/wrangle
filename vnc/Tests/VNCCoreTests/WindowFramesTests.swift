@@ -14,6 +14,17 @@ final class WindowFramesTests: XCTestCase {
         XCTAssertFalse(move.matches(pid: 12, number: 9, frame: two.offsetBy(dx: 1, dy: 0)))
     }
 
+    func testTwoRecentPlacementsWithNoInterveningInputFormOneLayout() {
+        var undo = WindowUndo(front: 1)
+        let saved = Date()
+        undo.moves.append(.init(pid: 12, number: 9, before: one, after: two))
+        XCTAssertTrue(undo.canContinue(saved: saved, now: saved.addingTimeInterval(30), lastInput: .distantPast))
+        XCTAssertFalse(undo.canContinue(saved: saved, now: saved.addingTimeInterval(31), lastInput: .distantPast))
+        XCTAssertFalse(undo.canContinue(saved: saved, now: saved.addingTimeInterval(2), lastInput: saved.addingTimeInterval(1)))
+        undo.moves.append(.init(pid: 13, number: 10, before: two, after: one))
+        XCTAssertFalse(undo.canContinue(saved: saved, now: saved.addingTimeInterval(2), lastInput: .distantPast))
+    }
+
     func testFinderCanLackALaunchDateAtLogin() {
         let undo = WindowUndo(front: 20, bundle: "com.apple.finder")
         XCTAssertTrue(undo.sameFront(bundle: "com.apple.finder", launched: nil))

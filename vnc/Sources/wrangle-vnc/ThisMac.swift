@@ -285,8 +285,12 @@ enum ThisMac {
         }
 
         tellSiteAtStart()
+        let singlePlacement = !strict && ((layout && parts.count == 2) || (parts.count == 1 && {
+            if case .place = parts[0] { return true }
+            return false
+        }()))
+        var undo = (singlePlacement ? WindowUndo.recentPlacement() : nil) ?? windowUndo(layout ? frontmost() : expected)
         if !checkOnly, parts.first != .undoPlacement { try WindowUndo.clear() }
-        var undo = windowUndo(layout ? frontmost() : expected)
         var playerClick = false
         for (index, part) in parts.enumerated() {
             if index == 0, resumed != nil, pinned, !strict { print("open ok"); continue }

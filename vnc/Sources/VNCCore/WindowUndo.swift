@@ -1,6 +1,6 @@
 import Foundation
 
-/// One command, not a stack. A later command discards this even when it moves no windows.
+/// One layout, not a stack. Two consecutive spoken placements can make up one layout.
 public struct WindowUndo: Codable {
     public struct Move: Codable {
         public let pid: Int32, number: Int, before: CGRect, after: CGRect
@@ -39,6 +39,20 @@ public struct WindowUndo: Codable {
     }
 
     private static var file: URL { WindowFrames.file.deletingLastPathComponent().appendingPathComponent("window-undo.json") }
+
+    public func canContinue(saved: Date, now: Date, lastInput: Date) -> Bool {
+        moves.count == 1 && saved > lastInput && (0...30).contains(now.timeIntervalSince(saved))
+    }
+
+    /// Only voice supplies the input clock. A second placement keeps the original
+    /// front app and appends its move, so undo can restore both in reverse order.
+    public static func recentPlacement() -> Self? {
+        guard let input = ProcessInfo.processInfo.environment["WRANGLE_VOICE_INPUT"].flatMap(Double.init),
+              let saved = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              let previous = try? JSONDecoder().decode(Self.self, from: Data(contentsOf: file)),
+              previous.canContinue(saved: saved, now: Date(), lastInput: Date(timeIntervalSince1970: input)) else { return nil }
+        return previous
+    }
 
     public static func clear() throws {
         for url in [file, file.appendingPathExtension("done")] where FileManager.default.fileExists(atPath: url.path) {

@@ -699,7 +699,9 @@ apps forward or opens them, without typing into them. For 30 seconds after place
 “restore” returns the windows and brings back the original app. A key, click or scroll detected by Voice ends
 that shortcut: “undo” is Command-Z again and “restore” works on the front window. “Put it back” or “put them back”
 works at any age until another command clears the layout. Wrangle skips windows it cannot identify or whose frames
-have changed. Only the last placement is kept in `~/.wrangle/window-undo.json`. Repeating “undo” within 30 seconds
+have changed. Two single placements spoken within 30 seconds of each other, with no other command or input
+between them, count as one layout: “put Brindle on the left”, “put Larkspur on the right”, then “undo that”
+restores both. Only the last layout is kept in `~/.wrangle/window-undo.json`. Repeating “undo” within 30 seconds
 of restoring it, without intervening input or another command, won’t send Command-Z to the restored app.
 
 **Pages and searches by voice.** “Open display settings”, “go to Wi-Fi settings”, “open Bluetooth settings” and

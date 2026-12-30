@@ -42,7 +42,8 @@ class SpokenCommandsTest < Minitest::Test
   end
 
   def test_misheard_placement_requires_a_unique_running_match
-    ENV["WRANGLE_VOICE_APPS"] = '["GlimPad"]'
+    ENV["WRANGLE_VOICE_APPS"] = '["GlimPad","GlockPen"]'
+    assert_equal "GlockPen", plan("Hoodlock bin on the right").first["app"]
     assert_equal "GlimPad", plan("Hoodlim pet on the left").first["app"]
     assert_equal "GlimPad", plan("Put Glim pet on the right").first["app"]
     ["Hoodlim pet on the left side", "Hoodlim pet on the left and type hi", "tell GlimPad on the right",

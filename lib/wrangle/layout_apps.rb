@@ -38,7 +38,7 @@ module Wrangle
     private
 
     def sounds(text)
-      text.delete(" aeiouy").tr("gkbdvz", "kkptfs").squeeze
+      text.delete(" aeiouy").tr("cgkbdvz", "kkkptfs").squeeze
     end
   end
 end

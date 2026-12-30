@@ -40,10 +40,18 @@ module Wrangle
       text
     end
 
+    CORRECTION = /\A(?:open|go\ to|switch\ to)\ (?:(?!\b(?:and|then)\b)[\p{L}\p{N}\ _-])+,?\ no,?[ ]
+      (?:(?:open|go\ to|switch\ to)\ )?
+      ([\p{L}\p{N}_-]+(?:\ (?!and\ |then\ )[\p{L}\p{N}_-]+){0,4})\.?\z/ix
+    NO_NAME = /\A(?:stop|wait|cancel|never\ ?mind|leave|delete|send|close|quit|hide|click|press|type
+      |don|do|it|that|this|open|go)\b/ix
+
+    NO_LAYOUT = /\A(?:click|press|hit|button|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i
+
+    # "open Atlas, no, open Glim" is "open Glim".
     def self.named_opening(words)
-      correction = /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
-      name = words[correction, 1] or return words
-      raise Instant::NotUnderstood if name.match?(/\A(?:stop|wait|cancel|never ?mind|leave it|delete it|send it)\b/i)
+      name = words[CORRECTION, 1] or return words
+      raise Instant::NotUnderstood if name.match?(NO_NAME)
 
       "open #{name}"
     end
@@ -59,9 +67,6 @@ module Wrangle
       words = words.sub(/[?!.]\z/, "")
       return undo(words) if words.match?(UNDO)
       return search(words) if words.match?(/\A(?:google|search) /i)
-
-      # Leave corrections to the agent rather than looking up the rest as one app name.
-      raise Instant::NotUnderstood if words.match?(/\A(?:open|go to|switch to) .+?[, ]+no\b/i)
 
       layout(words) || destination(words[OPEN, 1])
     end
@@ -101,7 +106,7 @@ module Wrangle
     end
 
     def layout(words)
-      return if words.match?(/\A(?:click|press|button|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i)
+      return if words.match?(NO_LAYOUT)
 
       pair = words.match(/\A(?:put|move|open) (.+?) and (.+?) side by side\z/i)
       return place(pair[1], "left") + place(pair[2], "right") if pair

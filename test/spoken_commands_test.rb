@@ -13,11 +13,26 @@ class SpokenCommandsTest < Minitest::Test
   def test_only_single_names_are_opened_as_one_app
     ["open", "go to", "switch to"].each do |verb|
       assert_equal [{ "action" => "open", "app" => "Glim Pet" }], plan("#{verb} Glim Pet")
-      ["Atlas, no, open Glim", "Atlas no Glim", "Atlas and explain this"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood) { plan("#{verb} Atlas and explain this") }
+    end
+    assert_equal(%w[open wheel], plan("open Glim and scroll down").map { _1["action"] })
+  end
+
+  def test_a_corrected_opening_opens_the_last_name
+    ["open", "go to", "switch to"].each do |verb|
+      ["Atlas, no, open Glim", "Atlas, no, go to Glim", "Atlas, no, Glim", "Atlas no Glim"].each do |words|
+        assert_equal [{ "action" => "open", "app" => "Glim" }], plan("#{verb} #{words}"), "#{verb} #{words}"
+      end
+      ["Atlas, no, stop", "Atlas, no, open it", "Atlas, no, close Glim", "Atlas, no, don't"].each do |words|
         assert_raises(Wrangle::Instant::NotUnderstood, words) { plan("#{verb} #{words}") }
       end
     end
-    assert_equal(%w[open wheel], plan("open Glim and scroll down").map { _1["action"] })
+  end
+
+  def test_no_after_a_second_step_is_no_correction
+    assert_equal(%w[open click], plan("open Glim and click No").map { _1["action"] })
+    assert_equal(%w[open click], plan("open Glim and click No thanks").map { _1["action"] })
+    assert_equal(%w[open type], plan("open Glim and type no problem").map { _1["action"] })
   end
 
   def test_named_positions
@@ -42,6 +57,7 @@ class SpokenCommandsTest < Minitest::Test
 
   def test_arrow_keys_are_not_a_layout
     assert_equal(%w[Left Right], plan("press left, press right").map { _1["key"] })
+    assert_equal(%w[Left Right], plan("hit left, hit right").map { _1["key"] })
   end
 
   def test_button_is_not_a_joined_placement_verb

@@ -7,8 +7,23 @@ module Wrangle
   class SpokenCommands
     class Invalid < Error; end
 
-    PAGES = { "display" => "display", "displays" => "display", "bluetooth" => "bluetooth",
-              "sound" => "sound", "wi-fi" => "wifi", "wifi" => "wifi", "wi fi" => "wifi" }.freeze
+    PAGES = {
+      display: %w[displays monitor monitors screen], wifi: ["wi-fi", "wi fi"], bluetooth: ["blue tooth"], sound: %w[audio],
+      network: %w[networks], vpn: ["v p n"], battery: %w[energy power], general: [], about: ["about this mac"],
+      update: ["software update", "software updates"], storage: ["disk storage"], accessibility: [], appearance: [],
+      controlCenter: ["control centre", "menu bar", "menubar"], desktop: ["desktop and dock", "dock"],
+      screenSaver: %w[screensaver], wallpaper: %w[wallpapers], notifications: %w[notification], focus: [],
+      screenTime: [], lockScreen: [], privacy: ["privacy and security", "security and privacy", "security"],
+      recording: ["screen recording", "screen and system audio recording", "screen recording privacy", "privacy screen recording"],
+      accessibilityPrivacy: ["privacy accessibility", "accessibility permissions"],
+      microphone: ["mic", "microphone privacy", "privacy microphone"], touchID: ["touch id", "touch id and password", "password"],
+      users: ["users and groups"], accounts: ["internet accounts"], keyboard: [], mouse: [], trackpad: ["track pad"],
+      printers: ["printer", "printers and scanners", "scanners"], date: ["date and time", "time"],
+      language: ["language and region", "region"], login: ["login items", "login items and extensions"], sharing: [], timeMachine: []
+    }.each_with_object({}) do |(id, names), pages|
+      canonical = id.to_s.gsub(/([a-z])([A-Z])/, '\1 \2').downcase
+      [canonical, *names].each { |name| pages[name] = id.to_s }
+    end.freeze
     MORE = /\b(?:and|then|instead|afterwards|but|also)\b|[,;]|[.!?]\s/i
     OPEN = /\A(?:open|go to) (.+)\z/i
     SEARCH = /\A(?:google |search (?:google|the web) for )(.+)\z|\Asearch (.+) on google\z/i
@@ -124,11 +139,10 @@ module Wrangle
     def destination(name)
       return unless name
 
-      page = name[/\A(?:the )?(.+) settings\z/i, 1] unless name.match?(MORE)
-      if page && !page.casecmp?("system")
-        id = PAGES[page.downcase] or raise Invalid, "Unknown System Settings page: #{page}"
-        return [{ "action" => "settings", "to" => id }]
-      end
+      page = name[/\A(?:the )?(.+) settings\z/i, 1]
+      id = PAGES[page.downcase.gsub(" & ", " and ").tr("‑", "-")] if page
+      return [{ "action" => "settings", "to" => id }] if id
+
       link = own_link(name)
       return [{ "action" => "open", "url" => link }] if link
       return if name.match?(MORE)

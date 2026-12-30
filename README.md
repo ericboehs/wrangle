@@ -703,8 +703,10 @@ have changed. Only the last placement is kept in `~/.wrangle/window-undo.json`. 
 of restoring it, without intervening input or another command, won’t send Command-Z to the restored app.
 
 **Pages and searches by voice.** “Open display settings”, “go to Wi-Fi settings”, “open Bluetooth settings” and
-“open the sound settings” open just that installed System Settings page. An unknown page opens nothing. “Open
-Settings” still checks the front app. “Google coastal trails”, “search Google for coastal trails”, “search coastal
+“open the sound settings” open just that installed System Settings page. You can also name pages such as Desktop
+and Dock, Date and Time, Software Update, or Screen Recording. “Accessibility privacy settings” opens permissions;
+“Accessibility settings” opens the main page. Unknown names still follow ordinary opening rules, including links
+and controls in the front app. “Open Settings” still checks the front app. “Google coastal trails”, “search Google for coastal trails”, “search coastal
 trails on Google” and “search the web for coastal trails” send the spoken query to Google, not screen contents.
 Name a browser (“Google coastal trails in Safari”) or use the front browser, otherwise the default one. These
 single requests need no model; adding another task such as “and tell me” leaves the whole request to the agent.

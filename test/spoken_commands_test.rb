@@ -58,7 +58,20 @@ class SpokenCommandsTest < Minitest::Test
     ["display", "Bluetooth", "the sound", "Wi-Fi"].each do |name|
       assert_equal "settings", plan("can you open #{name} settings?").first["action"]
     end
-    assert_raises(Wrangle::SpokenCommands::Invalid) { plan("go to imaginary settings") }
+    assert_equal "billing settings", plan("go to billing settings").first["app"]
+  end
+
+  def test_system_pages
+    ["wifi", "bluetooth", "network", "VPN", "battery", "general", "about", "software update", "storage",
+     "accessibility", "appearance", "control center", "menu bar", "desktop and dock", "the dock", "monitor",
+     "screen saver", "wallpaper", "notifications", "focus", "screen time", "lock screen", "privacy & security",
+     "screen recording", "privacy accessibility", "microphone", "Touch ID and Password", "users and groups",
+     "internet accounts", "keyboard", "mouse", "trackpad", "printers and scanners", "date and time",
+     "language and region", "login items", "sharing", "time machine"].each do |name|
+      assert_equal "settings", plan("open #{name} settings").first["action"], name
+    end
+    assert_equal "accessibility", plan("open accessibility settings").first["to"]
+    assert_equal "accessibilityPrivacy", plan("open accessibility privacy settings").first["to"]
   end
 
   def test_links

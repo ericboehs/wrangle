@@ -117,6 +117,10 @@ final class App: NSObject {
     private var unproven: Plan?
     /// The agent's model, empty for pi's own choice; nil without --agent.
     let agent: String?
+    /// Every question is answered yes, without asking.
+    private var fullAuto = FullAuto()
+    private var autoAnswer: Task<Void, Never>?
+    private let autoItem = NSMenuItem(title: "Full auto: never ask me", action: #selector(switchFullAuto), keyEquivalent: "")
     /// Questions to the user's named agent sessions (AgentDesk.swift).
     private let desk: AgentDesk
     /// Saved routines and button names, signed and kept in ~/.wrangle.
@@ -191,6 +195,8 @@ final class App: NSObject {
         menu.addItem(withTitle: "WRANGLE VOICE TEST BUILD: audio files can say yes", action: nil, keyEquivalent: "")
         #endif
         menu.addItem(withTitle: "Say “stop” to stop an action, “stop listening” to end", action: nil, keyEquivalent: "")
+        autoItem.target = self
+        menu.addItem(autoItem)
         menu.addItem(withTitle: "End session", action: #selector(endSession), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q").target = self
         status.menu = menu
@@ -532,6 +538,13 @@ final class App: NSObject {
         }
         let reply = await device(heard)
         guard !Task.isCancelled, session.active else { return }
+        if reply == nil, !session.micBusy, let on = FullAuto.command(heard.text) {
+            await early?.restore()
+            guard !Task.isCancelled, session.active, !session.micBusy else { return }
+            apply(session.tookSetting())
+            setFullAuto(on)
+            return
+        }
         let before = session.phase
         var sound = Sound.unknown
         if case let .question(_, shown, _, _) = before {
@@ -815,6 +828,53 @@ final class App: NSObject {
         questionNote = nil
         refreshEscape()
         showQuestion()
+        answerAutomatically()
+    }
+
+    // MARK: Full auto
+
+    @objc private func switchFullAuto() { setFullAuto(!fullAuto.isOn()) }
+
+    private func setFullAuto(_ on: Bool) {
+        fullAuto.set(on)
+        trace("full auto \(on ? "on" : "off")")
+        showFullAuto()
+        let message = on ? "Full auto is on: I won’t ask before a step. Say “full auto off” to end it." : "Full auto is off: I ask before risky steps."
+        switch session.phase {
+        case .question:
+            questionNote = message
+            showQuestion()
+            answerAutomatically()
+        case .working(.agent): showAgent(message)
+        case .working, .stopping: panel.show(.working, message)
+        case .idle, .listening: note(message, as: .done)
+        }
+    }
+
+    /// Beside the icon in the menu bar for as long as it is on.
+    private func showFullAuto() {
+        let on = fullAuto.isOn()
+        autoItem.state = on ? .on : .off
+        status.button?.title = on ? " Auto" : ""
+        status.button?.imagePosition = on ? .imageLeading : .imageOnly
+    }
+
+    /// The question stands a moment, and longer while the user speaks: that may be "stop", which ends it.
+    private func answerAutomatically() {
+        autoAnswer?.cancel()
+        showFullAuto()
+        guard fullAuto.isOn(), let asked = session.question else { return }
+        autoAnswer = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let self, !Task.isCancelled, session.question == asked, fullAuto.isOn() else { return }
+                let effects = session.approveAutomatically()
+                guard !effects.isEmpty else { continue }
+                trace("full auto: yes to \(questionShown.words)")
+                apply(effects)
+                return
+            }
+        }
     }
 
     private func showQuestion() {
@@ -943,6 +1003,8 @@ final class App: NSObject {
     // MARK: Requests
 
     private func act(_ spoken: String, answering: Bool, number: Int, early: EarlyOpen?, route: AgentRoute) async {
+        fullAuto.used()
+        showFullAuto()
         var route = route
         let follow = continuation
         continuation = nil

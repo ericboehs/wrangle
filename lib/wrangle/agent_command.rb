@@ -104,6 +104,8 @@ module Wrangle
       No cmd+d, no double click or cmd+o in Finder. #{AgentMenus::HOW}
       Before a risky step runs (sending, posting, deleting, buying, a click on such a label, Return in a chat) the user
       is shown it and says yes or no: put it in an act call of its own. Never ask for permission yourself: just call act.
+      When they cancel or end something, go through every page of it: decline each offer to stay, pause or switch, and
+      never buy, upgrade or accept what they did not ask for. Say at the end what the page confirms.
       If the user says no, do not do the same thing another way. Some things are never allowed (terminals, password
       stores, settings, other apps): if blocked, stop and say so. The user may correct you while you work: follow the latest correction. Answer in one or two sentences.
     TEXT

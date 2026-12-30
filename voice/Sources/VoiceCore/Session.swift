@@ -195,6 +195,15 @@ public struct Session: Equatable, Sendable {
         return sync()
     }
 
+    /// Nobody speaks, and nothing holds.
+    var free: Bool { reason == nil }
+
+    mutating func heardSetting(_ now: ContinuousClock.Instant) -> [Effect] {
+        if !speaking.isEmpty { speaking.removeFirst() }
+        lastHeard = now
+        return sync()
+    }
+
     /// The user moved the mouse or typed. Only the agent can be held; it waits until the user says something.
     public mutating func userInput() -> [Effect] {
         guard phase == .working(.agent) else { return [] }
@@ -298,7 +307,7 @@ public struct Session: Equatable, Sendable {
     }
 
     /// The question's answer; what else holds the agent is told first, so no step slips in between.
-    private mutating func resolve(_ ask: Ask, yes: Bool, work: Work) -> [Effect] {
+    mutating func resolve(_ ask: Ask, yes: Bool, work: Work) -> [Effect] {
         phase = after(ask, yes: yes, work: work)
         return sync() + [.answer(ask, yes: yes)]
     }

@@ -769,6 +769,12 @@ it from Finder, it starts with the options `wrangle voice` last used: `--key`, `
 `--no-speak`, `--no-echo-filter`, `--mouse` and the agent's. It never remembers `--keep`, or anything of a dry run. If it already runs, the second copy
 quits by itself within about five seconds. Options it cannot use are refused with a message, not replaced.
 
+**Full auto.** Say “full auto on”, or choose it in the menu bar, and Wrangle stops asking: every question is answered
+yes at once, sending, deleting, buying and cancelling included. “Auto” stands beside the menu bar icon meanwhile. Say
+“full auto off” to end it; it also ends when the app quits or after an hour without a request. “Stop” and Esc work as
+always. What is never allowed stays refused, such as password fields and blocked apps. Use it only for pages you trust:
+nobody checks a step that a page tricked the agent into.
+
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
 your agent sessions all wait for a spoken **“yes”** (or “yes do it”): short and exact, and spoken at least 1.2 s after
 the question appeared, so nothing said before it (a sentence already under way, a late transcript, an earlier

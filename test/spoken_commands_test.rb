@@ -69,6 +69,14 @@ class SpokenCommandsTest < Minitest::Test
     assert_equal plan("scroll down"), plan("scroll up, no, scroll down.")
   end
 
+  def test_taking_a_click_back_names_no_other_control
+    %w[thanks nothing none forget hold okay nevermind undo].each do |word|
+      ["click Next, no, #{word}", "click Next, no, #{word}."].each do |words|
+        assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+      end
+    end
+  end
+
   def test_no_after_a_second_step_is_no_correction
     assert_equal(%w[open click], plan("open Glim and click No").map { _1["action"] })
     assert_equal(%w[open click], plan("open Glim and click No thanks").map { _1["action"] })

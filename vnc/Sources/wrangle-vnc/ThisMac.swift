@@ -53,6 +53,8 @@ enum ThisMac {
     private static var inputSent = false
     /// The whole request is one plain click by its words.
     private static var onlyClick = false
+    static var earlyWindows: Set<pid_t>?
+    static var raisedWindow = false
     private static var onScreen: [OCRLine] = []
     static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -382,7 +384,13 @@ enum ThisMac {
                         return LocalBatch.unconfirmed
                     }
                 }
+                earlyWindows = nil
+                if lone != nil, pinned, !strict, !preparing, !checkOnly, !afterRightClick, shot == nil,
+                   misheard == nil, allowedAsks.isEmpty, ProcessInfo.processInfo.environment["WRANGLE_VOICE_WINDOW"] == nil {
+                    earlyWindows = otherApps
+                }
                 if try await run(part, before: Array(parts[(index + 1)...])) == false {
+                    if raisedWindow { return 9 }
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
@@ -1441,6 +1449,11 @@ enum ThisMac {
                 throw VNCTransportError("\(why.rawValue); nothing was clicked")
             }
             lap("not by name as \(why.rawValue)")
+            if why == .notOnPage, !preparing, !afterRightClick, WebReach.scrolled == nil,
+               let result = try await pressChrome(query, step: step, number: number) {
+                SystemDialogs.end()
+                return result
+            }
             if why == .offscreen { certainName = query }
             if why == .portrait, WebReach.scrolled == nil, menuWindows().isEmpty,
                 !SystemDialogs.passwordPrompt(front: expected) {
@@ -2689,6 +2702,7 @@ enum ThisMac {
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         limitAccessibility()
         let was = onScreen
+        let previousPicture = latest
         var named = close
         let under = hitElement(at: point)
         let before = place(hit: under, target: target)
@@ -2891,7 +2905,16 @@ enum ThisMac {
             if webClick || agent || localQuestion { self.hovered = (picture, .now) }
             lap("hover")
             // An answered click still hovers and takes a last look. Read again if the row looks different.
-            if !preparing || !preparedStrip(picture) {
+            if !preparing, onlyClick, !numbered, !agent, !strict, !joinedRow, allowedAsks.isEmpty,
+               picturedMenus.isEmpty, menuWindows().isEmpty, dialog == nil, SystemDialogs.shown == nil,
+               same, let query, let previousPicture, let old = seen.first, old.lines == was,
+               previousPicture.revision == old.frame.revision, shows == (origin, scale),
+               LookOnce.harmless(before.said + [query], address: directLink(under).flatMap { attribute($0, kAXURLAttribute) as? URL },
+                                 refused: refused, surrounding: before.lines + before.row),
+               let strip = ClickPlace.strip(target, lines: was, width: picture.width, height: picture.height, step: Int(scale.rounded(.up))),
+               PressRules.sameStrip(query, previousPicture, picture, strip) {
+                lap("same strip")
+            } else if !preparing || !preparedStrip(picture) {
                 onScreen = try await read(picture)
                 lap("read again")
             }
@@ -3136,7 +3159,7 @@ enum ThisMac {
 
     /// A page itself can have focus; that is not a password field. Caption
     /// privacy, in contrast, needs positive evidence of a readable text field.
-    private static func passwordFocused() -> Bool {
+    static func passwordFocused() -> Bool {
         if IsSecureEventInputEnabled() { return true }
         guard let focused = element(attribute(AXUIElementCreateApplication(expected), kAXFocusedUIElementAttribute)) else { return false }
         return isPassword(focused)

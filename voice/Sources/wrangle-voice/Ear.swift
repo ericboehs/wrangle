@@ -18,6 +18,7 @@ final class Ear {
     var sentence: (Heard) async -> Void = { _ in }
     /// The words said before a pause that may be the end. The sentence is not over: only for planning.
     var paused: (String) -> Void = { _ in }
+    var pauseTrace: (String) -> Void = { _ in }
     /// It was not the end, or what was said is dropped: whatever was planned from those words is void.
     var resumed: () -> Void = {}
     var level: (Float) -> Void = { _ in }
@@ -425,9 +426,11 @@ final class Ear {
         guessing?.cancel()
         pauses += 1
         pause = pauses
+        pauseTrace("recognition started")
         early.begin(pauses) { [weak self] in
             guard let self, let text = await recognize(samples), !Task.isCancelled else { return nil }
             // A fragment such as “and write hello” must not go to an agent preview by itself.
+            pauseTrace("recognition finished")
             if follow == nil { paused(text) }
             return text
         }

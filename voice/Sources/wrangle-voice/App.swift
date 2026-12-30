@@ -357,6 +357,7 @@ final class App: NSObject {
             panel.level(value)
         }
         ear.sentence = { [weak self] heard in await self?.hear(heard) }
+        ear.pauseTrace = { [weak self] stage in self?.trace("pause \(stage)") }
         ear.paused = { [weak self] text in self?.plan(ahead: text) }
         ear.resumed = { [weak self] in
             self?.planned.drop()
@@ -933,11 +934,13 @@ final class App: NSObject {
         let key = PlanKey(request: request, app: app, bundle: front.bundleIdentifier ?? "", process: front.processIdentifier)
         planned.begin(key) { [weak self] in
             guard let self else { return nil }
+            trace("pause dry run started")
             guard let child = try? await runner.ready(["do"] + preview(request, app)),
                   let (output, status) = try? await Self.finish(child) else {
                 trace("short pause declined: no preview")
                 return nil
             }
+            trace("pause dry run finished")
             if let reason = earlyDecline { trace("short pause declined: \(reason)") }
             else if status == 0, complete, !Task.isCancelled, early == nil, front.isActive,
                session.request(in: text) == request, case let .success(saved)? = kept,
@@ -947,7 +950,8 @@ final class App: NSObject {
                    guard let url = EarlyOpen.installed(name), let bundle = Bundle(url: url)?.bundleIdentifier else { return false }
                    return runner.seal.destinations?.allows(name, bundle: bundle) == true
                }) ?? true {
-                if !ear.shorten(text) { trace("short pause declined: no longer quiet or ready") }
+                if ear.shorten(text) { trace("short pause taken") }
+                else { trace("short pause declined: no longer quiet or ready") }
             } else if early != nil { trace("short pause declined: already opened") }
             else if status != 0 { trace("short pause declined: no local plan") }
             else if !complete { trace("short pause declined: punctuation") }

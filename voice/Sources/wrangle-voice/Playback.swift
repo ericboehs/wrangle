@@ -115,7 +115,7 @@ struct PlaybackTimeline {
     private var filter: PlaybackFilter?
     private var silence = 0
     private var running = false
-    private var misses = [ContinuousClock.Instant]()
+    private var misses = [(at: ContinuousClock.Instant, samples: Int)]()
     private var bypassRemainder = 0
     private var tail = PlaybackFilter.Audio()
     private(set) var latency = 0
@@ -208,9 +208,10 @@ struct PlaybackTimeline {
                 // Repeated gaps keep restarting the filter's evidence hold even
                 // when callbacks still arrive. Flush once and retry on raw audio.
                 if reference == nil {
-                    misses.removeAll { at - $0 > .seconds(2) }
-                    misses.append(at)
-                    if misses.count >= 3 { failed() }
+                    misses.removeAll { at - $0.at > .seconds(2) }
+                    misses.append((at, samples.count))
+                    // Three old 64 ms pieces, independent of microphone callback size.
+                    if misses.reduce(0, { $0 + $1.samples }) >= 3 * 1024 { failed() }
                 }
             } else if !listening {
                 return .init(detector: samples, transcription: samples)

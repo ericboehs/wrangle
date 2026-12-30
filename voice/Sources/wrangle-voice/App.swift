@@ -348,12 +348,14 @@ final class App: NSObject {
             let request = session.request(in: text)
             let decline = earlyDecline
             guard decline == nil, case let .success(saved)? = kept,
-                  request != nil || !Heard.words(text).contains(" "),
                   Replay.command(request ?? text, kept: saved) == nil, saved.routine(named: request ?? text) == nil
             else {
                 trace("early declined: \(decline ?? "unavailable or saved command")")
                 opening.userInput(); return
             }
+            // A fragment like “okay, go” isn't a request yet. It can't authorize
+            // a prefix, but it isn't user input that vetoes later confirmed words.
+            if request == nil, Heard.words(text).contains(" ") { opening.declinePrefix(); return }
             opening.observe(text)
         }
         ear.level = { [weak self] value in
@@ -904,6 +906,11 @@ final class App: NSObject {
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
             let final = try await early?.reconcile(plan) ?? plan
             try Task.checkCancellation()
+            if final.openedPID != nil, final.settingsPage != nil {
+                // The pinned settings command already ran, including its full preview check.
+                done(final.summary, as: .done, number: number)
+                return
+            }
             if await runOrAsk(final, number: number, fallbackOnNotFound: replying) == .notFound, session.delegate() {
                 startAgent(request, app: app, number: number, route: route)
             }
@@ -933,7 +940,19 @@ final class App: NSObject {
         return true
     }
 
-    struct Previewed: Sendable { let output: String; let status: Int32 }
+    struct Previewed: Sendable {
+        struct Envelope: Decodable { let batch: String; let policy: PauseRules? }
+        let output: String
+        let status: Int32
+        let policy: PauseRules?
+
+        init(output: String, status: Int32) {
+            let result = status == 0 ? try? JSONDecoder().decode(Envelope.self, from: Data(output.utf8)) : nil
+            self.output = result?.batch ?? output
+            self.status = status
+            policy = result?.policy
+        }
+    }
 
     /// The arguments that turn a request into its steps and send nothing.
     private func preview(_ request: String, _ app: String) -> [String] { [request, "--app", app, "--dry-run", "--by-sound"] }
@@ -943,7 +962,8 @@ final class App: NSObject {
     private func plan(ahead text: String, hint: Bool = false) {
         let complete = Plan.complete(text)
         let origin = utterances.last?.origin
-        let early = opening?.opened == true ? opening : nil
+        let candidate = opening
+        let early = candidate?.opened == true ? candidate : nil
         guard let request = session.request(in: text), let front = early?.original ?? NSWorkspace.shared.frontmostApplication,
               let app = front.localizedName, !app.isEmpty else {
             trace("short pause declined: missing request or front")
@@ -959,7 +979,9 @@ final class App: NSObject {
             } else {
                 guard !Task.isCancelled else { return nil }
                 trace("pause dry run started")
-                guard let child = try? await runner.ready(["do"] + preview(request, app), voiceEnvironment),
+                var environment = voiceEnvironment
+                environment["WRANGLE_VOICE_PAUSE"] = "1"
+                guard let child = try? await runner.ready(["do"] + preview(request, app), environment),
                       let (output, status) = try? await Self.finish(child) else {
                     trace("short pause declined: no preview")
                     return nil
@@ -969,10 +991,21 @@ final class App: NSObject {
             }
             guard !hint, !Task.isCancelled else { return result }
             let (output, status) = (result.output, result.status)
-            ear.whenSettled { [weak self] in
+            ear.whenSettled(open: { [weak self] in
+                guard let self, let candidate, candidate === opening, candidate.original == front,
+                      let policy = result.policy, earlyDecline == nil, !Task.isCancelled,
+                      session.request(in: text) == request, case let .success(saved)? = kept,
+                      Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
+                      let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? "") else { return }
+                candidate.pause(plan, heard: text, policy: policy) { [weak self] in
+                    guard let self, earlyDecline == nil, candidate === opening,
+                          let (_, code) = try? await invoke(plan.arguments, expected: plan.batch) else { return false }
+                    return code == 0
+                }
+            }) { [weak self] in
                 guard let self else { return }
                 if let reason = earlyDecline { trace("short pause declined: \(reason)") }
-                else if status == 0, complete, !Task.isCancelled, early == nil, front.isActive,
+                else if status == 0, complete, !Task.isCancelled, candidate?.opened != true, front.isActive,
                    session.request(in: text) == request, case let .success(saved)? = kept,
                    Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
                    let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
@@ -1156,8 +1189,9 @@ final class App: NSObject {
                 return .finished
             }
             let front = NSWorkspace.shared.frontmostApplication
-            if let name = plan.firstOpening?.app, let front, front.localizedName?.lowercased() == name.lowercased(),
-               plan.shortPause, number == current {
+            if let front, number == current,
+               plan.completedOpening(app: front.localizedName ?? "", bundle: front.bundleIdentifier ?? "",
+                                     browsers: runner.seal.destinations?.browsers ?? []) {
                 completedOpening = (number, Heard.words(plan.request), front)
             }
             let end = ReplayEnd(app: front?.localizedName ?? plan.app,

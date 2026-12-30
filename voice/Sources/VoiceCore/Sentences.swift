@@ -48,6 +48,8 @@ public struct Sentences: Sendable {
     private var still = 0, starts = 0
     /// A 700 ms hesitation plus faint consonants can span 25 whole frames.
     public var settled: Bool { still >= 26 }
+    /// Ten 32 ms frames can authorize an opening, never an end of speech.
+    public var openingPause: Bool { speaking && paused && quiet > 0 && still >= 10 }
 
     /// Observe each new piece of filtered microphone audio once, independently of the detector.
     /// Even an incomplete noisy frame vetoes a pending decision. Only feed can confirm a pause.

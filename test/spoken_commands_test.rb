@@ -10,6 +10,15 @@ class SpokenCommandsTest < Minitest::Test
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
 
+  def test_pause_policy_fails_closed_for_model_rules_and_invalid_config
+    restricted = Wrangle::AgentModels.new("agent" => { "unknown_site" => "test/local" })
+    [-> { restricted }, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
+      rules = Wrangle::Instant.new(here: true, front: "Editor", voice:)
+      rules.steps("open Glim", by_sound: true)
+      assert_nil rules.pause_rules
+    end
+  end
+
   def test_only_single_names_are_opened_as_one_app
     ["open", "go to", "switch to"].each do |verb|
       assert_equal [{ "action" => "open", "app" => "Glim Pet" }], plan("#{verb} Glim Pet")

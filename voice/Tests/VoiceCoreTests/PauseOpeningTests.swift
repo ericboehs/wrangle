@@ -9,6 +9,29 @@ import Testing
     #expect(ear.scouting == nil)
 }
 
+@Test func onlyAnUninterruptedMatchingHintCanOpen() {
+    var hint = OpeningHint()
+    let words = "Open Glim."
+    #expect(!hint.accepts(words))
+    hint.live = "Open Slim"
+    #expect(!hint.accepts(words))
+    hint.live = "open glim"
+    #expect(hint.accepts(words))
+    #expect(!hint.accepts("Open Glim and"))
+    #expect(!hint.accepts("Open Glim, no."))
+    var opens = 0
+    hint.schedule(words) { opens += 1 }
+    hint.check(quiet: false)
+    #expect(opens == 0)
+    hint.cancel()
+    hint.check(quiet: true)
+    #expect(opens == 0)
+    hint.schedule(words) { opens += 1 }
+    hint.check(quiet: true)
+    hint.check(quiet: true)
+    #expect(opens == 1)
+}
+
 @Test func continuedPagesAreNotOpenedTwice() throws {
     let page = try Plan(request: "open display settings", batch: #"[{"action":"settings","to":"display"}]"#, app: "Editor")
     let site = try Plan(request: "open garden.example", batch: #"[{"action":"open","url":"https://garden.example"}]"#, app: "Editor")

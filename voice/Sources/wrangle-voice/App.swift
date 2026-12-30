@@ -989,9 +989,9 @@ final class App: NSObject {
                 trace("pause dry run finished")
                 result = Previewed(output: output, status: status)
             }
-            guard !hint, !Task.isCancelled else { return result }
+            guard !Task.isCancelled else { return result }
             let (output, status) = (result.output, result.status)
-            ear.whenSettled(open: { [weak self] in
+            let open: () -> Void = { [weak self] in
                 guard let self, let candidate, candidate === opening, candidate.original == front,
                       let policy = result.policy, earlyDecline == nil, !Task.isCancelled,
                       session.request(in: text) == request, case let .success(saved)? = kept,
@@ -1002,7 +1002,12 @@ final class App: NSObject {
                           let (_, code) = try? await invoke(plan.arguments, expected: plan.batch) else { return false }
                     return code == 0
                 }
-            }) { [weak self] in
+            }
+            if hint {
+                if status == 0 { ear.hintedOpening(text, open) }
+                return result
+            }
+            ear.whenSettled(open: open) { [weak self] in
                 guard let self else { return }
                 if let reason = earlyDecline { trace("short pause declined: \(reason)") }
                 else if status == 0, complete, !Task.isCancelled, candidate?.opened != true, front.isActive,

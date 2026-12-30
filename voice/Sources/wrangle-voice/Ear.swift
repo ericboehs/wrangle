@@ -2,6 +2,30 @@ import AVFoundation
 import FluidAudio
 import VoiceCore
 
+/// A matching partial can advance a reversible opening only. Never shorten the
+/// sentence, draft an agent prompt or replace the detector-aligned transcript.
+struct OpeningHint {
+    var live: String?
+    private var pending: (() -> Void)?
+
+    func accepts(_ words: String) -> Bool {
+        func normalized(_ text: String) -> String { text.lowercased().replacing(/[.?!]$/, with: "") }
+        return live.map(normalized) == normalized(words) && Plan.complete(words)
+    }
+
+    mutating func schedule(_ words: String, _ open: @escaping () -> Void) {
+        pending = accepts(words) ? open : nil
+    }
+
+    mutating func cancel() { pending = nil }
+
+    mutating func check(quiet: Bool) {
+        guard quiet, let open = pending else { return }
+        cancel()
+        open()
+    }
+}
+
 /// The session's ear: audio from the microphone (or from files, for tests) at 16 kHz mono, cut into sentences by
 /// FluidAudio's voice detector and transcribed one at a time, in order.
 @MainActor
@@ -21,6 +45,11 @@ final class Ear {
     var hint: (String?) -> Void = { _ in }
     private(set) var scouting: Task<Void, Never>?
     private var onPause: (() -> Void)?
+    private var openingHint = OpeningHint()
+
+    func hintedOpening(_ words: String, _ open: @escaping () -> Void) {
+        openingHint.schedule(words, open)
+    }
     private var ready: (() -> Void)? { didSet { if ready == nil { onPause = nil } } }
     private var checkingChunk = false
     var pauseTrace: (String) -> Void = { _ in }
@@ -400,6 +429,7 @@ final class Ear {
                             if let prior = follow, chunkAt - prior.end >= .milliseconds(512) { follow = nil }
                             lastGuess = .now
                             lastWords = lastGuess
+                            openingHint = OpeningHint()
                             self.speaking = true
                             self.started()
                         case let .paused(samples):
@@ -419,6 +449,7 @@ final class Ear {
                         self.guess(sentences.sofar)
                     }
                 }
+                openingHint.check(quiet: pause != nil && sentences.openingPause)
                 if sentences.openingPause, let work = onPause {
                     onPause = nil
                     work()
@@ -452,7 +483,7 @@ final class Ear {
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
-    /// The shorter sample is never a transcript. It can only prime a local dry run.
+    /// A shorter sample is only for local planning and corroborated openings.
     private func scout(_ samples: [Float]) {
         scout { [weak self] in await self?.recognize(samples) }
     }
@@ -472,6 +503,7 @@ final class Ear {
     }
 
     private func cancelScout() {
+        openingHint.cancel()
         scouting?.cancel()
         scouting = nil
         hint(nil)
@@ -487,6 +519,7 @@ final class Ear {
         early.begin(pauses) { [weak self] in
             guard let self, let text = await recognize(samples), !Task.isCancelled else { return nil }
             // A fragment such as “and write hello” must not go to an agent preview by itself.
+            openingHint.cancel()
             pauseTrace("recognition finished")
             if follow == nil { paused(text) }
             return text
@@ -569,6 +602,7 @@ final class Ear {
             guard let self, let text = await recognize(samples), !Task.isCancelled,
                   self.generation == generation else { return }
             if !Heard.words(text).isEmpty { lastWords = .now }
+            openingHint.live = text
             partial(text)
         }
     }

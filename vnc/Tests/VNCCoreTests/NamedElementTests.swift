@@ -67,6 +67,10 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(tree([digit, word]).choose("one new note", strict: false), .found(2))
         XCTAssertEqual(tree([digit, digit]).choose("one new note", strict: false), .several([1, 2]))
         XCTAssertEqual(tree([word]).choose("1 new note", strict: false), .found(1))
+        let risky = Item("AXButton", ["Delete 105 files"])
+        guard case .refused = tree([risky]).choose("a hundred and five", strict: false) else {
+            return XCTFail("A folded number must not supply an unsaid action")
+        }
         XCTAssertNil(NamedTree.match("one", "10"))
         XCTAssertNil(NamedTree.match("to", "2"))
     }

@@ -62,16 +62,6 @@ public enum VNCSays {
         return result
     }
 
-    private static let numbers = Dictionary(uniqueKeysWithValues:
-        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
-            .split(separator: " ").enumerated().map { (String($0.element), String($0.offset)) })
-
-    static func digit(_ token: String) -> String { numbers[token] ?? token }
-
-    static func hasNumber(_ tokens: [String]) -> Bool {
-        tokens.contains { numbers[$0] != nil || (Int($0).map { (0...20).contains($0) } ?? false) }
-    }
-
     /// All matches for `query` in reading order: an exact line match first (whole line box), or
     /// every whole-word occurrence inside a line (the union of those word boxes).
     public static func matches(query: String, in lines: [OCRLine]) -> [VNCSaysMatch] {
@@ -86,7 +76,8 @@ public enum VNCSays {
         var found: [VNCSaysMatch] = []
         for line in lines {
             let lineText = normalize(line.text)
-            if lineText == wanted || (fold && lineText.split(separator: " ").map { digit(String($0)) } == queryTokens) {
+            let folded = fold ? LabelNumbers.fold(lineText.split(separator: " ").map(String.init)) : nil
+            if lineText == wanted || folded?.tokens == queryTokens {
                 found.append(
                     VNCSaysMatch(
                         text: line.text, exact: true, x: line.x, y: line.y, w: line.w, h: line.h,
@@ -94,19 +85,17 @@ public enum VNCSays {
                 continue
             }
             // An ellipsis can sit inside a line too: a menu reads as "Save As... Shift+Ctrl+S".
-            let lineTokens = lineText.split(separator: " ").map { (token: Substring) in
-                let word = normalize(String(token))
-                return fold ? digit(word) : word
-            }
+            let lineTokens = folded?.tokens ?? lineText.split(separator: " ").map { normalize(String($0)) }
             guard lineTokens.count >= queryTokens.count else { continue }
             let wordBoxes = tokenWordBoxes(line: line)
             let lastStart = lineTokens.count - queryTokens.count
             for start in 0...lastStart {
                 let end = start + queryTokens.count
                 if Array(lineTokens[start..<end]) != queryTokens { continue }
-                let boxes = Array(wordBoxes[start..<end])
+                let range = (folded?.starts[start] ?? start)..<(folded?.starts[end] ?? end)
+                let boxes = Array(wordBoxes[range])
                 let box = boxes.contains { $0.isEmpty }
-                    ? estimatedBox(tokens: start..<end, line: line)
+                    ? estimatedBox(tokens: range, line: line)
                     : unionBox(boxes.flatMap { $0 }, line: line)
                 found.append(
                     VNCSaysMatch(
@@ -156,8 +145,8 @@ public enum VNCSays {
         let literal = matches(query: plain, in: bare) + wrapped(query: plain, in: bare)
         if !literal.isEmpty { return ordered(literal) }
         let tokens = normalize(plain).split(separator: " ").map(String.init)
-        guard hasNumber(tokens) else { return [] }
-        let folded = matches(tokens.map(digit), in: bare, fold: true)
+        guard LabelNumbers.possible(tokens) else { return [] }
+        let folded = matches(LabelNumbers.fold(tokens).tokens, in: bare, fold: true)
         // Never turn an ambiguous click into a unique one by dropping just the unsafe label.
         guard !folded.contains(where: { NamedTree.unsaid(query, in: [$0.text], strict: false) != nil }) else { return [] }
         return ordered(folded)

@@ -43,6 +43,17 @@ final class VNCSaysTests: XCTestCase {
         XCTAssertTrue(VNCSays.matches(query: "one new note", in: [note]).isEmpty)
     }
 
+    func testLongNumbers() {
+        for (spoken, digits) in [("sixty-eight", "68"), ("a hundred and five", "105"), ("1,200", "1200"),
+                                 ("nine hundred ninety nine", "999"), ("zero", "0")] {
+            let safe = line("View \(digits) leaves", x: 1, y: 1, w: 160, h: 20)
+            XCTAssertEqual(VNCSays.places(query: "view \(spoken) leaves", in: [safe]).count, 1)
+            XCTAssertEqual(NamedTree.match("view \(spoken) leaves", safe.text), .exact)
+            let risky = line("Delete \(digits) leaves", x: 1, y: 1, w: 160, h: 20)
+            XCTAssertTrue(VNCSays.places(query: spoken, in: [risky]).isEmpty)
+        }
+    }
+
     func testExactLineMatchesWholeLine() {
         let target = sortLine(x: 100, y: 50)
         let matches = VNCSays.matches(query: "Sort Ascending", in: [target])

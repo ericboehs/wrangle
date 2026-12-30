@@ -128,6 +128,10 @@ class AgentResultTest < Minitest::Test
     assert_includes @session.result("", code: 7)["stdout"], "failed twice"
     assert twice.call
     refute @session.send(:repeated_failure?, ["act", "click the second Blue"])
+    # Another step that worked may have brought it to the screen.
+    refute @session.send(:repeated_failure?, ["act", "scroll down"])
+    refute_includes @session.result("", code: 0)["stdout"], "failed twice"
+    refute twice.call
     @session.prepare("act", @dir)
     refute twice.call
   end

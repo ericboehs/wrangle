@@ -319,6 +319,9 @@ public struct Plan: Equatable, Sendable {
               let step = steps.first else { return false }
         let words = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.contains(/\b(?:first|second|third|last|other|that|this) one\b|\b(?:and then|then|instead of)\b/) else { return false }
+        // What the question was about, not a name on the screen.
+        guard !words.contains(/^(?:please )?(?:(?:(?:double|right)[ -])?click(?: on)?|press|hit|play|pause|open|launch|start|focus|(?:switch|go) to)\s+(?:it|that|this|them|these|those|both|all|either|neither)\b/)
+        else { return false }
         switch step.action {
         case "open":
             guard words.contains(/^(?:please )?(?:open|launch|start|focus|switch to|go to)\s/) else { return false }

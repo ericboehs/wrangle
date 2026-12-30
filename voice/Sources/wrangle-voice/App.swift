@@ -1010,7 +1010,7 @@ final class App: NSObject {
         }
         guard session.ask(.plan(plan)) else { return .finished }
         putQuestion(plan.summary, detail: secret ? "In \(plan.app). The clipboard holds something marked secret, such as a password." : "In \(plan.app)")
-        if !dry, !carefulClicks, !plan.spokenClick, plan.windowTarget == nil, plan.preparesClick {
+        if !dry, !carefulClicks, plan.windowTarget == nil, plan.preparesClick {
             preparedPlan = PreparedPlan(plan, runner: runner) { [weak self] in
                 guard let self else { return false }
                 let (batch, code) = try await self.invoke(self.preview(plan.request, plan.app), expected: plan.batch)
@@ -1063,7 +1063,9 @@ final class App: NSObject {
                     throw Problem("The plan or app changed. Nothing was clicked.")
                 }
                 released = try await prepared.release()
-                if released == nil || released.map({ Plan.retryPrepared($0.0, status: $0.1) }) == true {
+                // Not in this window, so nothing was pressed: the ordinary click also looks at the others.
+                let elsewhere = plan.spokenClick && released?.1 == Plan.unfound
+                if released == nil || elsewhere || released.map({ Plan.retryPrepared($0.0, status: $0.1) }) == true {
                     guard number == current, prepared.sameWindow else {
                         throw Problem("The window changed. Nothing was clicked.")
                     }

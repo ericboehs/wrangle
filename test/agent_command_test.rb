@@ -287,22 +287,30 @@ class AgentCommandTest < Minitest::Test
     fake(ASKING_PI)
     Open3.popen3(*@command, "write it", "--protocol") do |input, output, _, child|
       Timeout.timeout(10) do
-        assert_equal({ "type" => "step", "text" => 'Act: {"type":"ask"}' }, JSON.parse(output.gets))
-        ask = JSON.parse(output.gets)
+        assert_equal({ "type" => "step", "text" => 'Act: {"type":"ask"}' }, heard(output))
+        ask = heard(output)
         assert_equal({ "type" => "ask", "id" => 1, "question" => "Let the agent do this in Notes?",
                        "detail" => "Click “Send”\nWhy ask: the label may send, delete or buy" }, ask)
         input.puts JSON.generate(type: "answer", id: 2, yes: true) # not the question asked: ignored
         input.puts JSON.generate(type: "answer", id: 1, yes: true)
-        assert_equal "Looking…", JSON.parse(output.gets)["text"]
+        assert_equal "Looking…", heard(output)["text"]
         input.puts JSON.generate(type: "hold")
         input.puts JSON.generate(type: "say", text: "no, the second one")
-        done = JSON.parse(output.gets)
+        done = heard(output)
         assert_equal "done", done["type"]
         assert_equal '{"type":"ask","id":9,"question":"Delete?"}', done["text"]
         assert_predicate child.value, :success?
       end
     end
     assert_only_the_users_yes_counted(File.readlines("#{@fake}.log").map { JSON.parse(_1) })
+  end
+
+  # The next line that is not about a step that failed.
+  def heard(output)
+    loop do
+      line = JSON.parse(output.gets)
+      return line unless line["type"] == "problem"
+    end
   end
 
   def assert_only_the_users_yes_counted(log)

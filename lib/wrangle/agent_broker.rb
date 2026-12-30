@@ -170,8 +170,9 @@ module Wrangle
     end
 
     def repeated_failure?(args)
-      if @failure_run != @run
-        @failure_run = @run
+      # Nor does it count what failed before the user said something about it.
+      if @failure_run != [@run, @corrections]
+        @failure_run = [@run, @corrections]
         @failures = Hash.new(0)
       end
       @attempt = args.first == "act" && args[1].to_s.downcase.split.join(" ")
@@ -189,8 +190,11 @@ module Wrangle
       @attempt = nil
       return unless attempt
 
-      @failures.delete(attempt) if code&.zero?
-      return if code&.zero?
+      # Something else worked, such as a scroll: the same words may be on the screen now.
+      if code&.zero?
+        @failures.clear
+        return
+      end
       return if [AgentTool::ASK, AgentTool::PAUSED].include?(code)
 
       emit("problem", text: fixed_failure(stderr) || "Step failed (exit #{code.to_i}).") if @protocol

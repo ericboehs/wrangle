@@ -18,4 +18,12 @@ import VoiceCore
     #expect(try interrupts("Scroll down", #"[{"action":"wheel","to":"down"}]"#))
     #expect(try interrupts("Press tab", #"[{"action":"key","key":"Tab"}]"#))
     #expect(try interrupts("Play", #"[{"action":"play"}]"#))
+    for words in ["Click it", "click on that", "Please click this", "double click them", "Click those"] {
+        #expect(try !interrupts(words, #"[{"action":"click","says":"it"}]"#), "\(words)")
+    }
+    #expect(try !interrupts("Play it", #"[{"action":"play"}]"#))
+    #expect(try !interrupts("Pause that", #"[{"action":"pause"}]"#))
+    for words in ["open both", "Open it", "go to that", "switch to this"] { #expect(try !interrupts(words, opening), "\(words)") }
+    #expect(try interrupts("Click Items", #"[{"action":"click","says":"Items"}]"#))
+    #expect(try interrupts("Open Thatcher", #"[{"action":"open","app":"Thatcher"}]"#))
 }

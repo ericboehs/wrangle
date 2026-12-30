@@ -237,6 +237,8 @@ module Wrangle
       batch = JSON.generate(steps)
       return puts(batch) || OK if dry_run
       return warn("voice preview changed; nothing was sent") || USAGE unless previewed?(batch)
+
+      warn(*Array(rules.voice_warning))
       return Wrangle::HereCommand.new.steps(steps, argv) if linux
 
       Wrangle::MenuPhrase.pin(argv) if steps.first["action"] == "choose"

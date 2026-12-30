@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "uri"
+require_relative "layout_apps"
 
 module Wrangle
   # Whole voice requests, before splitting at commas and conjunctions. Never used for agent steps.
@@ -8,18 +9,22 @@ module Wrangle
     class Invalid < Error; end
 
     PAGES = {
-      display: %w[displays monitor monitors screen], wifi: ["wi-fi", "wi fi"], bluetooth: ["blue tooth"], sound: %w[audio],
+      display: %w[displays monitor monitors screen], wifi: ["wi-fi", "wi fi"], bluetooth: ["blue tooth"],
+      sound: %w[audio],
       network: %w[networks], vpn: ["v p n"], battery: %w[energy power], general: [], about: ["about this mac"],
       update: ["software update", "software updates"], storage: ["disk storage"], accessibility: [], appearance: [],
       controlCenter: ["control centre", "menu bar", "menubar"], desktop: ["desktop and dock", "dock"],
       screenSaver: %w[screensaver], wallpaper: %w[wallpapers], notifications: %w[notification], focus: [],
       screenTime: [], lockScreen: [], privacy: ["privacy and security", "security and privacy", "security"],
-      recording: ["screen recording", "screen and system audio recording", "screen recording privacy", "privacy screen recording"],
+      recording: ["screen recording", "screen and system audio recording", "screen recording privacy",
+                  "privacy screen recording"],
       accessibilityPrivacy: ["privacy accessibility", "accessibility permissions"],
-      microphone: ["mic", "microphone privacy", "privacy microphone"], touchID: ["touch id", "touch id and password", "password"],
+      microphone: ["mic", "microphone privacy", "privacy microphone"],
+      touchID: ["touch id", "touch id and password", "password"],
       users: ["users and groups"], accounts: ["internet accounts"], keyboard: [], mouse: [], trackpad: ["track pad"],
       printers: ["printer", "printers and scanners", "scanners"], date: ["date and time", "time"],
-      language: ["language and region", "region"], login: ["login items", "login items and extensions"], sharing: [], timeMachine: []
+      language: ["language and region", "region"], login: ["login items", "login items and extensions"],
+      sharing: [], timeMachine: []
     }.each_with_object({}) do |(id, names), pages|
       canonical = id.to_s.gsub(/([a-z])([A-Z])/, '\1 \2').downcase
       [canonical, *names].each { |name| pages[name] = id.to_s }
@@ -44,6 +49,8 @@ module Wrangle
       "open #{name}"
     end
 
+    attr_reader :warning
+
     def initialize(front, voice)
       @front = front
       @voice = voice
@@ -59,7 +66,14 @@ module Wrangle
 
     private
 
-    def config = @config ||= @voice&.call
+    def config
+      return if @warning
+
+      @config ||= @voice&.call
+    rescue DriverError => e
+      @warning = "Voice links and aliases disabled: #{e.message}"
+      nil
+    end
 
     def alias_for(name) = config&.app_aliases&.fetch(name.downcase, nil)
 
@@ -85,19 +99,33 @@ module Wrangle
     end
 
     def layout(words)
+      return if words.match?(/\A(?:click|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i)
+
       pair = words.match(/\A(?:put|move|open) (.+?) and (.+?) side by side\z/i)
       return place(pair[1], "left") + place(pair[2], "right") if pair
 
+      short = words.match(/\A(.+?) (left|right),\s*(.+?) (left|right)\z/i)
+      return place(short[1], short[2]) + place(short[3], short[4]) if short
+
+      heard = words.match(/\A(.+) on the (left|right)\z/i)
+      if heard && !words.match?(/\A(?:put|move|open) /i)
+        app = apps.sounding_like(heard[1])
+        return place(app, heard[2]) if app
+      end
+
+      named_moves(words, heard)
+    end
+
+    def named_moves(words, heard)
       parts = words.split(/,? and /i)
       return unless parts.size == 2 || (parts.one? && words.match?(/\A(?:move|put|open) /i))
-      return if words.match?(/\A(?:click|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i)
 
       moves = parts.map do |part|
         name, position = part.match(/\A(?:(?:put|move|open) )?(.+?) (?:on|to|in|into|at) (?:the )?(.+)\z/i)&.captures
         return nil unless name && position && position_for(position)
         return nil if name.match?(/\A(?:it|this|that|(?:this |that |the )?window)\z/i)
 
-        place(name, position)
+        place(name, position, heard: heard && parts.one? ? heard[1] : nil)
       end
       moves.flatten(1)
     end
@@ -112,14 +140,20 @@ module Wrangle
       WindowWords::NAMES[said]
     end
 
-    def place(name, position)
+    def apps = @apps ||= LayoutApps.new
+
+    def place(name, position, heard: nil)
       app = name.sub(/\Athe /i, "").sub(/ (?:app|terminal)\z/i, "")
       if !app.match?(Instant::APP) || TabPhrase.not_an_app?(app) || app.match?(Instant::HOST) ||
          app.match?(/\b(?:if|never|not|then|and|don't|please|told|put|move|open|write|type|say|search|google for)\b/i)
         raise Instant::NotUnderstood
       end
 
-      [{ "action" => "open", "app" => alias_for(app) || app }, { "action" => "place", "to" => position_for(position) }]
+      app = alias_for(app) || app
+      app = heard && apps.sounding_like(heard) unless apps.known?(app)
+      raise Instant::NotUnderstood unless app
+
+      [{ "action" => "open", "app" => app }, { "action" => "place", "to" => position_for(position) }]
     end
 
     def search(words)
@@ -129,7 +163,7 @@ module Wrangle
       named = TabPhrase.browser(browser) if browser
       match = (named ? body : words).match(SEARCH) or return
       query = match[1] || match[2]
-      return unless query && !query.match?(/\A(?:is|was|has|will|can|does|said|for|this page|the screen)\b/i)
+      return unless query && !query.match?(/\A(?:is|was|has|will|can|does|said|for|it|this|that|the screen)\b/i)
 
       browser = named || (TabPhrase.browser(@front) if @front.is_a?(String))
       [{ "action" => "open", "url" => "https://www.google.com/search?q=#{URI.encode_www_form_component(query)}",

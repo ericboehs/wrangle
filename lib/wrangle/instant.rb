@@ -119,11 +119,14 @@ module Wrangle
       @launcher = launcher || ("super+space" if mac)
     end
 
+    def voice_warning = @commands&.warning
+
     def steps(request, by_sound: false, spoken: by_sound)
       # Ruby reads the command line as plain bytes when the shell names no language.
       original = without_lead_in(SpokenCommands.utf8(request).strip)
       if spoken && @here && @mac
-        direct = SpokenCommands.new(@front, @voice).steps(original)
+        @commands = SpokenCommands.new(@front, @voice)
+        direct = @commands.steps(original)
         return direct if direct
 
         original = original.sub(/\A((?:open|go to) .+)\?\z/i, '\1')

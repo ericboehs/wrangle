@@ -6,6 +6,15 @@ require "wrangle/instant"
 require "wrangle/agent_models"
 
 class SpokenCommandsTest < Minitest::Test
+  def setup
+    @previous = ENV.fetch("WRANGLE_VOICE_APPS", nil)
+    ENV["WRANGLE_VOICE_APPS"] = JSON.generate(%w[Notes Safari Nimbus] + ["Left Bank", "Right Settings"])
+  end
+
+  def teardown
+    ENV["WRANGLE_VOICE_APPS"] = @previous
+  end
+
   def plan(words, front: "Notes")
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
@@ -19,6 +28,29 @@ class SpokenCommandsTest < Minitest::Test
     assert_equal(%w[Notes left-half Safari right-half], pair.map { _1["app"] || _1["to"] })
     assert_equal pair, plan("put Notes and Safari side by side")
     assert_equal pair, plan("Notes on the left and Safari on the right")
+    assert_equal pair, plan("Notes left, Safari right")
+    assert_equal pair, plan("Open Notes and Safari side by side")
+    assert_equal pair.take(2), plan("Open Notes to the left")
+  end
+
+  def test_only_known_apps_are_placed
+    ["put the file on the left", "put the imaginary app on the right",
+     "put Notes and Imaginary side by side"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+    end
+    assert_equal [{ "action" => "place", "to" => "left-half" }], plan("put this window on the left")
+  end
+
+  def test_misheard_placement_requires_a_unique_running_match
+    ENV["WRANGLE_VOICE_APPS"] = '["GlimPad"]'
+    assert_equal "GlimPad", plan("Hoodlim pet on the left").first["app"]
+    assert_equal "GlimPad", plan("Put Glim pet on the right").first["app"]
+    ["Hoodlim pet on the left side", "Hoodlim pet on the left and type hi", "tell GlimPad on the right",
+     "the file on the right", "put the file on the left"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+    end
+    ENV["WRANGLE_VOICE_APPS"] = '["GlimPad","GlimPet"]'
+    assert_raises(Wrangle::Instant::NotUnderstood) { plan("Hoodlim pet on the left") }
   end
 
   def test_undo_only_when_there_is_a_layout
@@ -87,6 +119,12 @@ class SpokenCommandsTest < Minitest::Test
     end
   end
 
+  def test_bad_links_do_not_break_opening
+    rules = Wrangle::Instant.new(here: true, voice: -> { Wrangle::AgentModels.new("links" => []) })
+    assert_equal "Notes", rules.steps("open Notes", by_sound: true).first["app"]
+    assert_match(/voice.json/, rules.voice_warning)
+  end
+
   def test_spoken_app_spellings_only_apply_to_an_explicit_app_command
     config = Wrangle::AgentModels.new("app_aliases" => { "nimbis" => "Nimbus" })
     rules = Wrangle::Instant.new(here: true, voice: -> { config })
@@ -109,7 +147,8 @@ class SpokenCommandsTest < Minitest::Test
   end
 
   def test_not_commands
-    ["search for cats in Notes", "search this page for cats", "Google cats and tell me",
+    ["Google it", "Google this", "Google that", "Google this error", "search for that", "search Google for this",
+     "search for cats in Notes", "search this page for cats", "Google cats and tell me",
      "Google cats and write it in Notes", "search Google for cats then open Notes", "Google is a company",
      "he told me to put Notes on the left", "how do I open display settings?", "never Google that",
      "don't put Notes on the right", "put Notes on", "put Notes on the right and type hello",

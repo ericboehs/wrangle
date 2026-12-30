@@ -694,7 +694,7 @@ window elsewhere when it leaves full screen; “restore” then puts it back too
 must be on in System Settings. An app may refuse a size or place, and then the result says so. Your own Raycast layouts are not known here.
 
 By voice you can name the app: “put the Notes app on the left side of the screen”, “move Safari to the top right
-quarter”, “open Notes on the left and Safari on the right”, or “put Notes and Safari side by side”. This brings the
+quarter”, “Notes left, Safari right”, or “put Notes and Safari side by side”. This brings the
 apps forward or opens them, without typing into them. For 30 seconds after placement, “undo”, “undo that” or
 “restore” returns the windows and brings back the original app. A key, click or scroll detected by Voice ends
 that shortcut: “undo” is Command-Z again and “restore” works on the front window. “Put it back” or “put them back”
@@ -709,11 +709,13 @@ and Dock, Date and Time, Software Update, or Screen Recording. “Accessibility 
 and controls in the front app. “Open Settings” still checks the front app. “Google coastal trails”, “search Google for coastal trails”, “search coastal
 trails on Google” and “search the web for coastal trails” send the spoken query to Google, not screen contents.
 Name a browser (“Google coastal trails in Safari”) or use the front browser, otherwise the default one. These
-single requests need no model; adding another task such as “and tell me” leaves the whole request to the agent.
+single requests need no model. Requests like “Google this error” or “Google it” and follow-up tasks such as
+“and tell me” instead go to the agent.
 
 You can give a personal address a spoken name (“go to my atlas”), or specify an app spelling when speech recognition
 consistently hears another word. These optional top-level tables go beside `agent` in the same private
 `~/.wrangle/voice.json` (mode `600`). Links must use HTTPS. App spellings apply to names, not dictated text.
+If the file is invalid, Voice reports it once and ordinary app opening still works without links or aliases.
 
 ```json
 {

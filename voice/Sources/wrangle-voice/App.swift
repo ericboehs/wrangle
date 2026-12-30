@@ -38,6 +38,7 @@ final class App: NSObject {
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
     private var lastInput = Date.distantPast
+    private var warnedAboutLinks = false
     private let nameWatch = NameWatch()
     /// What the Mac plays while a question is up: a spoken yes counts only in the quiet.
     private let soundWatch = SoundWatch()
@@ -1077,7 +1078,8 @@ final class App: NSObject {
             let (said, status) = if let released { released } else {
                 try await invoke(plan.arguments(allowing: allowing), expected: plan.batch, clicking)
             }
-            let (output, ways) = Plan.traced(said)
+            let warning = said.split(separator: "\n").first.flatMap { $0.hasPrefix("Voice links and aliases disabled:") ? String($0) : nil }
+            let (output, ways) = Plan.traced(warning == nil ? said : String(said.drop(while: { $0 != "\n" }).dropFirst()))
             ways.forEach { trace($0) }
             if status == 9, plan.spokenClick, let line = output.split(separator: "\n").last,
                line.hasPrefix("voice-window "), let pid = line.dropFirst("voice-window ".count).split(separator: ":").first.flatMap({ pid_t($0) }),
@@ -1140,7 +1142,12 @@ final class App: NSObject {
             let endSiteTask = FrontSiteRead.start()
             let finishedNumber = number
             let finishedPlan = plan
-            done(plan.report(output), as: .done, number: number)
+            if let warning, !warnedAboutLinks {
+                warnedAboutLinks = true
+                done(warning, as: .done, number: number)
+            } else {
+                done(plan.report(output), as: .done, number: number)
+            }
             Task { [weak self] in
                 let beforeSite = await beforeSiteTask?.value ?? ""
                 let endSite = await endSiteTask.value
@@ -1351,7 +1358,12 @@ final class App: NSObject {
     }
 
     private var voiceEnvironment: [String: String] {
-        ["WRANGLE_VOICE_INPUT": String(lastInput.timeIntervalSince1970)]
+        let names = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
+        var environment = ["WRANGLE_VOICE_INPUT": String(lastInput.timeIntervalSince1970)]
+        if let data = try? JSONEncoder().encode(names) {
+            environment["WRANGLE_VOICE_APPS"] = String(decoding: data, as: UTF8.self)
+        }
+        return environment
     }
 
     private func invoke(_ args: [String], expected: String? = nil, _ extra: [String: String] = [:]) async throws -> (String, Int32) {

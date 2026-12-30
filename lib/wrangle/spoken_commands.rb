@@ -31,7 +31,7 @@ module Wrangle
     end.freeze
     MORE = /\b(?:and|then|instead|afterwards|but|also)\b|[,;]|[.!?]\s/i
     OPEN = /\A(?:open|go to) (.+)\z/i
-    CHORD = /\A(?:(?:okay|alright),? +)?(command|control|option) ([a-z]+|[0-9])[.!?]?\z/
+    CHORD = /\A(?:(?:ok(?:ay)?|alright),? +)?(command|control|option) ([a-z]+|[0-9])[.!?]?\z/
     SEARCH = /\A(?:google |search (?:google|the web) for )(.+)\z|\Asearch (.+) on google\z/i
     UNDO = /\A(?:undo(?: that)?|put (?:it|them) back|restore)\z/i
 

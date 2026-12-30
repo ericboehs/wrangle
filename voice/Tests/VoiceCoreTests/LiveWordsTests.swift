@@ -13,6 +13,7 @@ import Testing
     #expect(risky.asideAction == nil)
     #expect(!risky.arguments(allowing: []).contains("--by-sound"))
     #expect(try plan("Alright, command too", #"[{"action":"key","key":"super+2"}]"#).asideAction == "key")
+    #expect(try plan("OK, command one", #"[{"action":"key","key":"super+1"}]"#).asideAction == "key")
     #expect(FollowUp("command line") != .local)
     #expect(FollowUp("good morning") != .local)
     #expect(FollowUp("good meadow") == .remark)

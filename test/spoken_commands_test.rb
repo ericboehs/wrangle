@@ -23,7 +23,7 @@ class SpokenCommandsTest < Minitest::Test
   def test_single_modifier_digit
     { "Command won" => "super+1", "okay, command too." => "super+2", "Control four" => "ctrl+4",
       "Control 2" => "ctrl+2", "Alright option ate" => "alt+8", "command 0" => "super+0",
-      "option nine" => "alt+9" }.each do |words, key|
+      "option nine" => "alt+9", "OK, command 1." => "super+1" }.each do |words, key|
       assert_equal [{ "action" => "key", "key" => key, "wait" => 0.2 }], plan(words)
     end
     ["command line", "command too much", "he said command one", "command ten", "command one then scroll down",

@@ -695,10 +695,12 @@ must be on in System Settings. An app may refuse a size or place, and then the r
 
 By voice you can name the app: “put the Notes app on the left side of the screen”, “move Safari to the top right
 quarter”, “open Notes on the left and Safari on the right”, or “put Notes and Safari side by side”. This brings the
-apps forward or opens them, without typing into them. Immediately afterwards, “undo”, “undo that”, “put it back”,
-“put them back” or “restore” returns the windows and brings back the original app. Wrangle skips windows it cannot
-identify or whose frames have changed. Only the last placement is kept in `~/.wrangle/window-undo.json`. After
-another command, “undo” is Command-Z again.
+apps forward or opens them, without typing into them. For 30 seconds after placement, “undo”, “undo that” or
+“restore” returns the windows and brings back the original app. A key, click or scroll detected by Voice ends
+that shortcut: “undo” is Command-Z again and “restore” works on the front window. “Put it back” or “put them back”
+works at any age until another command clears the layout. Wrangle skips windows it cannot identify or whose frames
+have changed. Only the last placement is kept in `~/.wrangle/window-undo.json`. Repeating “undo” within 30 seconds
+of restoring it, without intervening input or another command, won’t send Command-Z to the restored app.
 
 **Pages and searches by voice.** “Open display settings”, “go to Wi-Fi settings”, “open Bluetooth settings” and
 “open the sound settings” open just that installed System Settings page. An unknown page opens nothing. “Open

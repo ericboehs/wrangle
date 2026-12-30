@@ -1338,6 +1338,7 @@ enum ThisMac {
         lap("prepared")
         try ClickAnswer.wait(challenge, reasons: reasons, local: localQuestion, parent: parent, until: deadline)
         checkOnly = false
+        try WindowUndo.clear()
         guard let cursor = MacCursor.place, !MacCursor.pressed else {
             throw VNCTransportError("you moved the mouse; nothing was clicked")
         }

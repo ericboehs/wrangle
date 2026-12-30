@@ -37,6 +37,7 @@ final class App: NSObject {
     private var textWarmup = TextWarmup()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
+    private var lastInput = Date.distantPast
     private let nameWatch = NameWatch()
     /// What the Mac plays while a question is up: a spoken yes counts only in the quiet.
     private let soundWatch = SoundWatch()
@@ -295,6 +296,7 @@ final class App: NSObject {
         inputWatch.used = { [weak self] moved in
             // The pointer on its way from Yes takes nothing over.
             guard let self, !moved || .now >= clickedUntil else { return }
+            if !moved { lastInput = Date() }
             for item in utterances { item.early?.userInput(moved: moved) }
             actingOpening?.userInput(moved: moved)
             let effects = session.userInput()
@@ -943,7 +945,7 @@ final class App: NSObject {
         planned.begin(key) { [weak self] in
             guard let self else { return nil }
             trace("pause dry run started")
-            guard let child = try? await runner.ready(["do"] + preview(request, app)),
+            guard let child = try? await runner.ready(["do"] + preview(request, app), voiceEnvironment),
                   let (output, status) = try? await Self.finish(child) else {
                 trace("short pause declined: no preview")
                 return nil
@@ -1348,9 +1350,15 @@ final class App: NSObject {
         return nil
     }
 
+    private var voiceEnvironment: [String: String] {
+        ["WRANGLE_VOICE_INPUT": String(lastInput.timeIntervalSince1970)]
+    }
+
     private func invoke(_ args: [String], expected: String? = nil, _ extra: [String: String] = [:]) async throws -> (String, Int32) {
         try Task.checkCancellation()
-        let child = try await runner.ready(["do"] + args, extra.merging(expected.map { ["WRANGLE_VOICE_EXPECTED_BATCH": $0] } ?? [:]) { $1 })
+        var environment = extra.merging(voiceEnvironment) { $1 }
+        environment["WRANGLE_VOICE_EXPECTED_BATCH"] = expected
+        let child = try await runner.ready(["do"] + args, environment)
         defer { if local === child { local = nil } }
         return try await Self.finish(child) { self.local = child }
     }

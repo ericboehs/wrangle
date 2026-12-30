@@ -22,17 +22,31 @@ class SpokenCommandsTest < Minitest::Test
   end
 
   def test_undo_only_when_there_is_a_layout
+    input = ENV.delete("WRANGLE_VOICE_INPUT")
     original = ENV.fetch("WRANGLE_HOME", nil)
     Dir.mktmpdir do |home|
       ENV["WRANGLE_HOME"] = home
       assert_equal "super+z", plan("undo").first["key"]
-      File.write(File.join(home, "window-undo.json"), "{}")
+      path = File.join(home, "window-undo.json")
+      File.write(path, "{}")
       ["undo", "undo that", "put them back", "put it back", "restore"].each do |words|
         assert_equal [{ "action" => "undo-placement" }], plan(words)
       end
+      File.rename(path, "#{path}.done")
+      assert_raises(Wrangle::SpokenCommands::Invalid) { plan("undo") }
+      File.rename("#{path}.done", path)
+      ENV["WRANGLE_VOICE_INPUT"] = (Time.now.to_f + 1).to_s
+      assert_equal "super+z", plan("undo").first["key"]
+      assert_equal "undo-placement", plan("put it back").first["action"]
+      ENV.delete("WRANGLE_VOICE_INPUT")
+      File.utime(Time.now, Time.now - 31, path)
+      assert_equal "super+z", plan("undo that").first["key"]
+      assert_equal "restore", plan("restore").first["to"]
+      assert_equal "undo-placement", plan("put them back").first["action"]
     end
   ensure
     ENV["WRANGLE_HOME"] = original
+    ENV["WRANGLE_VOICE_INPUT"] = input
   end
 
   def test_destinations

@@ -50,11 +50,23 @@ module Wrangle
 
     def undo(words)
       home = ENV.fetch("WRANGLE_HOME") { File.join(Dir.home, ".wrangle") }
-      return [{ "action" => "undo-placement" }] if File.file?(File.join(home, "window-undo.json"))
+      path = File.join(home, "window-undo.json")
+      explicit = words.match?(/\Aput /i)
+      return [{ "action" => "undo-placement" }] if File.file?(path) && (explicit || recent?(path))
+      if words.match?(/\Aundo/i) && recent?("#{path}.done")
+        raise Invalid, "Already restored the last layout; no Command-Z sent"
+      end
       return if words.match?(/\A(?:undo|restore)\z/i)
       return [{ "action" => "key", "key" => "super+z", "wait" => 0.3 }] if words.casecmp?("undo that")
 
       raise Invalid, "No window placement to undo"
+    end
+
+    def recent?(path)
+      saved = File.mtime(path)
+      (0..30).cover?(Time.now - saved) && saved.to_f > ENV["WRANGLE_VOICE_INPUT"].to_f
+    rescue Errno::ENOENT
+      false
     end
 
     def layout(words)

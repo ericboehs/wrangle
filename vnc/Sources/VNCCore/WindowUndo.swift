@@ -31,12 +31,16 @@ public struct WindowUndo: Codable {
     private static var file: URL { WindowFrames.file.deletingLastPathComponent().appendingPathComponent("window-undo.json") }
 
     public static func clear() throws {
-        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        for url in [file, file.appendingPathExtension("done")] where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
     }
 
     public static func take() throws -> Self {
         let result = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
-        try clear()
+        // A repeated undo must not send Command-Z to the newly restored front app.
+        try Data().write(to: file.appendingPathExtension("done"), options: .atomic)
+        try FileManager.default.removeItem(at: file)
         return result
     }
 

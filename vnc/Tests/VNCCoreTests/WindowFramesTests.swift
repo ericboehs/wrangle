@@ -14,6 +14,13 @@ final class WindowFramesTests: XCTestCase {
         XCTAssertFalse(move.matches(pid: 12, number: 9, frame: two.offsetBy(dx: 1, dy: 0)))
     }
 
+    func testPreparedClickInvalidatesUndoBeforeSendingInput() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/wrangle-vnc/ThisMac.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        XCTAssertTrue(text.contains("checkOnly = false\n        try WindowUndo.clear()"))
+    }
+
     func testOnlyOneKnownSettingsPageAndNeverFromTheAgent() throws {
         let page = #"[{"action":"settings","to":"display"}]"#
         XCTAssertEqual(try LocalBatch.parse(page), [.settings(.display)])

@@ -14,6 +14,23 @@ import Testing
         }
     }
 
+    @Test func spokenLookupScansOnceAndKeepsAliases() throws {
+        let app = NamedApp(name: "Dex", path: "/Dex.app")
+        let alias = NamedApp(name: "Hidden Box", path: app.path)
+        var scans = 0
+        func scan() -> [NamedApp] { scans += 1; return [app, alias] }
+        let exact = try AppNames.lookup("Dex", exact: app.path, installed: scan())
+        #expect(exact.path == app.path)
+        #expect(scans == 0)
+        let heard = try AppNames.lookup("decks", exact: nil, installed: scan())
+        #expect(heard.path == nil)
+        #expect(AppNames.bySound("decks", in: heard.apps) == .clear(app))
+        #expect(heard.apps.contains(alias))
+        #expect(scans == 1)
+        #expect(try AppNames.lookup("Hidden-Box", exact: nil, installed: scan()).path == app.path)
+        #expect(scans == 2)
+    }
+
     @Test func sitesCompeteWithApps() {
         let site = NamedApp(name: "Hacker News", path: "https://news.ycombinator.com")
         #expect(AppNames.bySound("Hacky News", in: [site]) == .clear(site))

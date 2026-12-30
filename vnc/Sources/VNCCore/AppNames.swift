@@ -26,6 +26,14 @@ public enum AppNames {
         }))
     }
 
+    /// Scan only on an exact lookup miss. Keep every alias from that scan for sound and policy checks.
+    public static func lookup(_ name: String, exact: String?, installed: @autoclosure () -> [NamedApp],
+                              identity: (NamedApp) -> String = { $0.path }) throws -> (path: String?, apps: [NamedApp]) {
+        if let exact { return (exact, []) }
+        let apps = installed()
+        return (try match(name, in: apps, identity: identity)?.path, apps)
+    }
+
     /// The one app meant, nil when there is none. Two different apps are refused, never chosen between.
     /// `identity` tells copies and second names of one app from different apps, and is asked only about matches.
     public static func match(_ asked: String, in apps: [NamedApp], identity: (NamedApp) -> String = { $0.path }) throws

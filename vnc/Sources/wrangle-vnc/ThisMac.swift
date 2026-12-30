@@ -443,7 +443,7 @@ enum ThisMac {
 
     private static func path(of name: String) throws -> String {
         if let soundedApp, soundedApp.app.name == name { return soundedApp.app.path }
-        guard let path = try installedPath(of: name) else { throw NoApp(description: AppNames.missing(name)) }
+        guard let path = try installedLookup(name).path else { throw NoApp(description: AppNames.missing(name)) }
         return path
     }
 
@@ -454,15 +454,20 @@ enum ThisMac {
 
     /// With --by-sound: nil when an app has the name, else the one that sounds like it. Throws when that is not clear.
     private static func heardApp(_ name: String, part: LocalPart, placing: Bool, destinations: Destinations) throws -> NamedApp? {
-        let running = regular()
-        if case .hideApp = part, try find(name, among: running) != nil { return nil }
-        guard try installedPath(of: name) == nil else { return nil }
+        let hiding: [NSRunningApplication]?
+        if case .hideApp = part {
+            let running = regular()
+            if try find(name, among: running) != nil { return nil }
+            hiding = running
+        } else { hiding = nil }
+        let lookup = try installedLookup(name)
+        guard lookup.path == nil else { return nil }
         let sites = if case .openApp = part, !placing { destinations.names } else { [NamedApp]() }
         if let exact = sites.first(where: { $0.name.lowercased() == name.lowercased() }) { return exact }
-        let there = running.compactMap { app in
+        let there = (hiding ?? regular()).compactMap { app in
             app.bundleURL.map { NamedApp(name: app.localizedName ?? "", path: $0.path) }
         }
-        let disk = installed()
+        let disk = lookup.apps
         let apps = there + disk
         let spokenOpen = if case .openApp = part { destinations.spokenOpen == true } else { false }
         let result = placing ? AppNames.forPlacement(name, running: there, installed: disk, identity: identity)
@@ -482,10 +487,9 @@ enum ThisMac {
         }
     }
 
-    private static func installedPath(of name: String) throws -> String? {
-        // The exact name wins; only when there is none do spaces and hyphens stop counting.
-        if let path = NSWorkspace.shared.fullPath(forApplication: name) { return path }
-        return try AppNames.match(name, in: installed(), identity: identity)?.path
+    private static func installedLookup(_ name: String) throws -> (path: String?, apps: [NamedApp]) {
+        try AppNames.lookup(name, exact: NSWorkspace.shared.fullPath(forApplication: name),
+                            installed: installed(), identity: identity)
     }
 
     /// The apps in the usual folders and one folder down (such as /Applications/Utilities), each by its file name

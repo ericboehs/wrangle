@@ -40,6 +40,33 @@ public struct Sentences: Sendable {
     private var heard = ContinuousClock.now
     private var loudest: Float = 0
     private var room: Float = 0
+    private var floor: Float { min(max(room * 2, loudest * Self.faint.lowerBound), loudest * Self.faint.upperBound) }
+
+    public static let frame = 512
+    public enum Hint: Sendable { case start, sound }
+    private var tail = [Float]()
+    private var still = 0, starts = 0
+    /// A 700 ms hesitation plus faint consonants can span 25 whole frames.
+    public var settled: Bool { still >= 26 }
+
+    /// Observe each new piece of filtered microphone audio once, independently of the detector.
+    /// Even an incomplete noisy frame vetoes a pending decision. Only feed can confirm a pause.
+    public mutating func watch(_ samples: [Float]) -> Hint? {
+        guard speaking else { return nil }
+        let before = still
+        tail += samples
+        var sound = false
+        while tail.count >= Self.frame {
+            if Self.level(Array(tail.prefix(Self.frame))) > floor { still = 0; sound = true }
+            else { still += 1 }
+            tail.removeFirst(Self.frame)
+        }
+        if Self.level(tail) > floor { still = 0; sound = true }
+        if sound { return .sound }
+        guard before < 4, still >= 4, starts < 2, !paused else { return nil }
+        starts += 1
+        return .start
+    }
 
     public init() {}
 
@@ -65,6 +92,7 @@ public struct Sentences: Sendable {
             quiet = 0
             paused = false
             loudest = Sentences.level(samples)
+            tail = []; still = 0; starts = 0
             return [.started]
         }
         sentence += samples
@@ -73,7 +101,8 @@ public struct Sentences: Sendable {
         var events = [Event]()
         let level = Sentences.level(samples)
         loudest = max(loudest, level)
-        if paused, !calm || level > min(max(room * 2, loudest * Sentences.faint.lowerBound), loudest * Sentences.faint.upperBound) { events = [.resumed]; paused = false }
+        if probability >= Self.threshold, level > floor { starts = 0 }
+        if paused, !calm || level > floor { events = [.resumed]; paused = false }
         guard quiet >= Sentences.quietChunks || sentence.count >= Sentences.longest else {
             current = sentence
             if calm, !paused { events.append(.paused(samples: sentence)); paused = true }
@@ -109,6 +138,7 @@ public struct Sentences: Sendable {
         current = nil
         preroll = []
         quiet = 0
+        tail = []; still = 0; starts = 0
     }
 }
 

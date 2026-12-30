@@ -364,6 +364,26 @@ extension ThisMac {
         }
         ThisMac.startStep()
         if let misheard { return try await pressMisheard(misheard, step, number: first) }
+        if pressing, let risk = rowRisk, steps.count == 1, later.isEmpty, previous == nil, step.expect == nil,
+           step.number == nil || step.number == 1, case .click(_, 1, 1) = step.action {
+            limitAccessibility(to: 0.25)
+            defer { limitAccessibility(to: nil) }
+            do {
+                let outcome = try await DirectPress.agentRow(query, world: FrontApp(expected, keeps: false), refused: risk) { box in
+                    try await checkAround(box, step)
+                }
+                if case .pressed(let remark, _) = outcome {
+                    opening = false
+                    print(VNCBatchReport.stepLine(number: first, step: step, state: nil, stopped: false) + (remark.map { ", \($0)" } ?? ""))
+                    return true
+                }
+            } catch is PressDecline {
+                // No press. The ordinary click gathers all reasons for a question on the full screen.
+            } catch let moved as Moved {
+                stopped(at: first, by: moved)
+                return false
+            }
+        }
         if said, let done = try await pressSaid(query, step, number: first) { return done }
         let rest = Array(steps.dropFirst())
         var screen: Framebuffer?

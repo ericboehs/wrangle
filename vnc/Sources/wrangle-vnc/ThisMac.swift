@@ -27,6 +27,9 @@ enum ThisMac {
     static var strict: Bool { refused != nil }
     /// With --refuse-text: no click lands on a line of the screen that matches.
     private static var refused: NSRegularExpression?
+    static var rowRisk: NSRegularExpression? {
+        pinned && !checkOnly && !preparing && !afterRightClick && allowedAsks.isEmpty ? refused : nil
+    }
     /// With --allow-ask: the reasons the user said yes to for this one step. Only an AskFirst whose reason is
     /// exactly one of them goes on; the never-allowed refusals cannot be waived.
     static var allowedAsks: [String] = []

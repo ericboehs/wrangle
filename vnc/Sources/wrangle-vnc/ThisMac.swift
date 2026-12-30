@@ -257,8 +257,15 @@ enum ThisMac {
             case .openApp, .openURL: break
             default: throw VNCUsageError("Expected an opening step")
             }
-            try await settle(on: resumed, named: name(of: resumed))
-            expected = resumed
+            // An early app opening may already have a visible window. A single scroll
+            // needs no launch delay then; keep the usual wait for URLs and new windows.
+            if parts.count == 2, case .openApp = parts[0], case .wheel = parts[1], hasWindow(resumed) {
+                expected = resumed
+                try checkFront()
+            } else {
+                try await settle(on: resumed, named: name(of: resumed))
+                expected = resumed
+            }
         } else if let app, pinned || choosing {
             expected = frontmost()
             guard expected != 0, name(of: expected).caseInsensitiveCompare(app) == .orderedSame else {

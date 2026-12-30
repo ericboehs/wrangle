@@ -244,7 +244,8 @@ private final class FrontApp: PressWorld {
                     until = deadline.addingTimeInterval(1)
                 }
             }
-            if node.liveTitle(query, refused: nil) { until = deadline.addingTimeInterval(1) }
+            // The row is there. On a busy Mac a complete read may need longer, and every other way needs longer still.
+            if node.liveTitle(query, refused: nil) { until = deadline.addingTimeInterval(followsRows ? 2.5 : 1) }
             return (node, node.role == kAXColumnRole ? [] : children)
         })
     }

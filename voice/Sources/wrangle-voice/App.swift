@@ -59,12 +59,6 @@ final class App: NSObject {
     /// A running `wrangle do`, and the agent.
     private var local: Process?
     private var preparedPlan: PreparedPlan?
-    private var look: (key: PlanKey, click: PreparedPlan)?
-
-    private func discardLook() {
-        look?.click.cancel()
-        look = nil
-    }
     var agentProcess: Process?
     /// What the app tells the agent: `wrangle agent --session`, one for the whole session.
     var agentInput: FileHandle?
@@ -292,7 +286,6 @@ final class App: NSObject {
             let other = recording.other
             trace("other microphone user: \(other ?? (recording == .unknown ? "unknown" : "none"))\(micWatch.source.map { " (\($0))" } ?? "")")
             otherMic = other
-            if recording != .idle { discardLook() }
             ear.checkedForCall = recording == .idle
             ear.muted = other != nil
             apply(session.microphone(busy: other != nil))
@@ -305,7 +298,6 @@ final class App: NSObject {
         inputWatch.used = { [weak self] moved in
             // The pointer on its way from Yes takes nothing over.
             guard let self, !moved || .now >= clickedUntil else { return }
-            discardLook()
             if !moved { lastInput = Date() }
             for item in utterances { item.early?.userInput(moved: moved) }
             actingOpening?.userInput(moved: moved)
@@ -325,7 +317,6 @@ final class App: NSObject {
         ear.wantsGuesses = { [weak self] in self?.opening?.fast == true }
         ear.dropped = { [weak self] in
             guard let self else { return }
-            discardLook()
             for case let item? in utterances.map(\.early) where item.opened { Task { await item.restore() } }
             utterances.removeAll()
             previousOrigin = nil
@@ -335,7 +326,6 @@ final class App: NSObject {
         ear.started = { [weak self] in
             guard let self else { return }
             nameWatch.refresh()
-            discardLook()
             trace("speech starts")
             let front = NSWorkspace.shared.frontmostApplication
             let app = front?.localizedName ?? "", bundle = front?.bundleIdentifier ?? ""
@@ -380,13 +370,11 @@ final class App: NSObject {
         }
         ear.paused = { [weak self] text in self?.plan(ahead: text) }
         ear.resumed = { [weak self] in
-            self?.discardLook()
             self?.planned.drop()
             self?.discardThought()
         }
         ear.lost = { [weak self] in
             guard let self, session.active else { return }
-            discardLook()
             trace("the microphone changed")
             micOpening = true
             apply(session.soundLost())
@@ -545,10 +533,7 @@ final class App: NSObject {
         }
         let effects = session.heard(heard, sound: sound, device: reply)
         attempts = 0
-        if case let .act(text, false)? = effects.first {
-            if look?.key != frontKey(text) { discardLook() }
-            validateThought(text)
-        } else { discardLook(); discardThought() }
+        if case let .act(text, false)? = effects.first { validateThought(text) } else { discardThought() }
         var timing = ""
         if tracing, case let .question(_, shown, _, _) = before {
             timing = " (begun \(heard.started - shown) after the question, sound: \(sound)\(soundWatch.diagnostics(through: heard.ended)))"
@@ -626,7 +611,6 @@ final class App: NSObject {
     }
 
     private func escape() {
-        discardLook()
         planned.drop()
         let effects = session.escape()
         guard effects.isEmpty else { apply(effects); return }
@@ -638,7 +622,6 @@ final class App: NSObject {
     /// Tells the local command and the agent to stop, whatever the app believes is running. Returns the local job,
     /// which ends once its tools have exited.
     private func stopWork() -> Task<Void, Never>? {
-        discardLook()
         discardPreparedPlan()
         overlay.clear()
         let work = jobs.work
@@ -844,7 +827,7 @@ final class App: NSObject {
             request = rest
             continuedIn = completed.app
         }
-        defer { if number == current { discardLook(); discardThought() } }
+        defer { if number == current { discardThought() } }
         overlay.clear()
         panel.show(.working, request)
         // What the last session was doing has to be gone before anything new is sent.
@@ -977,7 +960,6 @@ final class App: NSObject {
     /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
     private func plan(ahead text: String, hint: Bool = false) {
-        if !hint { discardLook() }
         let complete = Plan.complete(text)
         let origin = utterances.last?.origin
         let candidate = opening
@@ -1009,21 +991,6 @@ final class App: NSObject {
             }
             guard !hint, !Task.isCancelled else { return result }
             let (output, status) = (result.output, result.status)
-            if status == 0, earlyDecline == nil, !carefulClicks, !mouse, early == nil, candidate === opening,
-               candidate != nil, frontKey(request) == key,
-               session.request(in: text) == request, case let .success(saved)? = kept,
-               Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
-               let rules = runner.seal.destinations, let bundle = front.bundleIdentifier,
-               rules.allows(app, bundle: bundle), rules.browsers.contains(bundle.lowercased()),
-               let plan = try? Plan(request: request, batch: output, app: app, bundle: bundle), plan.canLookAhead,
-               let click = PreparedPlan(plan, runner: runner, ahead: true, check: { [weak self] in
-                   guard let self else { return false }
-                   let (batch, code) = try await invoke(preview(request, app), expected: plan.batch)
-                   return plan.checkedPreview(batch, status: code)
-               }) {
-                look = (key, click)
-                trace("click look started")
-            }
             ear.whenSettled(open: { [weak self] in
                 guard let self, let candidate, candidate === opening, candidate.original == front,
                       let policy = result.policy, earlyDecline == nil, !Task.isCancelled,
@@ -1095,12 +1062,6 @@ final class App: NSObject {
         // Only the kinds of data on the clipboard are looked at, never what it holds.
         let secret = plan.pastes && Risk.secret((NSPasteboard.general.types ?? []).map(\.rawValue))
         guard plan.asks(secretClipboard: secret, pasted: pasted) else {
-            if let look, plan.canLookAhead, plan.spokenClick, look.key == frontKey(plan.request),
-               plan.app == look.click.plan.app, plan.bundle == look.click.plan.bundle,
-               plan.checkedPreview(look.click.plan.batch, status: 0) {
-                return await run(plan, number: number, fallbackOnNotFound: fallbackOnNotFound, prepared: look.click, ahead: true)
-            }
-            discardLook()
             return await run(plan, number: number, fallbackOnNotFound: fallbackOnNotFound)
         }
         guard session.ask(.plan(plan)) else { return .finished }
@@ -1117,7 +1078,7 @@ final class App: NSObject {
 
     @discardableResult
     private func run(_ plan: Plan, allowing: [String] = [], number: Int, fallbackOnNotFound: Bool = false,
-                     prepared: PreparedPlan? = nil, ahead: Bool = false) async -> RunResult {
+                     prepared: PreparedPlan? = nil) async -> RunResult {
         defer { prepared?.cancel() }
         // Never in the way of a click.
         panel.unsay()
@@ -1156,23 +1117,14 @@ final class App: NSObject {
             if let prepared {
                 // The planner ran beside preparation. Check the seal again at release.
                 _ = try await runner.ready([])
-                guard try await prepared.preview.value, number == current, ahead || prepared.plan == plan,
+                guard try await prepared.preview.value, number == current, prepared.plan == plan,
                       prepared.sameWindow else {
                     throw Problem("The plan or app changed. Nothing was clicked.")
                 }
-                released = try await prepared.release {
-                    guard ahead else { return true }
-                    guard let look = self.look, look.click === prepared, self.current == number,
-                          !self.ear.muted, self.ear.checkedForCall, !self.session.micBusy,
-                          self.frontKey(plan.request) == look.key, prepared.sameWindow else { return false }
-                    self.look = nil
-                    self.trace("click look checked")
-                    return true
-                }
-                if ahead, released == nil { trace("click look unavailable") }
+                released = try await prepared.release()
                 // Not in this window, so nothing was pressed: the ordinary click also looks at the others.
                 let elsewhere = plan.spokenClick && released?.1 == Plan.unfound
-                if released == nil || (!ahead && (elsewhere || released.map({ Plan.retryPrepared($0.0, status: $0.1) }) == true)) {
+                if released == nil || elsewhere || released.map({ Plan.retryPrepared($0.0, status: $0.1) }) == true {
                     guard number == current, prepared.sameWindow else {
                         throw Problem("The window changed. Nothing was clicked.")
                     }

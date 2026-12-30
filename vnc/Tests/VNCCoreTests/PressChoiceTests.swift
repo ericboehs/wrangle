@@ -134,6 +134,81 @@ final class PressChoiceTests: XCTestCase {
         Item("AXScrollArea", in: at(10, 10, 200, 300), holds: [Item("AXOutline", ["Sidebar"], in: at(10, 10, 200, 300), holds: rows)])
     }
 
+    func testLiveRowKeepsItsNameWhileStatusAndNeighboursChange() async throws {
+        let item = Item("AXGenericElement", ["Rose"], presses: true)
+        let other = Item("AXGenericElement", ["Lily"], in: at(10, 50), presses: true)
+        let world = World([item, other, Item("AXButton", ["Rose notes"], in: at(200, 80))])
+        world.meanwhile = {
+            item.node.value = "Reading, 3 minutes"
+            other.node.value = "Updated"
+        }
+        world.pictureChanges = true
+        _ = try await press(world)
+        XCTAssertEqual(world.presses, 1)
+        XCTAssertTrue(world.pressed.first === item)
+    }
+
+    func testOnlyTheFirstLabelOfRepeatedNativeRowsSurvivesPreviewChanges() async throws {
+        let title = Item("AXStaticText", ["Rose"], in: at(20, 10, 40, 16), presses: true)
+        title.node.scrollsByPage = true
+        let preview = Item("AXStaticText", ["Watering"], in: at(20, 30, 80, 15), presses: true)
+        let row = Item("AXGroup", in: at(10, 10, 180, 40), holds: [title, preview])
+        let peer = Item("AXGroup", in: at(10, 50, 180, 40), holds: [Item("AXStaticText", ["Lily"], in: at(20, 50))])
+        let world = World([Item("AXGroup", in: at(10, 10, 180, 400), holds: [row, peer])])
+        world.meanwhile = { preview.node.names = ["Watered"] }
+        XCTAssertNil(world.read("Watering").tree.liveRow("Watering"))
+        _ = try await press(world)
+        XCTAssertEqual(world.presses, 1)
+        preview.node.names = ["Delete album"]
+        XCTAssertNil(world.read("Rose").tree.liveRow("Rose"))
+    }
+
+    func testLiveRowMustBeUniqueHarmlessAndOutsideWebContent() {
+        let item = Item("AXGenericElement", ["Rose"], presses: true)
+        let other = Item("AXGenericElement", ["Lily"], in: at(10, 50), presses: true)
+        let world = World([item, other])
+        func eligible() -> Bool { world.read("Rose").tree.liveRow("Rose") != nil }
+        XCTAssertTrue(eligible())
+        item.node.value = "Send payment"
+        XCTAssertFalse(eligible())
+        item.node.value = "Reading"
+        XCTAssertNil(world.read("Rose").tree.liveRow("Rose", refused: try! NSRegularExpression(pattern: "Reading")))
+        item.node.names = ["Rose", "Rose garden"]
+        XCTAssertFalse(eligible())
+        item.node.names = ["Rose"]
+        other.node.names = ["Rose"]
+        XCTAssertFalse(eligible())
+        other.node.names = ["Lily"]
+        world.windows[0].children = [Item("AXWebArea", holds: [item, other])]
+        XCTAssertFalse(eligible())
+    }
+
+    func testLiveRowFollowsASwapButNotAReplacementTitleOrRisk() async throws {
+        for change in ["swap", "rename", "risk", "duplicate", "disabled", "role", "moving"] {
+            let item = Item("AXGenericElement", ["Rose"], presses: true)
+            let other = Item("AXGenericElement", ["Lily"], in: at(10, 50), presses: true)
+            let world = World([item, other])
+            world.meanwhile = {
+                switch change {
+                case "swap", "moving":
+                    swap(&item.node.frame, &other.node.frame)
+                    if change == "swap" { world.meanwhile = {} }
+                case "rename": item.node.names = ["Rose garden"]
+                case "risk": item.node.value = "Delete account"
+                case "duplicate": other.node.names = ["Rose"]
+                case "disabled": item.node.enabled = false
+                default: item.node.role = "AXButton"
+                }
+            }
+            do { _ = try await press(world) } catch let error as VNCTransportError {
+                XCTAssertTrue(error.message.contains("nothing was clicked"))
+            }
+            XCTAssertLessThanOrEqual(world.pictures, 3)
+            XCTAssertEqual(world.presses, change == "swap" ? 1 : 0, change)
+            if change == "swap" { XCTAssertTrue(world.pressed.first === item) }
+        }
+    }
+
     func testCursorMovementDoesNotPreventAnOrdinaryButtonPress() async throws {
         let world = World([rose()])
         world.cursorMoved = true

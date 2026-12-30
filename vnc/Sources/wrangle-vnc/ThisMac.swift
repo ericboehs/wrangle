@@ -2517,6 +2517,9 @@ enum ThisMac {
             guard let target else { return }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             let query: String? = if case .click(.says(let text), _, _) = step.action, NamedElements.picked == nil { text } else { nil }
+            if strict, !preparing, !answered, allowedAsks.isEmpty, reasons.isEmpty, onlyClick, !afterRightClick,
+               step.number == nil, step.expect == nil, button == 1, count == 1, case .click(.says(let words), _, _) = step.action,
+               try await pressAgentRow(words, step: step, point: point, target: target) { return }
             // Only Notes needs it so far: elsewhere an icon's inner picture may answer for the button, which the mouse accepts.
             if !preparing, keepPictureBounds, onlyClick, !afterRightClick, allowedAsks.isEmpty, SystemDialogs.shown == nil,
                picturedMenus.isEmpty, let picked = NamedElements.picked {
@@ -2652,6 +2655,38 @@ enum ThisMac {
     }
 
     private static let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
+
+    /// An agent may use the row's default action only at the point already approved by every
+    /// ordinary input check. No relocation, prepared approval or inherited answer here.
+    private static func pressAgentRow(_ query: String, step: VNCBatchStep, point: CGPoint, target: VNCBatchPoint) async throws -> Bool {
+        guard let hit = hitElement(at: point), let refused,
+              ["AXGenericElement", "AXStaticText"].contains(role(hit)),
+              let initial = NamedElements.read(hit, query: query), initial.node.liveTitle(query, refused: refused),
+              let window = clickWindow(), SystemDialogs.shown == nil, picturedMenus.isEmpty, menuWindows().isEmpty,
+              !NamedElements.inPage(hit), !passwordFocused(), !SystemDialogs.passwordPrompt(front: expected),
+              !Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) else { return false }
+        let (tree, elements) = NamedElements.walk([window.window], display: display, query: query)
+        guard let row = tree.liveRow(query, refused: refused), CFEqual(elements[row.index], hit),
+              let box = tree.nodes[row.index].shown, box.contains(point),
+              LookOnce.harmless(tree.texts(of: row.index), address: nil, refused: refused, surrounding: linesAt(target)) else { return false }
+        onScreen = try await read(capture())
+        try askAll(try await preInput(step, to: target))
+        try checkSiteBeforeInput()
+        try checkFront()
+        guard let now = clickWindow(), CFEqual(now.window, window.window), now.bounds == window.bounds,
+              now.cursor == window.cursor, !MacCursor.pressed, !mouse.isTheUsers,
+              menuWindows().isEmpty, SystemDialogs.find(front: expected) == nil, !passwordFocused(),
+              let final = hitElement(at: point), CFEqual(final, hit),
+              attribute(final, kAXEnabledAttribute) as? Bool == true,
+              let current = NamedElements.read(final, query: query), current.children.isEmpty,
+              current.node.role == initial.node.role, current.node.frame == box, current.node.liveTitle(query, refused: refused),
+              LookOnce.harmless([query], address: nil, refused: refused, surrounding: linesAt(target)) else { throw changed }
+        pointer.press(at: point)
+        isDown = true
+        markInputSent()
+        if AXUIElementPerformAction(final, kAXPressAction as CFString) != .success { remark = VNCBatchReport.nothingChanged }
+        return true
+    }
 
     /// What the click was found on, while a step is checked again with the mouse over it. A yes to one of several
     /// alike was for that: a hover must not make it another question.

@@ -194,7 +194,16 @@ private final class FrontApp: PressWorld {
         guard !bar.contains(where: { title in
             (ThisMac.attribute(title, kAXTitleAttribute) as? String).map { NamedTree.isWhole(query, $0) } ?? false
         }) else { throw PressDecline.several }
-        let found = walk([window] + others(), query, until: deadline)
+        let roots = [window] + others()
+        var found = walk(roots, query, until: deadline)
+        // A row can disappear during the walk. Never fall through to OCR at an old
+        // coordinate on the strength of that partial read.
+        if !found.tree.complete, found.tree.nodes.contains(where: { $0.liveTitle(query, refused: nil) }) {
+            found = walk(roots, query, until: Date().addingTimeInterval(Self.budget))
+            guard found.tree.complete, found.tree.liveRow(query) != nil else {
+                throw VNCTransportError("what is under the pointer changed; nothing was clicked")
+            }
+        }
         if chrome {
             guard let index = found.tree.browserControl(query, loaded: { NamedElements.copy(found.elements[$0], "AXLoaded") as? Bool == true }),
                   let shown = found.tree.nodes[index].shown, MacCursor.displays.contains(where: { $0.contains(shown) }),
@@ -216,7 +225,8 @@ private final class FrontApp: PressWorld {
 
     private func walk(_ roots: [AXUIElement], _ query: String, until deadline: Date) -> (tree: NamedTree, elements: [AXUIElement]) {
         var seen: [CFHashCode: [AXUIElement]] = [:]
-        return NamedTree.walk(roots, display: display, limit: Self.limit, expired: { Date() > deadline }, read: { element in
+        var until = deadline
+        return NamedTree.walk(roots, display: display, limit: Self.limit, expired: { Date() > until }, read: { element in
             // A sheet in front is also in its window, and a cell in its column.
             let hash = CFHash(element)
             guard seen[hash]?.contains(where: { CFEqual($0, element) }) != true else {
@@ -224,6 +234,16 @@ private final class FrontApp: PressWorld {
             }
             seen[hash, default: []].append(element)
             guard let (node, children) = NamedElements.read(element, query: query, cellValues: cellValues) else { return nil }
+            // Native lists and the transcript beside them may both be exposed as groups.
+            // Breadth-first traversal can encounter the entire transcript before the first title.
+            if until == deadline, node.role == "AXGroup", children.count > 3, node.frame.height >= 200 {
+                var names: CFArray?
+                if AXUIElementCopyActionNames(element, &names) == .success, let actions = names as? [String],
+                   actions.contains("AXScrollDownByPage") || actions.contains("AXScrollUpByPage") {
+                    until = deadline.addingTimeInterval(1)
+                }
+            }
+            if node.liveTitle(query, refused: nil) { until = deadline.addingTimeInterval(1) }
             return (node, node.role == kAXColumnRole ? [] : children)
         })
     }

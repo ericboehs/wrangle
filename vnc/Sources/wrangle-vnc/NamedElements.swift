@@ -81,8 +81,13 @@ enum NamedElements {
         // An empty query looks for no name.
         if !query.isEmpty, NamedTree.mayPress(query, node) {
             var actions: CFArray?
-            node.presses = AXUIElementCopyActionNames(element, &actions) == .success
-                && (actions as? [String])?.contains(kAXPressAction) == true
+            if AXUIElementCopyActionNames(element, &actions) == .success, let names = actions as? [String] {
+                node.presses = names.contains(kAXPressAction)
+                node.scrollsByPage = names.contains("AXScrollDownByPage") || names.contains("AXScrollUpByPage")
+                if role == "AXGenericElement" || (role == "AXStaticText" && node.scrollsByPage), values[8] as? Bool != true {
+                    node.enabled = false
+                }
+            }
         }
         return (node, values[9] as? [AXUIElement] ?? [])
     }

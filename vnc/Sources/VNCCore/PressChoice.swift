@@ -291,6 +291,35 @@ extension NamedTree {
         return Self.unsaid(query, in: text, strict: false) == nil
     }
 
+    /// Some native lists expose one pressable leaf per row, with a title and a separate live value.
+    /// A message that happens to offer Press is not a row, nor is a web page's custom control.
+    public func liveRow(_ query: String, refused: NSRegularExpression? = nil) -> (index: Int, list: Int)? {
+        guard complete, !deferred, !query.isEmpty,
+              case .target(.press(let index)) = press(query, rows: true),
+              nodes[index].liveTitle(query, refused: refused), within(index).count == 1,
+              !ancestors(of: index).contains(where: { nodes[$0].role == "AXWebArea" || nodes[$0].role == "AXSheet" })
+        else { return nil }
+        if nodes[index].role == "AXStaticText" {
+            guard let row = nodes[index].parent, nodes[row].role == "AXGroup",
+                  let list = nodes[row].parent, nodes[list].role == "AXGroup" else { return nil }
+            let parts = within(row).dropFirst()
+            guard parts.first == index, parts.count >= 2,
+                  parts.allSatisfy({ nodes[$0].role == "AXStaticText" && nodes[$0].parent == row }),
+                  LookOnce.harmless(texts(of: row), address: nil, refused: refused),
+                  nodes.indices.contains(where: { $0 != row && nodes[$0].parent == list && nodes[$0].role == "AXGroup"
+                      && nodes[$0].frame.size == nodes[row].frame.size && nodes[$0].frame.minX == nodes[row].frame.minX })
+            else { return nil }
+            return (index, list)
+        }
+        for list in ancestors(of: index).prefix(3) {
+            let peers = within(list).filter { $0 != index && nodes[$0].role == "AXGenericElement" && nodes[$0].shown != nil }
+            if peers.contains(where: { nodes[$0].frame.minX == nodes[index].frame.minX && nodes[$0].frame.width == nodes[index].frame.width }) {
+                return (index, list)
+            }
+        }
+        return nil
+    }
+
     /// What is read again right before the press: the row, or else the nearest thing around the control that says more
     /// than it does. A list gives an element to another row as it scrolls, and the row's text tells.
     public func surroundings(of control: Int) -> Int {
@@ -540,6 +569,11 @@ public enum DirectPress {
             case .select(let row, let table): (row, table)
             }
             guard let shown = tree.nodes[index].shown else { throw PressDecline.covered }
+            if next == nil, written == nil, table == nil, tree.nodes[index].liveTitle(query, refused: nil),
+               let row = tree.liveRow(query), row.index == index {
+                return try await pressLiveRow(query, world: world, list: elements[row.list], scene: scene,
+                                              first: elements[index], role: tree.nodes[index].role, box: shown)
+            }
             let element = elements[index]
             let point = CGPoint(x: shown.midX, y: shown.midY)
             let around = tree.surroundings(of: index)

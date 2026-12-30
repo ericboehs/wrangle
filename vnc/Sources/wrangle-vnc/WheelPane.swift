@@ -6,7 +6,6 @@ extension ThisMac {
         let element: AXUIElement
         let bar: AXUIElement?
         let target: WheelTarget
-        let point: CGPoint
 
         var position: Double? {
             guard let bar, let value = attribute(bar, kAXValueAttribute) as? Double, (0...1).contains(value) else { return nil }
@@ -19,7 +18,7 @@ extension ThisMac {
             var names: CFArray?
             guard AXUIElementCopyActionNames(element, &names) == .success, let actions = names as? [String] else { return false }
             let up = actions.contains("AXScrollUpByPage"), down = actions.contains("AXScrollDownByPage")
-            return to == .bottom ? up && !down : down && !up
+            return to == .bottom || to == .down ? up && !down : down && !up
         }
 
         func refreshed() -> WheelTarget {
@@ -41,7 +40,7 @@ extension ThisMac {
     /// transcript can be behind a narrow floating list. Some native views advertise
     /// page actions on a group instead of exposing AXScrollArea or an AXScrollBar.
     static func wheelPane(window: CGRect, cursor: CGPoint?, to: WheelMove) -> WheelPane? {
-        func pane(_ node: AXUIElement, point: CGPoint?) -> WheelPane? {
+        func pane(_ node: AXUIElement) -> WheelPane? {
             guard let kind = role(node), kind == "AXScrollArea" || kind == "AXGroup",
                   let bounds = frame(of: node) else { return nil }
             let box = bounds.intersection(window)
@@ -58,19 +57,25 @@ extension ThisMac {
             }
             let value = bar.flatMap { attribute($0, kAXValueAttribute) as? Double }
             let target = WheelTarget(box: box, value: value, content: bounds.height > window.height ? bounds : nil)
-            return WheelPane(element: node, bar: bar, target: target, point: point ?? CGPoint(x: box.midX, y: box.midY))
+            return WheelPane(element: node, bar: bar, target: target)
         }
         if let cursor, window.contains(cursor) {
-            // Between paragraphs the hit can be the window itself. A nearby label can
-            // identify the pane, but the wheel must still land at the original point.
+            // A nearby label can identify the pane when the cursor hits a gap.
             for offset in [0.0, -42, 42] {
                 let sample = CGPoint(x: cursor.x, y: cursor.y + offset)
                 guard window.contains(sample) else { continue }
                 var current = hitElement(at: sample)
-                for _ in 0..<20 {
+                var path: [WheelPane] = []
+                for _ in 0..<32 {
                     guard let node = current, role(node) != "AXWindow" else { break }
-                    if let found = pane(node, point: cursor), found.target.box.contains(cursor) { return found }
+                    if let found = pane(node), found.target.box.contains(cursor) {
+                        path.append(found)
+                        if path.count == 1, !found.target.atEnd(to), !found.onlyOppositePage(to) { return found }
+                    }
                     current = element(attribute(node, kAXParentAttribute))
+                }
+                if let index = WheelTarget.ancestor(path.map(\.target), to: to, stopped: { path[$0].onlyOppositePage(to) }) {
+                    return path[index]
                 }
             }
         }
@@ -81,7 +86,7 @@ extension ThisMac {
         while index < queue.count, index < 160, ContinuousClock.now < deadline {
             let node = queue[index]
             index += 1
-            if let found = pane(node, point: nil) {
+            if let found = pane(node) {
                 panes.append(found)
             } else if ["AXWindow", "AXGroup", "AXSplitGroup", "AXTabGroup", "AXSheet", "AXWebArea"].contains(role(node)) {
                 queue.append(contentsOf: children(node).prefix(80))
@@ -91,11 +96,34 @@ extension ThisMac {
         let best = WheelTarget.pick(targets, cursor: cursor, to: to) ?? panes.indices.max {
             targets[$0].box.width * targets[$0].box.height < targets[$1].box.width * targets[$1].box.height
         }
-        guard let best else { return nil }
-        let found = panes[best]
-        if let cursor, found.target.box.contains(cursor) {
-            return WheelPane(element: found.element, bar: found.bar, target: found.target, point: cursor)
+        return best.map { panes[$0] }
+    }
+
+    /// Reject incomplete paths, embedded controls, and points inside a different scrolling pane.
+    static func wheelSafe(at point: CGPoint, in pane: WheelPane?, window: CGRect) -> Bool {
+        var current = hitElement(at: point)
+        var reached = false
+        for _ in 0..<32 {
+            guard let node = current, let kind = role(node) else { return false }
+            if kind == "AXWindow" { return reached || pane == nil }
+            if WheelTarget.takesWheel(kind) { return false }
+            if ["AXGroup", "AXImage", "AXUnknown", "AXLayoutArea", "AXGenericElement"].contains(kind) {
+                let detail = [kAXSubroleAttribute, kAXRoleDescriptionAttribute, kAXDescriptionAttribute]
+                    .compactMap { attribute(node, $0) as? String }.joined(separator: " ")
+                if WheelTarget.takesWheel(kind, detail: detail) { return false }
+            }
+            if let pane, CFEqual(pane.element, node) { reached = true }
+            if !reached {
+                if kind == "AXScrollArea" { return false }
+                // Individual cells inherit page actions. Apply the same pane size test as discovery.
+                if kind == "AXGroup", let bounds = frame(of: node), bounds.intersection(window).height >= window.height / 3 {
+                    var names: CFArray?
+                    if AXUIElementCopyActionNames(node, &names) == .success, let actions = names as? [String],
+                       actions.contains("AXScrollDownByPage") || actions.contains("AXScrollUpByPage") { return false }
+                }
+            }
+            current = element(attribute(node, kAXParentAttribute))
         }
-        return found
+        return false
     }
 }

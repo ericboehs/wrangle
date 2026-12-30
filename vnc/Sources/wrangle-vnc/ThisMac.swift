@@ -3624,12 +3624,20 @@ enum ThisMac {
         let sees = CGPreflightScreenCaptureAccess()
         let previousLimit = accessibilityLimit
         limitAccessibility(to: 0.025)
-        let pane = wheelPane(window: window, cursor: MacCursor.place, to: to)
+        let cursor = MacCursor.place
+        let pane = wheelPane(window: window, cursor: cursor, to: to)
+        func landing(_ preferred: CGPoint?) -> CGPoint? {
+            WheelTarget.safePoint(in: pane?.target.box ?? window, cursor: preferred) {
+                wheelSafe(at: $0, in: pane, window: window)
+            }
+        }
+        let safe = landing(pane == nil ? nil : cursor)
         limitAccessibility(to: previousLimit)
-        let point = pane?.point ?? CGPoint(x: window.midX, y: window.midY)
+        let unsafe = "Could not find a safe place to scroll"
+        guard var point = safe else { return unsafe }
         let end = to == .top || to == .bottom
-        let already = "Already at the \(to.rawValue)"
-        if end, let pane, pane.target.atEnd(to) || pane.onlyOppositePage(to) {
+        let already = to == .top || to == .up ? "Already at the top" : "Already at the bottom"
+        if let pane, pane.target.atEnd(to) || pane.onlyOppositePage(to) {
             try checkFront()
             if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
             return already
@@ -3650,9 +3658,22 @@ enum ThisMac {
         _ = pointer.move(to: point)
         pointer.scroll(up: to == .up || to == .top)
         let turns = to.turns(by: share, height: Double(pane?.target.box.height ?? window.height))
-        func postTurns(_ turns: ArraySlice<Int32>) async throws {
+        func postTurns(_ turns: ArraySlice<Int32>) async throws -> Bool {
             try checkSiteBeforeInput()
             for turn in turns {
+                try checkFront()
+                // Scrolling may bring a control or a gap under the pointer between turns.
+                for attempt in 0...2 {
+                    guard let next = landing(point) else { return false }
+                    if next == point { break }
+                    guard attempt < 2 else { return false }
+                    if let other = try await owner(at: next) { throw Moved(to: other, covers: true) }
+                    try checkFront()
+                    guard !mouse.isTheUsers else { throw VNCTransportError("you moved the mouse; stopped scrolling") }
+                    point = next
+                    move(to: point)
+                    try await pause(0.05)
+                }
                 try checkFront()
                 guard !mouse.isTheUsers else { throw VNCTransportError("you moved the mouse; stopped scrolling") }
                 CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
@@ -3660,6 +3681,7 @@ enum ThisMac {
                 markInputSent()
                 try await pause(0.012)
             }
+            return true
         }
         if end, let pane {
             var anchor = pane.anchor()
@@ -3672,8 +3694,8 @@ enum ThisMac {
                 // smaller turns before treating a stationary cell as an end stop.
                 if attempt > 0, anchor != nil {
                     let distance = Int32(min(3000, pane.target.box.height * 2))
-                    try await postTurns(Array(repeating: to == .top ? distance : -distance, count: 4)[...])
-                } else { try await postTurns(turns.prefix(4)) }
+                    guard try await postTurns(Array(repeating: to == .top ? distance : -distance, count: 4)[...]) else { return unsafe }
+                } else if try await !postTurns(turns.prefix(4)) { return unsafe }
                 try await pause(0.18)
                 let now = pane.refreshed()
                 if now.atEnd(to) || pane.onlyOppositePage(to) { return nil }
@@ -3686,7 +3708,7 @@ enum ThisMac {
             }
             return "could not verify the \(to.rawValue)"
         }
-        try await postTurns(turns[...])
+        guard try await postTurns(turns[...]) else { return unsafe }
         back()
         home = nil
         let deadline = ContinuousClock.now + .milliseconds(250)

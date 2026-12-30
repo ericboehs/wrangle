@@ -84,6 +84,19 @@ import Testing
     }
 }
 
+@Test @MainActor func timedStepCancelsAndWaitsForCleanup() async {
+    var cleaned = false
+    let result = await FollowUp.limited(to: .milliseconds(20)) {
+        defer { cleaned = true }
+        try? await Task.sleep(for: .seconds(5))
+        return true
+    }
+    #expect(result == nil)
+    #expect(cleaned)
+    let completed = await FollowUp.limited(to: .seconds(1)) { true }
+    #expect(completed == true)
+}
+
 @Test func workingSpeechReplays() throws {
     let examples: [(FollowUp, [String])] = [
         (.correction, ["Sorry, use the program not the page", "No", "Not accepted"]),

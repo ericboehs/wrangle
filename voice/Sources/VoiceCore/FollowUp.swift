@@ -4,6 +4,21 @@ import Foundation
 public enum FollowUp: Equatable, Sendable {
     case control, correction, agent, local, remark, heard
 
+    /// Cancel the tool on expiry, but keep exclusive input until its cleanup has returned.
+    @MainActor public static func limited<Value: Sendable>(to limit: Duration = .seconds(15),
+                                                           _ body: @escaping @MainActor () async -> Value) async -> Value? {
+        let step = Task { @MainActor in await body() }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            if !Task.isCancelled { step.cancel() }
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            let result = await step.value
+            return step.isCancelled ? nil : result
+        } onCancel: { step.cancel() }
+    }
+
     public init(_ text: String) {
         let words = Heard.words(text).replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
         if Session.isYes(words) || Session.stops(words) || Session.holdsAgent(words) || words == "continue" {

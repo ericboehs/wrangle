@@ -119,6 +119,10 @@ private final class FrontApp: PressWorld {
     /// `sure`: right before the press.
     var judge: ((NamedTree) -> PressDecline?)?
     var toolbar: AXUIElement?
+    var chrome = false
+    var cellValues = false
+    private var chromeTarget: AXUIElement?
+    private let cursor = MacCursor.place
     var prepare: (() async throws -> Void)?
     var sure: (() throws -> Void)?
     private(set) var refusal: (any Error)?
@@ -160,7 +164,7 @@ private final class FrontApp: PressWorld {
         if SystemDialogs.find(front: pid) != nil || SystemDialogs.passwordPrompt(front: pid)
             || SystemDialog.prompts(owner: running?.localizedName ?? "", bundle: running?.bundleIdentifier ?? "") { return .dialog }
         if !ThisMac.menuWindows().isEmpty { return .menu }
-        if drawsPages(running) { return .drawsPages }
+        if !chrome, drawsPages(running) { return .drawsPages }
         guard let window else { return .unreadable }
         // A modal window that is not the one in front, nor what a sheet in front hangs on.
         let modal = others().contains { ThisMac.attribute($0, kAXModalAttribute) as? Bool == true }
@@ -191,6 +195,12 @@ private final class FrontApp: PressWorld {
             (ThisMac.attribute(title, kAXTitleAttribute) as? String).map { NamedTree.isWhole(query, $0) } ?? false
         }) else { throw PressDecline.several }
         let found = walk([window] + others(), query, until: deadline)
+        if chrome {
+            guard let index = found.tree.browserControl(query, loaded: { NamedElements.copy(found.elements[$0], "AXLoaded") as? Bool == true }),
+                  let shown = found.tree.nodes[index].shown, MacCursor.displays.contains(where: { $0.contains(shown) }),
+                  chromeTarget.map({ same($0, found.elements[index]) }) ?? true else { throw PressDecline.kind }
+            chromeTarget = found.elements[index]
+        }
         if let toolbar {
             let index = try found.tree.toolbarButton(query).get()
             guard same(toolbar, found.elements[index]) else { throw PressDecline.changed }
@@ -213,7 +223,7 @@ private final class FrontApp: PressWorld {
                 return (NamedNode(role: "", hidden: true), [])
             }
             seen[hash, default: []].append(element)
-            guard let (node, children) = NamedElements.read(element, query: query) else { return nil }
+            guard let (node, children) = NamedElements.read(element, query: query, cellValues: cellValues) else { return nil }
             return (node, node.role == kAXColumnRole ? [] : children)
         })
     }
@@ -222,7 +232,9 @@ private final class FrontApp: PressWorld {
 
     func hit(at point: CGPoint) -> [AXUIElement] {
         guard let hit = ThisMac.hitElement(at: point) else { return [] }
-        return [hit] + (ThisMac.ancestors(of: hit) ?? [])
+        let path = [hit] + (ThisMac.ancestors(of: hit) ?? [])
+        if let chromeTarget, !path.contains(where: { same($0, chromeTarget) }) { return [] }
+        return path
     }
 
     func takesPress(_ element: AXUIElement) -> Bool {
@@ -255,7 +267,10 @@ private final class FrontApp: PressWorld {
         before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
     }
 
-    func checkFront() throws {
+    func checkFront(cellValue: Bool) throws {
+        if chrome || cellValue {
+            guard cursor != nil, cursor == MacCursor.place, !MacCursor.pressed else { throw PressDecline.changed }
+        }
         try ThisMac.checkSiteBeforeInput()
         try ThisMac.checkFront()
         try sure?()
@@ -346,6 +361,7 @@ extension ThisMac {
                 while true {
                     trace = PressTrace()
                     let app = FrontApp(expected, keeps: !rest.isEmpty)
+                    app.cellValues = rest.isEmpty && later.isEmpty && previous == nil && opening
                     // What is typed next goes to a list only after the mouse clicked there.
                     outcome = try await DirectPress.run(
                         query, rows: rest.isEmpty && later.isEmpty,
@@ -410,6 +426,30 @@ extension ThisMac {
 // MARK: Presses with rules of their own
 
 extension ThisMac {
+    /// The page search found a native control. Require the same unique result again after taking the proof picture.
+    static func pressChrome(_ query: String, step: VNCBatchStep, number: Int) async throws -> Bool? {
+        guard pressing, Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) else { return nil }
+        let app = FrontApp(expected, keeps: false)
+        app.chrome = true
+        app.sure = {
+            guard app.blocked() == nil, !passwordFocused() else { throw PressDecline.dialog }
+            _ = try app.read(query)
+        }
+        defer { app.sure = nil }
+        let outcome: PressOutcome
+        do {
+            outcome = try await DirectPress.run(query, rows: false, in: app, lap: { stages.add($0, $1) })
+        } catch let moved as Moved {
+            stopped(at: number, by: moved)
+            return false
+        }
+        guard case .pressed(let remark, _) = outcome else { return nil }
+        pressedToolbar = true
+        opening = false
+        print(VNCBatchReport.stepLine(number: number, step: step, state: nil, stopped: false) + (remark.map { ", \($0)" } ?? ""))
+        return true
+    }
+
     /// `--misheard`: the press or nothing. Not pressed, the request goes to the agent as it was heard, so this looks once and
     /// neither takes a picture of the screen nor reads one.
     private static func pressMisheard(_ click: MisheardClick, _ step: VNCBatchStep, number: Int) async throws -> Bool {

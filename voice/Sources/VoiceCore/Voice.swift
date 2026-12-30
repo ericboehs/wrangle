@@ -254,13 +254,22 @@ public struct Plan: Equatable, Sendable {
 
     // What the panel says afterwards: the steps in words, unless the tool had something to add.
     public func report(_ output: String) -> String {
-        let lines = output.split(separator: "\n")
+        let lines = output.split(separator: "\n").map { line -> Substring in
+            guard let match = line.wholeMatch(of: /step \d+ scroll (?:up|down|top|bottom) ok, (.+)/) else { return line }
+            switch match.1 {
+            case "Already at the top", "Already at the bottom", "Could not find a safe place to scroll":
+                return "\(match.1)."
+            case "could not verify the top", "could not verify the bottom": return "C\(match.1.dropFirst())."
+            case "but nothing moved": return "Nothing moved."
+            default: return line
+            }
+        }
         if let heard = lines.first(where: { $0.hasPrefix(Self.clicked) }) {
             // The step's own line names the words heard; anything it adds still counts.
             let rest = lines.filter { $0 != heard && !$0.hasSuffix(" ok") }
             return (["✓ \(heard)"] + rest).joined(separator: "\n")
         }
-        return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : output
+        return lines.allSatisfy { $0.hasSuffix(" ok") } ? "✓ \(summary)" : lines.joined(separator: "\n")
     }
 
     /// What the Mac tool is told besides: `mouse`, to click with the mouse alone; `trace`, to say which way a click took.

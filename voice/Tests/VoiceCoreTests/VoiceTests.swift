@@ -163,6 +163,19 @@ private func risky(_ steps: String, app: String, bundle: String = "") throws -> 
     #expect(!p.risky)
 }
 
+@Test func scrollNotesArePlainAndDoNotMarkAClickUnproven() throws {
+    let p = try plan(#"[{"action":"wheel","to":"bottom"}]"#)
+    for end in ["top", "bottom"] {
+        for (note, sentence) in [("Already at the \(end)", "Already at the \(end)."),
+                                 ("could not verify the \(end)", "Could not verify the \(end).")] {
+            let line = "step 1 scroll \(end) ok, \(note)"
+            #expect(p.report(line) == sentence)
+            #expect(!Plan.unproven(line))
+        }
+    }
+    #expect(p.report("step 1 scroll up ok, but nothing moved") == "Nothing moved.")
+}
+
 @Test func reports() throws {
     let p = try plan(#"[{"action":"key","key":"super+t"}]"#)
     #expect(p.report("step 1 key \"super+t\" ok") == "✓ Press Command-T")

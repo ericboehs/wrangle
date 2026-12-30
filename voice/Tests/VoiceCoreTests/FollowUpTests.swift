@@ -18,6 +18,25 @@ import Testing
     #expect(safe.asideAction == "click")
 }
 
+@Test func oneCheckedStepOnly() throws {
+    func shortcut(_ chord: String) -> [String: String] { ["key": chord] }
+    let samples: [(String, String, [String: String])] = [
+        ("scroll down", "wheel", [:]), ("pause that", "pause", [:]), ("hit play", "play", [:]),
+        ("skip forward", "seek", [:]), ("turn it down", "volume", [:]), ("mute", "mute", [:]),
+        ("unmute", "unmute", [:]), ("previous tab", "key", shortcut("ctrl+shift+Tab")),
+        ("close window", "key", shortcut("super+w")), ("hide Leaf", "hide", ["app": "Leaf"]),
+        ("open Orchid", "open", ["app": "Orchid"]), ("maximize", "place", ["to": "full"]),
+        ("open display settings", "settings", ["to": "display"]),
+        ("open garden.example", "open", ["url": "https://garden.example"])
+    ]
+    for (words, action, fields) in samples {
+        let step = fields.merging(["action": action]) { $1 }
+        let batch = String(decoding: try JSONEncoder().encode([step]), as: UTF8.self)
+        let plan = try Plan(request: words, batch: batch, app: "Leaf")
+        #expect(plan.asideAction == action, "\(words)")
+    }
+}
+
 @Test func holdSpansPreviewDeliveryAndOtherReasons() {
     var session = Session()
     func hear(_ text: String) -> [Session.Effect] {

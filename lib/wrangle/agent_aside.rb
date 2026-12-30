@@ -77,6 +77,10 @@ module Wrangle
       return settle(@request.delete(:settled)) if @request[:settled]
       return unless data["action"]
 
+      # Even in the same app, a tab change can replace the selection. Never spend
+      # an earlier select-all/delete exception on the new document.
+      @run.last_all = nil
+      @run.use_up_clear
       action = data["action"]
       detail = " (#{action})" if ACTIONS.include?(action) && !@models&.restricted?
       to_pi(type: "steer", message: "Observation only: the user did something else#{detail}. " \

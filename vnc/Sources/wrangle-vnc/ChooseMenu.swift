@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import VNCCore
 
 extension ThisMac {
@@ -32,6 +33,70 @@ extension ThisMac {
         return Command(heads: titles, items: labels, head: heads[h], item: items[i], path: [titles[h].title, labels[i].title])
     }
 
+    /// The same native selection must survive from before the model's first look until the menu press.
+    static func recoveryTarget(path: [String]? = nil) -> String? {
+        let app = AXUIElementCreateApplication(expected)
+        guard frontmost() == expected, let bundle = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier,
+              let window = element(attribute(app, kAXFocusedWindowAttribute)),
+              attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+              attribute(window, kAXModalAttribute) as? Bool == false,
+              !children(window).contains(where: { role($0) == kAXSheetRole }) else { return nil }
+        let identity: String
+        switch bundle {
+        case "com.apple.Notes":
+            let rows = selectedRows(window, roles: [kAXTableRole])
+            guard path == nil || path == ["Edit", "Delete Note"],
+                  let title = attribute(window, kAXTitleAttribute) as? String,
+                  let lock = MenuChoice(menu: "File", item: "Lock Note"), rows.count == 1,
+                  let cell = children(rows[0]).first, let note = children(cell).first,
+                  let id = attribute(note, kAXIdentifierAttribute) as? String,
+                  Recovery.note(title, cells: [id], lockAvailable: (try? command(lock))?.path == ["File", "Lock Note"])
+            else { return nil }
+            identity = id
+        case "com.apple.finder":
+            guard path == nil || path == ["File", "Move to Trash"], let file = selectedLocalFile(window) else { return nil }
+            identity = file
+        default: return nil
+        }
+        let value = "\(expected):\(bundle):\(identity)"
+        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func selectedRows(_ window: AXUIElement, roles: Set<String>) -> [AXUIElement] {
+        var queue = children(window)
+        var found: [AXUIElement] = []
+        var visited = 0
+        while let item = queue.popLast() {
+            visited += 1
+            guard visited < 200, let kind = role(item) else { return [] }
+            if roles.contains(kind) {
+                guard let selected = attribute(item, kAXSelectedRowsAttribute) as? [AXUIElement] else { return [] }
+                found += selected.filter { attribute($0, kAXSelectedAttribute) as? Bool == true }
+            } else if [kAXGroupRole, kAXSplitGroupRole, kAXScrollAreaRole].contains(kind) {
+                queue += children(item)
+            }
+        }
+        return found
+    }
+
+    private static func selectedLocalFile(_ window: AXUIElement) -> String? {
+        guard let document = attribute(window, kAXDocumentAttribute) as? String, let folder = URL(string: document) else { return nil }
+        let matches = selectedRows(window, roles: [kAXOutlineRole, kAXTableRole]).compactMap { row -> String? in
+            guard let file = ([row] + children(row) + children(row).flatMap(children))
+                .compactMap({ attribute($0, kAXURLAttribute) as? URL }).first,
+                  file.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path,
+                  Recovery.file([file], home: FileManager.default.homeDirectoryForCurrentUser),
+                  file.resolvingSymlinksInPath().path == file.path,
+                  let info = try? file.resourceValues(forKeys: [.volumeIsLocalKey, .volumeIsReadOnlyKey, .isRegularFileKey,
+                                                               .isUbiquitousItemKey, .fileResourceIdentifierKey]),
+                  info.volumeIsLocal == true, info.volumeIsReadOnly == false, info.isRegularFile == true,
+                  info.isUbiquitousItem == false, let id = info.fileResourceIdentifier
+            else { return nil }
+            return "\(file.path):\(id)"
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
     static func choose(_ choice: MenuChoice) throws -> Int32 {
         limitAccessibility()
         guard let first = try command(choice) else {
@@ -39,11 +104,12 @@ extension ThisMac {
             return LocalBatch.unfound
         }
         let reason = OpenMenu.reason(first.path)
+        let recover = recoveryToken.flatMap { $0 == recoveryTarget(path: first.path) ? $0 : nil }
         // By the item's own name, which may have an ellipsis that was not said.
         let clip = ClipboardKey(menuItem: first.path[1])
         if strict {
             var reasons: [String?] = [pasteMenuReason(first.item)]
-            if refuses(first.path) { reasons.append(reason) }
+            if recover == nil, refuses(first.path) { reasons.append(reason) }
             if let clip { reasons += try clipboardReasons(clip) }
             try askAll(reasons.compactMap { $0 })
         }
@@ -57,6 +123,9 @@ extension ThisMac {
             throw VNCTransportError("the menu changed; nothing was chosen")
         }
         if clip == .paste { try checkPasteTarget() }
+        if let recover, recover != recoveryTarget(path: last.path) {
+            throw VNCTransportError("the selection changed; nothing was chosen")
+        }
         try checkFront()
         // A timeout may mean that the command ran. Never press again or suggest a retry.
         let pressed = AXUIElementPerformAction(last.item, kAXPressAction as CFString)

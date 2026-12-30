@@ -526,7 +526,10 @@ class AgentSessionTest < Minitest::Test
     assert_raises(Wrangle::AgentGuard::Refused) { guard.call.look }
     front = %w[Ghostty com.mitchellh.ghostty]
     say.call("continue", "com.mitchellh.ghostty")
-    assert_equal 2, run.pins.size
+    assert_includes run.pins, front
+    front = %w[Xcode com.apple.dt.Xcode]
+    say.call("continue", "com.apple.dt.Xcode")
+    assert_equal 3, run.pins.size
   end
 
   # The names that sound like the words are the agent's to weigh; the user never said them.

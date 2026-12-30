@@ -16,7 +16,11 @@ module Wrangle
     # Only a click or a key that presses a button gets the wider list there, so moving around and typing do not ask.
     def strict(*checked)
       extra = checked.any?(&:clear_text) ? ["--clear-text"] : []
+      extra += ["--recoverable", checked.first.recovery] if checked.one? && checked.first.recovery
       patterns = [self.class::RISK]
+      if checked.any? { %w[com.apple.notes com.apple.finder].include?(normalize(_1.bundle)) }
+        patterns << "\\bpermanent(?:ly)?\\b"
+      end
       patterns << "\\b(?:#{AI_APPROVAL_WORDS.join("|")})\\b" if checked.any? { ai_press?(_1) }
       if checked.any? { _1.step["action"] == "choose" }
         patterns << self.class::LABELS.source << "(?x:#{AgentMenus::ALWAYS.source})"

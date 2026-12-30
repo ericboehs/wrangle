@@ -52,7 +52,11 @@ class AddressPhraseTest < Minitest::Test
 
   def test_only_open_can_relax_the_typing_block
     guard = Wrangle::AgentGuard
-    %w[terminal xcode code com.apple.terminal].each do |name|
+    %w[terminal com.apple.terminal].each do |name|
+      assert_includes guard::TERMINALS, name
+      refute_includes guard::BLOCKED, name
+    end
+    %w[xcode code com.apple.dt.xcode].each do |name|
       assert_includes guard::BLOCKED, name
       refute_includes guard::BLOCKED_OPEN, name
     end

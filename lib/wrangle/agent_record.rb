@@ -9,7 +9,11 @@ module Wrangle
       @record_site = nil
       @observed = false
       result = super
-      record_ran(guard, checked, record_site(checked)) if result.zero?
+      @run.use_up_recovery unless result == AgentTool::ASK
+      if result.zero?
+        @run.terminal = checked.terminal&.after(checked.step)
+        record_ran(guard, checked, record_site(checked))
+      end
       result
     end
 

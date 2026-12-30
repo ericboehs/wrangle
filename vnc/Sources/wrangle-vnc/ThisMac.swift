@@ -44,6 +44,8 @@ enum ThisMac {
     /// With --said: the user's own words hold the name the agent clicks, so it may be a press.
     static var said = false
     static var clearText = false
+    static var recoveryToken: String?
+    private static var requiredInput: String?
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
     /// With --require-site: the host the front page must still have right before the press or key.
@@ -66,6 +68,18 @@ enum ThisMac {
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
+        if arguments == ["--recovery-target"] {
+            expected = frontmost()
+            limitAccessibility()
+            if let selection = recoveryTarget() { print(selection) }
+            return 0
+        }
+        if arguments == ["--terminal-input"] {
+            expected = frontmost()
+            let data = try JSONSerialization.data(withJSONObject: terminalInput(expected))
+            print(String(decoding: data, as: UTF8.self))
+            return 0
+        }
         if arguments == ["--watch-front"] {
             expected = frontmost()
             return YouTube.singlePlayer(named: false) == nil ? LocalBatch.unavailable : 0
@@ -130,6 +144,16 @@ enum ThisMac {
             if flag == "--by-sound" { NamedElements.bySound = true; continue }
             if flag == "--no-groups" { NamedElements.groups = false; continue }
             if flag == "--tell-site" { tellSite = true; continue }
+            if flag == "--recoverable" {
+                guard !args.isEmpty else { throw VNCUsageError(usage) }
+                recoveryToken = args.removeFirst()
+                continue
+            }
+            if flag == "--require-input" {
+                guard !args.isEmpty else { throw VNCUsageError(usage) }
+                requiredInput = args.removeFirst()
+                continue
+            }
             if flag == "--require-site" {
                 guard !args.isEmpty else { throw VNCUsageError(usage) }
                 requireSite = args.removeFirst()
@@ -2097,7 +2121,7 @@ enum ThisMac {
         }
     }
 
-    private static func isPassword(_ field: AXUIElement) -> Bool {
+    static func isPassword(_ field: AXUIElement) -> Bool {
         attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
     }
 
@@ -2446,7 +2470,7 @@ enum ThisMac {
     }
 
     /// Characters and Return do not go into a password field; a shortcut such as cmd+tab types nothing there.
-    private static func checkNoPassword() throws {
+    static func checkNoPassword() throws {
         guard !IsSecureEventInputEnabled() else {
             throw VNCTransportError("a password field has the keyboard; wrangle does not type there")
         }
@@ -2494,6 +2518,7 @@ enum ThisMac {
             if let input = FocusGuard.input(forKey: keysyms) {
                 try checkFocus(input, enter: keysyms.last == Keysyms.return, activates: FocusGuard.activates(keysyms))
             }
+            try verifyTerminalInput()
             let copies = [.copy, .cut].contains(ClipboardKey(keysyms))
             let change = NSPasteboard.general.changeCount
             try press(keysyms, combo: combo)
@@ -2503,6 +2528,7 @@ enum ThisMac {
                 expected = frontmost()
             }
         case .type(let text, let runs):
+            try verifyTerminalInput()
             let field = pinned ? checkedFocus : nil
             let before = field.flatMap { isPassword($0) ? nil : attribute($0, kAXValueAttribute) as? String }
             for (number, run) in runs.enumerated() {
@@ -3205,7 +3231,7 @@ enum ThisMac {
         return AgentPointer.namesSecret(fieldNames(field))
     }
 
-    private static func selection(in field: AXUIElement) -> CFRange? {
+    static func selection(in field: AXUIElement) -> CFRange? {
         var range = CFRange()
         guard let value = axValue(attribute(field, kAXSelectedTextRangeAttribute)),
               AXValueGetValue(value, .cfRange, &range), range.length > 0 else { return nil }
@@ -3330,6 +3356,12 @@ enum ThisMac {
         case Keysyms.tab: return "\t"
         default: return Unicode.Scalar(keysym >= 0x0100_0000 ? keysym - 0x0100_0000 : keysym).map(String.init) ?? ""
         }
+    }
+
+    private static func verifyTerminalInput() throws {
+        guard let requiredInput else { return }
+        let snapshot = try terminalInput(expected)
+        guard snapshot["token"] == requiredInput else { throw blocked("the terminal input changed") }
     }
 
     private static func type(_ characters: [String], first: Bool) async throws {

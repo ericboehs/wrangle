@@ -10,6 +10,8 @@ require_relative "agent_clipboard"
 require_relative "agent_search"
 require_relative "agent_dialogs"
 require_relative "agent_menus"
+require_relative "terminal_line"
+require_relative "agent_recovery"
 require_relative "clipboard_words"
 require_relative "scroll_phrase"
 require_relative "secrets"
@@ -24,6 +26,8 @@ module Wrangle
     include AgentSearch
     include AgentAiApps
     include AgentMenus
+    include AgentRecovery
+    include AgentTerminal
     extend AgentWords
 
     class Refused < Error; end
@@ -35,13 +39,9 @@ module Wrangle
               "com.authy.authy-mac", "com.dashlane.dashlanephonefinal", "in.sinew.enpass-desktop",
               "com.lastpass.lastpassmacdesktop", "me.proton.pass.electron", "com.keepersecurity.passwordmanager",
               "com.markmcguill.strongbox", "com.outercorner.secrets"].freeze
-    # Only Voice's standalone “open” can bring a terminal or editor forward by sound. The agent still blocks both.
-    TERMINALS_AND_EDITORS = (%w[terminal iterm iterm2 ghostty kitty alacritty wezterm warp rex code cursor zed xcode
-                                hyper tabby windsurf nova bbedit intellij pycharm webstorm rubymine goland clion
-                                phpstorm rider datagrip fleet emacs macvim neovide] +
+    EDITORS = (%w[code cursor zed xcode windsurf nova bbedit intellij pycharm webstorm rubymine goland clion
+                  phpstorm rider datagrip fleet emacs macvim neovide] +
                ["visual studio code", "sublime text", "intellij idea", "intellij idea ce", "android studio",
-                "com.apple.terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "net.kovidgoyal.kitty",
-                "org.alacritty", "com.github.wez.wezterm", "dev.warp.warp-stable", "co.zeit.hyper", "org.tabby",
                 "com.apple.dt.xcode", "com.todesktop.230313mzl4w4u92", "dev.zed.zed", "com.panic.nova",
                 "com.barebones.bbedit", "com.google.android.studio", "org.gnu.emacs", "org.vim.macvim",
                 "com.exafunction.windsurf"]).freeze
@@ -60,9 +60,9 @@ module Wrangle
                 "org.hammerspoon.hammerspoon", "com.hegenberg.bettertouchtool", "com.docker.docker",
                 "org.python.pythonlauncher", "com.apple.playgroundsmac", "com.apple.screensharing",
                 "com.apple.remotedesktop", "com.microsoft.rdc.macos", "com.termius-dmg.mac", "com.utmapp.utm"]).freeze
-    BLOCKED = (BLOCKED_OPEN + TERMINALS_AND_EDITORS).freeze
+    BLOCKED = (BLOCKED_OPEN + EDITORS).freeze
     # Whole families, by the start of the bundle identifier. Keep the toolbox excluded even under an alias.
-    BLOCKED_FAMILIES = %w[com.jetbrains. com.microsoft.vscode com.sublimetext. com.apple.terminal
+    BLOCKED_FAMILIES = %w[com.jetbrains. com.microsoft.vscode com.sublimetext.
                           com.stairways.keyboardmaestro com.latenightsw.scriptdebugger].freeze
     OPEN_BLOCK_PREFIXES = %w[com.stairways.keyboardmaestro com.latenightsw.scriptdebugger com.jetbrains.toolbox].freeze
     FINDER = ["finder", "com.apple.finder"].freeze
@@ -119,13 +119,14 @@ module Wrangle
     # addresses and typing, with any correction said since. asks: someone is there to say yes, so a risky step is
     # put to them instead of refused; what is never allowed stays refused.
     def initialize(front: self.class.front, run: AgentRun.received, spoken: run&.said,
-                   browser: -> { self.class.browser }, asks: run&.asks)
+                   browser: -> { self.class.browser }, asks: run&.asks, input: nil)
       @front, @bundle, *@context = Array(front).map { _1.to_s.strip }
       @front = @front.to_s
       @spoken = spoken.to_s
       @run = run
       @browser = browser
       @asks = asks
+      @input = input
     end
 
     # Only looking: the app in front, which must be one this run may act in.
@@ -145,7 +146,7 @@ module Wrangle
       checked(request).then { |steps| look + strict(*steps) + ["--batch", JSON.generate(steps.map(&:step))] }
     end
 
-    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, :clear_text, keyword_init: true)
+    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, :clear_text, :terminal, :recovery, keyword_init: true)
 
     # "Skip forward 45 seconds" means a video: the Mac tool refuses it unless a watch page is in front.
     WATCH = -> { true }
@@ -212,7 +213,8 @@ module Wrangle
     # Binds a yes to this one step, here, now: a fresh nonce each question, the app in front, its window and what
     # has the keyboard, the step itself and the reasons asked about.
     def digest(checked, index, nonce, reasons = checked.asks)
-      Digest::SHA256.hexdigest(JSON.generate([nonce, @front, @bundle.to_s, @context, checked.app, index, checked.step,
+      Digest::SHA256.hexdigest(JSON.generate([nonce, @front, @bundle.to_s, @context, checked.terminal&.token,
+                                              checked.app, index, checked.step,
                                               reasons.uniq.sort]))
     end
 
@@ -283,10 +285,12 @@ module Wrangle
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         before = @selected
         @reasons = []
+        @terminal = terminal_line(step, app)
+        @recovery = recovery_for(step, app.last)
         check(step, *app)
         check_selection(step, *app)
         Checked.new(step:, asks: @reasons, app: app.first, bundle: app.last, selected: before || false,
-                    clear_text: @clear_text)
+                    clear_text: @clear_text, terminal: @terminal, recovery: @recovery)
       end
     end
 
@@ -325,7 +329,7 @@ module Wrangle
       refuse("unsafe shortcut: #{combo}") if forbidden_shortcut?(combo, app, bundle)
       check_clipboard(combo)
       ask("#{combo} may quit or send") if unsafe_key?(combo)
-      ask("Return may send in #{app}") if key == "Return" && !return_ok?(app, bundle)
+      check_return(combo, app, bundle)
       check_ai_key(key, app, bundle)
       ask("#{key} may pick in the menu a right click opened") if @run&.menu && %w[Return space].include?(key)
       # What a letter does depends on the page, which the question cannot show: a yes would not be informed.
@@ -343,19 +347,10 @@ module Wrangle
 
     def check_click(step, finder)
       refuse("no double click in Finder: it opens the file") if finder && step["count"].to_i > 1
-      ask("the label may send, delete or buy") if step["says"].match?(/#{RISK}/i)
+      ask("the label may send, delete or buy") if !@recovery && step["says"].match?(/#{RISK}/i)
       ask("the label may archive, clear, quit or sign out") if step["says"].match?(LABELS)
       check_clipboard_label(step["says"].to_s)
       refuse("no Open in Finder: it opens the selected file") if finder && step["says"].to_s.match?(/\bopen\b/i)
-    end
-
-    # A Cut or Copy menu item or button is the key by another way. One that pastes asks, in this-mac.
-    def check_clipboard_label(label)
-      # A Paste button is the key by another way too.
-      verb = label[/\A\W*(cut|copy|paste)\b/i, 1] or return
-      return if ClipboardWords.asked?(verb.downcase.to_sym, @spoken)
-
-      ask("you did not plainly say to #{verb.downcase}")
     end
 
     def check_open(step)

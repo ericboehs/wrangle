@@ -52,7 +52,7 @@ module Wrangle
     KEY_NAMES = {
       "enter" => "Return", "return" => "Return", "escape" => "Escape", "esc" => "Escape", "tab" => "Tab",
       "space" => "space", "backspace" => "BackSpace", "delete" => "Delete", "forward delete" => "Delete",
-      "up" => "Up", "down" => "Down",
+      "up" => "Up", "down" => "Down", "`" => "grave", "backtick" => "grave", "grave" => "grave",
       "left" => "Left", "right" => "Right", "home" => "Home", "end" => "End",
       "page up" => "Page_Up", "page down" => "Page_Down"
     }.freeze

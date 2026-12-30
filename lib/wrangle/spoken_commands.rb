@@ -102,12 +102,32 @@ module Wrangle
 
       words = words.sub(/[?!.]\z/, "")
       return undo(words) if words.match?(UNDO)
+
+      program = heard_program(words)
+      return program if program
       return search(words) if words.match?(/\A(?:google|search) /i)
 
       layout(words) || destination(words[OPEN, 1])
     end
 
+    # Whole short dictations only, never a fragment of a command, a batch or agent typing.
+    PROGRAMS = { "envy m" => "nvim", "in them" => "nvim", "en vim" => "nvim", "vimm" => "vim",
+                 "ell ess" => "ls", "pie thon" => "python" }.freeze
+
     private
+
+    def heard_program(words)
+      heard = words[/\Atype ([a-z]+(?: [a-z]+)?)\z/i, 1]&.downcase
+      program = PROGRAMS[heard] or return
+      command = heard.split.first
+      return if ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).any? { File.executable?(File.join(_1, command)) }
+
+      front = @front.respond_to?(:call) ? @front.call : @front
+      return unless AgentGuard::TERMINALS.include?(front.to_s.downcase)
+
+      @warning = "Heard “#{heard}”, typing “#{program}”"
+      [{ "action" => "type", "text" => program }]
+    end
 
     # Before removing fillers or splitting steps: homophones belong to this whole utterance only.
     def modifier_digit(raw)

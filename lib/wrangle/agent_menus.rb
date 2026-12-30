@@ -38,7 +38,7 @@ module Wrangle
     end
 
     # A plain voice command uses the same exclusions, even though it isn't an agent run.
-    def menu_app? = !@front.empty? && !blocked?(@front, @bundle)
+    def menu_app? = !@front.empty? && !blocked?(@front, @bundle) && !listed?(self.class::TERMINALS, @front, @bundle)
 
     private
 
@@ -50,12 +50,16 @@ module Wrangle
     def check_target(step, app, bundle)
       check_click(step, finder?(app, bundle))
       check_ai_click(step, app, bundle)
+      if listed?(self.class::TERMINALS, app, bundle)
+        refuse("cannot choose a terminal menu command") if step["action"] == "choose"
+        ask("this can run terminal input") if @run&.menu || step["says"].match?(/\b(?:paste|run|execute)\b/i)
+      end
       return unless step["action"] == "choose"
 
       refuse("close the right-click menu first") if @run&.menu
       label = step["says"]
       refuse("no address bar, new tabs or windows in browsers") if browser_command?(label, app, bundle)
-      ask("this menu command needs your yes") if [step["menu"], label].any? { _1.match?(ALWAYS) }
+      ask("this menu command needs your yes") if !@recovery && [step["menu"], label].any? { _1.match?(ALWAYS) }
     end
 
     def browser_command?(label, app, bundle)

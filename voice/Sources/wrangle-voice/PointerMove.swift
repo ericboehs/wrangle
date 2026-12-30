@@ -19,8 +19,17 @@ enum PointerMove {
         var expected = start
         for i in 1...24 {
             try Task.checkCancellation()
-            guard app.isActive, NSEvent.pressedMouseButtons == 0, let now = CGEvent(source: nil)?.location,
-                  abs(now.x - expected.x) < 1, abs(now.y - expected.y) < 1 else {
+            if let now = CGEvent(source: nil)?.location,
+               abs(now.x - expected.x) > 8 || abs(now.y - expected.y) > 8 {
+                // A posted event can arrive a moment late. One more look tells that
+                // apart from a person moving the pointer.
+                try await Task.sleep(for: .milliseconds(20))
+                if let later = CGEvent(source: nil)?.location,
+                   abs(later.x - expected.x) > 8 || abs(later.y - expected.y) > 8 {
+                    throw Problem("Stopped moving the pointer.")
+                }
+            }
+            guard app.isActive, NSEvent.pressedMouseButtons == 0 else {
                 throw Problem("Stopped moving the pointer.")
             }
             let t = CGFloat(i) / 24
@@ -32,7 +41,7 @@ enum PointerMove {
             }
             event.post(tap: .cghidEventTap)
             expected = next
-            try await Task.sleep(for: .milliseconds(12))
+            try await Task.sleep(for: .milliseconds(20))
         }
     }
 }

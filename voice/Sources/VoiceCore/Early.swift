@@ -106,10 +106,15 @@ public struct Opening {
             }
         }
         // “Open Notes on the left” must capture the original front app before either window changes.
-        let boundaries = sites.contains(name) ? ["and", "then"] : ["and", "then", "so", "in", "to", "scroll", "up", "down"]
+        let boundaries = sites.contains(name) ? ["and", "then"] : ["and", "then", "so", "scroll", "up", "down"]
         guard let next = tail.first, boundaries.contains(next), !name.hasSuffix(" app"),
               !name.hasSuffix(" store"), name.count <= 41 else { return nil }
         previous = name
+        // Until the next verb, “open A and …” may still be a side-by-side layout.
+        if verb == "open", next == "and", !sites.contains(name) {
+            guard let action = tail.dropFirst().first,
+                  Self.work.contains(action) || ["then", "scroll", "click", "press", "go", "open"].contains(action) else { return nil }
+        }
         guard old == name else { return nil }
         possible = false
         return name

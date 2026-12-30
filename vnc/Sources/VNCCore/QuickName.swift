@@ -22,13 +22,21 @@ extension NamedTree {
         return !browser || page
     }
 
+    // A page may draw these labels without exposing them to accessibility.
+    private static let pageActions: Set<String> = [
+        "next", "back", "previous", "forward", "continue", "settings", "ok", "okay", "done", "share", "join", "start", "call",
+        "cancel", "finish", "skip", "submit", "confirm", "yes", "no", "accept", "decline", "allow", "deny", "apply", "retry",
+        "open", "search", "help", "home", "menu", "more", "sign in", "log in", "sign up", "play", "pause", "stop", "leave"
+    ]
+
     public func browserControl(_ query: String, loaded: (Int) -> Bool) -> Int? {
         guard ready(query, browser: true, loaded: loaded), case .success(let index) = plain(query, rows: false) else { return nil }
         let node = nodes[index]
         let path = ancestors(of: index).map { nodes[$0].role }
+        let tab = node.role == "AXTab" || node.subrole == "AXTabButton" || (node.role == "AXRadioButton" && path.contains("AXTabGroup"))
         guard node.shown == node.frame, node.names.contains(where: { $0.caseInsensitiveCompare(query) == .orderedSame }),
-              node.role == "AXTab" || node.subrole == "AXTabButton" || (node.role == "AXRadioButton" && path.contains("AXTabGroup"))
-                || (node.role == "AXButton" && path.contains("AXToolbar")),
+              tab || (node.role == "AXButton" && path.contains("AXToolbar")),
+              !tab || !Self.pageActions.contains(VNCSays.normalize(query)),
               LookOnce.harmless(texts(of: index), address: nil, refused: nil) else { return nil }
         return index
     }

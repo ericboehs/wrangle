@@ -78,7 +78,11 @@ private final class World: PressWorld {
     func pictured() async -> Bool { pictures += 1; meanwhile(); before = elsewhere; last = nil; return picture }
     func written(_ query: String) async -> [Written]? { looks += 1; clock += 0.4; reading(); return written }
     func shows(_ box: CGRect) -> Bool { drawn }
-    func checkFront() throws { if !front { throw WentAway() } }
+    var cursorMoved = false
+    func checkFront(cellValue: Bool) throws {
+        if cellValue && cursorMoved { throw PressDecline.changed }
+        if !front { throw WentAway() }
+    }
     func show(at point: CGPoint) { pointed.append(point) }
     func press(_ element: Item) -> PressAnswer { presses += 1; pressed.append(element); works(); return answer }
     func select(_ row: Item, in table: Item) -> PressAnswer { selections += 1; works(); return answer }
@@ -130,6 +134,15 @@ final class PressChoiceTests: XCTestCase {
         Item("AXScrollArea", in: at(10, 10, 200, 300), holds: [Item("AXOutline", ["Sidebar"], in: at(10, 10, 200, 300), holds: rows)])
     }
 
+    func testCursorMovementDoesNotPreventAnOrdinaryButtonPress() async throws {
+        let world = World([rose()])
+        world.cursorMoved = true
+        world.pictureChanges = true
+        let outcome = try await DirectPress.run("Rose", rows: true, alone: true, in: world)
+        XCTAssertEqual(outcome, .pressed(remark: nil, sounded: nil))
+        XCTAssertEqual(world.presses, 1)
+    }
+
     func testValueOnlyRowStillRequiresAHitAndRechecksBeforeSelecting() async throws {
         let cell = Item("AXCell")
         cell.node.value = "Glade"
@@ -152,6 +165,11 @@ final class PressChoiceTests: XCTestCase {
         XCTAssertEqual(world.selections, 0)
         world.meanwhile = {}
         cell.node.value = "Glade"
+        world.cursorMoved = true
+        let moved = try await attempt()
+        XCTAssertEqual(moved, .mouse(.changed))
+        XCTAssertEqual(world.selections, 0)
+        world.cursorMoved = false
         world.works = { world.selected = [row] }
         let selected = try await attempt()
         XCTAssertEqual(selected, .pressed(remark: nil, sounded: nil))

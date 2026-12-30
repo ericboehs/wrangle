@@ -1,5 +1,12 @@
 import Foundation
 
+extension NamedFind {
+    /// A control can draw its own label. Unread text is not an empty search result.
+    public func absentInFront(textMatches: [VNCSaysMatch]?) -> Bool {
+        textMatches?.isEmpty == true && decision == .none && note == nil && !refused
+    }
+}
+
 extension NamedTree {
     private func ready(_ query: String, browser: Bool, loaded: (Int) -> Bool) -> Bool {
         guard complete, !deferred, !hollow, !awaitsPage, !nodes.isEmpty,
@@ -24,11 +31,6 @@ extension NamedTree {
                 || (node.role == "AXButton" && path.contains("AXToolbar")),
               LookOnce.harmless(texts(of: index), address: nil, refused: nil) else { return nil }
         return index
-    }
-
-    public func clearMiss(_ query: String, browser: Bool, loaded: (Int) -> Bool) -> Bool {
-        guard ready(query, browser: browser, loaded: loaded), !skippedRows else { return false }
-        return !nodes.contains { Self.match(query, anyOf: $0.names + [$0.value, $0.help]) != nil }
     }
 
     /// Only consider cell values in a selectable native row. Never turn arbitrary values into names.

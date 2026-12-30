@@ -24,24 +24,7 @@ extension ThisMac {
         }
     }
 
-    /// No focus change until the front window has answered twice, on either side of the search.
-    static func tryOtherWindows(_ query: String, browser: Bool, allowed: Set<pid_t>) async throws -> Bool {
-        guard !allowed.isEmpty, let cursor = MacCursor.place, !MacCursor.pressed,
-              let window = NamedElements.element(NamedElements.copy(AXUIElementCreateApplication(expected), kAXFocusedWindowAttribute)),
-              let box = frame(of: window), !box.isEmpty else { return false }
-        func clear() -> Bool {
-            guard !MacCursor.pressed, MacCursor.place == cursor, frontmost() == expected,
-                  SystemDialogs.find(front: expected) == nil, !SystemDialogs.passwordPrompt(front: expected), !passwordFocused(),
-                  menuWindows().isEmpty, let now = NamedElements.element(NamedElements.copy(AXUIElementCreateApplication(expected), kAXFocusedWindowAttribute)),
-                  CFEqual(now, window), frame(of: now) == box, NamedElements.copy(now, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole else { return false }
-            let read = NamedElements.walk([now], display: box, query: query, budget: 0.25)
-            return read.tree.clearMiss(query, browser: browser, loaded: { NamedElements.copy(read.elements[$0], "AXLoaded") as? Bool == true })
-        }
-        guard clear() else { return false }
-        return try await bringForward(query, allowed: allowed, sound: false, recheck: clear)
-    }
-
-    static func bringForward(_ query: String, allowed: Set<pid_t>, sound: Bool, recheck: (() -> Bool)? = nil) async throws -> Bool {
+    static func bringForward(_ query: String, allowed: Set<pid_t>, sound: Bool) async throws -> Bool {
         let stack = windows()
         let tracing = ProcessInfo.processInfo.environment["WRANGLE_CLICK_TRACE"] == "1"
         var checked = 0, candidates = 0, incomplete = false
@@ -70,7 +53,6 @@ extension ThisMac {
             checked += 1
             guard read.tree.complete, Date() < deadline else { incomplete = true; return false }
             guard !read.tree.nodes.contains(where: { $0.modal || $0.role == "AXSheet" }) else { continue }
-            if recheck != nil, read.tree.awaitsPage || !read.tree.pageDialogs.isEmpty { return false }
             for index in read.tree.visibleControls(query, sound: sound) {
                 candidates += 1
                 guard let rect = read.tree.nodes[index].shown else { continue }
@@ -81,19 +63,10 @@ extension ThisMac {
                       let hit = hitElement(at: point), let owner = read.tree.control(of: index),
                       CFEqual(hit, read.elements[owner]) || ancestors(of: hit)?.contains(where: { CFEqual($0, read.elements[owner]) }) == true
                 else { continue }
-                if recheck != nil {
-                    guard read.tree.nodes[index].names.contains(where: { $0.caseInsensitiveCompare(query) == .orderedSame }),
-                          LookOnce.harmless(read.tree.texts(of: owner), address: nil, refused: nil) else { return false }
-                }
                 matches.append((app, window, box, point, number))
             }
         }
         guard let (app, window, box, point, number) = matches.first else { return false }
-        if let recheck {
-            guard matches.count == 1, candidates == 1, recheck() else { return false }
-            try checkSiteBeforeInput()
-            try checkFront()
-        }
         guard matches.count == 1 else {
             let names = Set(matches.compactMap { $0.0.localizedName }).sorted().joined(separator: ", ")
             throw VNCTransportError("More than one match in \(names). Bring the intended window forward first.")

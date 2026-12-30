@@ -65,7 +65,11 @@ final class QuickNameTests: XCTestCase {
     func testUnnamedFrontButtonIsNotProofOfAbsence() {
         let front = tree([(nil,"AXWindow",""),(0,"AXButton","")])
         XCTAssertEqual(front.press("Next", rows: true), .mouse(.noName))
-        XCTAssertFalse(front.clearMiss("Next", browser: false, loaded: { _ in false }))
+        let miss = NamedFind(.none)
+        XCTAssertFalse(miss.absentInFront(textMatches: nil))
+        let drawn = VNCSaysMatch(text: "Next", exact: true, x: 5, y: 5, w: 40, h: 20, lineX: 5, lineY: 5, lineW: 40, lineH: 20)
+        XCTAssertFalse(miss.absentInFront(textMatches: [drawn]))
+        XCTAssertTrue(miss.absentInFront(textMatches: []))
     }
 
     func testCommonPageWordsMustNotChooseATab() {
@@ -73,22 +77,6 @@ final class QuickNameTests: XCTestCase {
             let page = tree([(nil,"AXWindow",""),(0,"AXTabGroup",""),(1,"AXRadioButton",word),(0,"AXWebArea",""),(3,"AXButton","")])
             XCTAssertNil(page.browserControl(word.lowercased(), loaded: { _ in true }), word)
         }
-    }
-
-    func testSwitchRequiresARealMiss() {
-        var front = tree([(nil,"AXWindow",""),(0,"AXWebArea",""),(1,"AXButton","Delta")])
-        func miss() -> Bool { front.clearMiss("Grove", browser: true, loaded: { _ in true }) }
-        XCTAssertTrue(miss())
-        XCTAssertFalse(front.clearMiss("Buy", browser: true, loaded: { _ in true }))
-        XCTAssertFalse(front.clearMiss("Grove", browser: true, loaded: { _ in false }))
-        front.complete = false
-        XCTAssertFalse(miss())
-        front.complete = true
-        front.nodes[2].names = ["Grove"]
-        XCTAssertFalse(miss())
-        front.nodes[2].role = "AXSheet"
-        front.nodes[2].names = []
-        XCTAssertFalse(miss())
     }
 
     func testHoverReusesOnlyAnUnchangedHarmlessStrip() {

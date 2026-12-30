@@ -267,8 +267,8 @@ private final class FrontApp: PressWorld {
         before.map { !ClickEffect.isBlank(shown.offsetBy(dx: -box.minX, dy: -box.minY), in: $0) } ?? false
     }
 
-    func checkFront() throws {
-        if chrome || cellValues {
+    func checkFront(cellValue: Bool) throws {
+        if chrome || cellValue {
             guard cursor != nil, cursor == MacCursor.place, !MacCursor.pressed else { throw PressDecline.changed }
         }
         try ThisMac.checkSiteBeforeInput()
@@ -400,12 +400,6 @@ extension ThisMac {
             // An app that draws web pages, with nothing against a press but that.
             if why == .drawsPages, rest.isEmpty, later.isEmpty, previous == nil,
                 let done = try await clickByName(query, step, number: first) { return done }
-            if let allowed = earlyWindows, why == .noName || why == .drawsPages,
-               rest.isEmpty, later.isEmpty, previous == nil, NamedElements.near.isEmpty,
-               try await tryOtherWindows(query, browser: why == .drawsPages, allowed: allowed) {
-                raisedWindow = true
-                return false
-            }
             return try await run(steps, first: first, previous: previous)
         case .turnedOff:
             print(line("STOPPED: what has that name is turned off"))
@@ -442,7 +436,13 @@ extension ThisMac {
             _ = try app.read(query)
         }
         defer { app.sure = nil }
-        let outcome = try await DirectPress.run(query, rows: false, in: app, lap: { stages.add($0, $1) })
+        let outcome: PressOutcome
+        do {
+            outcome = try await DirectPress.run(query, rows: false, in: app, lap: { stages.add($0, $1) })
+        } catch let moved as Moved {
+            stopped(at: number, by: moved)
+            return false
+        }
         guard case .pressed(let remark, _) = outcome else { return nil }
         pressedToolbar = true
         opening = false

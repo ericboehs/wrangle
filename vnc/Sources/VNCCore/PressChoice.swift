@@ -349,7 +349,7 @@ public protocol PressWorld: AnyObject {
     func written(_ query: String) async -> [Written]?
     /// Whether that picture shows anything at all there.
     func shows(_ box: CGRect) -> Bool
-    func checkFront() throws
+    func checkFront(cellValue: Bool) throws
     /// Shows the user where, and does not wait for it.
     func show(at point: CGPoint)
     func press(_ element: Element) -> PressAnswer
@@ -446,13 +446,9 @@ public enum DirectPress {
                                               in world: World, lap: (String, Int) -> Void = { _, _ in })
         async throws -> PressOutcome
     {
-        let outcome = try await press(query, next: next, in: world, lap: lap) { tree, elements in
+        let outcome = try await press(query, next: next, cellValues: rows && alone, in: world, lap: lap) { tree, elements in
             hideCovered(query, in: &tree, elements, world)
-            let choice = tree.press(query, rows: rows)
-            if rows, alone, choice == .mouse(.noName) || choice == .mouse(.kind), let target = tree.cellSelection(query) {
-                return .target(target)
-            }
-            return choice
+            return tree.press(query, rows: rows)
         }
         guard outcome == .mouse(.noName), alone else { return outcome }
         var began = world.clock
@@ -512,7 +508,8 @@ public enum DirectPress {
     /// `lap` is told each stage and its milliseconds. Whatever `checkFront` throws goes through; nothing was sent then.
     @MainActor
     private static func press<World: PressWorld>(
-        _ query: String, next: String?, at written: CGRect? = nil, in world: World, lap: (String, Int) -> Void,
+        _ query: String, next: String?, at written: CGRect? = nil, cellValues: Bool = false,
+        in world: World, lap: (String, Int) -> Void,
         choose: (inout NamedTree, [World.Element]) -> PressChoice
     ) async throws -> PressOutcome {
         var began = world.clock
@@ -525,7 +522,12 @@ public enum DirectPress {
             if let why = world.blocked() { throw why }
             done("look")
             var (tree, elements) = try world.read(query)
-            let choice = choose(&tree, elements)
+            var choice = choose(&tree, elements)
+            var byValue = false
+            if cellValues, choice == .mouse(.noName) || choice == .mouse(.kind), let target = tree.cellSelection(query) {
+                choice = .target(target)
+                byValue = true
+            }
             done("read")
             let target: PressTarget
             switch choice {
@@ -583,7 +585,7 @@ public enum DirectPress {
             try checkSelection()
             let before = world.state(of: element, query)
             let title = world.title()
-            try world.checkFront()
+            try world.checkFront(cellValue: byValue)
             guard world.scene() == scene else { throw PressDecline.changed }
             done("check again")
 

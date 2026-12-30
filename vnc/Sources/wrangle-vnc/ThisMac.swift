@@ -53,8 +53,6 @@ enum ThisMac {
     private static var inputSent = false
     /// The whole request is one plain click by its words.
     private static var onlyClick = false
-    static var earlyWindows: Set<pid_t>?
-    static var raisedWindow = false
     private static var onScreen: [OCRLine] = []
     static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
@@ -384,13 +382,7 @@ enum ThisMac {
                         return LocalBatch.unconfirmed
                     }
                 }
-                earlyWindows = nil
-                if lone != nil, pinned, !strict, !preparing, !checkOnly, !afterRightClick, shot == nil,
-                   misheard == nil, allowedAsks.isEmpty, ProcessInfo.processInfo.environment["WRANGLE_VOICE_WINDOW"] == nil {
-                    earlyWindows = otherApps
-                }
                 if try await run(part, before: Array(parts[(index + 1)...])) == false {
-                    if raisedWindow { return 9 }
                     if let shot {
                         do { try await save(to: shot) } catch { WrangleVNC.output.err("no picture: \(error)") }
                     }
@@ -1206,7 +1198,7 @@ enum ThisMac {
                     lap("waited")
                     defer { lap("names") }
                     let found = try await findNamed($0, number: $1, places: $2)
-                    absentInFront = $2.isEmpty && found.decision == .none && found.note == nil && !found.refused
+                    absentInFront = found.absentInFront(textMatches: $2)
                     return found
                 }, certainName: opening ? certainName : nil,
                 singleRead: opening && onlyClick && !strict && otherApps != nil && menuWindows().isEmpty && SystemDialogs.shown == nil)

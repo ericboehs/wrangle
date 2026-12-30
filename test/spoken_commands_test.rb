@@ -10,6 +10,16 @@ class SpokenCommandsTest < Minitest::Test
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
 
+  def test_only_single_names_are_opened_as_one_app
+    ["open", "go to", "switch to"].each do |verb|
+      assert_equal [{ "action" => "open", "app" => "Glim Pet" }], plan("#{verb} Glim Pet")
+      ["Atlas, no, open Glim", "Atlas no Glim", "Atlas and explain this"].each do |words|
+        assert_raises(Wrangle::Instant::NotUnderstood, words) { plan("#{verb} #{words}") }
+      end
+    end
+    assert_equal %w[open wheel], plan("open Glim and scroll down").map { _1["action"] }
+  end
+
   def test_named_positions
     assert_equal [{ "action" => "open", "app" => "Left Bank" }, { "action" => "place", "to" => "left-half" }],
                  plan("Okay, now put the Left Bank app on the left side of the screen?")

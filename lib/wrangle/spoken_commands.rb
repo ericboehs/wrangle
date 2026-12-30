@@ -60,6 +60,9 @@ module Wrangle
       return undo(words) if words.match?(UNDO)
       return search(words) if words.match?(/\A(?:google|search) /i)
 
+      # Leave corrections to the agent rather than looking up the rest as one app name.
+      raise Instant::NotUnderstood if words.match?(/\A(?:open|go to|switch to) .+?[, ]+no\b/i)
+
       layout(words) || destination(words[OPEN, 1])
     end
 

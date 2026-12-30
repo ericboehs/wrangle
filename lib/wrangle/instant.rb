@@ -124,7 +124,12 @@ module Wrangle
 
     def steps(request, by_sound: false, spoken: by_sound)
       # Ruby reads the command line as plain bytes when the shell names no language.
-      original = without_lead_in(SpokenCommands.utf8(request).strip)
+      raw = SpokenCommands.utf8(request).strip
+      if spoken && @here && @mac
+        shortcut = modifier_digit(raw)
+        return shortcut if shortcut
+      end
+      original = without_lead_in(raw)
       if spoken && @here && @mac
         original = SpokenCommands.corrected_action(original)
         @commands = SpokenCommands.new(@front, @voice)
@@ -147,6 +152,15 @@ module Wrangle
     end
 
     private
+
+    # Before removing fillers or splitting steps: homophones belong to this whole utterance only.
+    def modifier_digit(raw)
+      modifier, word = raw.downcase.match(/\A(?:(?:okay|alright),? +)?(command|control|option) ([a-z]+|[0-9])[.!?]?\z/)&.captures
+      return unless modifier
+
+      digit = { "for" => 4, "ate" => 8, "won" => 1 }[word] || DIGITS[word] || word[/\A[0-9]\z/]
+      pressed("press #{modifier} #{digit}") if digit
+    end
 
     def plan_parts(parts, by_sound)
       raise NotUnderstood, "nothing to do" if parts.empty?

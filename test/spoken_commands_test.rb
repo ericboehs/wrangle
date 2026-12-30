@@ -10,6 +10,17 @@ class SpokenCommandsTest < Minitest::Test
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
 
+  def test_single_modifier_digit
+    { "Command won" => "super+1", "okay, command too." => "super+2", "Control for" => "ctrl+4",
+      "Alright option ate" => "alt+8", "command 0" => "super+0", "option nine" => "alt+9" }.each do |words, key|
+      assert_equal [{ "action" => "key", "key" => key, "wait" => 0.2 }], plan(words)
+    end
+    ["command line", "command too much", "he said command one", "command ten", "command one then scroll down",
+     "command uh two", "command one please", "command shift for", "command one, no two"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+    end
+  end
+
   def test_local_opening_policy_is_independent_of_model_selection
     %w[apps sites words unknown_site].each do |key|
       agent = { "unknown_site" => "test/local" }

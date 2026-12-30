@@ -54,7 +54,7 @@ enum NamedElements {
         return (value as! AXUIElement)
     }
 
-    static func read(_ element: AXUIElement, query: String) -> (node: NamedNode, children: [AXUIElement])? {
+    static func read(_ element: AXUIElement, query: String, cellValues: Bool = false) -> (node: NamedNode, children: [AXUIElement])? {
         var copied: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray, AXCopyMultipleAttributeOptions(), &copied) == .success,
             let values = copied as? [AnyObject], values.count == names.count
@@ -63,7 +63,7 @@ enum NamedElements {
         var said = [values[2], values[3]].compactMap { $0 as? String }
         var value = ""
         // Never of a field: that is the user's own text.
-        if !FocusGuard.textRoles.contains(role), valued.contains(role) || !FocusGuard.nonBlank(said).isEmpty {
+        if !FocusGuard.textRoles.contains(role), valued.contains(role) || (cellValues && role == "AXCell") || !FocusGuard.nonBlank(said).isEmpty {
             value = copy(element, kAXValueAttribute) as? String ?? ""
         }
         if valued.contains(role), !value.isEmpty { said.append(value) }

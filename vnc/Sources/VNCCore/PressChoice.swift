@@ -446,7 +446,14 @@ public enum DirectPress {
                                               in world: World, lap: (String, Int) -> Void = { _, _ in })
         async throws -> PressOutcome
     {
-        let outcome = try await run(query, rows: rows, next: next, in: world, lap: lap)
+        let outcome = try await press(query, next: next, in: world, lap: lap) { tree, elements in
+            hideCovered(query, in: &tree, elements, world)
+            let choice = tree.press(query, rows: rows)
+            if rows, alone, choice == .mouse(.noName) || choice == .mouse(.kind), let target = tree.cellSelection(query) {
+                return .target(target)
+            }
+            return choice
+        }
         guard outcome == .mouse(.noName), alone else { return outcome }
         var began = world.clock
         func done(_ stage: String) {

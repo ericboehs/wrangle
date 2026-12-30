@@ -1,0 +1,47 @@
+import Foundation
+
+/// One command, not a stack. A later command discards this even when it moves no windows.
+public struct WindowUndo: Codable {
+    public struct Move: Codable {
+        public let pid: Int32, number: Int, before: CGRect, after: CGRect
+        public let special: String?
+
+        public init(pid: Int32, number: Int, before: CGRect, after: CGRect, special: String? = nil) {
+            self.pid = pid
+            self.number = number
+            self.before = before
+            self.after = after
+            self.special = special
+        }
+
+        public func matches(pid: Int32, number: Int, frame: CGRect) -> Bool {
+            self.pid == pid && self.number == number && after == frame
+        }
+    }
+
+    public let front: Int32
+    public let started: Date
+    public var moves: [Move] = []
+
+    public init(front: Int32) {
+        self.front = front
+        started = Date()
+    }
+
+    private static var file: URL { WindowFrames.file.deletingLastPathComponent().appendingPathComponent("window-undo.json") }
+
+    public static func clear() throws {
+        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+    }
+
+    public static func take() throws -> Self {
+        let result = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        try clear()
+        return result
+    }
+
+    public func save() throws {
+        try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: Self.file, options: .atomic)
+    }
+}

@@ -4,6 +4,8 @@ import Foundation
 /// an app or a web address, which a Mac can do itself without a launcher.
 public enum LocalPart: Equatable, Sendable {
     case openApp(String)
+    case settings(SettingsPage)
+    case undoPlacement
     case address(String?, enter: Bool)
     /// In the browser named, or else the default one.
     case openURL(URL, in: String? = nil)
@@ -134,6 +136,19 @@ public enum LocalBatch {
             pending = []
         }
         for (index, item) in list.enumerated() {
+            if item["action"] as? String == "settings" {
+                guard !guarded, list.count == 1, item.count == 2,
+                      let page = (item["to"] as? String).flatMap(SettingsPage.init) else {
+                    throw VNCUsageError("settings takes one known page, by itself")
+                }
+                return [.settings(page)]
+            }
+            if item["action"] as? String == "undo-placement" {
+                guard !guarded, list.count == 1, item.count == 1 else {
+                    throw VNCUsageError("undo-placement takes one direct local command")
+                }
+                return [.undoPlacement]
+            }
             if item["action"] as? String == "address" {
                 guard !guarded, list.count == 1 else { throw VNCUsageError("address takes one direct local command") }
                 if item.count == 1 { return [.address(nil, enter: false)] }

@@ -224,6 +224,11 @@ enum ThisMac {
                 throw VNCUsageError("\(browser) is not a browser")
             }
         }
+        let layout = !strict && (parts.count == 2 || parts.count == 4) && parts.enumerated().allSatisfy { index, part in
+            if index.isMultiple(of: 2), case .openApp = part { return true }
+            if !index.isMultiple(of: 2), case .place = part { return true }
+            return false
+        }
         let targeted = parts.count == 2 && {
             guard case .openApp = parts[0] else { return false }
             switch parts[1] {
@@ -280,6 +285,8 @@ enum ThisMac {
         }
 
         tellSiteAtStart()
+        if !checkOnly, parts.first != .undoPlacement { try WindowUndo.clear() }
+        var undo = WindowUndo(front: layout ? frontmost() : expected)
         var playerClick = false
         for (index, part) in parts.enumerated() {
             if index == 0, resumed != nil, pinned, !strict { print("open ok"); continue }
@@ -287,13 +294,20 @@ enum ThisMac {
             inputSent = false
             if pinned { try checkFront() }
             switch part {
+            case .settings(let page):
+                guard let url = page.installedURL, NSWorkspace.shared.open(url) else {
+                    throw VNCTransportError("That System Settings page is not installed or could not be opened")
+                }
+                print("settings \(page.rawValue) ok")
+            case .undoPlacement:
+                try await putBack(WindowUndo.take())
             case .address(let text, let enter):
                 if expected == 0 { expected = frontmost() }
                 try await address(text, enter: enter)
                 print("address ok")
             case .openApp(let name):
                 let lastLocal = !strict && shot == nil && index == parts.count - 1
-                try await open(app: name, announced: name != app, targeted: targeted, lastLocal: lastLocal)
+                try await open(app: name, announced: name != app, targeted: targeted || layout, lastLocal: lastLocal)
             case .openURL(let url, let browser):
                 let sure = try await open(url: url, in: browser)
                 if let soundedApp { sayHeard("opened", soundedApp.app.name) }
@@ -336,7 +350,8 @@ enum ThisMac {
                 }
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }
-                try await place(to)
+                if undo.front == 0 { undo = WindowUndo(front: expected) }
+                try await place(to, undo: &undo, remember: !strict && (layout || parts.count == 1))
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
                 if let lone, let target = ProcessInfo.processInfo.environment["WRANGLE_VOICE_WINDOW"] {
@@ -560,7 +575,7 @@ enum ThisMac {
     }
 
     /// Moves and sizes the front app's window. Nothing is typed or clicked.
-    private static func place(_ to: Placement) async throws {
+    private static func place(_ to: Placement, undo: inout WindowUndo, remember: Bool) async throws {
         precondition(!checkOnly, "--check-only never sends")
         try checkFront()
         let owner = name(of: expected)
@@ -584,13 +599,23 @@ enum ThisMac {
         }
         guard let window = focused else { throw VNCTransportError("\(owner) has no window to move") }
         let key = key(of: window, in: program)
+        func record(_ before: CGRect?, _ after: CGRect?, special: String? = nil) throws {
+            guard remember, let before, let after, key != program, let number = key.split(separator: " ").last.flatMap({ Int($0) }) else { return }
+            undo.moves.append(.init(pid: expected, number: number, before: before, after: after, special: special))
+            try undo.save()
+        }
         let full = attribute(window, "AXFullScreen") as? Bool == true
         if to.name == "exit-fullscreen", !full { throw VNCTransportError("the window is not full screen") }
         if to.name == "fullscreen" || to.name == "exit-fullscreen" {
             let value: CFBoolean = full ? kCFBooleanFalse : kCFBooleanTrue
-            let before = full ? nil : frame(of: window)
+            let original = frame(of: window)
+            let before = full ? nil : original
             guard AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, value) == .success
             else { throw VNCTransportError("\(owner)'s window has no full screen") }
+            if remember {
+                try await pause(0.8)
+                try record(original, frame(of: window), special: full ? "exit-fullscreen" : "fullscreen")
+            }
             // macOS may put the window somewhere else when it leaves full screen; "restore" then goes back.
             if let before {
                 frames[key] = before
@@ -602,6 +627,7 @@ enum ThisMac {
             let before = frame(of: window)
             guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success
             else { throw VNCTransportError("\(owner) would not minimize its window") }
+            try record(before, before, special: "minimize")
             frames[away] = before
             WindowFrames.save(frames, keeping: away)
             return print("window \(to.name) ok")
@@ -631,15 +657,15 @@ enum ThisMac {
         set(window, size: target.size)
         set(window, position: target.origin)
         set(window, size: target.size)
-        try await pause(0.2)
-        var now = CGRect(origin: point(window, kAXPositionAttribute) ?? origin, size: extent(window) ?? size)
+        if frame(of: window) != target { try await pause(0.2) }
+        guard var now = frame(of: window) else { throw VNCTransportError("Could not verify \(owner)'s window") }
         // An app may keep its window larger than asked: then it is moved back onto the screen it was sent to.
         if to.name != "restore", now.width > target.width || now.height > target.height,
            let area = areas.first(where: { $0.contains(CGPoint(x: target.midX, y: target.midY)) }) {
             let fitted = Placement.inside(now, areas: [area])
             if fitted != now {
                 set(window, position: fitted.origin)
-                now.origin = fitted.origin
+                now = frame(of: window) ?? now
             }
         }
         guard now != before || Placement.near(before, target) else {
@@ -651,7 +677,55 @@ enum ThisMac {
             frames[away] = nil
             WindowFrames.save(frames, keeping: key)
         }
+        if to.name != "restore" { try record(before, now) }
         print("window \(to.name) ok" + (Placement.near(now, target) ? "" : ", but \(owner) did not take all of it"))
+    }
+
+    /// Never pick the focused window as a substitute. Both the window server and AX must agree uniquely.
+    private static func putBack(_ undo: WindowUndo) async throws {
+        var restored = 0
+        for move in undo.moves.reversed() {
+            let owner = name(of: move.pid)
+            let stack = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
+            let candidates = stack.filter {
+                $0[kCGWindowOwnerPID as String] as? pid_t == move.pid && $0[kCGWindowLayer as String] as? Int == 0 &&
+                    WindowFrames.same(bounds(of: $0), move.after)
+            }
+            let app = AXUIElementCreateApplication(move.pid)
+            guard candidates.count == 1, let number = candidates.first?[kCGWindowNumber as String] as? Int,
+                  let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else {
+                print("Skipped \(owner): window missing, moved or ambiguous")
+                continue
+            }
+            let matches = windows.filter { frame(of: $0) == move.after }
+            guard matches.count == 1, let window = matches.first, let current = frame(of: window),
+                  move.matches(pid: move.pid, number: number, frame: current),
+                  (attribute(window, kAXMinimizedAttribute) as? Bool == true) == (move.special == "minimize"),
+                  (attribute(window, "AXFullScreen") as? Bool == true) == (move.special == "fullscreen") else {
+                print("Skipped \(owner): window changed")
+                continue
+            }
+            if let special = move.special {
+                let key = special == "minimize" ? kAXMinimizedAttribute : "AXFullScreen"
+                let value: CFBoolean = special == "exit-fullscreen" ? kCFBooleanTrue : kCFBooleanFalse
+                guard AXUIElementSetAttributeValue(window, key as CFString, value) == .success else { continue }
+                if special != "minimize" { try await pause(0.8) }
+            }
+            if move.special != "exit-fullscreen" {
+                set(window, size: move.before.size)
+                set(window, position: move.before.origin)
+                set(window, size: move.before.size)
+            }
+            if frame(of: window) != move.before { try await pause(0.2) }
+            if frame(of: window).map({ Placement.near($0, move.before) }) == true { restored += 1 }
+            else { print("\(owner) would not take its original frame") }
+        }
+        if let app = NSRunningApplication(processIdentifier: undo.front), let date = app.launchDate, date <= undo.started {
+            if !app.activate(options: []) { print("Could not bring the original app forward") }
+        } else {
+            print("The original app is no longer available")
+        }
+        print(restored == undo.moves.count ? "restore ok" : "Restored \(restored) of \(undo.moves.count) windows; others changed or refused")
     }
 
     /// The window a sheet hangs on, for the sheet that has the keyboard; nil for what is no window, such as Finder's desktop.

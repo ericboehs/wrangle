@@ -7,6 +7,20 @@ final class WindowFramesTests: XCTestCase {
     private let one = CGRect(x: 0, y: 30, width: 800, height: 886)
     private let two = CGRect(x: 100, y: 100, width: 700, height: 500)
 
+    func testUndoNeedsTheSameWindowAndExactFinalFrame() {
+        let move = WindowUndo.Move(pid: 12, number: 9, before: one, after: two)
+        XCTAssertTrue(move.matches(pid: 12, number: 9, frame: two))
+        XCTAssertFalse(move.matches(pid: 12, number: 8, frame: two))
+        XCTAssertFalse(move.matches(pid: 12, number: 9, frame: two.offsetBy(dx: 1, dy: 0)))
+    }
+
+    func testOnlyOneKnownSettingsPageAndNeverFromTheAgent() throws {
+        let page = #"[{"action":"settings","to":"display"}]"#
+        XCTAssertEqual(try LocalBatch.parse(page), [.settings(.display)])
+        XCTAssertThrowsError(try LocalBatch.parse(page, guarded: true))
+        XCTAssertThrowsError(try LocalBatch.parse(page.replacingOccurrences(of: "display", with: "other")))
+    }
+
     func testRestoreBringsBackTheWindowMinimizedLast() {
         XCTAssertEqual(WindowFrames.toBringBack([one, two], lastAway: two, placed: true), 1)
         XCTAssertEqual(WindowFrames.toBringBack([nil, one], lastAway: one.offsetBy(dx: 1, dy: 0), placed: true), 1)

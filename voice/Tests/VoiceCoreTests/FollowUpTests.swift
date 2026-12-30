@@ -75,11 +75,11 @@ import Testing
 @Test func correctionsInsideRequestsCancelTheStep() {
     for text in ["please don't send it", "please don't click that", "just don't open it", "cancel everything",
                  "that's wrong", "never mind", "nah", "abort", "quit", "should not", "I said no", "open Leaf, never mind",
-                 "open Leaf nope", "scroll down nah", "please do not", "pause never", "please dont", "please undo",
+                 "please aboard", "aboard", "open Leaf nope", "scroll down nah", "please do not", "pause never", "please dont", "please undo",
                  "click Leaf cancel", "open Leaf forget it", "click Leaf nevermind", "scroll down instead", "open Leaf I meant"] {
         #expect(FollowUp(text) == .correction, "\(text)")
     }
-    for text in ["click No", "click Cancel", "pause that"] {
+    for text in ["click No", "click Cancel", "pause that", "click Welcome Aboard"] {
         #expect(FollowUp(text) == .local)
     }
 }

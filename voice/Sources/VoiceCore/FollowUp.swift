@@ -23,6 +23,9 @@ public enum FollowUp: Equatable, Sendable {
         let words = Heard.words(text).replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
         if Session.isYes(words) || Session.stops(words) || Session.holdsAgent(words) || words == "continue" {
             self = .control
+        } else if words.wholeMatch(of: /(?:please )?aboard/) != nil {
+            // A short “abort” can sound like “aboard”. Don't match it inside a label.
+            self = .correction
         } else if words.wholeMatch(of: /click (?:no|cancel)/) != nil {
             self = .local
         } else if words.contains(/^(?:actually|sorry|wait|but|start over|go back|the other one)\b|\b(?:no|nope|nah|not|never|don t|dont|do not|wrong|cancel|abort|quit|undo|never ?mind|forget it|instead|i meant)\b/) {

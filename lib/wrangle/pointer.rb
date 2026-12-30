@@ -43,7 +43,9 @@ module Wrangle
 
     # For a request on this Mac (`wrangle do`, the voice agent), whose clicks and keys this-mac sends. When the
     # overlay had to be started, this-mac's first event waits a moment for it.
-    def show_here(env: ENV, process: Process)
+    def show_here(steps: nil, env: ENV, process: Process)
+      return if steps&.all? { %w[open place settings].include?(_1["action"]) }
+
       env["WRANGLE_OVERLAY_STARTING"] = "1" if autostart(env:, process:)
     end
 

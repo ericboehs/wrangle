@@ -70,6 +70,17 @@ class PointerAutostartTest < Minitest::Test
     ENV.replace(before)
   end
 
+  def test_opening_and_placing_have_nothing_to_draw
+    steps = [{ "action" => "open" }, { "action" => "place" }]
+    Wrangle::Pointer.show_here(steps:, env: @env, process: self)
+    Wrangle::Pointer.show_here(steps: [{ "action" => "settings" }], env: @env, process: self)
+    assert_empty @children
+
+    steps << { "action" => "key" }
+    Wrangle::Pointer.show_here(steps:, env: @env, process: self)
+    assert_equal 1, @children.size
+  end
+
   # this-mac waits for an overlay only when this very request started it.
   def test_a_request_says_whether_it_started_the_overlay
     Wrangle::Pointer.show_here(env: @env, process: self)

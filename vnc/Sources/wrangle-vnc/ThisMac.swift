@@ -286,7 +286,7 @@ enum ThisMac {
 
         tellSiteAtStart()
         if !checkOnly, parts.first != .undoPlacement { try WindowUndo.clear() }
-        var undo = WindowUndo(front: layout ? frontmost() : expected)
+        var undo = windowUndo(layout ? frontmost() : expected)
         var playerClick = false
         for (index, part) in parts.enumerated() {
             if index == 0, resumed != nil, pinned, !strict { print("open ok"); continue }
@@ -350,7 +350,7 @@ enum ThisMac {
                 }
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }
-                if undo.front == 0 { undo = WindowUndo(front: expected) }
+                if undo.front == 0 { undo = windowUndo(expected) }
                 try await place(to, undo: &undo, remember: !strict && (layout || parts.count == 1))
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
@@ -682,6 +682,10 @@ enum ThisMac {
     }
 
     /// Never pick the focused window as a substitute. Both the window server and AX must agree uniquely.
+    private static func windowUndo(_ pid: pid_t) -> WindowUndo {
+        WindowUndo(front: pid, bundle: pid > 0 ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier : nil)
+    }
+
     private static func putBack(_ undo: WindowUndo) async throws {
         var restored = 0
         for move in undo.moves.reversed() {
@@ -720,7 +724,8 @@ enum ThisMac {
             if frame(of: window).map({ Placement.near($0, move.before) }) == true { restored += 1 }
             else { print("\(owner) would not take its original frame") }
         }
-        if let app = NSRunningApplication(processIdentifier: undo.front), let date = app.launchDate, date <= undo.started {
+        if let app = NSRunningApplication(processIdentifier: undo.front),
+           undo.sameFront(bundle: app.bundleIdentifier, launched: app.launchDate) {
             if !app.activate(options: []) { print("Could not bring the original app forward") }
         } else {
             print("The original app is no longer available")

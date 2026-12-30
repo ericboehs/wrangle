@@ -23,9 +23,19 @@ public struct WindowUndo: Codable {
     public let started: Date
     public var moves: [Move] = []
 
-    public init(front: Int32) {
+    private let bundle: String?
+
+    public init(front: Int32, bundle: String? = nil) {
         self.front = front
+        self.bundle = bundle
         started = Date()
+    }
+
+    /// Called only after resolving the saved PID. Finder started at login can have no launch date.
+    public func sameFront(bundle current: String?, launched: Date?) -> Bool {
+        guard bundle == nil || bundle == current else { return false }
+        if let launched { return launched <= started }
+        return bundle == "com.apple.finder"
     }
 
     private static var file: URL { WindowFrames.file.deletingLastPathComponent().appendingPathComponent("window-undo.json") }

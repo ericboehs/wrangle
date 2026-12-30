@@ -14,6 +14,14 @@ final class WindowFramesTests: XCTestCase {
         XCTAssertFalse(move.matches(pid: 12, number: 9, frame: two.offsetBy(dx: 1, dy: 0)))
     }
 
+    func testFinderCanLackALaunchDateAtLogin() {
+        let undo = WindowUndo(front: 20, bundle: "com.apple.finder")
+        XCTAssertTrue(undo.sameFront(bundle: "com.apple.finder", launched: nil))
+        XCTAssertFalse(undo.sameFront(bundle: "other", launched: nil))
+        XCTAssertFalse(undo.sameFront(bundle: "com.apple.finder", launched: .distantFuture))
+        XCTAssertFalse(WindowUndo(front: 20).sameFront(bundle: "com.apple.finder", launched: nil))
+    }
+
     func testPreparedClickInvalidatesUndoBeforeSendingInput() throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/wrangle-vnc/ThisMac.swift")

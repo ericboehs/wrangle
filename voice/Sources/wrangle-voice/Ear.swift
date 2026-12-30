@@ -18,6 +18,9 @@ final class Ear {
     var sentence: (Heard) async -> Void = { _ in }
     /// The words said before a pause that may be the end. The sentence is not over: only for planning.
     var paused: (String) -> Void = { _ in }
+    var hint: (String?) -> Void = { _ in }
+    private var scouting: Task<Void, Never>?
+    private var ready: (() -> Void)?
     var pauseTrace: (String) -> Void = { _ in }
     /// It was not the end, or what was said is dropped: whatever was planned from those words is void.
     var resumed: () -> Void = {}
@@ -230,8 +233,8 @@ final class Ear {
         let source = begin()
         current = 0
         feeding = Task {
-            let step = Duration.seconds(Double(Sentences.chunk) / Double(Sentences.rate))
-            let quiet = [Float](repeating: 0, count: Sentences.chunk)
+            let step = Duration.seconds(Double(Sentences.frame) / Double(Sentences.rate))
+            let quiet = [Float](repeating: 0, count: Sentences.frame)
             func push(_ chunk: [Float]) async -> Bool {
                 source.yield((chunk, .now, 0))
                 try? await Task.sleep(for: step)
@@ -252,7 +255,7 @@ final class Ear {
                     let samples = audio[path] ?? []
                     var index = 0
                     while index < samples.count {
-                        let end = min(index + Sentences.chunk, samples.count)
+                        let end = min(index + Sentences.frame, samples.count)
                         guard await push(Array(samples[index..<end])) else { return }
                         index = end
                     }
@@ -268,7 +271,7 @@ final class Ear {
                 }
             }
             // Enough quiet to end the last sentence.
-            for _ in 0..<12 { guard await push(quiet) else { return } }
+            for _ in 0..<(12 * Sentences.chunk / Sentences.frame) { guard await push(quiet) else { return } }
         }
     }
 
@@ -290,6 +293,8 @@ final class Ear {
         dropped()
         follow = nil
         sentences.reset()
+        cancelScout()
+        ready = nil
         transcribing?.cancel(); guessing?.cancel()
         transcribing = nil; guessing = nil
         early.drop()
@@ -317,7 +322,7 @@ final class Ear {
     private func begin() -> AsyncStream<Mic.Chunk>.Continuation {
         stop()
         Self.warm()
-        let (stream, source) = AsyncStream.makeStream(of: Mic.Chunk.self, bufferingPolicy: .bufferingNewest(16_000 * 70 / 1024))
+        let (stream, source) = AsyncStream.makeStream(of: Mic.Chunk.self, bufferingPolicy: .bufferingNewest(Sentences.rate * 70 / Sentences.frame))
         self.source = source
         listening = Task { [weak self] in
             let vad: VadManager
@@ -347,6 +352,8 @@ final class Ear {
                         // Even the filter's last partial frame must not cross a gap (e.g. sleep).
                         playback.listen(false)
                         updatePlayback()
+                        self.cancelScout()
+                        self.goesOn()
                         if sentences.speaking { await self.lostSentence() }
                     }
                     self.speaking = false
@@ -363,12 +370,22 @@ final class Ear {
                 let audio = await playback.process(samples, at: at)
                 guard generation == self.generation, !Task.isCancelled else { continue }
                 pending.append(audio)
+                switch sentences.watch(audio.transcription) {
+                case .start:
+                    if detector.keep, pause == nil, waiting == 0, follow == nil, Hearing.shared.hearsAhead {
+                        self.scout(sentences.sofar + pending.transcription)
+                    }
+                case .sound:
+                    self.cancelScout()
+                    self.goesOn()
+                case nil: break
+                }
                 while pending.detector.count >= Sentences.chunk {
                     let (strong, speech, ratios) = pending.take(Sentences.chunk)
                     let chunkAt = pendingAt
                     pendingAt = chunkAt + .seconds(Double(Sentences.chunk) / Double(Sentences.rate))
                     guard let probability = try? await detector.detect(strong, speech, ratios, speaking: sentences.speaking)
-                    else { continue }
+                    else { self.cancelScout(); self.goesOn(); continue }
                     // Muted, stopped or reopened while the detector ran.
                     guard generation == self.generation, !Task.isCancelled else { break }
                     let keep = detector.keep
@@ -381,11 +398,13 @@ final class Ear {
                             self.speaking = true
                             self.started()
                         case let .paused(samples):
+                            scouting?.cancel(); scouting = nil
                             pauseEnd = pendingAt
                             if keep { self.hearAhead(samples) }
-                        case .resumed: self.goesOn()
+                        case .resumed: self.cancelScout(); self.goesOn()
                         case let .ended(samples, started, speech, ended):
                             self.speaking = false
+                            self.cancelScout()
                             self.transcribe(keep ? samples : [], ended: self.pause) { Heard($0, started: started, speech: speech, ended: ended) }
                         }
                     }
@@ -394,6 +413,10 @@ final class Ear {
                         lastGuess = .now
                         self.guess(sentences.sofar)
                     }
+                }
+                if sentences.settled, let work = ready {
+                    ready = nil
+                    work()
                 }
             }
         }
@@ -420,6 +443,24 @@ final class Ear {
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
+    /// The shorter sample is never a transcript. It can only prime a local dry run.
+    private func scout(_ samples: [Float]) {
+        guessing?.cancel()
+        cancelScout()
+        pauseTrace("level recognition started")
+        scouting = Task { [weak self] in
+            guard let self, let text = await recognize(samples), !Task.isCancelled else { return }
+            pauseTrace("level recognition finished")
+            hint(text)
+        }
+    }
+
+    private func cancelScout() {
+        scouting?.cancel()
+        scouting = nil
+        hint(nil)
+    }
+
     /// The words before a pause, while it lasts. Not behind another sentence, which goes first.
     private func hearAhead(_ samples: [Float]) {
         guard waiting == 0, Hearing.shared.hearsAhead else { return }
@@ -436,9 +477,15 @@ final class Ear {
         }
     }
 
+    /// Recheck the request and front app at the audio boundary, not on a wall-clock timer.
+    func whenSettled(_ work: @escaping () -> Void) {
+        guard pause != nil else { return }
+        if sentences.settled { work() } else { ready = work }
+    }
+
     /// Called by the matching dry run only. A resumed sentence cancels the dry run.
     func shorten(_ text: String) -> Bool {
-        guard let pause, waiting == 0, !muted,
+        guard let pause, waiting == 0, !muted, sentences.settled,
               case let .ended(samples, started, speech, ended) = sentences.finishPause() else { return false }
         speaking = false
         transcribe(samples, ended: pause) { Heard($0, started: started, speech: speech, ended: ended) }
@@ -451,6 +498,7 @@ final class Ear {
     private func goesOn() {
         guard pause != nil else { return }
         pause = nil
+        ready = nil
         early.drop()
         resumed()
     }
@@ -459,6 +507,7 @@ final class Ear {
     /// since that one, so the words before it are the sentence's.
     private func transcribe(_ samples: [Float], ended pause: Int?, _ heard: @escaping (String) -> Heard) {
         self.pause = nil
+        ready = nil
         guessing?.cancel()
         let previous = transcribing
         let prior = follow
@@ -493,7 +542,7 @@ final class Ear {
     /// The live text while someone speaks: Parakeet on what was said so far, at most one guess at a time, and
     /// none while a whole sentence waits for the recognizer.
     private func guess(_ samples: [Float]) {
-        guard guessing == nil, waiting == 0, pause == nil else { return }
+        guard guessing == nil, scouting == nil, waiting == 0, pause == nil else { return }
         let generation = generation
         guessing = Task { [weak self] in
             defer { if self?.generation == generation { self?.guessing = nil } }

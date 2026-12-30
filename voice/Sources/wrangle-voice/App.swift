@@ -52,6 +52,7 @@ final class App: NSObject {
     let jobs = Jobs()
     /// The steps for what was said before a pause, in case it was the end. Nothing is sent for them.
     let planned = Ahead<PlanKey, Previewed>()
+    private let hinted = Ahead<PlanKey, Previewed>()
     private let thinkAhead: Bool
     private var thinking: PlanKey?
     private var attempts = 0
@@ -361,6 +362,10 @@ final class App: NSObject {
         }
         ear.sentence = { [weak self] heard in await self?.hear(heard) }
         ear.pauseTrace = { [weak self] stage in self?.trace("pause \(stage)") }
+        ear.hint = { [weak self] text in
+            guard let self, let text else { self?.hinted.drop(); return }
+            plan(ahead: text, hint: true)
+        }
         ear.paused = { [weak self] text in self?.plan(ahead: text) }
         ear.resumed = { [weak self] in
             self?.planned.drop()
@@ -935,45 +940,58 @@ final class App: NSObject {
 
     /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
-    private func plan(ahead text: String) {
+    private func plan(ahead text: String, hint: Bool = false) {
         let complete = Plan.complete(text)
         let origin = utterances.last?.origin
         let early = opening?.opened == true ? opening : nil
         guard let request = session.request(in: text), let front = early?.original ?? NSWorkspace.shared.frontmostApplication,
               let app = front.localizedName, !app.isEmpty else {
             trace("short pause declined: missing request or front")
-            return planned.drop()
+            return hint ? hinted.drop() : planned.drop()
         }
         let key = PlanKey(request: request, app: app, bundle: front.bundleIdentifier ?? "", process: front.processIdentifier)
-        planned.begin(key) { [weak self] in
+        (hint ? hinted : planned).begin(key) { [weak self] in
             guard let self else { return nil }
-            trace("pause dry run started")
-            guard let child = try? await runner.ready(["do"] + preview(request, app), voiceEnvironment),
-                  let (output, status) = try? await Self.finish(child) else {
-                trace("short pause declined: no preview")
-                return nil
+            let result: Previewed
+            if !hint, let known = await hinted.take(key) {
+                result = known
+                trace("pause dry run reused")
+            } else {
+                guard !Task.isCancelled else { return nil }
+                trace("pause dry run started")
+                guard let child = try? await runner.ready(["do"] + preview(request, app), voiceEnvironment),
+                      let (output, status) = try? await Self.finish(child) else {
+                    trace("short pause declined: no preview")
+                    return nil
+                }
+                trace("pause dry run finished")
+                result = Previewed(output: output, status: status)
             }
-            trace("pause dry run finished")
-            if let reason = earlyDecline { trace("short pause declined: \(reason)") }
-            else if status == 0, complete, !Task.isCancelled, early == nil, front.isActive,
-               session.request(in: text) == request, case let .success(saved)? = kept,
-               Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
-               let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
-               plan.shortPause, plan.namedDestination.map({ name in
-                   guard let url = EarlyOpen.installed(name), let bundle = Bundle(url: url)?.bundleIdentifier else { return false }
-                   return runner.seal.destinations?.allows(name, bundle: bundle) == true
-               }) ?? true {
-                if ear.shorten(text) { trace("short pause taken") }
-                else { trace("short pause declined: no longer quiet or ready") }
-            } else if early != nil { trace("short pause declined: already opened") }
-            else if status != 0 { trace("short pause declined: no local plan") }
-            else if !complete { trace("short pause declined: punctuation") }
-            else if Task.isCancelled || !front.isActive { trace("short pause declined: context changed") }
-            else { trace("short pause declined: ineligible plan or saved command") }
+            guard !hint, !Task.isCancelled else { return result }
+            let (output, status) = (result.output, result.status)
+            ear.whenSettled { [weak self] in
+                guard let self else { return }
+                if let reason = earlyDecline { trace("short pause declined: \(reason)") }
+                else if status == 0, complete, !Task.isCancelled, early == nil, front.isActive,
+                   session.request(in: text) == request, case let .success(saved)? = kept,
+                   Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
+                   let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
+                   plan.shortPause, plan.namedDestination.map({ name in
+                       guard let url = EarlyOpen.installed(name), let bundle = Bundle(url: url)?.bundleIdentifier else { return false }
+                       return runner.seal.destinations?.allows(name, bundle: bundle) == true
+                   }) ?? true {
+                    if ear.shorten(text) { trace("short pause taken") }
+                    else { trace("short pause declined: no longer quiet or ready") }
+                } else if early != nil { trace("short pause declined: already opened") }
+                else if status != 0 { trace("short pause declined: no local plan") }
+                else if !complete { trace("short pause declined: punctuation") }
+                else if Task.isCancelled || !front.isActive { trace("short pause declined: context changed") }
+                else { trace("short pause declined: ineligible plan or saved command") }
+            }
             if status == 2, early == nil, !Task.isCancelled, session.request(in: text) == request {
                 if let source = await origin?.value, !Task.isCancelled { think(request, app: app, key: key, route: AgentRoute([source])) }
             }
-            return Previewed(output: output, status: status)
+            return result
         }
     }
 

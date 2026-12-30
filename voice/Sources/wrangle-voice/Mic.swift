@@ -293,13 +293,13 @@ final class Capture: @unchecked Sendable {
         }
     }
 
-    /// Passed on every 64 ms, or sooner when some sound is missing in between, so each piece has its right time.
+    /// Passed on every 32 ms, or sooner when some sound is missing in between, so each piece has its right time.
     private func add(_ samples: UnsafeBufferPointer<Float>, _ at: ContinuousClock.Instant) {
         let due = pendingAt + .seconds(Double(pending.count) / format.sampleRate)
         if !pending.isEmpty, at - due > .milliseconds(30) || due - at > .milliseconds(30) { flush() }
         if pending.isEmpty { pendingAt = at }
         pending += samples
-        if unit == nil || Double(pending.count) >= format.sampleRate * 0.064 { flush() }
+        if unit == nil || Double(pending.count) >= format.sampleRate * 0.032 { flush() }
     }
 
     private func flush() {

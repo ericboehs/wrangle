@@ -501,7 +501,7 @@ class AgentSessionTest < Minitest::Test
     assert_equal({ "said" => "type hello", "pins" => [%w[Mail com.apple.mail]], "selected" => nil, "pending" => nil,
                    "approved" => nil, "asks" => true, "held" => false, "menu" => false, "unproven" => nil,
                    "playback_pending" => false, "searches" => 0, "last_all" => nil, "cleared" => nil,
-                   "granted" => [], "replay" => false }, given)
+                   "granted" => [], "terminal" => nil, "recovery" => nil, "replay" => false }, given)
   end
 
   # He clicked another window and spoke on: that is where he means now. With nothing said it stays out of bounds.

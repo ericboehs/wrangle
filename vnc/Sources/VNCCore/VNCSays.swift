@@ -78,9 +78,7 @@ public enum VNCSays {
         let wanted = normalize(query)
         guard !wanted.isEmpty else { return [] }
         let tokens = wanted.split(separator: " ").map(String.init)
-        let literal = matches(tokens, in: lines, fold: false)
-        guard literal.isEmpty, hasNumber(tokens) else { return literal }
-        return matches(tokens.map(digit), in: lines, fold: true)
+        return matches(tokens, in: lines, fold: false)
     }
 
     private static func matches(_ queryTokens: [String], in lines: [OCRLine], fold: Bool) -> [VNCSaysMatch] {
@@ -155,7 +153,14 @@ public enum VNCSays {
         let found = matches(query: query, in: lines) + wrapped(query: query, in: lines)
         if !found.isEmpty { return ordered(found) }
         let (plain, bare) = (TextSelection.bare(query), lines.map(TextSelection.bare))
-        return ordered(matches(query: plain, in: bare) + wrapped(query: plain, in: bare))
+        let literal = matches(query: plain, in: bare) + wrapped(query: plain, in: bare)
+        if !literal.isEmpty { return ordered(literal) }
+        let tokens = normalize(plain).split(separator: " ").map(String.init)
+        guard hasNumber(tokens) else { return [] }
+        let folded = matches(tokens.map(digit), in: bare, fold: true)
+        // Never turn an ambiguous click into a unique one by dropping just the unsafe label.
+        guard !folded.contains(where: { NamedTree.unsaid(query, in: [$0.text], strict: false) != nil }) else { return [] }
+        return ordered(folded)
     }
 
     /// A list can draw a timestamp and a preview in separate boxes. Count the pair alongside all ordinary

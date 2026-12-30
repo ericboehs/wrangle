@@ -30,6 +30,19 @@ final class VNCSaysTests: XCTestCase {
         XCTAssertEqual(VNCSays.places(query: "twenty leaves", in: [digit, digit]).count, 2)
     }
 
+    func testFoldedNumbersOnlyForSafeClicksAfterLiteralPunctuation() {
+        func label(_ text: String, _ y: Int = 1) -> OCRLine {
+            line(text, x: 1, y: y, w: 160, h: 20)
+        }
+        let danger = label("Delete 1 item")
+        XCTAssertTrue(VNCSays.places(query: "one", in: [danger]).isEmpty)
+        XCTAssertTrue(VNCSays.places(query: "one", in: [danger, label("1 note", 31)]).isEmpty)
+        XCTAssertEqual(VNCSays.places(query: "one", in: [label("One."), label("1", 31)]).map(\.y), [1])
+        let note = label("1 new note")
+        XCTAssertEqual(VNCSays.places(query: "one new note", in: [note]).map(\.text), [note.text])
+        XCTAssertTrue(VNCSays.matches(query: "one new note", in: [note]).isEmpty)
+    }
+
     func testExactLineMatchesWholeLine() {
         let target = sortLine(x: 100, y: 50)
         let matches = VNCSays.matches(query: "Sort Ascending", in: [target])

@@ -1097,7 +1097,7 @@ final class App: NSObject {
                    session.request(in: text) == request, case let .success(saved)? = kept,
                    Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
                    let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
-                   plan.shortPause, plan.namedDestination.map({ name in
+                   plan.shortPause || plan.shortScroll(text), plan.namedDestination.map({ name in
                        guard let url = EarlyOpen.installed(name), let bundle = Bundle(url: url)?.bundleIdentifier else { return false }
                        return runner.seal.destinations?.allows(name, bundle: bundle) == true
                    }) ?? true {

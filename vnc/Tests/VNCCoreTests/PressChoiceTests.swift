@@ -35,6 +35,7 @@ private final class World: PressWorld {
     /// What happens while the first picture is awaited.
     var meanwhile: () -> Void = {}
     var pictureChanges = false
+    var pictureTime = 0.0
     /// Where the screen's text has the words, how often that was asked, and what happens while it is read.
     var written: [Written]? = []
     var reading: () -> Void = {}
@@ -82,7 +83,10 @@ private final class World: PressWorld {
     func press(_ element: Item) -> PressAnswer { presses += 1; pressed.append(element); works(); return answer }
     func select(_ row: Item, in table: Item) -> PressAnswer { selections += 1; works(); return answer }
     func state(of element: Item, _ query: String) -> [NamedNode] { [element.node] + windows[0].children.map(\.node) }
-    func pictureChanged(at point: CGPoint) async -> Bool { pictureChanges }
+    func pictureChanged(at point: CGPoint) async -> Bool {
+        clock += pictureTime
+        return pictureChanges
+    }
     func title() -> String? { heading }
     func look(outside box: CGRect) async -> (outside: Bool, still: Bool) {
         defer { last = drawing }
@@ -124,6 +128,16 @@ final class PressChoiceTests: XCTestCase {
 
     private func sidebar(_ rows: [Item]) -> Item {
         Item("AXScrollArea", in: at(10, 10, 200, 300), holds: [Item("AXOutline", ["Sidebar"], in: at(10, 10, 200, 300), holds: rows)])
+    }
+
+    func testProofPollCountsTimeSpentTakingThePicture() async throws {
+        let world = World([rose()])
+        world.pictureTime = 0.03
+        world.later = [(0.045, { world.pictureChanges = true })]
+        let outcome = try await press(world)
+        XCTAssertEqual(outcome, .pressed(remark: nil, sounded: nil))
+        XCTAssertEqual(world.presses, 1)
+        XCTAssertEqual(world.clock, 0.08, accuracy: 0.001)
     }
 
     // MARK: By sound

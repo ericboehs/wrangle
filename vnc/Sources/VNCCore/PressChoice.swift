@@ -593,9 +593,12 @@ public enum DirectPress {
                 { if world.state(of: element, query) != before { true } else { await world.pictureChanged(at: point) } }
             }
             let deadline = world.clock + (table == nil ? patience : settling)
+            var poll = world.clock
             var proof = await worked()
             while !proof, world.clock < deadline {
-                try await world.pause(interval)
+                // Space the starts of checks, not the end of a screenshot and the next check.
+                try await world.pause(max(0, interval - (world.clock - poll)))
+                poll = world.clock
                 proof = await worked()
             }
             done("proof")

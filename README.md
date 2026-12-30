@@ -977,9 +977,8 @@ or answer appears. A changed request discards the preview. Use `--no-think-ahead
 With Parakeet, an exactly named app, whole website address, personal link or settings page can open during a pause
 while Wrangle keeps listening; a correction can leave the first app or tab open.
 Use `wrangle voice --no-early-open` to disable both early opening and the shorter pause.
-Short, low-risk local commands such as “scroll down” and “open Notes” can finish after one quiet
-chunk instead of three. If you continue within the old pause, “in Mail” scrolls there too (the first
-scroll isn't undone), and “a little more” adds a small scroll. After an opening, “and write hello”
+A plain scroll such as “scroll down”, “scroll up a bit” or “scroll to the bottom” can finish after
+832 ms of quiet when the recognized words and local plan agree. Clicks still wait for the full pause. After an opening, “and write hello”
 continues in that app. If the agent is needed, it gets the whole request with the opening marked done.
 Model rules apply first to where you started speaking, then to the opened app. Conflicting rules stop the request.
 

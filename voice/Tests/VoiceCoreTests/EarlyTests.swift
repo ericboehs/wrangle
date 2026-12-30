@@ -207,6 +207,23 @@ import Testing
     #expect(rules.allows("Other", bundle: "org.other"))
 }
 
+@Test func shortScrollNeedsTheSameWholeCommandAndOneMatchingStep() throws {
+    func short(_ heard: String, _ request: String, _ batch: String) throws -> Bool {
+        try Plan(request: request, batch: batch, app: "Atlas", bundle: "org.atlas").shortScroll(heard)
+    }
+    let down = #"[{"action":"wheel","to":"down"}]"#
+    #expect(try short("Scroll down.", "Scroll down", down))
+    #expect(try short("Scroll up", "scroll up", #"[{"action":"wheel","to":"up"}]"#))
+    #expect(try short("Scroll down a bit.", "scroll down a bit", #"[{"action":"wheel","to":"down","by":0.2}]"#))
+    #expect(try short("Scroll to the bottom.", "scroll to the bottom", #"[{"action":"wheel","to":"bottom"}]"#))
+    for heard in ["Don't scroll down", "Scroll down, no, up", "Scroll down and click Rose", "Scroll down?", "Scroll down in Atlas"] {
+        #expect(try !short(heard, "scroll down", down))
+    }
+    #expect(try !short("Scroll up", "scroll up", down))
+    #expect(try !short("Scroll down a bit", "scroll down a bit", down))
+    #expect(try !short("Scroll down", "scroll down", #"[{"action":"wheel","to":"down"},{"action":"click","says":"Rose"}]"#))
+}
+
 @Test func onlyShortCompletePlans() throws {
     func quick(_ words: String, _ step: String) throws -> Bool {
         try Plan(request: words, batch: "[\(step)]", app: "Atlas", bundle: "").shortPause

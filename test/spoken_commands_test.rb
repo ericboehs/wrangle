@@ -50,6 +50,33 @@ class SpokenCommandsTest < Minitest::Test
     end
   end
 
+  def test_click_corrections_never_join_two_names
+    ["Click Next. No, Back.", "click Next no Back", "click Next, no, wait", "click Next, no, Back then click Pine",
+     "click Pine! Stop", "click Pine? Actually Oak", "click Pine, sorry",
+     "open Glim and click Pine. No, Back", "click Pine no, Back"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+    end
+    ["No", "No thanks", "Yes or No"].each do |name|
+      assert_equal name, plan("click #{name}").first["says"]
+      assert_equal name, plan("click on #{name}").first["says"]
+    end
+  end
+
+  def test_only_the_final_plain_command_runs
+    assert_equal plan("click Back"), plan("click Next, no, Back")
+    assert_equal plan("click Back"), plan("click Next, no, click Back.")
+    assert_equal plan("scroll up"), plan("scroll down, no, up")
+    assert_equal plan("scroll down"), plan("scroll up, no, scroll down.")
+  end
+
+  def test_taking_a_click_back_names_no_other_control
+    %w[thanks nothing none forget hold okay nevermind undo].each do |word|
+      ["click Next, no, #{word}", "click Next, no, #{word}."].each do |words|
+        assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+      end
+    end
+  end
+
   def test_no_after_a_second_step_is_no_correction
     assert_equal(%w[open click], plan("open Glim and click No").map { _1["action"] })
     assert_equal(%w[open click], plan("open Glim and click No thanks").map { _1["action"] })

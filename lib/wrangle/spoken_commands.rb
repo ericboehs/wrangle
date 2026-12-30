@@ -56,6 +56,29 @@ module Wrangle
       "open #{name}"
     end
 
+    # After "click Next, no, ..." these take the click back or lead elsewhere; none is the control to press instead.
+    NO_CONTROL = /\A(?:actually|sorry|no|not|instead|never|and|then|scroll|on
+      |thanks?|nothing|none|forget|hold|ok|okay|undo|nope|please)\z/ix
+
+    # Resolve only a single, unambiguous replacement before splitting into commands.
+    # In particular, never let a sentence break turn a correction into a label and a key.
+    def self.corrected_action(words)
+      if (scroll = words.match(/\Ascroll (?:up|down)[,.] no, (?:scroll )?(up|down)\.?\z/i))
+        return "scroll #{scroll[1]}"
+      end
+
+      labels = words.split(/\bclick\s+(?:on\s+)?/i).drop(1)
+      correction = /.+?(?:[,.!?]\s*(?:no|wait|stop|actually|sorry)\b|\s+no[,;]?\s+)/i
+      return words unless labels.any? { _1.match?(correction) }
+
+      click = words.match(/\Aclick ([\p{L}\p{N}_-]+), no, (?:click )?([\p{L}\p{N}_-]+)\.?\z/i)
+      raise Instant::NotUnderstood unless click&.captures&.none? do |name|
+        name.match?(NO_NAME) || name.match?(NO_CONTROL)
+      end
+
+      "click #{click[2]}"
+    end
+
     attr_reader :warning
 
     def initialize(front, voice)

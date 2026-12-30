@@ -126,6 +126,7 @@ module Wrangle
       # Ruby reads the command line as plain bytes when the shell names no language.
       original = without_lead_in(SpokenCommands.utf8(request).strip)
       if spoken && @here && @mac
+        original = SpokenCommands.corrected_action(original)
         @commands = SpokenCommands.new(@front, @voice)
         direct = @commands.steps(original)
         return direct if direct

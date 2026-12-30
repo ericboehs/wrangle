@@ -9,6 +9,7 @@ require_relative "scroll_phrase"
 require_relative "seek_phrase"
 require_relative "select_phrase"
 require_relative "spoken"
+require_relative "spoken_commands"
 require_relative "tab_phrase"
 require_relative "video_sound"
 
@@ -108,7 +109,8 @@ module Wrangle
 
     # here: on this computer itself, which opens apps and addresses without a launcher or an address bar.
     # front: the app the first step acts in, when it is known, or a callable that finds it out when that matters.
-    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil, watch: nil)
+    def initialize(mac: false, launcher: nil, here: false, linux: false, front: nil, watch: nil, voice: nil)
+      @voice = voice
       @here = here
       @mac = (mac || here) && !linux
       @linux = linux
@@ -117,13 +119,16 @@ module Wrangle
       @launcher = launcher || ("super+space" if mac)
     end
 
-    def steps(request, by_sound: false)
+    def steps(request, by_sound: false, spoken: by_sound)
       # Ruby reads the command line as plain bytes when the shell names no language.
-      request = request.to_s.dup.force_encoding(Encoding::UTF_8)
-      raise NotUnderstood, "the request is not valid UTF-8" unless request.valid_encoding?
+      original = without_lead_in(SpokenCommands.utf8(request).strip)
+      if spoken && @here && @mac
+        direct = SpokenCommands.new(@front, @voice).steps(original)
+        return direct if direct
 
-      original = without_lead_in(request.strip)
-      words = @here && @mac ? named_opening(original) : original
+        original = original.sub(/\A((?:open|go to) .+)\?\z/i, '\1')
+      end
+      words = @here && @mac ? SpokenCommands.named_opening(original) : original
       bar = AddressPhrase.step(words) if @here && @mac
       return [bar] if bar
 
@@ -146,15 +151,6 @@ module Wrangle
       @alone = parts.one?
       @spoken_open = by_sound && @alone
       parts.flat_map { |part| part_steps(part).each { |step| follow(step) } }
-    end
-
-    # A correction can arrive with or without commas from the recognizer.
-    def named_opening(words)
-      correction = /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
-      name = words[correction, 1] or return words
-      raise NotUnderstood if name.match?(/\A(?:stop|wait|cancel|never ?mind|leave it|delete it|send it)\b/i)
-
-      "open #{name}"
     end
 
     # Which app the next step acts in: an address opens in a browser.

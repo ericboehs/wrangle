@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "uri"
 
 module Wrangle
   # A private, session-long snapshot. Bad permissions or a typo must never silently remove a routing constraint.
@@ -35,10 +36,12 @@ module Wrangle
       raise DriverError, ERROR
     end
 
-    attr_reader :model
+    attr_reader :model, :links, :app_aliases
 
     def initialize(config)
-      keys(config, %w[agent])
+      keys(config, %w[agent links app_aliases])
+      @links = named_values(config.fetch("links", {})) { https?(_1) }
+      @app_aliases = named_values(config.fetch("app_aliases", {})) { Instant::APP.match?(_1) && !Instant::HOST.match?(_1) }
       agent = config.fetch("agent", {})
       keys(agent, %w[model rules unknown_site])
       @model = model_name(agent, "model") if agent.key?("model")
@@ -79,6 +82,26 @@ module Wrangle
     end
 
     private
+
+    def named_values(values)
+      raise DriverError, ERROR unless values.is_a?(Hash)
+
+      values.each_with_object({}) do |(name, value), result|
+        unless name.is_a?(String) && name.match?(/\A[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+)*\z/) &&
+               !result.key?(name.downcase) && value.is_a?(String) && !value.match?(/[[:cntrl:]]/) && yield(value)
+          raise DriverError, ERROR
+        end
+
+        result[name.downcase] = value.freeze
+      end.freeze
+    end
+
+    def https?(url)
+      address = URI.parse(url)
+      address.is_a?(URI::HTTPS) && !address.userinfo && SITE.match?(address.host.to_s)
+    rescue URI::Error
+      raise DriverError, ERROR
+    end
 
     def matches_text?(rule, names, words)
       rule.fetch("apps", []).any? { |app| names.any? { app.unicode_normalize.casecmp?(_1) } } ||

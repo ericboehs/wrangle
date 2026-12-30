@@ -1,0 +1,144 @@
+# frozen_string_literal: true
+
+require "uri"
+
+module Wrangle
+  # Whole voice requests, before splitting at commas and conjunctions. Never used for agent steps.
+  class SpokenCommands
+    class Invalid < Error; end
+
+    PAGES = { "display" => "display", "displays" => "display", "bluetooth" => "bluetooth",
+              "sound" => "sound", "wi-fi" => "wifi", "wifi" => "wifi", "wi fi" => "wifi" }.freeze
+    MORE = /\b(?:and|then|instead|afterwards|but|also)\b|[,;]|[.!?]\s/i
+    OPEN = /\A(?:open|go to) (.+)\z/i
+    SEARCH = /\A(?:google |search (?:google|the web) for )(.+)\z|\Asearch (.+) on google\z/i
+    UNDO = /\A(?:undo(?: that)?|put (?:it|them) back|restore)\z/i
+
+    def self.utf8(request)
+      text = request.to_s.dup.force_encoding(Encoding::UTF_8)
+      raise Instant::NotUnderstood, "the request is not valid UTF-8" unless text.valid_encoding?
+
+      text
+    end
+
+    def self.named_opening(words)
+      correction = /\Aopen [\p{L}\p{N} _-]+,? no,? ([\p{L}\p{N}_-]+(?: (?!and |then )[\p{L}\p{N}_-]+){0,4})\.?\z/i
+      name = words[correction, 1] or return words
+      raise Instant::NotUnderstood if name.match?(/\A(?:stop|wait|cancel|never ?mind|leave it|delete it|send it)\b/i)
+
+      "open #{name}"
+    end
+
+    def initialize(front, voice)
+      @front = front
+      @voice = voice
+    end
+
+    def steps(words)
+      words = words.sub(/[?!.]\z/, "")
+      return undo(words) if words.match?(UNDO)
+      return search(words) if words.match?(/\A(?:google|search) /i)
+
+      layout(words) || destination(words[OPEN, 1])
+    end
+
+    private
+
+    def config = @config ||= @voice&.call
+
+    def alias_for(name) = config&.app_aliases&.fetch(name.downcase, nil)
+
+    def undo(words)
+      home = ENV.fetch("WRANGLE_HOME") { File.join(Dir.home, ".wrangle") }
+      return [{ "action" => "undo-placement" }] if File.file?(File.join(home, "window-undo.json"))
+      return if words.match?(/\A(?:undo|restore)\z/i)
+      return [{ "action" => "key", "key" => "super+z", "wait" => 0.3 }] if words.casecmp?("undo that")
+
+      raise Invalid, "No window placement to undo"
+    end
+
+    def layout(words)
+      pair = words.match(/\A(?:put|move|open) (.+?) and (.+?) side by side\z/i)
+      return place(pair[1], "left") + place(pair[2], "right") if pair
+
+      parts = words.split(/,? and /i)
+      return unless parts.size == 2 || (parts.one? && words.match?(/\A(?:move|put|open) /i))
+      return if words.match?(/\A(?:click|type|write|say|dictate|he|she|when|if|why|how|did|never|don't) /i)
+
+      moves = parts.map do |part|
+        name, position = part.match(/\A(?:(?:put|move|open) )?(.+?) (?:on|to|in|into|at) (?:the )?(.+)\z/i)&.captures
+        return nil unless name && position && position_for(position)
+        return nil if name.match?(/\A(?:it|this|that|(?:this |that |the )?window)\z/i)
+
+        place(name, position)
+      end
+      moves.flatten(1)
+    end
+
+    def position_for(position)
+      said = WindowWords.plain(position.downcase).sub(WindowWords::TAIL, "")
+      return "#{said}-half" if %w[left right].include?(said)
+
+      edge = said[/\A(left|right|top|bottom) edge\z/, 1]
+      return "move-#{edge}" if edge
+
+      WindowWords::NAMES[said]
+    end
+
+    def place(name, position)
+      app = name.sub(/\Athe /i, "").sub(/ (?:app|terminal)\z/i, "")
+      if !app.match?(Instant::APP) || TabPhrase.not_an_app?(app) || app.match?(Instant::HOST) ||
+         app.match?(/\b(?:if|never|not|then|and|don't|please|told|put|move|open|write|type|say|search|google for)\b/i)
+        raise Instant::NotUnderstood
+      end
+
+      [{ "action" => "open", "app" => alias_for(app) || app }, { "action" => "place", "to" => position_for(position) }]
+    end
+
+    def search(words)
+      return if words.match?(MORE)
+
+      body, browser = words.match(/\A(.+?) (?:in|using|with) (.+)\z/i)&.captures
+      named = TabPhrase.browser(browser) if browser
+      match = (named ? body : words).match(SEARCH) or return
+      query = match[1] || match[2]
+      return unless query && !query.match?(/\A(?:is|was|has|will|can|does|said|for|this page|the screen)\b/i)
+
+      browser = named || (TabPhrase.browser(@front) if @front.is_a?(String))
+      [{ "action" => "open", "url" => "https://www.google.com/search?q=#{URI.encode_www_form_component(query)}",
+         "app" => browser }.compact]
+    end
+
+    def destination(name)
+      return unless name
+
+      page = name[/\A(?:the )?(.+) settings\z/i, 1] unless name.match?(MORE)
+      if page && !page.casecmp?("system")
+        id = PAGES[page.downcase] or raise Invalid, "Unknown System Settings page: #{page}"
+        return [{ "action" => "settings", "to" => id }]
+      end
+      link = own_link(name)
+      return [{ "action" => "open", "url" => link }] if link
+      return if name.match?(MORE)
+
+      open_app_or_host(name)
+    end
+
+    def open_app_or_host(name)
+      host = name.gsub(/ dot /i, ".")
+      if host.match?(/\A[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\z/i)
+        return [{ "action" => "open", "url" => "https://#{host.downcase}" }]
+      end
+
+      app = name[/\A(?:the )?(.+) app\z/i, 1]
+      app = alias_for(app || name) || app
+      [{ "action" => "open", "app" => app }] if app&.match?(Instant::APP) && !TabPhrase.not_an_app?(app)
+    end
+
+    def own_link(name)
+      links = config&.links or return
+      key = name.downcase.sub(/\A([\p{L}\p{N}_-]+),? my ?\1(?=\.| dot |\z)/, 'my \1')
+      links[key] || (links[key.sub(/(?:\.| dot )com\z/, "")] if key.start_with?("my "))
+    end
+  end
+end

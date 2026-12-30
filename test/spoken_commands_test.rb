@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+require_relative "test_helper"
+require "tmpdir"
+require "wrangle/instant"
+require "wrangle/agent_models"
+
+class SpokenCommandsTest < Minitest::Test
+  def plan(words, front: "Notes")
+    Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
+  end
+
+  def test_named_positions
+    assert_equal [{ "action" => "open", "app" => "Left Bank" }, { "action" => "place", "to" => "left-half" }],
+                 plan("Okay, now put the Left Bank app on the left side of the screen?")
+    assert_equal "Right Settings", plan("Move Right Settings to the top right corner").first["app"]
+    assert_equal "Nimbus", plan("Put the Nimbus terminal on the right").first["app"]
+    pair = plan("open Notes on the left and Safari on the right")
+    assert_equal(%w[Notes left-half Safari right-half], pair.map { _1["app"] || _1["to"] })
+    assert_equal pair, plan("put Notes and Safari side by side")
+    assert_equal pair, plan("Notes on the left and Safari on the right")
+  end
+
+  def test_undo_only_when_there_is_a_layout
+    original = ENV["WRANGLE_HOME"]
+    Dir.mktmpdir do |home|
+      ENV["WRANGLE_HOME"] = home
+      assert_equal "super+z", plan("undo").first["key"]
+      File.write(File.join(home, "window-undo.json"), "{}")
+      ["undo", "undo that", "put them back", "put it back", "restore"].each do |words|
+        assert_equal [{ "action" => "undo-placement" }], plan(words)
+      end
+    end
+  ensure
+    ENV["WRANGLE_HOME"] = original
+  end
+
+  def test_destinations
+    assert_equal "https://example.com", plan("Can you open example.com?").first["url"]
+    assert_equal "https://example.com", plan("open example dot com").first["url"]
+    assert_equal "Nimbus", plan("Okay, go to the Nimbus app").first["app"]
+    assert_equal "Settings", plan("open Settings").first["app"]
+    assert_equal "Settings Studio", plan("open Settings Studio").first["app"]
+    ["display", "Bluetooth", "the sound", "Wi-Fi"].each do |name|
+      assert_equal "settings", plan("can you open #{name} settings?").first["action"]
+    end
+    assert_raises(Wrangle::SpokenCommands::Invalid) { plan("go to imaginary settings") }
+  end
+
+  def test_links
+    links = { "my atlas" => "https://example.org/me" }
+    rules = Wrangle::Instant.new(here: true, voice: -> { Wrangle::AgentModels.new("links" => links) })
+    ["open Atlas, my Atlas.com.", "go to my Atlas", "open my Atlas dot com", "open Atlas, myatlas.com."].each do |words|
+      assert_equal links.values.first, rules.steps(words, by_sound: true).first["url"]
+    end
+    assert_equal links, Wrangle::AgentModels.new("links" => links).links
+    [nil, [], { "bad" => "http://example.org" }, { "bad" => "https://a@example.org" },
+     { "bad" => "https://example.org\n" }, { "bad" => "https://" }].each do |bad|
+      assert_raises(Wrangle::DriverError) { Wrangle::AgentModels.new("links" => bad) }
+    end
+  end
+
+  def test_spoken_app_spellings_only_apply_to_an_explicit_app_command
+    config = Wrangle::AgentModels.new("app_aliases" => { "nimbis" => "Nimbus" })
+    rules = Wrangle::Instant.new(here: true, voice: -> { config })
+    ["go to Nimbis", "put the Nimbis terminal on the right"].each do |words|
+      assert_equal "Nimbus", rules.steps(words, by_sound: true).first["app"]
+    end
+    assert_equal "Nimbis", rules.steps("open Nimbis").first["app"]
+    assert_equal "Nimbis", rules.steps("type Nimbis", by_sound: true).first["text"]
+    assert_raises(Wrangle::DriverError) { Wrangle::AgentModels.new("app_aliases" => { "a" => "file:///bad" }) }
+  end
+
+  def test_search
+    ["Can you Google cats & dogs?", "search Google for cats & dogs", "search cats & dogs on Google",
+     "search the web for cats & dogs"].each do |words|
+      assert_equal "https://www.google.com/search?q=cats+%26+dogs", plan(words).first["url"]
+    end
+    assert_equal "Safari", plan("Google cats in Safari").first["app"]
+    assert_equal "Safari", plan("Google cats", front: "Safari").first["app"]
+    assert_nil plan("Google cats", front: "Terminal").first["app"]
+  end
+
+  def test_not_commands
+    ["search for cats in Notes", "search this page for cats", "Google cats and tell me",
+     "Google cats and write it in Notes", "search Google for cats then open Notes", "Google is a company",
+     "he told me to put Notes on the left", "how do I open display settings?", "never Google that",
+     "don't put Notes on the right", "put Notes on", "put Notes on the right and type hello",
+     "put Notes on the right tomorrow", "did you Google cats?", "write Google cats", "move it on"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
+    end
+    ["type Google cats", "type put Notes on the left", "type open display settings"].each do |words|
+      assert_equal "type", plan(words).first["action"]
+    end
+    assert_equal "click", plan("click Google").first["action"]
+    assert_equal "Google", plan("open Google").first["app"]
+    assert_raises(Wrangle::Instant::NotUnderstood) { Wrangle::Instant.new(here: true).steps("Google cats") }
+  end
+end

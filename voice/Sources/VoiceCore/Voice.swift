@@ -148,7 +148,7 @@ public struct Plan: Equatable, Sendable {
     public let requireSite: String?
     /// The one app to open, when that is all there is to do.
     private let appAlone: String?
-    private let settingsControl: String?
+    let settingsControl: String?
     /// Playback or a menu command: when it is not there, nothing was pressed and the agent may be offered.
     public let offersAgent: Bool
     public let risky: Bool
@@ -322,7 +322,7 @@ public struct Plan: Equatable, Sendable {
 
     // A leading “okay” is a filler, not the name of an approval button. Keep the
     // original words for preview and execution, and check the entire remaining command.
-    private static func command(_ request: String) -> String {
+    static func command(_ request: String) -> String {
         request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: Replay.leadIn, with: "", options: .regularExpression)
     }

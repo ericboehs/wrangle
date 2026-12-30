@@ -135,7 +135,7 @@ public enum Continuation {
     public static func after(_ previous: String, _ text: String) -> String {
         let words = Heard.words(text)
         let first = Heard.words(previous)
-        let joined = previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " " + text
+        let joined = previous.trimmingCharacters(in: CharacterSet(charactersIn: ".?! ")) + " " + text
         if first.hasPrefix("scroll ") {
             if words.hasPrefix("in ") { return joined }
             if ["scroll down", "scroll up"].contains(first), ["one page", "a page", "1 page"].contains(words) {
@@ -157,7 +157,7 @@ public enum Continuation {
     }
 
     public static func remainder(_ text: String, after previous: String) -> String? {
-        let prefix = previous.trimmingCharacters(in: CharacterSet(charactersIn: ". ")) + " "
+        let prefix = previous.trimmingCharacters(in: CharacterSet(charactersIn: ".?! ")) + " "
         guard text.hasPrefix(prefix) else { return nil }
         let tail = String(text.dropFirst(prefix.count))
         guard !Heard.words(tail).hasPrefix("no ") else { return nil }
@@ -204,7 +204,7 @@ extension Plan {
     }
 
     public var shortPause: Bool {
-        guard !risky, !pastes, !Risk.mentions(request), Self.complete(request),
+        guard !risky, !pastes, !Risk.mentions(Self.command(request)), Self.complete(request),
               let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
               let step = steps.first else { return false }
         if steps.count == 2 {
@@ -212,7 +212,7 @@ extension Plan {
                 && steps[1].to?.isEmpty == false
         }
         guard steps.count == 1 else { return false }
-        if step.action == "settings" { return step.to?.isEmpty == false && !checksScreenNames(installed: { _ in true }) }
+        if step.action == "settings" { return step.to?.isEmpty == false && settingsControl == nil }
         guard step.action == "open" else { return false }
         guard let address = step.url else { return step.app?.isEmpty == false }
         // A query can still grow after a long hesitation.

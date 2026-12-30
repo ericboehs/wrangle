@@ -62,7 +62,7 @@ import Testing
 }
 
 @Test func installedNamesCloseOnlyWhenUnambiguous() {
-    for tail in ["and write hello", "and search for something", "then ask what time it is", "and tell someone", "on the left", "so I can work"] {
+    for tail in ["and write hello", "and search for something", "then ask what time it is", "and tell someone", "so I can work"] {
         var trial = Opening(names: ["Atlas", "Atlas Pro", "Atlas On Call"])
         let phrase = "Open Atlas " + tail
         #expect(trial.observe(phrase) == nil)
@@ -72,7 +72,7 @@ import Testing
     #expect(partial.observe("Open Atlas Pro set.") == nil)
     #expect(partial.observe("Open Atlas Pro setting.") == nil)
     #expect(partial.observe("Open Atlas Pro settings.") == nil)
-    for phrase in ["Open Atlas Pro", "Open Atlas P", "Open Atlas on", "Open Atlas app", "Open Atlas store", "Open Atlas, no, Mail", "He told me to open Atlas and", "Open Atlas tomorrow", "Open Atlas when ready", "Open Atlas and don't write"] {
+    for phrase in ["Open Atlas Pro", "Open Atlas P", "Open Atlas on", "Open Atlas on the left", "Open Atlas app", "Open Atlas store", "Open Atlas, no, Mail", "He told me to open Atlas and", "Open Atlas tomorrow", "Open Atlas when ready", "Open Atlas and don't write"] {
         var trial = Opening(names: ["Atlas", "Atlas Pro", "Atlas On Call"])
         #expect(trial.observe(phrase) == nil)
         #expect(trial.observe(phrase) == nil, "\(phrase)")

@@ -22,7 +22,7 @@ class SpokenCommandsTest < Minitest::Test
   end
 
   def test_undo_only_when_there_is_a_layout
-    original = ENV["WRANGLE_HOME"]
+    original = ENV.fetch("WRANGLE_HOME", nil)
     Dir.mktmpdir do |home|
       ENV["WRANGLE_HOME"] = home
       assert_equal "super+z", plan("undo").first["key"]

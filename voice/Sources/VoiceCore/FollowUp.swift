@@ -19,6 +19,10 @@ public enum FollowUp: Equatable, Sendable {
         } onCancel: { step.cancel() }
     }
 
+    /// Words that take something back, anywhere in a sentence. A false match only costs the agent one step.
+    /// Apostrophes are gone by now: "shouldn't" is "shouldn t".
+    private nonisolated(unsafe) static let takingBack = /^(?:please )?(?:actually|sorry|wait|hold on|hang on|but|start over|go back|the other one)\b|\b(?:no|nope|nah|not|cannot|never|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|would|should|must|need|ai)n ?t|wrong|incorrect|cancel|abort|quit|undo|never ?mind|forget (?:it|that|this)|instead|i meant)\b/
+
     public init(_ text: String) {
         let words = Heard.words(text).replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
         if Session.isYes(words) || Session.stops(words) || Session.holdsAgent(words) || words == "continue" {
@@ -28,7 +32,7 @@ public enum FollowUp: Equatable, Sendable {
             self = .correction
         } else if words.wholeMatch(of: /click (?:no|cancel)/) != nil {
             self = .local
-        } else if words.contains(/^(?:actually|sorry|wait|but|start over|go back|the other one)\b|\b(?:no|nope|nah|not|never|don t|dont|do not|wrong|cancel|abort|quit|undo|never ?mind|forget it|instead|i meant)\b/) {
+        } else if words.contains(Self.takingBack) || Session.saysStop(words) {
             self = .correction
         } else if words.contains(/^(?:also|and|then|after|only|include|add|try|just|please just|do that|make|find|show|send|publish|post|type|paste|copy|cut|write|select|draw|delete|right click|double click|create|change|use|choose|the \w+ one)\b/) {
             self = .agent

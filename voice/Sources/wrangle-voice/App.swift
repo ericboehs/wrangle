@@ -833,13 +833,13 @@ final class App: NSObject {
 
     private func follow(_ number: Int) async {
         while let (text, kind, route) = followUps.first, agentRequest?.number == number, !Task.isCancelled {
-            var switched = false, corrected = false, failed = false
+            var switched = false, corrected = false, trouble: String?
             switch kind {
             case .control, .correction:
                 tell(.say(text, app: route.origins.last?.bundle ?? "", route: route))
                 corrected = true
             case .local:
-                (switched, failed) = await aside(text, route: route, number: number)
+                (switched, trouble) = await aside(text, route: route, number: number)
             case .remark, .agent:
                 if kind == .agent { awaitingReceipt.append(text) }
                 tell(.remark(request: number, text: text, route: route, directed: kind == .agent))
@@ -848,7 +848,7 @@ final class App: NSObject {
             guard !Task.isCancelled, agentRequest?.number == number, !followUps.isEmpty else { return }
             followUps.removeFirst()
             apply(session.followed(switchedApp: switched, corrected: corrected, directed: kind == .agent))
-            showAgent(failed ? "Couldn't do that now" : "Heard: \(brief(text, lines: 2, characters: 160))")
+            showAgent(trouble ?? "Heard: \(brief(text, lines: 2, characters: 160))")
             if kind == .heard {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -858,18 +858,19 @@ final class App: NSObject {
         }
     }
 
-    private func aside(_ text: String, route: AgentRoute, number: Int) async -> (switched: Bool, failed: Bool) {
-        func passOn() -> (Bool, Bool) {
+    private func aside(_ text: String, route: AgentRoute, number: Int) async -> (switched: Bool, trouble: String?) {
+        let busy = "Couldn't do that now"
+        func passOn() -> (Bool, String?) {
             if !Task.isCancelled, agentRequest?.number == number {
                 awaitingReceipt.append(text)
                 tell(.remark(request: number, text: text, route: route, directed: true, fallback: true))
             }
-            return (false, false)
+            return (false, nil)
         }
         guard let front = NSWorkspace.shared.frontmostApplication, let app = front.localizedName,
               let bundle = front.bundleIdentifier, route.origins.last?.bundle == bundle else { return passOn() }
         guard let previewed = await FollowUp.limited({ try? await self.invoke(self.preview(text, app)) }) else {
-            return (false, true)
+            return (false, busy)
         }
         guard let (batch, status) = previewed, status == 0,
               var plan = try? Plan(request: text, batch: batch, app: app, bundle: bundle),
@@ -881,14 +882,14 @@ final class App: NSObject {
         tell(.aside(request: number, id: id))
         let deadline = ContinuousClock.now + .seconds(10)
         while granted != id {
-            guard !Task.isCancelled, agentRequest?.number == number else { return (false, false) }
+            guard !Task.isCancelled, agentRequest?.number == number else { return (false, nil) }
             if .now >= deadline {
                 tell(.withdraw(request: number, id: id))
-                return (false, true)
+                return (false, busy)
             }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard !Task.isCancelled, agentRequest?.number == number else { return (false, false) }
+        guard !Task.isCancelled, agentRequest?.number == number else { return (false, nil) }
         guard front.isActive, !session.micBusy else {
             tell(.changed(request: number, id: id, action: nil))
             return passOn()
@@ -898,20 +899,20 @@ final class App: NSObject {
         let result = await FollowUp.limited { [plan] in
             await self.run(plan, number: number, fallbackOnNotFound: true, aside: true)
         } ?? .uncertain
-        guard !Task.isCancelled, agentRequest?.number == number else { return (false, false) }
+        guard !Task.isCancelled, agentRequest?.number == number else { return (false, nil) }
         runningAside = false
         trace("local during agent: \(action) \(result)")
         tell(.changed(request: number, id: id, action: result == .notFound ? nil : result == .uncertain ? "unknown" : action))
         if result == .notFound {
             _ = passOn()
-            return (!front.isActive, false)
+            return (!front.isActive, nil)
         }
-        let failed = result == .uncertain
-        guard !front.isActive || action == "settings" || plan.namedDestination != nil else { return (false, failed) }
+        let trouble = result == .uncertain ? "That may have worked. Check before repeating it." : nil
+        guard !front.isActive || action == "settings" || plan.namedDestination != nil else { return (false, trouble) }
         switch Self.afterSwitch {
-        case .pause: return (true, failed)
-        case .returnAndResume: return (!front.activate(), failed)
-        case .end: apply(session.escape()); return (false, failed)
+        case .pause: return (true, trouble)
+        case .returnAndResume: return (!front.activate(), trouble)
+        case .end: apply(session.escape()); return (false, trouble)
         }
     }
 

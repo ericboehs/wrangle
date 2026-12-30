@@ -502,8 +502,11 @@ public struct Session: Equatable, Sendable {
     /// While something runs, a short sentence with "stop" in it is a stop ("stop typing", "I said stop"): stopping
     /// too much is safer than going on. Only stopping some media ("stop the music") is a request of its own.
     public static func stops(_ words: String) -> Bool {
-        if isStop(words) { return true }
-        guard words.split(separator: " ").count <= 10 else { return false }
+        isStop(words) || words.split(separator: " ").count <= 10 && saysStop(words)
+    }
+
+    /// "Stop" in a sentence of any length, unless it is only about some media.
+    static func saysStop(_ words: String) -> Bool {
         let media = /\bstop (?:(?:the|my|this|that|all|current|screen|voice|video|audio|playing|recording|listening to) )*(?:music|songs?|tracks?|playlist|album|podcast|radio|audio|sound|videos?|movie|film|episode|playback|playing|recording|stream|streaming|timers?|alarms?|stopwatch|countdown|spotify|youtube)\b/
         return words.replacing(media, with: " ").split(separator: " ").contains("stop")
     }

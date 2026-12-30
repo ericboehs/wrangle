@@ -79,6 +79,16 @@ import Testing
                  "click Leaf cancel", "open Leaf forget it", "click Leaf nevermind", "scroll down instead", "open Leaf I meant"] {
         #expect(FollowUp(text) == .correction, "\(text)")
     }
+    for text in ["You shouldn't click that", "You can't send that yet", "I didn't ask you to open Leaf", "You cannot click that",
+                 "Shouldn't", "I didn't say that", "That isn't right", "That wasn't it", "Please go back", "Please start over",
+                 "Forget that", "That's incorrect", "Hold on, click the second one", "You weren't meant to open Leaf", "It won't fit there",
+                 "Please stop clicking on all of those buttons in that long list"] {
+        #expect(FollowUp(text) == .correction, "\(text)")
+        #expect(FollowUp(text.replacing("'", with: "’")) == .correction, "\(text)")
+    }
+    for text in ["I want the garden too", "Also add a plant to the list", "Include the front garden"] {
+        #expect(FollowUp(text) != .correction, "\(text)")
+    }
     for text in ["click No", "click Cancel", "pause that", "click Welcome Aboard"] {
         #expect(FollowUp(text) == .local)
     }
@@ -99,9 +109,9 @@ import Testing
 
 @Test func workingSpeechReplays() throws {
     let examples: [(FollowUp, [String])] = [
-        (.correction, ["Sorry, use the program not the page", "No", "Not accepted"]),
+        (.correction, ["Sorry, use the program not the page", "No", "Not accepted", "It isn't working so"]),
         (.agent, ["Just type it in the field", "Right click columns and", "Can you make a weather station", "Try up", "Publish that", "Can you draw a ring around the folder I need", "And then scroll to the top of that list", "Send it"]),
-        (.remark, ["It isn't working so", "Do a garden", "Do la la la", "my sister and tell her greetings", "Yellow I think I enjoy it", "Previous pasture"]),
+        (.remark, ["Do a garden", "Do la la la", "my sister and tell her greetings", "Yellow I think I enjoy it", "Previous pasture"]),
         (.heard, ["En tal", "even er some", "Swiftly"]),
         (.control, ["continue", "continue", "continue", "continue", "yes"]),
         (.local, ["click refresh", "Go to the next tab", "Next tab", "pause it", "press play", "press play", "open Leaf", "open Ivy", "We'll go to the next tab", "focus Petal", "click Branch", "click Branch"])

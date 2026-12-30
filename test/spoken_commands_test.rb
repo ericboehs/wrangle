@@ -17,7 +17,7 @@ class SpokenCommandsTest < Minitest::Test
         assert_raises(Wrangle::Instant::NotUnderstood, words) { plan("#{verb} #{words}") }
       end
     end
-    assert_equal %w[open wheel], plan("open Glim and scroll down").map { _1["action"] }
+    assert_equal(%w[open wheel], plan("open Glim and scroll down").map { _1["action"] })
   end
 
   def test_named_positions
@@ -41,7 +41,7 @@ class SpokenCommandsTest < Minitest::Test
   end
 
   def test_arrow_keys_are_not_a_layout
-    assert_equal %w[Left Right], plan("press left, press right").map { _1["key"] }
+    assert_equal(%w[Left Right], plan("press left, press right").map { _1["key"] })
   end
 
   def test_button_is_not_a_joined_placement_verb

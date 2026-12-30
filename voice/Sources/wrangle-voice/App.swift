@@ -34,7 +34,7 @@ final class App: NSObject {
         return session.earlyDecline(request: agentRequest != nil, thinking: thinking != nil,
                                     muted: ear.muted, checked: ear.checkedForCall, dry: dry)
     }
-    private var textWarmup = TextWarmup()
+    private let textWarmup = TextWarmup()
     private let micWatch = MicWatch()
     private let inputWatch = InputWatch()
     private var lastInput = Date.distantPast
@@ -346,7 +346,6 @@ final class App: NSObject {
             utterances.append((early, origin))
             desk.hush()
             apply(session.speechStarted())
-            textWarmup.speechStarted()
         }
         ear.partial = { [weak self] text in
             guard let self, session.phase == .listening, !session.micBusy else { return }
@@ -409,17 +408,13 @@ final class App: NSObject {
         }
     }
 
-    private var warming = false
-
     private func startSession() {
         trace("session starts")
-        if !warming, !dry {
-            warming = true
-            Task {
+        if !dry {
+            textWarmup.start { [weak self] in
                 let start = ContinuousClock.now
-                let ok = await Task.detached(priority: .background) { (try? WarmReading.run()) != nil }.value
-                warming = false
-                trace("reader warm-up \(ok) in \(start.duration(to: .now))")
+                TextWarmup.readWords()
+                Task { @MainActor in self?.trace("reader warm-up in \(start.duration(to: .now))") }
             }
         }
         // Input between sessions is unobserved. Never carry the undo shortcut across that gap.
@@ -478,6 +473,7 @@ final class App: NSObject {
         // The session may already have ended itself ("stop listening", two quiet minutes): the rest still runs.
         let was = ticker != nil
         trace("session ends")
+        textWarmup.stop()
         session.end()
         panel.device = nil
         ticker?.cancel(); ticker = nil

@@ -46,6 +46,7 @@ module Wrangle
       @request[:id] = data["id"]
       events = @draft[:events]
       @draft = nil
+      announce_model if @show_model && !@switch
       emit("step", text: @draft_notice) if @draft_notice
       events.each { pi_event(_1) }
     end

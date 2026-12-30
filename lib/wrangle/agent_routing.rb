@@ -160,9 +160,10 @@ module Wrangle
       # The front page may have changed while pi was looking up a provider or checking its credentials.
       route_live
       wanted = @restricted || @usual
-      return switch_command("get_state") if @usual && !@default && !@restricted
+      return switch_command("get_state") if (@usual || @show_model) && !@default && !@restricted
       return switch_command("set_model", wanted) if wanted && wanted != @selected
 
+      announce_model if @show_model
       @outbox.shift(@outbox.length).each { raw_send(_1) }
     end
 
@@ -184,12 +185,20 @@ module Wrangle
         @default = @selected = actual
       elsif target && actual == target
         @selected = target
-      elsif target && fallback?
-        fallback
       else
-        raise DriverError, "Cannot use agent model #{target || @usual}. Nothing else was sent."
+        selection_failed(target)
       end
       release_messages
+    end
+
+    def selection_failed(target)
+      if target && target == @pick && !@restricted
+        emit("unavailable", text: @pick)
+        raise DriverError, "That model is unavailable. Back to Automatic for the next request."
+      end
+      return fallback if target && fallback?
+
+      raise DriverError, "Cannot use agent model #{target || @usual}. Nothing else was sent."
     end
 
     def pi_failed = failed(@failure || model_failure || "pi failed")

@@ -205,6 +205,25 @@ class AgentSessionTest < Minitest::Test
     assert_equal 1, types.count("prompt")
   end
 
+  def test_picker_requires_acknowledgement_even_without_rules
+    configure(models: [{ model: "sample/fast" }, { model: "sample/slow" }])
+    replies, = session({ type: "request", text: "read", app: "Notes" }, :read_step, args: %w[--pick sample/fast])
+    assert_equal({ "type" => "model", "text" => "fast" }, replies.first)
+    assert_equal "done", replies.last["type"]
+    assert_operator types.index("set_model"), :<, types.index("prompt")
+  end
+
+  def test_picker_rule_wins_and_removed_choice_never_prompts
+    configure(models: [{ model: "sample/fast" }], rules: [{ words: ["orchid"], model: "sample/private" }])
+    request = { type: "request", text: "read orchid", app: "Notes" }
+    replies, = session(request, args: %w[--pick sample/removed])
+    assert_equal "unavailable", replies.first["type"]
+    refute_path_exists "#{@fake}.seen"
+    replies, = session(request, :read_step, args: %w[--pick sample/fast])
+    assert_equal "private", replies.first["text"]
+    assert_equal ["private"], File.readlines("#{@fake}.models", chomp: true)
+  end
+
   def test_missing_override_never_uses_default
     configure(model: "sample/fast")
     replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--model sample/missing])

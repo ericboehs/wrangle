@@ -7,6 +7,7 @@ module Wrangle
   # A private, session-long snapshot. Bad permissions or a typo must never silently remove a routing constraint.
   class AgentModels
     ERROR = "Cannot use voice.json. Check the settings and make it a private file (chmod 600)."
+    PICKER_ERROR = "Check agent.models in voice.json: use up to 9 provider/model entries with unique optional names."
     LIMIT = 32_768
     MODEL = %r{\A[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.:/-]+\z}
     SITE = /\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]+\z/i
@@ -36,26 +37,27 @@ module Wrangle
       raise DriverError, ERROR
     end
 
-    attr_reader :model, :links, :app_aliases
+    attr_reader :model, :links, :app_aliases, :choices
 
     def initialize(config)
       keys(config, %w[agent links app_aliases])
       @links = named_values(config.fetch("links", {})) { https?(_1) }
       @app_aliases = named_values(config.fetch("app_aliases", {})) { Instant::APP.match?(_1) && !Instant::HOST.match?(_1) }
       agent = config.fetch("agent", {})
-      keys(agent, %w[model rules unknown_site])
+      keys(agent, %w[model models rules unknown_site])
       @model = model_name(agent, "model") if agent.key?("model")
       @unknown = model_name(agent, "unknown_site") if agent.key?("unknown_site")
       @rules = agent.fetch("rules", [])
       raise DriverError, ERROR unless @rules.is_a?(Array)
 
       @rules.each { check_rule(_1) }
+      @choices = picker(agent.fetch("models", []))
       return if @unknown || @rules.none? { _1.key?("sites") }
 
       raise DriverError, "Add unknown_site to agent in voice.json for browsers whose address cannot be read."
     end
 
-    def restricted? = @unknown || @rules.any?
+    def restricted? = site_rules? || @rules.any?
 
     def site_rules? = !@unknown.nil?
 
@@ -82,6 +84,38 @@ module Wrangle
     end
 
     private
+
+    def picker(entries)
+      raise DriverError, PICKER_ERROR unless entries.is_a?(Array) && entries.size <= 9
+
+      choices = {}
+      entries.each do |entry|
+        keys(entry, %w[name model])
+        id = model_name(entry, "model")
+        name = entry.fetch("name", id.split("/").last)
+        raise DriverError, PICKER_ERROR unless name.is_a?(String) &&
+                                               name.match?(/\A[\p{L}\p{N}_.:-]+(?: [\p{L}\p{N}_.:-]+)*\z/)
+
+        choices[id] ||= name
+      end
+      [@model, *@rules.map { _1["model"] }, @unknown].compact.each { |id| choices[id] ||= id.split("/").last }
+      unique_names(choices, entries)
+    rescue DriverError
+      raise DriverError, PICKER_ERROR
+    end
+
+    def unique_names(choices, entries)
+      explicit = entries.filter_map { _1["model"] if _1.key?("name") }
+      names = choices.values.map { _1.unicode_normalize.downcase }
+      choices.each do |id, name|
+        key = name.unicode_normalize.downcase
+        next unless names.count(key) > 1 || ["automatic", "the automatic model"].include?(key)
+        raise DriverError, PICKER_ERROR if explicit.include?(id)
+
+        choices[id] = id
+      end
+      choices.freeze
+    end
 
     def named_values(values)
       raise DriverError, ERROR unless values.is_a?(Hash)

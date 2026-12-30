@@ -159,11 +159,12 @@ public struct Session: Equatable, Sendable {
     public var holding: Hold? { phase == .working(.agent) ? reason : nil }
     private var reason: Hold? { micBusy ? .call : userPaused || switched ? .user : speaking.isEmpty && following == 0 ? nil : .speech }
 
-    public mutating func followed(switchedApp: Bool = false, corrected: Bool = false) -> [Effect] {
+    public mutating func followed(switchedApp: Bool = false, corrected: Bool = false, directed: Bool = false) -> [Effect] {
         guard following > 0 else { return [] }
         following -= 1
         if switchedApp { switched = true }
-        if corrected { agentHeld = false; switched = false }
+        if directed || corrected { switched = false }
+        if corrected { agentHeld = false }
         return sync()
     }
 

@@ -444,7 +444,7 @@ public enum AgentMessage: Equatable, Sendable {
     case done(String, ran: RawJSON? = nil, end: RawJSON? = nil, replayed: Bool = false, repaired: Bool = false)
     /// Why an act step did not work, for the trace alone.
     case problem(String)
-    case ready(Int)
+    case ready(Int), received
     /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
     /// `avoid`: the lines of text on the screen, which no label covers.
     case draw([Mark], avoid: [CGRect] = [])
@@ -466,6 +466,7 @@ public enum AgentMessage: Equatable, Sendable {
         guard let wire = try? JSONDecoder().decode(Wire.self, from: Data(line.utf8)) else { self = .other(line); return }
         switch wire.type {
         case "ready": self = wire.id.map(Self.ready) ?? .other(line)
+        case "received": self = .received
         case "step": self = .step(wire.text ?? "")
         case "ask":
             guard let id = wire.id, let question = wire.question else { self = .other(line); return }
@@ -493,8 +494,9 @@ public enum AgentMessage: Equatable, Sendable {
 /// What the app writes to `wrangle agent --protocol`, one JSON object a line.
 public enum AgentReply: Equatable, Sendable {
     case answer(Int, yes: Bool), allowThenHold(Int), hold, resume, stop
+    case withdraw(request: Int, id: Int)
     case aside(request: Int, id: Int), changed(request: Int, id: Int, action: String?)
-    case remark(request: Int, text: String, route: AgentRoute, directed: Bool)
+    case remark(request: Int, text: String, route: AgentRoute, directed: Bool, fallback: Bool = false)
     /// `app`: the bundle id of the app in front when the user began to speak, where the agent may act from then on.
     case say(String, app: String = "", route: AgentRoute = AgentRoute())
     /// A new request in the session's agent, in the app that is in front now. Everything the agent says about it
@@ -510,10 +512,12 @@ public enum AgentReply: Equatable, Sendable {
         case let .answer(id, yes): ["type": "answer", "id": id, "yes": yes]
         case let .say(text, app, route): route.fields.merging(["type": "say", "text": text]) { $1 }.merging(app.isEmpty ? [:] : ["app": app]) { $1 }
         case let .allowThenHold(id): ["type": "answer", "id": id, "yes": true, "holdAfter": true]
+        case let .withdraw(request, id): ["type": "withdraw", "request": request, "id": id]
         case let .aside(request, id): ["type": "aside", "request": request, "id": id]
         case let .changed(request, id, action): ["type": "changed", "request": request, "id": id, "action": action ?? NSNull() as Any]
-        case let .remark(request, text, route, directed):
-            route.fields.merging(["type": "remark", "request": request, "text": text, "directed": directed]) { $1 }
+        case let .remark(request, text, route, directed, fallback):
+            route.fields.merging(["type": "remark", "request": request, "text": text, "directed": directed,
+                                  "app": route.origins.last?.bundle ?? "", "fallback": fallback]) { $1 }
         case .hold: ["type": "hold"]
         case .resume: ["type": "resume"]
         case .stop: ["type": "stop"]

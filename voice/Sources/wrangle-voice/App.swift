@@ -67,6 +67,8 @@ final class App: NSObject {
     /// Why the agent itself could not run (pi is missing), told about no request.
     private var agentProblem: String?
     private var followUps = [(String, FollowUp, AgentRoute)]()
+    private var awaitingReceipt = [String]()
+    private var runningAside = false
     private var asideID = 0
     private var granted: Int?
     private enum SwitchPolicy { case pause, returnAndResume, end }
@@ -637,6 +639,8 @@ final class App: NSObject {
         discardPreparedPlan()
         overlay.clear()
         followUps.removeAll()
+        awaitingReceipt.removeAll()
+        runningAside = false
         let work = jobs.work
         planned.drop()
         jobs.cancel()
@@ -829,21 +833,22 @@ final class App: NSObject {
 
     private func follow(_ number: Int) async {
         while let (text, kind, route) = followUps.first, agentRequest?.number == number, !Task.isCancelled {
-            var switched = false, corrected = false
+            var switched = false, corrected = false, failed = false
             switch kind {
             case .control, .correction:
                 tell(.say(text, app: route.origins.last?.bundle ?? "", route: route))
                 corrected = true
             case .local:
-                switched = await aside(text, route: route, number: number)
+                (switched, failed) = await aside(text, route: route, number: number)
             case .remark, .agent:
+                if kind == .agent { awaitingReceipt.append(text) }
                 tell(.remark(request: number, text: text, route: route, directed: kind == .agent))
             case .heard: break
             }
             guard !Task.isCancelled, agentRequest?.number == number, !followUps.isEmpty else { return }
             followUps.removeFirst()
-            apply(session.followed(switchedApp: switched, corrected: corrected))
-            showAgent("Heard: \(brief(text, lines: 2, characters: 160))")
+            apply(session.followed(switchedApp: switched, corrected: corrected, directed: kind == .agent))
+            showAgent(failed ? "Couldn't do that now" : "Heard: \(brief(text, lines: 2, characters: 160))")
             if kind == .heard {
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -853,16 +858,20 @@ final class App: NSObject {
         }
     }
 
-    private func aside(_ text: String, route: AgentRoute, number: Int) async -> Bool {
-        func passOn() -> Bool {
+    private func aside(_ text: String, route: AgentRoute, number: Int) async -> (switched: Bool, failed: Bool) {
+        func passOn() -> (Bool, Bool) {
             if !Task.isCancelled, agentRequest?.number == number {
-                tell(.remark(request: number, text: text, route: route, directed: true))
+                awaitingReceipt.append(text)
+                tell(.remark(request: number, text: text, route: route, directed: true, fallback: true))
             }
-            return false
+            return (false, false)
         }
         guard let front = NSWorkspace.shared.frontmostApplication, let app = front.localizedName,
-              let bundle = front.bundleIdentifier, route.origins.last?.bundle == bundle,
-              let (batch, status) = try? await invoke(preview(text, app)), status == 0,
+              let bundle = front.bundleIdentifier, route.origins.last?.bundle == bundle else { return passOn() }
+        guard let previewed = await FollowUp.limited({ try? await self.invoke(self.preview(text, app)) }) else {
+            return (false, true)
+        }
+        guard let (batch, status) = previewed, status == 0,
               var plan = try? Plan(request: text, batch: batch, app: app, bundle: bundle),
               let action = plan.asideAction, !Task.isCancelled, agentRequest?.number == number else { return passOn() }
         plan.spokenClick = plan.searchesOtherWindows
@@ -872,26 +881,37 @@ final class App: NSObject {
         tell(.aside(request: number, id: id))
         let deadline = ContinuousClock.now + .seconds(10)
         while granted != id {
-            guard !Task.isCancelled, agentRequest?.number == number else { return false }
-            if .now >= deadline { apply(session.escape()); return false }
+            guard !Task.isCancelled, agentRequest?.number == number else { return (false, false) }
+            if .now >= deadline {
+                tell(.withdraw(request: number, id: id))
+                return (false, true)
+            }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard !Task.isCancelled, agentRequest?.number == number else { return false }
+        guard !Task.isCancelled, agentRequest?.number == number else { return (false, false) }
         guard front.isActive, !session.micBusy else {
             tell(.changed(request: number, id: id, action: nil))
             return passOn()
         }
         overlay.clear()
-        let result = await run(plan, number: number, fallbackOnNotFound: true, aside: true)
-        guard !Task.isCancelled, agentRequest?.number == number else { return false }
+        runningAside = true
+        let result = await FollowUp.limited { [plan] in
+            await self.run(plan, number: number, fallbackOnNotFound: true, aside: true)
+        } ?? .uncertain
+        guard !Task.isCancelled, agentRequest?.number == number else { return (false, false) }
+        runningAside = false
         trace("local during agent: \(action) \(result)")
         tell(.changed(request: number, id: id, action: result == .notFound ? nil : result == .uncertain ? "unknown" : action))
-        if result == .notFound { return passOn() }
-        guard !front.isActive || action == "settings" || plan.namedDestination != nil else { return false }
+        if result == .notFound {
+            _ = passOn()
+            return (!front.isActive, false)
+        }
+        let failed = result == .uncertain
+        guard !front.isActive || action == "settings" || plan.namedDestination != nil else { return (false, failed) }
         switch Self.afterSwitch {
-        case .pause: return true
-        case .returnAndResume: return !front.activate()
-        case .end: apply(session.escape()); return false
+        case .pause: return (true, failed)
+        case .returnAndResume: return (!front.activate(), failed)
+        case .end: apply(session.escape()); return (false, failed)
         }
     }
 
@@ -1458,7 +1478,16 @@ final class App: NSObject {
     private func agentFinished(_ ended: AgentEnd) {
         guard let number = agentRequest?.number else { return }
         let request = agentRequest
-        if !followUps.isEmpty { jobs.cancel(); followUps.removeAll() }
+        let skipped = awaitingReceipt + followUps.dropFirst(runningAside ? 1 : 0).map { $0.0 }
+        var notices = skipped.map { "Skipped: \(brief($0, lines: 1, characters: 120))" }
+        if runningAside { notices.insert("A local step may have run. Check before repeating it.", at: 0) }
+        awaitingReceipt.removeAll()
+        runningAside = false
+        if !followUps.isEmpty {
+            jobs.work?.cancel()
+            leaving = jobs.work
+            followUps.removeAll()
+        }
         agentRequest = nil
         let text = ended.text, status = ended.status
         let asked = request?.click
@@ -1483,7 +1512,10 @@ final class App: NSObject {
             replayState.failed()
         }
         let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
-        done(Said(agent: said, failed: status != 0, note: hint), number: number, reply: status == 0 ? text : nil)
+        let heading = notices.first ?? ""
+        let note = (notices.dropFirst() + [hint]).joined(separator: "\n")
+        let answer = Said(agent: said, heading: heading, failed: status != 0, note: note) ?? Said(result: heading)
+        done(answer, number: number, reply: status == 0 ? text : nil)
     }
 
     /// One line from the agent. Its own words only ever reach the panel marked as the agent's.
@@ -1507,6 +1539,7 @@ final class App: NSObject {
                 trace("drew \(drawn) of \(marks.count)")
             }
         case .ready(let id): granted = id
+        case .received: if !awaitingReceipt.isEmpty { awaitingReceipt.removeFirst() }
         case .problem: break
         case let .done(text, ran, end, replayed, repaired):
             return AgentEnd(text: text, status: 0, ran: ran, end: end, replayed: replayed, repaired: repaired)

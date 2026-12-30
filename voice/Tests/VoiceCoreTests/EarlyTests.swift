@@ -1,6 +1,53 @@
 import Testing
 @testable import VoiceCore
 
+@Test func idleAgentDoesNotBlockEarlyActions() {
+    var session = Session()
+    func blocked(request: Bool = false, thinking: Bool = false) -> Bool {
+        session.earlyDecline(request: request, thinking: thinking, muted: false, checked: true, dry: false) != nil
+    }
+    _ = session.toggle()
+    _ = session.speechStarted()
+    _ = session.heard(Heard("describe this page", started: .now, ended: .now))
+    let delegated = session.delegate()
+    #expect(delegated)
+    _ = session.agentStarted()
+    #expect(blocked())
+    let working = session
+    _ = session.userInput()
+    #expect(blocked())
+    session = working
+    let asked = session.ask(.agent(1))
+    #expect(asked)
+    #expect(blocked())
+    session.finished(reply: "Which page?")
+    #expect(blocked())
+    session.finished(reply: "Done.")
+    #expect(!blocked())
+    #expect(blocked(request: true))
+    #expect(blocked(thinking: true))
+    #expect(!Opening.agrees("open Book and write what you found", with: "atlas"))
+    #expect(Opening.agrees("open Atlas and write what you found", with: "atlas"))
+}
+
+@Test func readinessAfterExactName() {
+    for word in ["when", "once"] {
+        for state in ["there", "open", "ready"] {
+            var opening = Opening(names: ["Atlas"])
+            let prefix = "I want you to open Atlas and then, \(word) it is"
+            #expect(opening.observe(prefix) == nil)
+            let full = prefix + " \(state), scroll down a bit"
+            #expect(Opening.agrees(full, with: "atlas"))
+            let first = opening.observe(full)
+            #expect(first == "atlas" || opening.observe(full) == "atlas")
+        }
+    }
+    for tail in ["when I say so", "and then when I say so", "and then when it is ready tomorrow", "and then when it is open if possible"] {
+        var opening = Opening(names: ["Atlas"])
+        for _ in 0..<2 { #expect(opening.observe("Open Atlas " + tail) == nil) }
+    }
+}
+
 @Test func completeOpening() {
     var opening = Opening(names: ["Atlas"])
     #expect(opening.observe("Okay, please open Atlas") == nil)

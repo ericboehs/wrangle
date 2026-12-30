@@ -266,6 +266,28 @@ class AgentSessionTest < Minitest::Test
     assert_equal %w[private private], File.readlines("#{@fake}.models", chomp: true)
   end
 
+  def test_running_agent_routes_opened_follow_up_before_its_only_prompt
+    configure(rules: [{ apps: ["Writer"], model: "sample/private" }])
+    origin = { app: "Writer", bundle: "org.writer", site: "" }
+    words = "open Notes and write what you found"
+    replies, = session({ type: "request", app: "Notes", text: "describe this page" },
+                       { type: "request", app: "Notes", text: words, opened: true, origins: [origin] })
+    assert_equal(%w[done done], replies.map { _1["type"] })
+    assert_equal %w[prompt set_model prompt], types.grep(/\A(?:prompt|set_model)\z/)
+    assert_equal ["private"], File.readlines("#{@fake}.models", chomp: true)
+    note = "[First step already done: Notes is in front. Continue there without reopening it.]"
+    assert_equal "Spoken request: #{words}\n#{note}", seen.last.first
+  end
+
+  def test_running_agent_cannot_fall_back_when_the_origin_model_is_unavailable
+    configure(rules: [{ apps: ["Writer"], model: "sample/missing" }])
+    origin = { app: "Writer", bundle: "org.writer", site: "" }
+    replies, = session({ type: "request", app: "Notes", text: "describe this page" },
+                       { type: "request", app: "Notes", text: "open Notes and write", opened: true, origins: [origin] })
+    assert_equal(%w[done failed], replies.map { _1["type"] })
+    assert_equal ["Spoken request: describe this page"], seen.map(&:first)
+  end
+
   def test_conflicting_opening_rules_stop_before_prompt
     configure(rules: [{ apps: ["org.writer"], model: "sample/private" }, { apps: ["Notes"], model: "sample/other" }])
     replies, = session({ type: "request", app: "Notes", text: "read", opened: true,

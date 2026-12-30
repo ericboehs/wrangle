@@ -434,12 +434,13 @@ final class Ear {
     }
 
     /// Called by the matching dry run only. A resumed sentence cancels the dry run.
-    func shorten(_ text: String) {
+    func shorten(_ text: String) -> Bool {
         guard let pause, waiting == 0, !muted,
-              case let .ended(samples, started, speech, ended) = sentences.finishPause(at: pauseEnd) else { return }
+              case let .ended(samples, started, speech, ended) = sentences.finishPause(at: pauseEnd) else { return false }
         speaking = false
         transcribe(samples, ended: pause) { Heard($0, started: started, speech: speech, ended: ended) }
         follow = (text, ended)
+        return true
     }
 
     /// The pause was not the end.

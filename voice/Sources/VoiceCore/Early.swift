@@ -1,5 +1,20 @@
 import Foundation
 
+extension Session {
+    /// The agent process outlives its work. Only an outstanding request or draft matters.
+    public func earlyDecline(request: Bool, thinking: Bool, muted: Bool, checked: Bool, dry: Bool) -> String? {
+        if asked || question != nil { return "question" }
+        if holding != nil { return "agent held" }
+        if phase != .listening { return "not listening" }
+        if request { return "agent request" }
+        if thinking { return "thinking ahead" }
+        if micBusy || muted || !checked { return "microphone unavailable" }
+        if dry { return "dry run" }
+        if device.waiting || device.label != nil { return "device active" }
+        return nil
+    }
+}
+
 /// The same lists as the local planner, sealed at build time.
 public struct EarlyDestinations: Codable, Equatable, Sendable {
     public let sites: [String: [String]]
@@ -25,7 +40,7 @@ public struct Opening {
     }
 
     private static let veto = Set("""
-        no not dont never instead unless without if when before after later tomorrow
+        no not dont never instead unless without if before after later tomorrow
         stop wait actually cancel maybe perhaps might could would should why what who how where whether really
         phone iphone mobile dictate dictation quote unquote
         forget except avoid unsure possibly think doubt uncertain someday eventually postpone skip undo
@@ -76,6 +91,20 @@ public struct Opening {
             return nil
         }
         let tail = words.dropFirst(name.split(separator: " ").count)
+        // A readiness clause qualifies the *next* step, not the opening. Wait for
+        // the whole clause; any other conditional still vetoes this utterance.
+        let conditions = words[..<(task ?? words.endIndex)].indices.filter { ["when", "once"].contains(words[$0]) }
+        if let index = conditions.first {
+            guard conditions.count == 1, tail.starts(with: ["and", "then"]), index == tail.startIndex + 2 else {
+                possible = false; return nil
+            }
+            let clause = words[(index + 1)...]
+            let allowed = ["there", "open", "ready"].map { ["it", "is", $0] }
+            guard allowed.contains(where: { clause.starts(with: $0) }) else {
+                possible = allowed.contains { $0.starts(with: clause) }
+                return nil
+            }
+        }
         let boundaries = sites.contains(name) ? ["and", "then"] : ["and", "then", "on", "so", "in", "to", "scroll", "up", "down"]
         guard let next = tail.first, boundaries.contains(next), !name.hasSuffix(" app"),
               !name.hasSuffix(" store"), name.count <= 41 else { return nil }
@@ -83,6 +112,14 @@ public struct Opening {
         guard old == name else { return nil }
         possible = false
         return name
+    }
+}
+
+extension Opening {
+    public static func agrees(_ request: String, with name: String) -> Bool {
+        let words = Heard.words(request)
+        guard let match = words.wholeMatch(of: /(?:i want you to )?(?:open|launch|switch to|bring up|go to) (.+?) (?:and|then) .+/) else { return false }
+        return match.1 == name
     }
 }
 

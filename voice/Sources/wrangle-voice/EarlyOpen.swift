@@ -21,7 +21,11 @@ final class EarlyOpen {
 
     var fast: Bool { !touched && prefix.possible }
     var opened: Bool { target != nil }
-    func userInput(moved: Bool = false) { if !moved { touched = true } }
+    func userInput(moved: Bool = false) {
+        guard !moved else { return }
+        if fast { trace("early declined: interrupted") }
+        touched = true
+    }
 
     private func ready(_ running: NSRunningApplication) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(8)
@@ -34,14 +38,23 @@ final class EarlyOpen {
     static func installed(_ name: String) -> URL? {
         guard let path = NSWorkspace.shared.fullPath(forApplication: name) else { return nil }
         let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        // The system browser is a symlink into the sealed OS cryptex. Accept
+        // only that bundle there, not arbitrary links out of Applications.
+        let browser = url.path == "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"
+            && Bundle(url: url)?.bundleIdentifier == "com.apple.Safari"
         guard url.pathExtension == "app", url.deletingPathExtension().lastPathComponent.lowercased() == name.lowercased(),
-              ["/Applications/", "/System/Applications/", NSHomeDirectory() + "/Applications/"].contains(where: url.path.hasPrefix)
+              browser || ["/Applications/", "/System/Applications/", NSHomeDirectory() + "/Applications/"].contains(where: url.path.hasPrefix)
         else { return nil }
         return url
     }
 
     func observe(_ text: String) {
-        guard fast, let name = prefix.observe(text), original.isActive else { return }
+        guard fast else { return }
+        guard let name = prefix.observe(text) else {
+            trace(prefix.possible ? "early declined: incomplete or unstable prefix" : "early declined: prefix veto")
+            return
+        }
+        guard original.isActive else { trace("early declined: focus changed"); return }
         let workspace = NSWorkspace.shared
         let app: URL
         let site: URL?
@@ -52,14 +65,18 @@ final class EarlyOpen {
         } else if let installed = Self.installed(name) {
             app = installed
             site = nil
-        } else { return }
+        } else { trace("early declined: not installed"); return }
         guard let bundle = Bundle(url: app), let id = bundle.bundleIdentifier, id != original.bundleIdentifier,
               rules.allows(name, bundle: id), site == nil || rules.browsers.contains(id.lowercased()),
-              rules.allows(app.deletingPathExtension().lastPathComponent, bundle: id) else { return }
+              rules.allows(app.deletingPathExtension().lastPathComponent, bundle: id) else {
+            trace("early declined: same or disallowed destination")
+            return
+        }
         target = (name, id, site)
         trace("early opening \(name) on “\(text)”")
         launch = Task { [weak self] in
-            guard let self, !touched, original.isActive else { return nil }
+            guard let self else { return nil }
+            guard !touched, original.isActive else { trace("early declined: context changed"); return nil }
             let config = NSWorkspace.OpenConfiguration()
             config.promptsUserIfNeeded = false
             do {
@@ -90,8 +107,7 @@ final class EarlyOpen {
     /// A compound command outside the local planner can still agree on its first step.
     func continuing(_ request: String) async -> NSRunningApplication? {
         guard let target, target.url == nil,
-              let match = Heard.words(request).wholeMatch(of: /(?:open|launch|switch to|bring up|go to) (.+?) (?:and|then) .+/),
-              match.1 == target.name, let running = await launch?.value,
+              Opening.agrees(request, with: target.name), let running = await launch?.value,
               await ready(running) else { return nil }
         trace("early agreed: \(target.name), continuing in opened app")
         return running

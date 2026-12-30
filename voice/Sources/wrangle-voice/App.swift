@@ -29,9 +29,10 @@ final class App: NSObject {
     private var completedOpening: (number: Int, words: String, app: NSRunningApplication)?
     private var previousOrigin: ReplayEnd?
     private var opening: EarlyOpen? { utterances.last?.early }
-    private var canStartEarly: Bool {
-        session.phase == .listening && !session.asked && !session.micBusy && !ear.muted && ear.checkedForCall
-            && !dry && agentRequest == nil && agentProcess == nil && !session.device.waiting && session.device.label == nil
+    private var earlyDecline: String? {
+        if !earlyOpen { return "disabled" }
+        return session.earlyDecline(request: agentRequest != nil, thinking: thinking != nil,
+                                    muted: ear.muted, checked: ear.checkedForCall, dry: dry)
     }
     private var textWarmup = TextWarmup()
     private let micWatch = MicWatch()
@@ -327,9 +328,10 @@ final class App: NSObject {
             let pid = front?.processIdentifier ?? 0
             let origin = Task { ReplayEnd(app: app, bundle: bundle, site: await FrontSiteRead.read(bundle: bundle, pid: pid)) }
             var early: EarlyOpen?
-            if earlyOpen, canStartEarly, let front, let rules = runner.seal.destinations {
+            if let reason = earlyDecline { trace("early declined: \(reason)") }
+            else if let front, let rules = runner.seal.destinations {
                 early = EarlyOpen(front, rules: rules) { [weak self] line in self?.trace(line) }
-            }
+            } else { trace("early declined: missing front or rules") }
             utterances.append((early, origin))
             desk.hush()
             apply(session.speechStarted())
@@ -340,10 +342,14 @@ final class App: NSObject {
             if !text.isEmpty { panel.show(.listening, text) }
             guard let opening, opening.fast else { return }
             let request = session.request(in: text)
-            guard canStartEarly, case let .success(saved)? = kept,
+            let decline = earlyDecline
+            guard decline == nil, case let .success(saved)? = kept,
                   request != nil || !Heard.words(text).contains(" "),
                   Replay.command(request ?? text, kept: saved) == nil, saved.routine(named: request ?? text) == nil
-            else { opening.userInput(); return }
+            else {
+                trace("early declined: \(decline ?? "unavailable or saved command")")
+                opening.userInput(); return
+            }
             opening.observe(text)
         }
         ear.level = { [weak self] value in
@@ -920,12 +926,20 @@ final class App: NSObject {
         let origin = utterances.last?.origin
         let early = opening?.opened == true ? opening : nil
         guard let request = session.request(in: text), let front = early?.original ?? NSWorkspace.shared.frontmostApplication,
-              let app = front.localizedName, !app.isEmpty else { return planned.drop() }
+              let app = front.localizedName, !app.isEmpty else {
+            trace("short pause declined: missing request or front")
+            return planned.drop()
+        }
         let key = PlanKey(request: request, app: app, bundle: front.bundleIdentifier ?? "", process: front.processIdentifier)
         planned.begin(key) { [weak self] in
-            guard let self, let child = try? await runner.ready(["do"] + preview(request, app)),
-                  let (output, status) = try? await Self.finish(child) else { return nil }
-            if earlyOpen, status == 0, complete, !Task.isCancelled, canStartEarly, early == nil, front.isActive,
+            guard let self else { return nil }
+            guard let child = try? await runner.ready(["do"] + preview(request, app)),
+                  let (output, status) = try? await Self.finish(child) else {
+                trace("short pause declined: no preview")
+                return nil
+            }
+            if let reason = earlyDecline { trace("short pause declined: \(reason)") }
+            else if status == 0, complete, !Task.isCancelled, early == nil, front.isActive,
                session.request(in: text) == request, case let .success(saved)? = kept,
                Replay.command(request, kept: saved) == nil, saved.routine(named: request) == nil,
                let plan = try? Plan(request: request, batch: output, app: app, bundle: front.bundleIdentifier ?? ""),
@@ -933,8 +947,12 @@ final class App: NSObject {
                    guard let url = EarlyOpen.installed(name), let bundle = Bundle(url: url)?.bundleIdentifier else { return false }
                    return runner.seal.destinations?.allows(name, bundle: bundle) == true
                }) ?? true {
-                ear.shorten(text)
-            }
+                if !ear.shorten(text) { trace("short pause declined: no longer quiet or ready") }
+            } else if early != nil { trace("short pause declined: already opened") }
+            else if status != 0 { trace("short pause declined: no local plan") }
+            else if !complete { trace("short pause declined: punctuation") }
+            else if Task.isCancelled || !front.isActive { trace("short pause declined: context changed") }
+            else { trace("short pause declined: ineligible plan or saved command") }
             if status == 2, early == nil, !Task.isCancelled, session.request(in: text) == request {
                 if let source = await origin?.value, !Task.isCancelled { think(request, app: app, key: key, route: AgentRoute([source])) }
             }

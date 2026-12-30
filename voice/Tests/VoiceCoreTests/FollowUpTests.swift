@@ -72,8 +72,19 @@ import Testing
     #expect(hear("stop") == [.stopAction])
 }
 
+@Test func correctionsInsideRequestsCancelTheStep() {
+    for text in ["please don't send it", "please don't click that", "just don't open it", "cancel everything",
+                 "that's wrong", "never mind", "nah", "abort", "quit", "should not", "I said no", "open Leaf, never mind",
+                 "open Leaf nope", "scroll down nah", "please do not", "pause never", "please dont", "please undo",
+                 "click Leaf cancel", "open Leaf forget it", "click Leaf nevermind", "scroll down instead", "open Leaf I meant"] {
+        #expect(FollowUp(text) == .correction, "\(text)")
+    }
+    for text in ["click No", "click Cancel", "pause that"] {
+        #expect(FollowUp(text) == .local)
+    }
+}
+
 @Test func workingSpeechReplays() throws {
-    // Two takes of the same button, including the repeat at the end.
     let examples: [(FollowUp, [String])] = [
         (.correction, ["Sorry, use the program not the page", "No", "Not accepted"]),
         (.agent, ["Just type it in the field", "Right click columns and", "Can you make a weather station", "Try up", "Publish that", "Can you draw a ring around the folder I need", "And then scroll to the top of that list", "Send it"]),

@@ -8,7 +8,9 @@ public enum FollowUp: Equatable, Sendable {
         let words = Heard.words(text).replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
         if Session.isYes(words) || Session.stops(words) || Session.holdsAgent(words) || words == "continue" {
             self = .control
-        } else if words.contains(/^(?:no|nope|not|instead|actually|sorry|i meant|wait|but|wrong|don t|dont|do not|start over|go back|the other one)\b|\b(?:instead|i meant|not that|but not)\b/) {
+        } else if words.wholeMatch(of: /click (?:no|cancel)/) != nil {
+            self = .local
+        } else if words.contains(/^(?:actually|sorry|wait|but|start over|go back|the other one)\b|\b(?:no|nope|nah|not|never|don t|dont|do not|wrong|cancel|abort|quit|undo|never ?mind|forget it|instead|i meant)\b/) {
             self = .correction
         } else if words.contains(/^(?:also|and|then|after|only|include|add|try|just|please just|do that|make|find|show|send|publish|post|type|paste|copy|cut|write|select|draw|delete|right click|double click|create|change|use|choose|the \w+ one)\b/) {
             self = .agent
@@ -33,6 +35,8 @@ extension Plan {
               let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)), steps.count == 1,
               let step = steps.first else { return nil }
         let words = Heard.words(request)
+        if let match = words.firstMatch(of: /\bclick (no|cancel)$/),
+           step.action != "click" || Heard.words(step.says ?? "") != match.1 { return nil }
         if ["play", "pause", "seek", "mute", "unmute", "volume"].contains(step.action) { return step.action }
         guard !words.contains(/\b(?:it|that|this one|the other one|there|them|those|these)\b/) else { return nil }
         switch step.action {

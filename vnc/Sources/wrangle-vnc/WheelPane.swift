@@ -100,8 +100,17 @@ extension ThisMac {
         return best.map { panes[$0] }
     }
 
+    /// Only what is right there, or the control whose part it is. No answer in time is no control.
+    static func controlTakesWheel(at point: CGPoint) -> Bool {
+        guard let hit = hitElement(at: point) else { return false }
+        if role(hit).map({ WheelTarget.takesWheel($0) }) == true { return true }
+        guard let parent = element(attribute(hit, kAXParentAttribute)) else { return false }
+        return role(parent).map { WheelTarget.takesWheel($0) } == true
+    }
+
     /// Rejects embedded controls and points inside a different scrolling pane.
     static func wheelSafe(at point: CGPoint, in pane: WheelPane?, window: CGRect, until deadline: ContinuousClock.Instant) -> Bool {
+        guard ContinuousClock.now < deadline else { return false }
         func blocks(_ node: AXUIElement) -> Bool {
             guard let kind = role(node) else { return true }
             if WheelTarget.takesWheel(kind) { return true }

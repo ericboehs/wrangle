@@ -18,10 +18,16 @@ extension DirectPress {
                                                 scene: World.Scene, first: World.Element, role: String, box: CGRect) async throws -> PressOutcome {
         var element = first
         var shown = box
-        for _ in 0..<3 {
+        let deadline = ContinuousClock.now + .milliseconds(1500)
+        for attempt in 0..<8 {
+            // While rows change places, their list may be half drawn: look again a moment later, not for long.
+            if attempt > 2 {
+                guard ContinuousClock.now < deadline else { break }
+                try await Task.sleep(for: .milliseconds(60))
+            }
             guard await world.pictured(), world.shows(shown), world.scene() == scene, world.blocked() == nil else { break }
             let (now, elements) = world.read(again: list, query)
-            guard let row = now.liveRow(query), now.nodes[row.index].role == role, let frame = now.nodes[row.index].shown else { break }
+            guard let row = now.liveRow(query), now.nodes[row.index].role == role, let frame = now.nodes[row.index].shown else { continue }
             let found = elements[row.index]
             if shown != frame || !world.same(found, element) {
                 element = found

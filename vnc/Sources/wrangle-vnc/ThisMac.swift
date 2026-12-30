@@ -3624,22 +3624,31 @@ enum ThisMac {
         let sees = CGPreflightScreenCaptureAccess()
         let cursor = MacCursor.place
         // An app that hangs while it scrolls must not hold up a "stop".
-        func briefly<Value>(_ read: () -> Value) -> Value {
+        func briefly<Value>(_ limit: Float, _ read: () -> Value) -> Value {
             let previous = accessibilityLimit
-            limitAccessibility(to: 0.025)
+            limitAccessibility(to: limit)
             defer { limitAccessibility(to: previous) }
             return read()
         }
-        let pane = briefly { wheelPane(window: window, cursor: cursor, to: to) }
+        let pane = briefly(0.025) { wheelPane(window: window, cursor: cursor, to: to) }
         func landing(_ preferred: CGPoint?) -> CGPoint? {
-            let deadline = ContinuousClock.now + .milliseconds(250)
-            return briefly {
+            // Drawing what came into view, an app takes a moment to answer.
+            let deadline = ContinuousClock.now + .milliseconds(500)
+            return briefly(0.15) {
                 WheelTarget.safePoint(in: pane?.target.box ?? window, cursor: preferred) {
                     wheelSafe(at: $0, in: pane, window: window, until: deadline)
                 }
             }
         }
-        let safe = landing(pane == nil ? nil : cursor)
+        /// The app may still be drawing what an earlier scroll brought.
+        func patiently(_ preferred: CGPoint?) async throws -> CGPoint? {
+            for attempt in 0..<4 {
+                if attempt > 0 { try await pause(0.05) }
+                if let found = landing(preferred) { return found }
+            }
+            return nil
+        }
+        let safe = try await patiently(pane == nil ? nil : cursor)
         let unsafe = "Could not find a safe place to scroll"
         guard var point = safe else { return unsafe }
         let end = to == .top || to == .bottom
@@ -3667,21 +3676,29 @@ enum ThisMac {
         _ = pointer.move(to: point)
         pointer.scroll(up: to == .up || to == .top)
         let turns = to.turns(by: share, height: Double(pane?.target.box.height ?? window.height))
+        /// Checks the whole way from the pointer up to the pane, and moves on to another point if a control is there.
+        func settle() async throws -> Bool {
+            for attempt in 0...2 {
+                guard let next = try await patiently(point) else { return false }
+                if next == point { return true }
+                guard attempt < 2 else { return false }
+                if let other = try await owner(at: next) { throw Moved(to: other, covers: true) }
+                try checkFront()
+                guard !mouse.isTheUsers else { throw VNCTransportError("you moved the mouse; stopped scrolling") }
+                point = next
+                move(to: point)
+                try await pause(0.05)
+            }
+            return false
+        }
         func postTurns(_ turns: ArraySlice<Int32>) async throws -> Bool {
             try checkSiteBeforeInput()
-            for turn in turns {
+            for (index, turn) in turns.enumerated() {
                 try checkFront()
-                // Scrolling may bring a control or a gap under the pointer between turns.
-                for attempt in 0...2 {
-                    guard let next = landing(point) else { return false }
-                    if next == point { break }
-                    guard attempt < 2 else { return false }
-                    if let other = try await owner(at: next) { throw Moved(to: other, covers: true) }
-                    try checkFront()
-                    guard !mouse.isTheUsers else { throw VNCTransportError("you moved the mouse; stopped scrolling") }
-                    point = next
-                    move(to: point)
-                    try await pause(0.05)
+                // A control may come under the pointer between turns. An app that is drawing answers slowly, so the
+                // whole way is checked only before the first turn and when a brief look finds a control.
+                if index == 0 || briefly(0.025, { controlTakesWheel(at: point) }) {
+                    guard try await settle() else { return false }
                 }
                 try checkFront()
                 guard !mouse.isTheUsers else { throw VNCTransportError("you moved the mouse; stopped scrolling") }

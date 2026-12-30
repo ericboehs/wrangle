@@ -226,7 +226,7 @@ final class PressChoiceTests: XCTestCase {
             do { _ = try await press(world) } catch let error as VNCTransportError {
                 XCTAssertTrue(error.message.contains("nothing was clicked"))
             }
-            XCTAssertLessThanOrEqual(world.pictures, 3)
+            XCTAssertLessThanOrEqual(world.pictures, 8)
             XCTAssertEqual(world.presses, change == "swap" ? 1 : 0, change)
             if change == "swap" { XCTAssertTrue(world.pressed.first === item) }
         }

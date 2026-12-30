@@ -23,6 +23,10 @@ public enum FollowUp: Equatable, Sendable {
     /// Apostrophes are gone by now: "shouldn't" is "shouldn t".
     private nonisolated(unsafe) static let takingBack = /^(?:please )?(?:actually|sorry|wait|hold on|hang on|but|start over|go back|the other one)\b|\b(?:no|nope|nah|not|cannot|never|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|would|should|must|need|ai)n ?t|wrong|incorrect|cancel|abort|quit|undo|never ?mind|forget (?:it|that|this)|instead|i meant)\b/
 
+    static func digitChord(_ words: String) -> Bool {
+        words.wholeMatch(of: /(?:(?:okay|alright) )?(?:command|control|option) (?:[0-9]|zero|one|won|two|to|too|three|four|for|five|six|seven|eight|ate|nine)/) != nil
+    }
+
     public init(_ text: String) {
         let words = Heard.words(text).replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
         if Session.isYes(words) || Session.stops(words) || Session.holdsAgent(words) || words == "continue" {
@@ -30,10 +34,12 @@ public enum FollowUp: Equatable, Sendable {
         } else if words.wholeMatch(of: /(?:please )?aboard/) != nil {
             // A short “abort” can sound like “aboard”. Don't match it inside a label.
             self = .correction
-        } else if words.wholeMatch(of: /click (?:no|cancel)/) != nil {
+        } else if Self.digitChord(words) || words.wholeMatch(of: /click (?:no|cancel)/) != nil {
             self = .local
         } else if words.contains(Self.takingBack) || Session.saysStop(words) {
             self = .correction
+        } else if SpecialName.good(text) != nil {
+            self = .local
         } else if words.contains(/^(?:also|and|then|after|only|include|add|try|just|please just|do that|make|find|show|send|publish|post|type|paste|copy|cut|write|select|draw|delete|right click|double click|create|change|use|choose|the \w+ one)\b/) {
             self = .agent
         } else if words.contains(/^(?:previous|next|last|first|second|third|fourth|fifth|sixth|seventh|eighth)\b/), !words.contains(/\b(?:tab|window)\b/) {
@@ -63,8 +69,9 @@ extension Plan {
         guard !words.contains(/\b(?:it|that|this one|the other one|there|them|those|these)\b/) else { return nil }
         switch step.action {
         case "click":
-            guard searchesOtherWindows, step.says?.isEmpty == false, words.contains(/\bclick\b/) else { return nil }
+            guard searchesOtherWindows || screenFallback, step.says?.isEmpty == false, words.contains(/\bclick\b/) else { return nil }
         case "key":
+            if FollowUp.digitChord(words), step.key?.wholeMatch(of: /(?:ctrl|super|alt)\+[0-9]/) != nil { return "key" }
             guard words.contains(/\b(?:tab|window|minimize)\b/),
                   let key = step.key?.lowercased(),
                   key.wholeMatch(of: /(?:ctrl\+(?:shift\+)?tab|super\+(?:shift\+)?(?:[1-9twnm]|bracketleft|bracketright)|super\+alt\+(?:left|right))/) != nil else { return nil }

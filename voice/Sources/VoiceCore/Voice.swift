@@ -208,7 +208,7 @@ public struct Plan: Equatable, Sendable {
     }
 
     /// One plain click that asks nothing, in an app whose names may be read, or one app to open or hide.
-    private let bySound: Bool
+    private var bySound: Bool
     /// The label of a group may be a message there.
     private let messages: Bool
 
@@ -308,6 +308,9 @@ public struct Plan: Equatable, Sendable {
         var click = try Plan(request: request, batch: batch, app: app, bundle: bundle, said: said)
         click.route = route
         click.screenFallback = true
+        // Only a standalone spoken opening, never a continuation, correction or a confirmed click.
+        click.bySound = bySound && said == self.request && request == clickInstead && !click.risky && !click.pastes
+            && ScreenNames.mayRead(app: app, bundle: bundle) && Self.command(self.request).contains(/^(?:open|go to)\s/)
         return click
     }
 
@@ -395,7 +398,7 @@ public struct Plan: Equatable, Sendable {
            ScreenNames.mayRead(app: app, bundle: bundle) {
             settingsControl = String(match.1)
         } else { settingsControl = nil }
-        // Words that were tried as an app's name already have to be there as they were heard.
+        // A generated click starts literal. Only clicking(_:batch:) can opt a missed spoken opening back in.
         let placement = steps.count == 2 && steps[0].action == "open" && steps[0].app != nil && steps[0].url == nil && steps[1].action == "place"
         bySound = said == nil && ((lone || placement) && !risky && !Risk.mentions(Self.command(request)) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
             && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle))

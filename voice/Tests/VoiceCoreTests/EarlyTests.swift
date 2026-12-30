@@ -1,6 +1,20 @@
 import Testing
 @testable import VoiceCore
 
+@Test func onlyPlainSpokenClicksCanLookAhead() throws {
+    func eligible(_ words: String, _ steps: String, said: String? = nil) throws -> Bool {
+        try Plan(request: words, batch: steps, app: "Atlas", bundle: "org.example.atlas", said: said).canLookAhead
+    }
+    let click = #"[{"action":"click","says":"Blue River"}]"#
+    #expect(try eligible("Click Blue River", click))
+    #expect(try !eligible("Click Blue River", click, said: "play a routine"))
+    #expect(try !eligible("Click Blue River", #"[{"action":"click","says":"Blue River","number":2}]"#))
+    #expect(try !eligible("Click Blue River", #"[{"action":"click","says":"Blue River"},{"action":"click","says":"Oak"}]"#))
+    #expect(try !eligible("Click Send", #"[{"action":"click","says":"Send"}]"#))
+    #expect(try !eligible("Click Blue, no, River", click))
+    #expect(try !eligible("Click Blue", click))
+}
+
 @Test func idleAgentDoesNotBlockEarlyActions() {
     var session = Session()
     func blocked(request: Bool = false, thinking: Bool = false) -> Bool {

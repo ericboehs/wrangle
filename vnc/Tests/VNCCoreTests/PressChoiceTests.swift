@@ -130,6 +130,35 @@ final class PressChoiceTests: XCTestCase {
         Item("AXScrollArea", in: at(10, 10, 200, 300), holds: [Item("AXOutline", ["Sidebar"], in: at(10, 10, 200, 300), holds: rows)])
     }
 
+    func testValueOnlyRowStillRequiresAHitAndRechecksBeforeSelecting() async throws {
+        let cell = Item("AXCell")
+        cell.node.value = "Glade"
+        let row = Item("AXRow", holds: [cell])
+        let world = World([Item("AXTable", holds: [row])])
+        func attempt() async throws -> PressOutcome {
+            try await DirectPress.run("Glade", rows: true, alone: true, in: world)
+        }
+        world.cover = Item("AXButton")
+        let covered = try await attempt()
+        XCTAssertEqual(covered, .mouse(.covered))
+        world.cover = nil
+        world.prompt = .dialog
+        let blocked = try await attempt()
+        XCTAssertEqual(blocked, .mouse(.dialog))
+        world.prompt = nil
+        world.meanwhile = { cell.node.value = "Ridge" }
+        let changed = try await attempt()
+        XCTAssertEqual(changed, .mouse(.changed))
+        XCTAssertEqual(world.selections, 0)
+        world.meanwhile = {}
+        cell.node.value = "Glade"
+        world.works = { world.selected = [row] }
+        let selected = try await attempt()
+        XCTAssertEqual(selected, .pressed(remark: nil, sounded: nil))
+        XCTAssertEqual(world.selections, 1)
+        XCTAssertEqual(world.looks, 0)
+    }
+
     func testProofPollCountsTimeSpentTakingThePicture() async throws {
         let world = World([rose()])
         world.pictureTime = 0.03

@@ -98,8 +98,13 @@ module Wrangle
       @run.last_all = nil
       @run.use_up_clear
       action = data["action"]
+      action = "unknown" if action == "unverified-close" && @models&.restricted?
       detail = " (#{action})" if ACTIONS.include?(action) && !@models&.restricted?
-      note = action == "unknown" ? "a local step may or may not have run" : "the user did something else#{detail}"
+      note = case action
+             when "unknown" then "a local step may or may not have run"
+             when "unverified-close" then "Couldn't check whether it closed"
+             else "the user did something else#{detail}"
+             end
       to_pi(type: "steer", message: "Observation only: #{note}. " \
                                     "Do not repeat it. Look again before continuing.")
     end

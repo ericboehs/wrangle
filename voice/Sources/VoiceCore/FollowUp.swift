@@ -39,7 +39,8 @@ public enum FollowUp: Equatable, Sendable {
         } else if words.contains(Self.takingBack) || Session.saysStop(words) {
             self = .correction
         } else if SpecialName.good(text) != nil {
-            self = .local
+            // Only the app can promote this remark after finding an exact destination.
+            self = .remark
         } else if words.contains(/^(?:also|and|then|after|only|include|add|try|just|please just|do that|make|find|show|send|publish|post|type|paste|copy|cut|write|select|draw|delete|right click|double click|create|change|use|choose|the \w+ one)\b/) {
             self = .agent
         } else if words.contains(/^(?:previous|next|last|first|second|third|fourth|fifth|sixth|seventh|eighth)\b/), !words.contains(/\b(?:tab|window)\b/) {

@@ -112,21 +112,21 @@ final class NameWatch {
     ]
 
     /// The names in the front window as they are now, for a request that may be a click on one of them.
-    nonisolated static func now(_ pid: pid_t, groups: Bool) async -> [String] {
+    nonisolated static func now(_ pid: pid_t, groups: Bool, rowsOnly: Bool = false) async -> [String] {
         await Task.detached(priority: .userInitiated) {
             AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.1)
-            return read(pid, groups: groups)
+            return read(pid, groups: groups, rowsOnly: rowsOnly)
         }.value
     }
 
-    nonisolated private static func read(_ pid: pid_t, groups: Bool) -> [String] {
+    nonisolated private static func read(_ pid: pid_t, groups: Bool, rowsOnly: Bool = false) -> [String] {
         let until = ContinuousClock.now + ScreenNames.budget
         let app = AXUIElementCreateApplication(pid)
         let roots = [kAXFocusedWindowAttribute, kAXMenuBarAttribute].compactMap { name -> AXUIElement? in
             guard let value = copy(app, name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
             return (value as! AXUIElement)
         }
-        return ScreenNames.names(under: roots, groups: groups, expired: { ContinuousClock.now >= until }, read: { node in
+        return ScreenNames.names(under: roots, groups: groups, rowsOnly: rowsOnly, expired: { ContinuousClock.now >= until }, read: { node in
             var copied: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(node, attributes as CFArray, AXCopyMultipleAttributeOptions(), &copied) == .success,
                   let values = copied as? [AnyObject], values.count == 8 else { return nil }

@@ -84,6 +84,10 @@ class AgentAsideTest < Minitest::Test
     event("aside", id: 7)
     event("changed", id: 7, action: "open", text: "open Leaf")
     refute_match(/open|Leaf/, @sent.fetch(0)[:message])
+    event("aside", id: 8)
+    event("changed", id: 8, action: "unverified-close")
+    refute_match(/close/i, @sent.fetch(1)[:message])
+    assert_match(/may or may not have run/, @sent.fetch(1)[:message])
     assert_equal "find roses", @run.said
     assert_equal [%w[Leaf garden.leaf]], @run.pins
   end
@@ -138,6 +142,14 @@ class AgentAsideTest < Minitest::Test
   ensure
     reader.close
     writer.close
+  end
+
+  def test_unverified_close_warns_the_agent
+    event("hold")
+    event("aside", id: 1)
+    event("changed", id: 1, action: "unverified-close")
+    assert_includes @sent.fetch(0)[:message], "Couldn't check whether it closed"
+    assert_match(/do not repeat/i, @sent.fetch(0)[:message])
   end
 
   def test_timeout_never_suggests_repeating_a_step

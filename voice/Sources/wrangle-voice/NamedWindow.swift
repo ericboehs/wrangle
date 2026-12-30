@@ -16,7 +16,7 @@ enum NamedWindow {
     }
 
     /// nil means nothing was attempted. Once AXPress is sent, even a timeout must not invite another try.
-    static func close(_ name: String, rules: EarlyDestinations) async -> String? {
+    static func close(_ name: String, rules: EarlyDestinations) async -> Bool? {
         let apps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && $0.localizedName?.caseInsensitiveCompare(name) == .orderedSame
         }
@@ -39,11 +39,11 @@ enum NamedWindow {
         _ = AXUIElementPerformAction(button, kAXPressAction as CFString)
         for _ in 0..<24 {
             if let windows = value(owner, kAXWindowsAttribute) as? [AXUIElement], !windows.contains(window) {
-                return "Closed the window in \(name)."
+                return true
             }
             if Task.isCancelled { break }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return "Couldn't verify the window closed. Check \(name) for a save question."
+        return false
     }
 }

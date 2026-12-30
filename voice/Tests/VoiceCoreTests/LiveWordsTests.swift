@@ -15,7 +15,16 @@ import Testing
     #expect(try plan("Alright, command too", #"[{"action":"key","key":"super+2"}]"#).asideAction == "key")
     #expect(FollowUp("command line") != .local)
     #expect(FollowUp("good morning") != .local)
-    #expect(FollowUp("good meadow") == .local)
+    #expect(FollowUp("good meadow") == .remark)
+    #expect(FollowUp("good stuff") == .remark)
+    for word in ["for", "to", "too", "won", "ate"] {
+        #expect(FollowUp("control \(word)") != .local)
+    }
+    #expect(FollowUp("control four") == .local)
+    #expect(FollowUp("control 4") == .local)
+    #expect(throws: Error.self) {
+        try Plan(request: "option four", batch: #"[{"action":"key","key":"alt+4"}]"#, app: "Terminal")
+    }
     #expect(FollowUp("command one, no two") == .correction)
     #expect(SpecialName.close("Close Meadow.") == "Meadow")
     #expect(SpecialName.close("close enough") == nil)

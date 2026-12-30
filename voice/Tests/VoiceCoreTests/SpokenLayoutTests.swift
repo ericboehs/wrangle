@@ -13,7 +13,7 @@ final class SpokenLayoutTests: XCTestCase {
         }
         let batch = #"[{"action":"open","app":"Notes"},{"action":"place","to":"left-half"}]"#
         let plan = try Plan(request: "put Notes on the left", batch: batch, app: "Safari")
-        XCTAssertFalse(plan.shortPause)
+        XCTAssertTrue(plan.shortPause)
         XCTAssertFalse(plan.risky)
         XCTAssertFalse(plan.offersAgent)
     }

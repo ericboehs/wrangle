@@ -209,11 +209,19 @@ import Testing
         try Plan(request: words, batch: "[\(step)]", app: "Atlas", bundle: "").shortPause
     }
     let wheel = #"{"action":"wheel","to":"down"}"#
-    #expect(try quick("Scroll down.", wheel))
-    #expect(try quick("Scroll down one page.", #"{"action":"wheel","to":"down","by":1}"#))
+    #expect(try !quick("Scroll down.", wheel))
+    #expect(try !quick("Scroll down one page.", #"{"action":"wheel","to":"down","by":1}"#))
+    let site = #"{"action":"open","url":"https://atlas.example"}"#
+    for text in ["Okay, go to atlas.example.", "Now, open Atlas!", "Hey, open Atlas?", "Can you open Atlas?"] {
+        #expect(try quick(text, site))
+    }
+    for text in ["Open Atlas, please", "Open Atlas...", "Open Atlas…", "Open Atlas and Book", "Open Atlas no Book", "Open Atlas. Open Book."] {
+        #expect(try !quick(text, site))
+    }
+    #expect(try quick("Open display settings", #"{"action":"settings","to":"displays"}"#))
     #expect(try quick("Open Notes", #"{"action":"open","app":"Notes"}"#))
     #expect(try quick("Open Atlas", #"{"action":"open","app":"Atlas"}"#))
-    #expect(try quick("Next tab", #"{"action":"key","key":"ctrl+Tab"}"#))
+    #expect(try !quick("Next tab", #"{"action":"key","key":"ctrl+Tab"}"#))
     for text in ["scroll down,", "scroll down and", "scroll down then", "scroll down actually", "scroll down?"] {
         #expect(try !quick(text, wheel))
     }

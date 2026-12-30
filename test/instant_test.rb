@@ -21,6 +21,7 @@ class InstantTest < Minitest::Test
       assert_equal "super+r", browser.steps(words, by_sound: true).first["key"]
       assert_raises(Wrangle::Instant::NotUnderstood) { editor.steps(words, by_sound: true) }
     end
+    assert_raises(Wrangle::Instant::NotUnderstood) { editor.steps("move the mouse to the left", by_sound: true) }
     %w[tab page window].each do |noun|
       assert_equal browser.steps("scroll down"), browser.steps("scroll the #{noun}", by_sound: true)
     end

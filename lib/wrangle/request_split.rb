@@ -39,7 +39,7 @@ module Wrangle
       parts = gaps.zip(ends).filter_map do |(from, to, after), following|
         part = request[start...from]
         next if part.match?(TYPING) && text?(request[to...following], after)
-        next if part.match?(/\A\s*(?:(?:double|right) )?click /i) && number_gap?(part, request[from...to], request[to...following])
+        next if number_gap?(part, request[from...to], request[to...following])
         next if part.match?(/\A\s*(?:skip|rewind|fast[ -]forward|go)\b.* (?:minutes?|hundred)\z/i) &&
                 request[from...to].strip.casecmp?("and") &&
                 request[to...following].match?(/\A(?:a half|.+ seconds?)[.?!]*\z/i)
@@ -52,6 +52,7 @@ module Wrangle
 
     # A separator inside a spoken count belongs to the label, never to the next command.
     def number_gap?(part, gap, rest)
+      return false unless part.match?(/\A\s*(?:(?:double|right) )?click /i)
       return true if gap == "," && part.match?(/\d\z/) && rest.match?(/\A\d{3}\b/)
 
       gap.strip.casecmp?("and") && part.match?(/\bhundred\z/i) &&

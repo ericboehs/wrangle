@@ -52,6 +52,15 @@ module Wrangle
     # Elsewhere Command and a digit is something else, and Command-W closes a window.
     def tabbed?(app) = TABBED.include?(SHORT.fetch(app.downcase, app).downcase)
 
+    def shortcut(words, front)
+      return Instant::ALSO.fetch(words, words) unless words.match?(/\A(?:refresh|reload)(?: (?:the )?(?:page|tab))?\z/)
+
+      front = front.call if front.respond_to?(:call)
+      raise Instant::Never, "Reload needs a browser in front" unless front && browser(front)
+
+      "reload"
+    end
+
     # The browser's own name, or nil for anything else.
     def browser(app)
       full = SHORT.fetch(app.downcase, app)

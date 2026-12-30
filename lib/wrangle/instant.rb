@@ -260,13 +260,7 @@ module Wrangle
 
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
-        if @here && @mac && words.match?(/\A(?:refresh|reload)(?: (?:the )?(?:page|tab))?\z/)
-          @now = @now.call if @now.respond_to?(:call)
-          raise Never, "Reload needs a browser in front" unless @now && TabPhrase.browser(@now)
-
-          words = "reload"
-        end
-        words = ALSO.fetch(words, words)
+        words = @here && @mac ? TabPhrase.shortcut(words, @now) : ALSO.fetch(words, words)
         scroll = ScrollPhrase.step(words)
         return scrolled(scroll) if scroll
 

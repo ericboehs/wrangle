@@ -40,7 +40,7 @@ module Wrangle
       text
     end
 
-    CORRECTION = /\A(?:open|go\ to|switch\ to)\ (?:(?!\b(?:and|then)\b)[\p{L}\p{N}\ _-])+,?\ no,?[ ]
+    CORRECTION = /\A(?:open|go\ to|switch\ to)\ (?:(?!\b(?:and|then)\b)[\p{L}\p{N}\ _-])+[,.]?\ no[,.]?[ ]
       (?:(?:open|go\ to|switch\ to)\ )?
       ([\p{L}\p{N}_-]+(?:\ (?!and\ |then\ )[\p{L}\p{N}_-]+){0,4})\.?\z/ix
     NO_NAME = /\A(?:stop|wait|cancel|never\ ?mind|leave|delete|send|close|quit|hide|click|press|type

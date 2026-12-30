@@ -40,7 +40,8 @@ class SpokenCommandsTest < Minitest::Test
 
   def test_a_corrected_opening_opens_the_last_name
     ["open", "go to", "switch to"].each do |verb|
-      ["Atlas, no, open Glim", "Atlas, no, go to Glim", "Atlas, no, Glim", "Atlas no Glim"].each do |words|
+      ["Atlas, no, open Glim", "Atlas, no, go to Glim", "Atlas, no, Glim", "Atlas no Glim",
+       "Atlas. No, open Glim", "Atlas. No. Open Glim"].each do |words|
         assert_equal [{ "action" => "open", "app" => "Glim" }], plan("#{verb} #{words}"), "#{verb} #{words}"
       end
       ["Atlas, no, stop", "Atlas, no, open it", "Atlas, no, close Glim", "Atlas, no, don't"].each do |words|

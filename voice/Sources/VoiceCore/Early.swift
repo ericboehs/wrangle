@@ -254,6 +254,25 @@ extension Plan {
             && !words.contains(/\b(?:the|to|in|for|with)$/)
     }
 
+    /// End at sustained quiet, never on the first pause. Don't rely on a normalized request alone.
+    public func shortScroll(_ heard: String) -> Bool {
+        func words(_ text: String) -> String {
+            text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).replacing(/\.$/, with: "")
+        }
+        let command = words(heard)
+        guard command == words(request), !risky, !pastes, Self.complete(heard),
+              let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
+              steps.count == 1, let step = steps.first, step.action == "wheel", step.app == nil,
+              let direction = step.to else { return false }
+        switch direction {
+        case "up", "down":
+            return (step.by == nil && command == "scroll \(direction)")
+                || (step.by == 0.2 && command == "scroll \(direction) a bit")
+        case "top", "bottom": return step.by == nil && command == "scroll to the \(direction)"
+        default: return false
+        }
+    }
+
     public var shortPause: Bool {
         guard !risky, !pastes, !Risk.mentions(Self.command(request)), Self.complete(request),
               let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),

@@ -41,10 +41,13 @@ class SpokenCommandsTest < Minitest::Test
   def test_click_corrections_never_join_two_names
     ["Click Next. No, Back.", "click Next no Back", "click Next, no, wait", "click Next, no, Back then click Pine",
      "click Pine! Stop", "click Pine? Actually Oak", "click Pine, sorry",
-     "open Glim and click Pine. No, Back"].each do |words|
+     "open Glim and click Pine. No, Back", "click Pine no, Back"].each do |words|
       assert_raises(Wrangle::Instant::NotUnderstood, words) { plan(words) }
     end
-    ["No", "No thanks", "Yes or No"].each { |name| assert_equal name, plan("click #{name}").first["says"] }
+    ["No", "No thanks", "Yes or No"].each do |name|
+      assert_equal name, plan("click #{name}").first["says"]
+      assert_equal name, plan("click on #{name}").first["says"]
+    end
   end
 
   def test_only_the_final_plain_command_runs

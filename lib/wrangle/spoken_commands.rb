@@ -62,7 +62,10 @@ module Wrangle
       if (scroll = words.match(/\Ascroll (?:up|down)[,.] no, (?:scroll )?(up|down)\.?\z/i))
         return "scroll #{scroll[1]}"
       end
-      return words unless words.match?(/\bclick\s+.+?(?:[,.!?]\s*(?:no|wait|stop|actually|sorry)\b|\s+no\s+\S)/i)
+
+      labels = words.split(/\bclick\s+(?:on\s+)?/i).drop(1)
+      correction = /.+?(?:[,.!?]\s*(?:no|wait|stop|actually|sorry)\b|\s+no[,;]?\s+)/i
+      return words unless labels.any? { _1.match?(correction) }
 
       click = words.match(/\Aclick ([\p{L}\p{N}_-]+), no, (?:click )?([\p{L}\p{N}_-]+)\.?\z/i)
       raise Instant::NotUnderstood unless click&.captures&.none? do |name|

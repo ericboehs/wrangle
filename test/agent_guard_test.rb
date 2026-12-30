@@ -22,6 +22,15 @@ class AgentGuardTest < Minitest::Test
     assert_match(/\ANothing was done: .*Say it as one of/, error.message)
   end
 
+  def test_dotted_site_names_are_only_whole_addresses
+    assert_equal ["x.com"], Wrangle::AgentGuard::SITES["x.com"]
+    refute Wrangle::AgentGuard::SITES.key?("x")
+    %w[x xacom x.com.example sub.x.com].each do |word|
+      guard = Wrangle::AgentGuard.new(front: "Viewer", spoken: "open #{word}", run: nil, asks: true)
+      assert_match(/did not name/, guard.checked("open https://x.com").first.asks.join)
+    end
+  end
+
   def test_playback_stays_strict_and_needs_no_browser_in_front
     args = arguments("play the video then pause the video", %w[Safari com.apple.Safari])
     assert_includes args, "--require-front"

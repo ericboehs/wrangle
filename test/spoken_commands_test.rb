@@ -10,9 +10,20 @@ class SpokenCommandsTest < Minitest::Test
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
 
-  def test_pause_policy_fails_closed_for_model_rules_and_invalid_config
-    restricted = Wrangle::AgentModels.new("agent" => { "unknown_site" => "test/local" })
-    [-> { restricted }, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
+  def test_local_opening_policy_is_independent_of_model_selection
+    %w[apps sites words unknown_site].each do |key|
+      agent = { "unknown_site" => "test/local" }
+      agent["rules"] = [{ key => ["garden.example"], "model" => "test/private" }] unless key == "unknown_site"
+      voice = -> { Wrangle::AgentModels.new("agent" => agent) }
+      rules = Wrangle::Instant.new(here: true, front: "Editor", voice:)
+      rules.steps("open Glim", by_sound: true)
+      assert_equal({ links: {}, pages: Wrangle::SpokenCommands::PAGES }, rules.pause_rules, key)
+    end
+  end
+
+  def test_pause_policy_fails_closed_for_invalid_config
+    invalid = -> { Wrangle::AgentModels.new("agent" => false) }
+    [invalid, -> { raise Wrangle::DriverError, "unavailable" }].each do |voice|
       rules = Wrangle::Instant.new(here: true, front: "Editor", voice:)
       rules.steps("open Glim", by_sound: true)
       assert_nil rules.pause_rules
@@ -29,7 +40,8 @@ class SpokenCommandsTest < Minitest::Test
 
   def test_a_corrected_opening_opens_the_last_name
     ["open", "go to", "switch to"].each do |verb|
-      ["Atlas, no, open Glim", "Atlas, no, go to Glim", "Atlas, no, Glim", "Atlas no Glim"].each do |words|
+      ["Atlas, no, open Glim", "Atlas, no, go to Glim", "Atlas, no, Glim", "Atlas no Glim",
+       "Atlas. No, open Glim", "Atlas. No. Open Glim"].each do |words|
         assert_equal [{ "action" => "open", "app" => "Glim" }], plan("#{verb} #{words}"), "#{verb} #{words}"
       end
       ["Atlas, no, stop", "Atlas, no, open it", "Atlas, no, close Glim", "Atlas, no, don't"].each do |words|

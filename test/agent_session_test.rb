@@ -251,6 +251,16 @@ class AgentSessionTest < Minitest::Test
     check_opened_route(app: "Writer", bundle: "org.writer", site: "")
   end
 
+  def test_thinking_in_new_front_routes_the_speech_origin_before_prompting
+    configure(rules: [{ apps: ["Writer"], model: "sample/private" }])
+    origin = { app: "Writer", bundle: "org.writer", site: "" }
+    command = { app: "Notes", text: "describe the page", origins: [origin] }
+    replies, = session(command.merge(type: "think"), command.merge(type: "request"))
+    assert_equal "done", replies.first["type"]
+    assert_equal %w[set_model prompt], types.grep(/\A(?:prompt|set_model)\z/)
+    assert_equal ["private"], File.readlines("#{@fake}.models", chomp: true)
+  end
+
   def test_opened_app_preserves_site_rule
     configure(unknown_site: "sample/unknown", rules: [{ sites: ["example.com"], model: "sample/private" }])
     check_opened_route(app: "Safari", bundle: "com.apple.Safari", site: "sub.example.com")

@@ -184,7 +184,7 @@ public struct AgentRoute: Sendable, Equatable {
     }
 }
 
-/// Only available when the local planner could validate its configuration and no model rules apply.
+/// Validated local destinations only. Model rules still apply to any agent request.
 public struct PauseRules: Decodable, Sendable {
     let links, pages: [String: String]
 }
@@ -218,9 +218,9 @@ extension Plan {
             guard name.hasSuffix(" settings"), rules.pages[String(name.dropLast(9))] == page else { return nil }
         } else if let url = step.url, step.app == nil {
             let host = spoken.replacing(" dot ", with: ".")
-            let listed = sites.values.contains { $0.contains(host) } && url == "https://" + host
-            let own = rules.links[spoken] == url || (rules.links.values.contains(url) && url == "https://" + host)
-            guard listed || own, URL(string: url)?.scheme == "https" else { return nil }
+            let address = url == "https://" + host && host.utf8.count <= 253 &&
+                host.wholeMatch(of: /(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}/) != nil
+            guard address || rules.links[spoken] == url, URL(string: url)?.scheme == "https" else { return nil }
         } else if let app = step.app?.lowercased(), step.url == nil {
             guard spoken == app || spoken == app + " app" || spoken == "the " + app + " app",
                   app != "settings", !app.hasSuffix(" store") else { return nil }

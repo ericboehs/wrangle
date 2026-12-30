@@ -68,6 +68,8 @@ public struct Plan: Equatable, Sendable {
                 return "Skip \(amount < 0 ? "back" : "forward") \(amount.magnitude) seconds"
             case "key": return "Press \(spelled(key ?? ""))"
             case "hide": return "Hide \(app ?? "")"
+            case "settings": return "Open \(to ?? "") settings"
+            case "undo-placement": return "Restore the last window layout"
             case "place":
                 if to == "exit-fullscreen" { return "Leave full screen" }
                 return to == "full" ? "Maximize the window" : "Window: \((to ?? "").replacingOccurrences(of: "-", with: " "))"

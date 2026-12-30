@@ -693,6 +693,31 @@ the last move (kept as numbers in `~/.wrangle/window-frames.json`), or brings ba
 window elsewhere when it leaves full screen; “restore” then puts it back too. “Next space” presses Control–Right, so that shortcut
 must be on in System Settings. An app may refuse a size or place, and then the result says so. Your own Raycast layouts are not known here.
 
+By voice you can name the app: “put the Notes app on the left side of the screen”, “move Safari to the top right
+quarter”, “open Notes on the left and Safari on the right”, or “put Notes and Safari side by side”. This brings the
+apps forward or opens them, without typing into them. Immediately afterwards, “undo”, “undo that”, “put it back”,
+“put them back” or “restore” returns the windows and brings back the original app. Wrangle skips windows it cannot
+identify or whose frames have changed. Only the last placement is kept in `~/.wrangle/window-undo.json`. After
+another command, “undo” is Command-Z again.
+
+**Pages and searches by voice.** “Open display settings”, “go to Wi-Fi settings”, “open Bluetooth settings” and
+“open the sound settings” open just that installed System Settings page. An unknown page opens nothing. “Open
+Settings” still checks the front app. “Google coastal trails”, “search Google for coastal trails”, “search coastal
+trails on Google” and “search the web for coastal trails” send the spoken query to Google, not screen contents.
+Name a browser (“Google coastal trails in Safari”) or use the front browser, otherwise the default one. These
+single requests need no model; adding another task such as “and tell me” leaves the whole request to the agent.
+
+You can give a personal address a spoken name (“go to my atlas”), or specify an app spelling when speech recognition
+consistently hears another word. These optional top-level tables go beside `agent` in the same private
+`~/.wrangle/voice.json` (mode `600`). Links must use HTTPS. App spellings apply to names, not dictated text.
+
+```json
+{
+  "links": {"my atlas": "https://example.org/atlas"},
+  "app_aliases": {"nimbis": "Nimbus"}
+}
+```
+
 **Dialogs from macOS and other apps.** “Click Continue” also finds a dialog that another process has on top of the
 screen, such as the App Store's “Close This App to Update”. One counts when no window covers it and it is either
 from a part of macOS that is no app of its own (a dialog or modal window, or a small window with a named button), or

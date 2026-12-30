@@ -313,11 +313,18 @@ public struct Plan: Equatable, Sendable {
         return step.action == "click" && step.says != nil && step.button == nil && step.count == nil && step.number == nil
     }
 
+    // A leading “okay” is a filler, not the name of an approval button. Keep the
+    // original words for preview and execution, and check the entire remaining command.
+    private static func command(_ request: String) -> String {
+        request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: Replay.leadIn, with: "", options: .regularExpression)
+    }
+
     /// A question is still waiting. Only an explicit, self-contained command can interrupt it.
     public func interruptsAnswer(sites: [String: [String]]) -> Bool {
         guard let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)), steps.count == 1,
               let step = steps.first else { return false }
-        let words = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = Self.command(request)
         guard !words.contains(/\b(?:first|second|third|last|other|that|this) one\b|\b(?:and then|then|instead of)\b/) else { return false }
         // What the question was about, not a name on the screen.
         guard !words.contains(/^(?:please )?(?:(?:(?:double|right)[ -])?click(?: on)?|press|hit|play|pause|open|launch|start|focus|(?:switch|go) to)\s+(?:it|that|this|them|these|those|both|all|either|neither)\b/)
@@ -376,7 +383,7 @@ public struct Plan: Equatable, Sendable {
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
         appAlone = lone && only?.action == "open" ? only?.app : nil
         // Words that were tried as an app's name already have to be there as they were heard.
-        bySound = said == nil && (lone && !risky && !Risk.mentions(request) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
+        bySound = said == nil && (lone && !risky && !Risk.mentions(Self.command(request)) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil
             && !risky && !pasting && ScreenNames.mayRead(app: app, bundle: bundle))
         pastes = pasting
         returnsUnpasted = unpasted

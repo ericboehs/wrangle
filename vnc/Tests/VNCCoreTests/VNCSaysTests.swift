@@ -21,6 +21,15 @@ final class VNCSaysTests: XCTestCase {
             words: [sortWord, ascendingWord])
     }
 
+    func testNumberNames() {
+        let digit = line("20 leaves", x: 1, y: 1, w: 100, h: 20)
+        let word = line("Twenty leaves", x: 1, y: 31, w: 100, h: 20)
+        XCTAssertEqual(VNCSays.places(query: "twenty leaves", in: [digit]).map(\.text), [digit.text])
+        XCTAssertEqual(VNCSays.places(query: "20 leaves", in: [word]).map(\.text), [word.text])
+        XCTAssertEqual(VNCSays.places(query: "20 leaves", in: [digit, word]).map(\.text), [digit.text])
+        XCTAssertEqual(VNCSays.places(query: "twenty leaves", in: [digit, digit]).count, 2)
+    }
+
     func testExactLineMatchesWholeLine() {
         let target = sortLine(x: 100, y: 50)
         let matches = VNCSays.matches(query: "Sort Ascending", in: [target])

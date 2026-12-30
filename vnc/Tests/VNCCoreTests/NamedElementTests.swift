@@ -53,6 +53,16 @@ final class NamedElementTests: XCTestCase {
         return nil
     }
 
+    func testNumberNames() {
+        let digit = Item("AXButton", ["1 new note"]), word = Item("AXButton", ["One new note"])
+        XCTAssertEqual(tree([digit]).choose("one new note", strict: false), .found(1))
+        XCTAssertEqual(tree([digit, word]).choose("one new note", strict: false), .found(2))
+        XCTAssertEqual(tree([digit, digit]).choose("one new note", strict: false), .several([1, 2]))
+        XCTAssertEqual(tree([word]).choose("1 new note", strict: false), .found(1))
+        XCTAssertNil(NamedTree.match("one", "10"))
+        XCTAssertNil(NamedTree.match("to", "2"))
+    }
+
     func testOtherWindowsNeedWholeVisibleControlNames() {
         let rose = Item("AXButton", ["Rose"])
         let page = tree([rose, Item("AXHeading", ["Rose"]), Item("AXButton", ["Rose Garden"])])

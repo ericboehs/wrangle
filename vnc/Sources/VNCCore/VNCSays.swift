@@ -62,16 +62,33 @@ public enum VNCSays {
         return result
     }
 
+    private static let numbers = Dictionary(uniqueKeysWithValues:
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+            .split(separator: " ").enumerated().map { (String($0.element), String($0.offset)) })
+
+    static func digit(_ token: String) -> String { numbers[token] ?? token }
+
+    static func hasNumber(_ tokens: [String]) -> Bool {
+        tokens.contains { numbers[$0] != nil || (Int($0).map { (0...20).contains($0) } ?? false) }
+    }
+
     /// All matches for `query` in reading order: an exact line match first (whole line box), or
     /// every whole-word occurrence inside a line (the union of those word boxes).
     public static func matches(query: String, in lines: [OCRLine]) -> [VNCSaysMatch] {
         let wanted = normalize(query)
         guard !wanted.isEmpty else { return [] }
-        let queryTokens = wanted.split(separator: " ").map(String.init)
+        let tokens = wanted.split(separator: " ").map(String.init)
+        let literal = matches(tokens, in: lines, fold: false)
+        guard literal.isEmpty, hasNumber(tokens) else { return literal }
+        return matches(tokens.map(digit), in: lines, fold: true)
+    }
+
+    private static func matches(_ queryTokens: [String], in lines: [OCRLine], fold: Bool) -> [VNCSaysMatch] {
+        let wanted = queryTokens.joined(separator: " ")
         var found: [VNCSaysMatch] = []
         for line in lines {
             let lineText = normalize(line.text)
-            if lineText == wanted {
+            if lineText == wanted || (fold && lineText.split(separator: " ").map { digit(String($0)) } == queryTokens) {
                 found.append(
                     VNCSaysMatch(
                         text: line.text, exact: true, x: line.x, y: line.y, w: line.w, h: line.h,
@@ -80,7 +97,8 @@ public enum VNCSays {
             }
             // An ellipsis can sit inside a line too: a menu reads as "Save As... Shift+Ctrl+S".
             let lineTokens = lineText.split(separator: " ").map { (token: Substring) in
-                normalize(String(token))
+                let word = normalize(String(token))
+                return fold ? digit(word) : word
             }
             guard lineTokens.count >= queryTokens.count else { continue }
             let wordBoxes = tokenWordBoxes(line: line)

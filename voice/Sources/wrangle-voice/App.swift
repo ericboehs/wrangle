@@ -886,7 +886,7 @@ final class App: NSObject {
         guard let (batch, status) = previewed, !Task.isCancelled, agentRequest?.number == number else { return passOn() }
         var plan = status == 0 ? try? Plan(request: text, batch: batch, app: app, bundle: bundle) : nil
         let special = status == 2 ? SpecialName.close(text).map { _ in "close" } ?? SpecialName.good(text).map { _ in "open" } : nil
-        guard let action = plan?.asideAction ?? special else { return passOn() }
+        guard let plannedAction = plan?.asideAction ?? special else { return passOn() }
         let spokenClick = plan?.searchesOtherWindows == true
         plan?.spokenClick = spokenClick
         plan?.route = route
@@ -909,7 +909,7 @@ final class App: NSObject {
         }
         overlay.clear()
         runningAside = true
-        let result = await FollowUp.limited { [plan] in
+        let outcome = await FollowUp.limited { [plan] in
             if let plan { return await self.run(plan, number: number, fallbackOnNotFound: true, aside: true) }
             do {
                 return try await self.special(text, front: front, number: number, aside: true) ? RunResult.finished : .notFound
@@ -917,6 +917,10 @@ final class App: NSObject {
         } ?? .uncertain
         guard !Task.isCancelled, agentRequest?.number == number else { return (false, nil) }
         runningAside = false
+        // The app lookup missed, but its click worked. Report what actually happened and
+        // resume as for a click, not as if we had switched the agent to another app.
+        let action = outcome == .clickedInstead ? "click" : plannedAction
+        let result = outcome == .clickedInstead ? RunResult.finished : outcome
         trace("local during agent: \(action) \(result)")
         tell(.changed(request: number, id: id, action: result == .notFound ? nil : result == .uncertain ? "unknown" : action))
         if result == .notFound {
@@ -924,7 +928,7 @@ final class App: NSObject {
             return (!front.isActive, nil)
         }
         let trouble = result == .uncertain ? "That may have worked. Check before repeating it." : nil
-        guard !front.isActive || action == "settings" || plan?.namedDestination != nil else { return (false, trouble) }
+        guard !front.isActive || action == "settings" || (action != "click" && plan?.namedDestination != nil) else { return (false, trouble) }
         switch Self.afterSwitch {
         case .pause: return (true, trouble)
         case .returnAndResume: return (!front.activate(), trouble)
@@ -1212,7 +1216,7 @@ final class App: NSObject {
         if thinking != nil { endAgent() }
     }
 
-    enum RunResult { case finished, notFound, uncertain }
+    enum RunResult { case finished, clickedInstead, notFound, uncertain }
 
     @discardableResult
     func runOrAsk(_ plan: Plan, number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
@@ -1400,7 +1404,8 @@ final class App: NSObject {
         let click = try opening.clicking(request, batch: batch)
         if aside {
             guard click.asideAction == "click", agentRequest?.number == number, !session.micBusy else { return .notFound }
-            return await run(click, number: number, fallbackOnNotFound: true, aside: true)
+            let result = await run(click, number: number, fallbackOnNotFound: true, aside: true)
+            return result == .finished ? .clickedInstead : result
         }
         return await runOrAsk(click, number: number)
     }

@@ -299,7 +299,7 @@ final class App: NSObject {
             refreshPanel()
         }
         soundWatch.changed = { [weak self] in
-            guard let self, session.question != nil, questionNote == nil else { return }
+            guard let self, session.question != nil else { return }
             showQuestion()
         }
         inputWatch.used = { [weak self] moved in
@@ -818,8 +818,12 @@ final class App: NSObject {
     }
 
     private func showQuestion() {
+        let sound = soundWatch.now
+        let permission = sound == .unknown && heard == nil && !session.echoFree
+            ? "Allow Screen & System Audio Recording to check for silence." : ""
+        let current = Hint.question(spoken: heard == nil, sound: sound)
         let usual = session.micBusy ? Hint.pausedQuestion
-            : questionNote ?? Hint.question(spoken: heard == nil, sound: soundWatch.now)
+            : [questionNote ?? "", current, permission].filter { !$0.isEmpty }.joined(separator: "\n")
         panel.show(.ask, questionShown.words, more: [questionShown.more, usual].filter { !$0.isEmpty }.joined(separator: "\n"),
                    yes: yesKey.map(keys))
     }

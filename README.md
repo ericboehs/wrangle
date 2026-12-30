@@ -775,11 +775,10 @@ the question appeared, so nothing said before it (a sentence already under way, 
 answer, the half second kept before speech) can approve it. A yes that came too soon, or as “yeah” or “yes please”,
 allows nothing but leaves the question up, and the panel asks for a plain “yes” again. For ten seconds, reading that
 reminder aloud or saying “what?” or “why not?” leaves the same question up. “No”, Esc, or 30 s without approval is no. **The Mac's
-own sound never says yes:** a spoken yes counts only if no app had its sound output on at any time from when the
-question appeared until the yes ended, and wrangle was reading nothing aloud. Otherwise, or if macOS does not say, the
-panel tells you which app it was and puts the question again: say yes once more when it is quiet. macOS does not tell
-silence from sound, so an app that keeps an output open (a virtual mixer, a paused player) blocks the spoken yes for
-as long as it does. **Control–Option–Y** then answers yes; it works for every question, from 1.2 s after it appeared,
+own sound never says yes:** a paused player can leave an output open. Wrangle accepts a spoken yes in that case only
+when the existing playback tap confirms silence from the question through the end of the yes. It keeps just the peak
+and timing for this check. Sound, a gap, missing permission or Wrangle reading aloud means you must try again when
+it is quiet. The check asks for no new permission. **Control–Option–Y** also answers yes, from 1.2 s after it appeared,
 during a call too, and is taken only while a question is up (Control–Option–Command–Y if Control–Option–Y is your
 `--key`).
 

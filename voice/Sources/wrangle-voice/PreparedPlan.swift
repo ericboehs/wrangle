@@ -2,7 +2,7 @@ import AppKit
 import ApplicationServices
 import VoiceCore
 
-/// The task and both anonymous pipes belong to one displayed question, never the next request.
+/// The task and both anonymous pipes belong to one request, never the next one.
 @MainActor
 final class PreparedPlan {
     let plan: Plan
@@ -25,12 +25,15 @@ final class PreparedPlan {
     private let output = Pipe()
     private var child: Process?
     private var starting: Task<String?, Never>?
-    private let deadline = ContinuousClock.now + .seconds(60)
+    private let deadline: ContinuousClock.Instant
+    private static var looking: Process?
+    private var cancelled = false
 
     let preview: Task<Bool, Error>
 
-    init?(_ plan: Plan, runner: Runner, check: @escaping @MainActor () async throws -> Bool) {
+    init?(_ plan: Plan, runner: Runner, ahead: Bool = false, check: @escaping @MainActor () async throws -> Bool) {
         guard let window = Self.focused(plan) else { return nil }
+        deadline = .now + .seconds(ahead ? 4 : 60)
         self.window = window
         preview = Task { try await check() }
         self.plan = plan
@@ -42,8 +45,16 @@ final class PreparedPlan {
             process.standardInput = input
             process.standardOutput = output
             process.standardError = output
+            if ahead, Self.looking?.isRunning == true { return nil }
             do { try process.run() } catch { return nil }
             child = process
+            if ahead {
+                Self.looking = process
+                Task { [weak self, deadline] in
+                    try? await Task.sleep(until: deadline, clock: .continuous)
+                    if self?.starting != nil { self?.cancel() }
+                }
+            }
             return await Self.challenge(output.fileHandleForReading)
         }
     }
@@ -64,6 +75,7 @@ final class PreparedPlan {
     }
 
     func cancel() {
+        cancelled = true
         preview.cancel()
         starting?.cancel()
         try? input.fileHandleForWriting.close()
@@ -71,13 +83,13 @@ final class PreparedPlan {
     }
 
     /// nil is possible only before go. Never retry a missing result after writing to the pipe.
-    func release() async throws -> (String, Int32)? {
+    func release(authorized: @MainActor () -> Bool = { true }) async throws -> (String, Int32)? {
         defer { cancel() }
         return try await withTaskCancellationHandler {
             let token = await starting?.value
             starting = nil
             try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else { throw Problem("That question expired.") }
+            guard !cancelled, authorized(), ContinuousClock.now < deadline else { throw Problem("That question expired.") }
             guard let token, let child, child.isRunning else { return nil }
             try input.fileHandleForWriting.write(contentsOf: Data("go \(token)\n".utf8))
             let pipe = output.fileHandleForReading

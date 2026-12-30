@@ -1072,8 +1072,8 @@ enum ThisMac {
         case .wheel(let to, let by, let number):
             inputSent = false
             do {
-                let moved = try await wheel(to, by: by, last: rest.isEmpty)
-                print("step \(number) scroll \(to.rawValue) ok" + (moved == false ? ", but nothing moved" : ""))
+                let note = try await wheel(to, by: by, last: rest.isEmpty)
+                print("step \(number) scroll \(to.rawValue) ok" + (note.map { ", \($0)" } ?? ""))
                 return true
             } catch let moved as Moved {
                 stopped(at: number, by: moved)
@@ -3614,8 +3614,7 @@ enum ThisMac {
         return nil
     }
 
-    /// Turns the wheel over the middle of the front window. False if nothing moved, nil if unknown.
-    private static func wheel(_ to: WheelMove, by share: Double?, last: Bool) async throws -> Bool? {
+    private static func wheel(_ to: WheelMove, by share: Double?, last: Bool) async throws -> String? {
         precondition(!checkOnly, "--check-only never sends")
         try checkSiteBeforeInput()
         try checkFront()
@@ -3623,9 +3622,22 @@ enum ThisMac {
             throw VNCTransportError("\(name(of: expected)) shows no window to scroll")
         }
         let sees = CGPreflightScreenCaptureAccess()
-        let point = CGPoint(x: window.midX, y: window.midY)
+        let previousLimit = accessibilityLimit
+        limitAccessibility(to: 0.025)
+        let pane = wheelPane(window: window, cursor: MacCursor.place, to: to)
+        limitAccessibility(to: previousLimit)
+        let point = pane?.point ?? CGPoint(x: window.midX, y: window.midY)
+        let end = to == .top || to == .bottom
+        let already = "Already at the \(to.rawValue)"
+        if end, let pane, pane.target.atEnd(to) || pane.onlyOppositePage(to) {
+            try checkFront()
+            if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+            return already
+        }
         let position = sees && last ? scrollPosition(at: point) : nil
-        let before = sees && (strict || position == nil) ? try await capture() : nil
+        let anchorBefore = !strict && !end ? pane?.anchor() : nil
+        let tracksContent = !strict && (pane?.target.content != nil || anchorBefore != nil)
+        let before = sees && (strict || position == nil) && !tracksContent && !(end && pane != nil) ? try await capture() : nil
         try checkFront()
         // The mouse goes back to where the step before left it, so that nothing it happens to rest on pops up.
         var home = CGEvent(source: nil)?.location
@@ -3637,30 +3649,69 @@ enum ThisMac {
         if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
         _ = pointer.move(to: point)
         pointer.scroll(up: to == .up || to == .top)
-        for turn in to.turns(by: share, height: window.height) {
-            try checkFront()
-            CGEvent(
-                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
-                wheel1: turn, wheel2: 0, wheel3: 0
-            )?.post(tap: .cghidEventTap)
-            try await pause(0.012)
+        let turns = to.turns(by: share, height: Double(pane?.target.box.height ?? window.height))
+        func postTurns(_ turns: ArraySlice<Int32>) async throws {
+            try checkSiteBeforeInput()
+            for turn in turns {
+                try checkFront()
+                guard !mouse.isTheUsers else { throw VNCTransportError("you moved the mouse; stopped scrolling") }
+                CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                        wheel1: turn, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+                markInputSent()
+                try await pause(0.012)
+            }
         }
-        markInputSent()
+        if end, let pane {
+            var anchor = pane.anchor()
+            var unchanged = 0
+            for attempt in 0..<5 {
+                try checkFront()
+                guard frontWindow(of: expected) == window else { throw VNCTransportError("the window moved; stopped scrolling") }
+                if let other = try await owner(at: point) { throw Moved(to: other, covers: true) }
+                // Some virtual lists spring back after a very large delta. Give them
+                // smaller turns before treating a stationary cell as an end stop.
+                if attempt > 0, anchor != nil {
+                    let distance = Int32(min(3000, pane.target.box.height * 2))
+                    try await postTurns(Array(repeating: to == .top ? distance : -distance, count: 4)[...])
+                } else { try await postTurns(turns.prefix(4)) }
+                try await pause(0.18)
+                let now = pane.refreshed()
+                if now.atEnd(to) || pane.onlyOppositePage(to) { return nil }
+                let next = pane.anchor()
+                if let anchor, let next, CFEqual(anchor.0, next.0), anchor.1 == next.1 {
+                    unchanged += 1
+                    if unchanged == 3, to == .top { return attempt == 2 ? already : nil }
+                } else { unchanged = 0 }
+                anchor = next
+            }
+            return "could not verify the \(to.rawValue)"
+        }
+        try await postTurns(turns[...])
         back()
         home = nil
         let deadline = ContinuousClock.now + .milliseconds(250)
+        if tracksContent, let pane {
+            repeat {
+                guard frontmost() == expected, frontWindow(of: expected) == window else { return nil }
+                if let anchorBefore, let now = pane.anchor() {
+                    if !CFEqual(anchorBefore.0, now.0) || anchorBefore.1 != now.1 { return nil }
+                } else if let content = pane.target.content, let now = frame(of: pane.element), now != content { return nil }
+                try await pause(0.04)
+            } while ContinuousClock.now < deadline
+            return "but nothing moved"
+        }
         var directional = false
         if let position {
             repeat {
                 guard frontmost() == expected, frontWindow(of: expected) == window,
                       let now = scrollPosition(at: point), CFEqual(position.bar, now.bar) else { break }
                 if now.value != position.value {
-                    if !strict { return true }
+                    if !strict { return nil }
                     directional = share == nil && to.proven(from: position.value, to: now.value)
                     break
                 }
                 if ContinuousClock.now >= deadline {
-                    if !strict { return false }
+                    if !strict { return "but nothing moved" }
                     break
                 }
                 try await pause(0.04)
@@ -3675,7 +3726,7 @@ enum ThisMac {
            frontmost() == expected, frontWindow(of: expected) == window,
            let position, let now = scrollPosition(at: point), CFEqual(position.bar, now.bar),
            to.proven(from: position.value, to: now.value) { observedStep = "wheel" }
-        return moved
+        return moved ? nil : "but nothing moved"
     }
 
     /// More than a blinking cursor: over one in 200 of the window's pixels.

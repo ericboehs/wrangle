@@ -195,6 +195,13 @@ public struct Session: Equatable, Sendable {
         return sync()
     }
 
+    /// A local preference command is neither an answer nor a correction. Release its speech hold only.
+    public mutating func consumedPreference(now: ContinuousClock.Instant = .now) -> [Effect] {
+        if !speaking.isEmpty { speaking.removeFirst() }
+        lastHeard = now
+        return sync()
+    }
+
     /// The user moved the mouse or typed. Only the agent can be held; it waits until the user says something.
     public mutating func userInput() -> [Effect] {
         guard phase == .working(.agent) else { return [] }

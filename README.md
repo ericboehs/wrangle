@@ -989,6 +989,7 @@ The same file applies to `wrangle agent "REQUEST"` in a terminal. Invalid settin
 {
   "agent": {
     "model": "sample/quick",
+    "models": [{ "name": "Blue Jay", "model": "sample/long" }],
     "rules": [
       { "apps": ["Example Writer", "com.example.editor"], "sites": ["example.com"],
         "words": ["orchid"], "model": "sample/private" }
@@ -998,7 +999,13 @@ The same file applies to `wrangle agent "REQUEST"` in a terminal. Invalid settin
 }
 ```
 
-Replace these made-up names with your own. The first rule matching **any** app name or bundle identifier,
+Replace these made-up names with your own. With the agent enabled, choose **AI → Blue Jay** in the menu bar or
+say “use Blue Jay” or “switch to Blue Jay model”. A change starts a fresh conversation on the next request;
+rules still win. **Automatic** or “use the automatic model” restores the usual choice. `models` accepts up to
+nine entries with optional names; the usual and rule models appear too. The app saves its pick privately in
+`~/.wrangle/voice-model`, not in the settings or the terminal agent.
+
+The first rule matching **any** app name or bundle identifier,
 site (including subdomains), or whole word wins, ignoring case. Prefer bundle identifiers: app names can
 change with the system language. With any `words` rule, thinking in the pause is off: otherwise unfinished
 words could go to the usual model before you say the word that would switch it.

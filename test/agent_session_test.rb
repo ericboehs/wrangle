@@ -224,6 +224,25 @@ class AgentSessionTest < Minitest::Test
     assert_equal ["private"], File.readlines("#{@fake}.models", chomp: true)
   end
 
+  def test_picker_failure_does_not_send_to_another_provider
+    configure(models: [{ model: "sample/missing" }], model: "sample/fast")
+    replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--pick sample/missing])
+    assert_equal(%w[unavailable failed], replies.map { _1["type"] })
+    refute_includes types, "prompt"
+    assert_includes replies.last["text"], "Automatic"
+  end
+
+  def test_picker_draft_announces_only_the_actual_rule_model
+    configure(models: [{ model: "sample/fast" }], rules: [{ apps: ["Writer"], model: "sample/private" }])
+    request = { app: "Notes", text: "describe", origins: [{ app: "Writer", bundle: "org.writer", site: "" }] }
+    replies, = session(request.merge(type: "think"), request.merge(type: "request"), :read_step,
+                       args: %w[--pick sample/fast])
+    assert_equal(%w[model done], replies.map { _1["type"] })
+    assert_equal "private", replies.first["text"]
+    assert_equal ["private"], File.readlines("#{@fake}.models", chomp: true)
+    assert_equal 1, types.count("prompt")
+  end
+
   def test_missing_override_never_uses_default
     configure(model: "sample/fast")
     replies, = session({ type: "request", text: "read", app: "Notes" }, args: %w[--model sample/missing])

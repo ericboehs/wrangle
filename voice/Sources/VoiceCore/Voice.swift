@@ -303,6 +303,14 @@ public struct Plan: Equatable, Sendable {
         return click
     }
 
+    public var spokenClick = false
+    public var windowTarget: String?
+    public var searchesOtherWindows: Bool {
+        guard said == request, requireSite == nil, let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
+              steps.count == 1, let step = steps.first else { return false }
+        return step.action == "click" && step.says != nil && step.button == nil && step.count == nil && step.number == nil
+    }
+
     /// A question is still waiting. Only an explicit, self-contained command can interrupt it.
     public func interruptsAnswer(sites: [String: [String]]) -> Bool {
         guard let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)), steps.count == 1,

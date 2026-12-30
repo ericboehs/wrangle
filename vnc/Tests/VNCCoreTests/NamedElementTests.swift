@@ -53,6 +53,17 @@ final class NamedElementTests: XCTestCase {
         return nil
     }
 
+    func testOtherWindowsNeedWholeVisibleControlNames() {
+        let rose = Item("AXButton", ["Rose"])
+        let page = tree([rose, Item("AXHeading", ["Rose"]), Item("AXButton", ["Rose Garden"])])
+        XCTAssertEqual(page.visibleControls("Rose", sound: false), [1])
+        XCTAssertTrue(page.visibleControls("Garden", sound: false).isEmpty)
+        XCTAssertTrue(tree([Item("AXHeading", ["Rose"])]).visibleControls("Rose", sound: true).isEmpty)
+        XCTAssertEqual(tree([rose]).visibleControls("rows", sound: true), [1])
+        XCTAssertEqual(tree([rose, rose]).visibleControls("Rose", sound: false).count, 2)
+        XCTAssertTrue(tree([rose, rose], limit: 2).visibleControls("Rose", sound: true).isEmpty)
+    }
+
     func testAnIconButtonIsFoundByWordsOfItsDescription() {
         let tree = tree([Item("AXButton", ["Build 412 is in TestFlight · Update"]), Item("AXButton", ["Settings"], in: at(10, 90))])
         XCTAssertEqual(name(tree.choose("update", strict: false), in: tree), "Build 412 is in TestFlight · Update")
@@ -368,6 +379,17 @@ final class NamedElementTests: XCTestCase {
         XCTAssertEqual(NamedTree.unsaid("claude", in: ["Allow Claude always"], strict: true), "\"Allow\", \"always\"")
         XCTAssertEqual(NamedTree.unsaid("report", in: ["Open report"], strict: true), "\"Open\"")
         XCTAssertNil(NamedTree.unsaid("report", in: ["Open report"], strict: false))
+    }
+
+    func testOneListEntryBeatsAnInertHeadingButNotAnotherEntry() {
+        let label = Item("AXStaticText", ["Blue River"], in: at(15, 15, 80, 20))
+        let row = Item("AXRow", in: at(10, 10, 200, 40), holds: [label, Item("AXStaticText", ["Running"], in: at(120, 15))])
+        let title = Item("AXHeading", ["Blue River"], in: at(250, 20))
+        let points = [CGPoint(x: 40, y: 25), CGPoint(x: 270, y: 32)]
+        let page = tree([row, title])
+        let choice = page.settle("Blue River", among: points)
+        XCTAssertEqual(choice.map { page.nodes[$0].role }, "AXStaticText")
+        XCTAssertNil(tree([row, title, row]).settle("Blue River", among: points))
     }
 
     func testSeveralPlacesOnTheScreenAreSettledOnlyWhenAllAreAccountedFor() {

@@ -367,6 +367,19 @@ public struct NamedTree: Sendable {
         found.lazy.compactMap { Self.unsaid(query, in: self.label(of: $0, byHelp: byHelp), strict: false) }.first
     }
 
+    /// Background windows may nominate controls, never prose, help text, or partial labels.
+    public func visibleControls(_ query: String, sound: Bool) -> [Int] {
+        guard complete else { return [] }
+        let (names, help, _) = candidates(query)
+        let exact = names.filter { index in
+            guard !help, let owner = control(of: index), !FocusGuard.textRoles.contains(nodes[owner].role) else { return false }
+            return Self.match(query, anyOf: nodes[index].names) == .exact
+        }
+        if !exact.isEmpty || !sound { return exact }
+        guard let (index, _) = bySound(query, groups: false).found, control(of: index) != nil else { return [] }
+        return [index]
+    }
+
     /// A risky word the click did not say, in the name of any one thing it may have meant.
     public func warning(_ query: String) -> String? {
         let (found, byHelp, _) = candidates(query)
@@ -383,8 +396,9 @@ public struct NamedTree: Sendable {
         let pressed = named.filter { control(of: $0) != nil }
         guard case .found(let one) = choose(query, strict: false), let control = control(of: one),
             Self.match(query, anyOf: nodes[one].names) == .exact,
-            pressed.allSatisfy({ self.control(of: $0) == control }), isWhole(control),
-            let box = nodes[control].shown
+            pressed.allSatisfy({ self.control(of: $0) == control }),
+            isWhole(control) || Self.rows.contains(nodes[control].role) && nodes[one].role == "AXStaticText",
+            let box = nodes[isWhole(control) ? control : one].shown
         else { return nil }
         let others = places.filter { !box.contains($0) }
         let known = others.allSatisfy { place in

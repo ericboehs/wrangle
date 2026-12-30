@@ -22,6 +22,19 @@ import Testing
     }
 }
 
+@Test func commonSettingsPreferOnlyTheWholeControlName() throws {
+    for (name, page) in [("security", "privacy"), ("notification", "notifications"), ("password", "touchID"),
+                         ("display", "display"), ("privacy and security", "privacy"), ("notifications", "notifications")] {
+        let batch = #"[{"action":"settings","to":"\#(page)"}]"#
+        let plan = try Plan(request: "Open \(name) settings", batch: batch, app: "Garden", bundle: "example.garden")
+        let common = ["security", "notification", "password"].contains(name)
+        #expect(plan.checksScreenNames(installed: { _ in Issue.record("Unexpected app lookup"); return false }) == common)
+        #expect(plan.control(in: ["\(name) settings help"]) == nil)
+        #expect(plan.control(in: ["\(name) settings"]) == (common ? "click \"\(name) settings\"" : nil))
+        #expect(!plan.arguments(allowing: []).contains("--by-sound"))
+    }
+}
+
 @Test func literalAddress() throws {
     let request = "Go to the URL bar and type green dot com"
     #expect(spoken(request) == request)

@@ -148,6 +148,7 @@ public struct Plan: Equatable, Sendable {
     public let requireSite: String?
     /// The one app to open, when that is all there is to do.
     private let appAlone: String?
+    private let settingsControl: String?
     /// Playback or a menu command: when it is not there, nothing was pressed and the agent may be offered.
     public let offersAgent: Bool
     public let risky: Bool
@@ -181,6 +182,7 @@ public struct Plan: Equatable, Sendable {
 
     /// Decide before starting the accessibility read. Settings can mean the front app's own settings.
     public func checksScreenNames(installed: (String) -> Bool) -> Bool {
+        if settingsControl != nil { return true }
         guard canOpenControl, let appAlone else { return false }
         return Heard.words(appAlone) == Heard.words("Settings") || !installed(appAlone)
     }
@@ -190,6 +192,9 @@ public struct Plan: Equatable, Sendable {
     }
 
     public func control(in screen: [String]) -> String? {
+        if let name = settingsControl {
+            return screen.contains { Heard.words($0) == Heard.words(name) } ? "click \"\(name)\"" : nil
+        }
         guard canOpenControl, let appAlone, Heard.words(appAlone) != Heard.words(app),
             screen.contains(where: { Heard.words($0) == Heard.words(appAlone) }) else { return nil }
         return clickInstead
@@ -384,6 +389,12 @@ public struct Plan: Equatable, Sendable {
             only?.says?.isEmpty == false && only?.button == nil && only?.count == nil && only?.number == nil
         let lone = only?.app != nil && only?.url == nil && ["open", "hide"].contains(only?.action)
         appAlone = lone && only?.action == "open" ? only?.app : nil
+        // Only these spoken aliases overlap common in-app controls. Never guess them by sound.
+        if only?.action == "settings", said == nil, requireSite == nil,
+           let match = Self.command(request).wholeMatch(of: /(?:open|go to) (?:the )?((?:security|notification|password) settings)[.?!]?/),
+           ScreenNames.mayRead(app: app, bundle: bundle) {
+            settingsControl = String(match.1)
+        } else { settingsControl = nil }
         // Words that were tried as an app's name already have to be there as they were heard.
         let placement = steps.count == 2 && steps[0].action == "open" && steps[0].app != nil && steps[0].url == nil && steps[1].action == "place"
         bySound = said == nil && ((lone || placement) && !risky && !Risk.mentions(Self.command(request)) || only?.action == "click" && only?.button == nil && only?.count == nil && only?.number == nil

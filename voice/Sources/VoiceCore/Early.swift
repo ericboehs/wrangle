@@ -193,23 +193,31 @@ extension Plan {
         return first.app
     }
 
+    /// Check both the transcript and the local request: normalization can remove a correction.
+    public static func complete(_ text: String) -> Bool {
+        var words = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if let last = words.last, ".?!".contains(last) { words.removeLast() }
+        words = words.replacing(/^(?:(?:okay|now|hey),?\s+)+/, with: "")
+        return !words.isEmpty && !words.contains(where: { ",?!:;…\"“”".contains($0) })
+            && !words.contains(/\.(?:\.|\s|$)|\b(?:no|not|never|instead|and|then|actually|or|but|wait|cancel|stop)\b/)
+            && !words.contains(/\b(?:the|to|in|for|with)$/)
+    }
+
     public var shortPause: Bool {
-        guard !risky, !pastes, !Risk.mentions(request),
-              let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)), steps.count == 1,
+        guard !risky, !pastes, !Risk.mentions(request), Self.complete(request),
+              let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
               let step = steps.first else { return false }
-        let words = request.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.contains(where: { ",?!:;…\"“”".contains($0) }), !words.hasSuffix(".."),
-              !words.contains(/\b(?:and|then|actually|the|to|in|or|but|for|with)\.?$/) else { return false }
-        switch step.action {
-        case "wheel": return true
-        case "play": return step.app != nil
-        case "volume", "mute", "unmute", "pause": return true
-        case "open", "hide":
-            return step.url == nil && step.app != nil
-        case "key":
-            return ["ctrl+Tab", "ctrl+shift+Tab", "super+bracketleft", "super+bracketright", "super+h",
-                    "super+Up", "super+Down", "super+Left", "super+Right", "super+plus", "super+minus"].contains(step.key)
-        default: return false
+        if steps.count == 2 {
+            return step.action == "open" && step.app != nil && step.url == nil && steps[1].action == "place"
+                && steps[1].to?.isEmpty == false
         }
+        guard steps.count == 1 else { return false }
+        if step.action == "settings" { return step.to?.isEmpty == false && !checksScreenNames(installed: { _ in true }) }
+        guard step.action == "open" else { return false }
+        guard let address = step.url else { return step.app?.isEmpty == false }
+        // A query can still grow after a long hesitation.
+        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()),
+              url.host != nil, url.path != "/search" else { return false }
+        return true
     }
 }

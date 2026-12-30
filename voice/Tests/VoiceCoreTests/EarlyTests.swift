@@ -219,6 +219,8 @@ import Testing
         #expect(try !quick(text, site))
     }
     #expect(try quick("Open display settings", #"{"action":"settings","to":"displays"}"#))
+    #expect(try !quick("Search for blue", #"{"action":"open","url":"https://atlas.example/search?q=blue"}"#))
+    #expect(try !quick("Go to Atlas", #"{"action":"open","url":"file:///Atlas"}"#))
     #expect(try quick("Open Notes", #"{"action":"open","app":"Notes"}"#))
     #expect(try quick("Open Atlas", #"{"action":"open","app":"Atlas"}"#))
     #expect(try !quick("Next tab", #"{"action":"key","key":"ctrl+Tab"}"#))

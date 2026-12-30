@@ -936,7 +936,7 @@ final class App: NSObject {
     /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
     private func plan(ahead text: String) {
-        let complete = !text.contains(where: { ",?!:;…\"“”".contains($0) })
+        let complete = Plan.complete(text)
         let origin = utterances.last?.origin
         let early = opening?.opened == true ? opening : nil
         guard let request = session.request(in: text), let front = early?.original ?? NSWorkspace.shared.frontmostApplication,

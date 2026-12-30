@@ -37,6 +37,7 @@ public struct Sentences: Sendable {
     private var speech = ContinuousClock.now
     private var quiet = 0
     private var paused = false
+    private var heard = ContinuousClock.now
     private var loudest: Float = 0
     private var room: Float = 0
 
@@ -49,6 +50,7 @@ public struct Sentences: Sendable {
     /// One chunk, `at` the instant of its first sample.
     public mutating func feed(_ samples: [Float], probability: Float, at: ContinuousClock.Instant) -> [Event] {
         let length = Duration.seconds(Double(samples.count) / Double(Sentences.rate))
+        heard = at + length
         guard var sentence = current else {
             guard probability >= Sentences.threshold else {
                 preroll.append((samples, at))
@@ -83,12 +85,15 @@ public struct Sentences: Sendable {
                                 ended: at + length)]
     }
 
-    /// Only while the exact first quiet chunk is still the last thing we heard.
-    /// Keep it as pre-roll so the start of a follow-up is not lost.
-    public mutating func finishPause(at end: ContinuousClock.Instant) -> Event? {
-        guard paused, quiet == 1, let samples = current else { return nil }
-        let tail = Array(samples.suffix(Self.chunk))
-        preroll = [(tail, end - .seconds(Double(tail.count) / Double(Self.rate)))]
+    /// Ends the sentence before the full quiet, only while all has been quiet since the pause began: then its words are
+    /// still those heard at the pause. The quiet stays as pre-roll, so the start of a follow-up is not lost.
+    public mutating func finishPause() -> Event? {
+        guard paused, (1..<Self.quietChunks).contains(quiet), let samples = current else { return nil }
+        let end = heard
+        let chunk = Duration.seconds(Double(Self.chunk) / Double(Self.rate))
+        preroll = (0..<min(quiet, Self.prerollChunks)).reversed().map { back in
+            (Array(samples.dropLast(back * Self.chunk).suffix(Self.chunk)), end - chunk * (back + 1))
+        }
         current = nil
         paused = false
         quiet = 0

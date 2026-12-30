@@ -90,16 +90,45 @@ import Testing
     }
 }
 
+@Test func aPlanThatTakesLongerStillShortensTheSamePause() {
+    let start = ContinuousClock.now
+    let voice = [Float](repeating: 1, count: Sentences.chunk), quiet = [Float](repeating: 0, count: Sentences.chunk)
+    func at(_ chunk: Int) -> ContinuousClock.Instant { start + .milliseconds(256 * chunk) }
+    var cut = Sentences()
+    _ = cut.feed(voice, probability: 1, at: at(0))
+    _ = cut.feed(quiet, probability: 0, at: at(1))
+    #expect(cut.feed(quiet, probability: 0, at: at(2)) == [])
+    #expect(cut.finishPause() == .ended(samples: voice + quiet + quiet, started: at(0), speech: at(0), ended: at(3)))
+    #expect(cut.finishPause() == nil)
+    #expect(cut.feed(voice, probability: 1, at: at(3)) == [.started])
+    #expect(cut.sofar == quiet + quiet + voice)
+
+    // More words or an unsure chunk in the pause: the words heard before it may not be all.
+    for (samples, probability) in [(voice, Float(1)), (quiet, 0.4)] {
+        var more = Sentences()
+        _ = more.feed(voice, probability: 1, at: at(0))
+        _ = more.feed(quiet, probability: 0, at: at(1))
+        #expect(more.feed(samples, probability: probability, at: at(2)) == [.resumed])
+        #expect(more.finishPause() == nil)
+    }
+    // A faint sound begins another pause, to be heard again with that sound in it.
+    let faint = [Float](repeating: 0.2, count: Sentences.chunk)
+    var again = Sentences()
+    _ = again.feed(voice, probability: 1, at: at(0))
+    _ = again.feed(quiet, probability: 0, at: at(1))
+    #expect(again.feed(faint, probability: 0, at: at(2)) == [.resumed, .paused(samples: voice + quiet + faint)])
+}
+
 @Test func shortPauseKeepsTheNextWords() {
     var cut = Sentences()
     let at = ContinuousClock.now
     let voice = [Float](repeating: 1, count: Sentences.chunk)
     let quiet = [Float](repeating: 0, count: Sentences.chunk)
     _ = cut.feed(voice, probability: 1, at: at)
-    #expect(cut.finishPause(at: at) == nil)
+    #expect(cut.finishPause() == nil)
     _ = cut.feed(quiet, probability: 0, at: at + .milliseconds(256))
     let end = at + .milliseconds(512)
-    #expect(cut.finishPause(at: end) == .ended(samples: voice + quiet, started: at, speech: at, ended: end))
+    #expect(cut.finishPause() == .ended(samples: voice + quiet, started: at, speech: at, ended: end))
     #expect(cut.feed(voice, probability: 1, at: end) == [.started])
     #expect(cut.sofar == quiet + voice)
     #expect(Continuation.after("Scroll down.", "In Atlas") == "Scroll down In Atlas")

@@ -10,8 +10,18 @@ class SpokenCommandsTest < Minitest::Test
     Wrangle::Instant.new(here: true, front:).steps(words, by_sound: true)
   end
 
+  def test_control_requires_a_literal_digit_and_terminals_only_accept_command
+    %w[for to too won ate].each do |word|
+      assert_raises(Wrangle::Instant::NotUnderstood) { plan("control #{word}") }
+    end
+    ["control 4", "option five", "option won"].each do |words|
+      assert_raises(Wrangle::Instant::NotUnderstood) { plan(words, front: "Terminal") }
+    end
+    assert_equal "super+3", plan("command three", front: "Terminal").first.fetch("key")
+  end
+
   def test_single_modifier_digit
-    { "Command won" => "super+1", "okay, command too." => "super+2", "Control for" => "ctrl+4",
+    { "Command won" => "super+1", "okay, command too." => "super+2", "Control four" => "ctrl+4", "Control 2" => "ctrl+2",
       "Alright option ate" => "alt+8", "command 0" => "super+0", "option nine" => "alt+9" }.each do |words, key|
       assert_equal [{ "action" => "key", "key" => key, "wait" => 0.2 }], plan(words)
     end

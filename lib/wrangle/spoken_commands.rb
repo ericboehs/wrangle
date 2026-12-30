@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "uri"
+require_relative "voice_plan"
 
 module Wrangle
   # Whole voice requests, before splitting at commas and conjunctions. Never used for agent steps.
@@ -112,6 +113,8 @@ module Wrangle
     def modifier_digit(raw)
       modifier, word = raw.match(CHORD)&.captures
       return unless modifier
+      return if modifier == "control" && %w[for to too won ate].include?(word)
+      return if modifier != "command" && (!@front.is_a?(String) || @front.empty? || @front.match?(VoicePlan::TERMINAL))
 
       digit = { "for" => 4, "ate" => 8, "won" => 1 }[word] || Instant::DIGITS[word] || word[/\A[0-9]\z/]
       [{ "action" => "key", "key" => "#{Instant::MODIFIERS.fetch(modifier)}+#{digit}", "wait" => 0.2 }] if digit

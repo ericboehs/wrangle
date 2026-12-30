@@ -374,6 +374,9 @@ public struct Plan: Equatable, Sendable {
         // Only a player or menu command can report that nothing was there and nothing pressed.
         offersAgent = ["play", "pause", "seek", "mute", "unmute", "volume", "choose"].contains(steps[0].action)
         var front = Risk.App(name: app, bundle: bundle)
+        if front.terminal, FollowUp.digitChord(Heard.words(request)), steps.first?.key?.hasPrefix("super+") != true {
+            throw Refusal("Only Command and a digit can be spoken as a shortcut in a terminal.")
+        }
         var risky = false, pasting = false, unpasted = false
         for step in steps {
             // What follows an open happens in the app it opens; an address goes to a browser.

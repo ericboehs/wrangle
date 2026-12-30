@@ -24,7 +24,7 @@ public enum FollowUp: Equatable, Sendable {
     private nonisolated(unsafe) static let takingBack = /^(?:please )?(?:actually|sorry|wait|hold on|hang on|but|start over|go back|the other one)\b|\b(?:no|nope|nah|not|cannot|never|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|would|should|must|need|ai)n ?t|wrong|incorrect|cancel|abort|quit|undo|never ?mind|forget (?:it|that|this)|instead|i meant)\b/
 
     static func digitChord(_ words: String) -> Bool {
-        words.wholeMatch(of: /(?:(?:okay|alright) )?(?:command|control|option) (?:[0-9]|zero|one|won|two|to|too|three|four|for|five|six|seven|eight|ate|nine)/) != nil
+        words.wholeMatch(of: /(?:(?:okay|alright) )?(?:(?:command|control|option) (?:[0-9]|zero|one|two|three|four|five|six|seven|eight|nine)|(?:command|option) (?:won|to|too|for|ate))/) != nil
     }
 
     public init(_ text: String) {

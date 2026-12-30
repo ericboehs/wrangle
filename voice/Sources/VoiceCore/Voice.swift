@@ -314,15 +314,6 @@ public struct Plan: Equatable, Sendable {
     public private(set) var screenFallback = false
     public var spokenClick = false
     public var windowTarget: String?
-    /// This authorizes a read only. No prefix, correction, routine or risky action.
-    public var canLookAhead: Bool {
-        guard !risky, bySound, searchesOtherWindows, !screenFallback, windowTarget == nil,
-              let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
-              let name = steps.first?.says, !name.isEmpty, !Risk.mentions(name.lowercased()),
-              let words = Self.command(request).wholeMatch(of: /click (?:on )?([\p{L}\p{N} -]+)\.?/) else { return false }
-        return words.1 == name.lowercased()
-    }
-
     public var searchesOtherWindows: Bool {
         guard said == request, requireSite == nil, let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
               steps.count == 1, let step = steps.first else { return false }

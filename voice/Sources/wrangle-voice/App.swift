@@ -838,10 +838,7 @@ final class App: NSObject {
             guard let app = front?.localizedName, !app.isEmpty else {
                 throw Problem("Cannot tell which app is in front.")
             }
-            if answering, agent != nil, session.delegate() {
-                startAgent(request, app: app, number: number, route: route)
-                return
-            }
+            let replying = answering && agent != nil
             let known = await planned.take(PlanKey(request: request, app: app, bundle: front?.bundleIdentifier ?? "",
                                                    process: front?.processIdentifier ?? 0))
             try Task.checkCancellation()
@@ -854,9 +851,13 @@ final class App: NSObject {
                 guard early.original.isActive else { throw Problem("The original app is no longer in front.") }
                 try Task.checkCancellation()
             }
-            if status == 2, ongoing == nil, !answering, !dry, !mouse, let front,
+            if status == 2, ongoing == nil, !dry, !mouse, let front,
                let click = Misheard(request, app: app, bundle: front.bundleIdentifier ?? ""),
                try await press(click, pid: front.processIdentifier, number: number) { return }
+            if replying, status != 0, session.delegate() {
+                startAgent(request, app: app, number: number, route: route)
+                return
+            }
             if status == 2, agent != nil, !dry {
                 let destination = ongoing ?? continuedIn
                 if let destination, !destination.isActive { throw Problem("The opened app is no longer in front.") }
@@ -876,12 +877,18 @@ final class App: NSObject {
             }
             guard status == 0 else { throw Problem(batch) }
             var plan = try Plan(request: request, batch: batch, app: app, bundle: front?.bundleIdentifier ?? "", said: continuedIn == nil ? nil : spoken)
+            if replying, !plan.interruptsAnswer(sites: runner.seal.destinations?.sites ?? [:]), session.delegate() {
+                startAgent(request, app: app, number: number, route: route)
+                return
+            }
             route.opened = continuedIn != nil
             plan.route = route
             if dry { done("Dry run, would:\n\(plan.summary)", as: .done, number: number); return }
             let final = try await early?.reconcile(plan) ?? plan
             try Task.checkCancellation()
-            _ = await runOrAsk(final, number: number)
+            if await runOrAsk(final, number: number, fallbackOnNotFound: replying) == .notFound, session.delegate() {
+                startAgent(request, app: app, number: number, route: route)
+            }
         } catch {
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
         }
@@ -1003,7 +1010,7 @@ final class App: NSObject {
             var clicking = Plan.clicking(mouse: mouse || plan.repeats(unproven), trace: tracing, careful: carefulClicks)
             if let pid = plan.openedPID { clicking["WRANGLE_VOICE_OPENED_PID"] = String(pid) }
             unproven = nil
-            if prepared == nil, plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
+            if !fallbackOnNotFound, prepared == nil, plan.checksScreenNames(installed: { NSWorkspace.shared.fullPath(forApplication: $0) != nil }),
                let front = NSWorkspace.shared.frontmostApplication,
                front.localizedName == plan.app, front.bundleIdentifier == plan.bundle {
                 let groups = !ScreenNames.hasMessages(app: plan.app, bundle: plan.bundle)
@@ -1036,7 +1043,7 @@ final class App: NSObject {
             let (output, ways) = Plan.traced(said)
             ways.forEach { trace($0) }
             if Plan.unproven(output) { unproven = plan }
-            if status == Plan.unfound, fallbackOnNotFound, allowing.isEmpty { return .notFound }
+            if fallbackOnNotFound, allowing.isEmpty, status == Plan.unfound || status == Plan.noApp { return .notFound }
             if status == Plan.asks, let reasons = Plan.reasons(output) {
                 guard session.ask(.waive(plan, reasons)) else { return .finished }
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))

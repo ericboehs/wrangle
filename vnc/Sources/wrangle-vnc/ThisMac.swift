@@ -290,7 +290,8 @@ enum ThisMac {
             return false
         }()))
         var undo = (singlePlacement ? WindowUndo.recentPlacement() : nil) ?? windowUndo(layout ? frontmost() : expected)
-        if !checkOnly, parts.first != .undoPlacement { try WindowUndo.clear() }
+        // A continuing placement replaces the previous record atomically after moving.
+        if !checkOnly, parts.first != .undoPlacement, undo.moves.isEmpty { try WindowUndo.clear() }
         var playerClick = false
         for (index, part) in parts.enumerated() {
             if index == 0, resumed != nil, pinned, !strict { print("open ok"); continue }
@@ -355,7 +356,10 @@ enum ThisMac {
             case .place(let to, _):
                 if expected == 0 { expected = frontmost() }
                 if undo.front == 0 { undo = windowUndo(expected) }
+                let continuing = singlePlacement && !undo.moves.isEmpty
                 try await place(to, undo: &undo, remember: !strict && (layout || parts.count == 1))
+                // A successful restore or unidentifiable window left no new undo record.
+                if continuing, undo.moves.count == 1 { try WindowUndo.clear() }
             case .wheel, .steps, .select:
                 if expected == 0 { expected = frontmost() }
                 if let lone, let target = ProcessInfo.processInfo.environment["WRANGLE_VOICE_WINDOW"] {

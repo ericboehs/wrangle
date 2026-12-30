@@ -33,10 +33,19 @@ final class WindowFramesTests: XCTestCase {
         XCTAssertFalse(WindowUndo(front: 20).sameFront(bundle: "com.apple.finder", launched: nil))
     }
 
-    func testPreparedClickInvalidatesUndoBeforeSendingInput() throws {
+    func testContinuingPlacementDoesNotClearUndoBeforeMoving() throws {
+        let text = try macSource()
+        XCTAssertTrue(text.contains("parts.first != .undoPlacement, undo.moves.isEmpty { try WindowUndo.clear() }"))
+    }
+
+    private func macSource() throws -> String {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/wrangle-vnc/ThisMac.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
+        return try String(contentsOf: source, encoding: .utf8)
+    }
+
+    func testPreparedClickInvalidatesUndoBeforeSendingInput() throws {
+        let text = try macSource()
         XCTAssertTrue(text.contains("checkOnly = false\n        try WindowUndo.clear()"))
     }
 

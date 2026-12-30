@@ -986,6 +986,12 @@ final class App: NSObject {
                 throw Problem("Cannot tell which app is in front.")
             }
             let replying = answering && agent != nil
+            if Heard.words(request).wholeMatch(of: /(?:please )?(?:reload|refresh)(?: (?:the )?(?:page|tab))?/) != nil,
+               runner.seal.destinations?.browsers.contains(front?.bundleIdentifier?.lowercased() ?? "") != true {
+                throw Problem("Reload needs a browser in front.")
+            }
+            if !replying, !dry, let front,
+               try await openRow(request, front: front, early: early, number: number, route: route) { return }
             let known = await planned.take(PlanKey(request: request, app: app, bundle: front?.bundleIdentifier ?? "",
                                                    process: front?.processIdentifier ?? 0))
             try Task.checkCancellation()
@@ -1049,6 +1055,65 @@ final class App: NSObject {
         }
     }
 
+    /// Only a definite miss, never a timed-out or unverified press, can transfer
+    /// the unfinished work to the agent. Keep the original model-routing context.
+    private func openRow(_ request: String, front: NSRunningApplication, early: EarlyOpen?,
+                         number: Int, route: AgentRoute) async throws -> Bool {
+        guard let destination = DirectWords.destination(request), let rules = runner.seal.destinations,
+              let url = EarlyOpen.installed(destination.app), let id = Bundle(url: url)?.bundleIdentifier,
+              ScreenNames.maySearch(destination.app, file: url.deletingPathExtension().lastPathComponent, bundle: id, rules: rules),
+              let original = front.localizedName else { return false }
+        let opening = "open \(destination.app)"
+        let (batch, status) = try await invoke(preview(opening, original))
+        guard status == 0 else { return false }
+        let plan = try Plan(request: opening, batch: batch, app: original, bundle: front.bundleIdentifier ?? "")
+        guard !plan.risky, plan.shortPause, plan.firstOpening?.url == nil,
+              plan.firstOpening?.app?.caseInsensitiveCompare(destination.app) == .orderedSame else { return false }
+        let agreed = try await early?.reconcile(plan) ?? plan
+        try Task.checkCancellation()
+        if agreed.openedPID == nil {
+            guard front.isActive else { throw Problem("The original app is no longer in front.") }
+            let (output, code) = try await invoke(plan.arguments, expected: batch, [:])
+            guard code == 0 else { throw Problem(Plan.failure(output)) }
+        }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while NSWorkspace.shared.frontmostApplication?.bundleIdentifier != id, .now < deadline {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        guard let target = NSWorkspace.shared.frontmostApplication, target.bundleIdentifier == id,
+              let app = target.localizedName, searchable(target) != nil else { throw Problem("The opened app is not in front.") }
+        var route = route
+        route.opened = true
+        let groups = !ScreenNames.hasMessages(app: app, bundle: id)
+        var label: String?
+        for attempt in 0..<5 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(100)) }
+            try Task.checkCancellation()
+            guard target.isActive else { throw Problem("The opened app is no longer in front.") }
+            let names = await NameWatch.now(target.processIdentifier, groups: groups)
+            label = DirectWords.row(destination.row, in: names)
+            if label != nil { break }
+        }
+        try Task.checkCancellation()
+        guard target.isActive else { throw Problem("The opened app is no longer in front.") }
+        if let label {
+            let click = "click \"\(label)\""
+            let (batch, status) = try await invoke(preview(click, app))
+            guard status == 0 else { throw Problem(batch) }
+            var next = try Plan(request: click, batch: batch, app: app, bundle: id, said: request)
+            next.route = route
+            try Task.checkCancellation()
+            guard target.isActive else { throw Problem("The opened app is no longer in front.") }
+            if await runOrAsk(next, number: number, fallbackOnNotFound: true) != .notFound { return true }
+        }
+        guard agent != nil else { throw Problem("Opened \(app), but couldn't find that row.") }
+        if direct, session.delegate() { startAgent(request, app: app, number: number, route: route) }
+        else if session.ask(.offer(request, app: app, route: route)) {
+            putQuestion("Ask the agent?", detail: "Opened \(app), but couldn't find that row.\n\(request)")
+        }
+        return true
+    }
+
     private static let closeWarning = "Couldn't check whether it closed"
     private enum GoodTarget { case app(String, URL), row(Misheard) }
 
@@ -1077,6 +1142,18 @@ final class App: NSObject {
     }
 
     private func special(_ text: String, front: NSRunningApplication, number: Int, aside: Bool) async throws -> RunResult {
+        if !aside, let app = front.localizedName, DirectWords.otherWindow(text, app: app) || DirectWords.pointer(text) != nil {
+            _ = try await runner.ready([])
+            guard searchable(front) != nil else { throw Problem("Cannot do that in this app.") }
+            if let place = DirectWords.pointer(text) {
+                try await PointerMove.move(to: place, in: front)
+                done("Moved the pointer to the \(place).", as: .done, number: number)
+            } else {
+                try await NamedWindow.raiseNext(in: front)
+                done("Switched windows in \(app).", as: .done, number: number)
+            }
+            return .finished
+        }
         if let name = SpecialName.close(text), let rules = searchable(front) {
             _ = try await runner.ready([])
             guard front.isActive, let verified = await NamedWindow.close(name, rules: rules) else { return .notFound }
@@ -1395,6 +1472,7 @@ final class App: NSObject {
                                      browsers: runner.seal.destinations?.browsers ?? []) {
                 completedOpening = (number, Heard.words(plan.request), front)
             }
+            session.scrolled(plan, bundle: front?.bundleIdentifier ?? plan.bundle)
             let end = ReplayEnd(app: front?.localizedName ?? plan.app,
                                 bundle: front?.bundleIdentifier ?? plan.bundle, site: "")
             let endSiteTask = FrontSiteRead.start()

@@ -15,6 +15,31 @@ enum NamedWindow {
         return (item as! AXUIElement)
     }
 
+    static func raiseNext(in app: NSRunningApplication) async throws {
+        let owner = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(owner, 0.25)
+        guard let windows = value(owner, kAXWindowsAttribute) as? [AXUIElement],
+              let current = child(owner, kAXFocusedWindowAttribute) else { throw Problem("Cannot identify the front window.") }
+        let ordinary = windows.filter {
+            value($0, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole &&
+                value($0, kAXMinimizedAttribute) as? Bool == false
+        }
+        guard let index = ordinary.firstIndex(of: current) else { throw Problem("The front window isn't an ordinary window.") }
+        guard ordinary.count > 1 else { throw Problem("There's only one window open.") }
+        let target = ordinary[(index + 1) % ordinary.count]
+        try Task.checkCancellation()
+        guard app.isActive, child(owner, kAXFocusedWindowAttribute) == current else { throw Problem("The window changed.") }
+        _ = AXUIElementPerformAction(target, kAXRaiseAction as CFString)
+        if app.isActive { _ = AXUIElementSetAttributeValue(target, kAXMainAttribute as CFString, kCFBooleanTrue) }
+        for _ in 0..<16 {
+            try Task.checkCancellation()
+            guard app.isActive else { break }
+            if child(owner, kAXFocusedWindowAttribute) == target, child(owner, kAXMainWindowAttribute) == target { return }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        throw Problem("Couldn't verify that the other window is in front.")
+    }
+
     /// nil means nothing was attempted. Once AXPress is sent, even a timeout must not invite another try.
     static func close(_ name: String, rules: EarlyDestinations) async -> Bool? {
         let apps = NSWorkspace.shared.runningApplications.filter {

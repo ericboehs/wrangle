@@ -313,7 +313,8 @@ extension NamedTree {
             return (index, list)
         }
         for list in ancestors(of: index).prefix(3) {
-            let peers = within(list).filter { $0 != index && nodes[$0].role == "AXGenericElement" && nodes[$0].shown != nil }
+            if nodes[index].role == "AXButton", !["AXGroup", "AXList", "AXScrollArea", "AXTable", "AXOutline"].contains(nodes[list].role) { continue }
+            let peers = within(list).filter { $0 != index && nodes[$0].role == nodes[index].role && nodes[$0].shown != nil }
             if peers.contains(where: { nodes[$0].frame.minX == nodes[index].frame.minX && nodes[$0].frame.width == nodes[index].frame.width }) {
                 return (index, list)
             }

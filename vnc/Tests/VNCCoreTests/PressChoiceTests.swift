@@ -157,6 +157,22 @@ final class PressChoiceTests: XCTestCase {
         XCTAssertNil(world.read("Rose").tree.liveRow("Rose"))
     }
 
+    func testLiveButtonHasOneExactTitleAmongLongerNames() async throws {
+        let item = Item("AXButton", ["Rose"], presses: true)
+        let other = Item("AXButton", ["Rose garden"], in: at(10, 50), presses: true)
+        let world = World([Item("AXGroup", in: at(10, 10, 200, 200), holds: [item, other])])
+        XCTAssertNotNil(world.read("Rose").tree.liveRow("Rose"))
+        world.meanwhile = { item.node.value = "Updated" }
+        var checks = 0
+        _ = try await DirectPress.agentRow("Rose", world: world, refused: NSRegularExpression(pattern: "Pay")) { _ in
+            { checks += 1 }
+        }
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(world.presses, 1)
+        other.node.names = ["Rose"]
+        XCTAssertNil(world.read("Rose").tree.liveRow("Rose"))
+    }
+
     func testLiveRowKeepsItsNameWhileStatusAndNeighboursChange() async throws {
         let item = Item("AXGenericElement", ["Rose"], presses: true)
         let other = Item("AXGenericElement", ["Lily"], in: at(10, 50), presses: true)

@@ -79,6 +79,7 @@ public struct Session: Equatable, Sendable {
         /// Stop only what is running now; the session stays.
         case stopAction
         case hold, resume, say(String)
+        case follow(String, FollowUp)
         case answer(Ask, yes: Bool)
         /// An explicit Yes for this step, with a call or speech hold on what follows.
         case allowThenHold(Int)
@@ -130,6 +131,8 @@ public struct Session: Equatable, Sendable {
     /// The agent has this request, so it can be held; and what it was last told.
     private var agentReady = false
     private var agentHeld = false
+    private var following = 0
+    private var switched = false
     private(set) var lastHeard = ContinuousClock.now
 
     public init(echoFree: Bool = false) { self.echoFree = echoFree }
@@ -154,7 +157,15 @@ public struct Session: Equatable, Sendable {
     }
     /// Why the working agent waits, if it does.
     public var holding: Hold? { phase == .working(.agent) ? reason : nil }
-    private var reason: Hold? { micBusy ? .call : userPaused ? .user : speaking.isEmpty ? nil : .speech }
+    private var reason: Hold? { micBusy ? .call : userPaused || switched ? .user : speaking.isEmpty && following == 0 ? nil : .speech }
+
+    public mutating func followed(switchedApp: Bool = false, corrected: Bool = false) -> [Effect] {
+        guard following > 0 else { return [] }
+        following -= 1
+        if switchedApp { switched = true }
+        if corrected { agentHeld = false; switched = false }
+        return sync()
+    }
 
     /// Tells the agent to hold or go on, whenever the reasons and what it was told differ. Every change ends here.
     private mutating func sync() -> [Effect] {
@@ -193,7 +204,7 @@ public struct Session: Equatable, Sendable {
     /// A whole sentence. Returns what to do, in order. `sound`: what the Mac played from when the question that is
     /// up appeared until the sentence ended.
     public mutating func heard(_ sentence: Heard, sound: Sound = .unknown, device reply: DeviceReply? = nil,
-                               now: ContinuousClock.Instant = .now) -> [Effect] {
+                               followUps: Bool = false, now: ContinuousClock.Instant = .now) -> [Effect] {
         guard active, !micBusy else { return [] }
         if !speaking.isEmpty { speaking.removeFirst() }
         // Strip an explicit Mac address for commands, never for deciding whether a yes counts.
@@ -218,6 +229,14 @@ public struct Session: Equatable, Sendable {
             if userPaused { return sync() }
             // A yes to a question that is gone is never passed on as a correction.
             guard !Session.isYes(words) else { return sync() }
+            if followUps && !asked {
+                let kind = FollowUp(text)
+                if kind == .agent || kind == .correction || kind == .control { switched = false }
+                if following > 0 || (kind != .control && kind != .correction) {
+                    following += 1
+                    return sync() + [.follow(text, kind)]
+                }
+            }
             // A correction ends the agent's hold; it is held again if something else still asks for it.
             agentHeld = false
             return [.say(text)] + sync()
@@ -423,6 +442,8 @@ public struct Session: Equatable, Sendable {
         userPaused = false
         agentReady = false
         agentHeld = false
+        following = 0
+        switched = false
         lastHeard = now
     }
 

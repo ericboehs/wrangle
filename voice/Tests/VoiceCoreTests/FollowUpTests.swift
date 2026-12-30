@@ -1,0 +1,86 @@
+import Foundation
+import Testing
+@testable import VoiceCore
+
+@Test func workingAgentSeparatesSpeechFromAuthority() throws {
+    let click = #"[{"action":"click","says":"Garden"}]"#
+    for words in ["no click Garden", "actually click Garden", "click it", "click there", "click the other one", "click that", "click Garden then pause"] {
+        let plan = try Plan(request: words, batch: click, app: "Leaf")
+        #expect(plan.asideAction == nil, "\(words)")
+    }
+    for batch in [#"[{"action":"click","says":"Delete"}]"#, #"[{"action":"type","text":"hi"}]"#,
+                  #"[{"action":"key","key":"super+v"}]"#, #"[{"action":"key","key":"Return"}]"#,
+                  #"[{"action":"wheel"},{"action":"play"}]"#, #"[{"action":"click","says":"Garden","count":2}]"#] {
+        let plan = try Plan(request: "click Garden", batch: batch, app: "Leaf")
+        #expect(plan.asideAction == nil, "\(batch)")
+    }
+    let safe = try Plan(request: "click Garden", batch: click, app: "Leaf")
+    #expect(safe.asideAction == "click")
+}
+
+@Test func holdSpansPreviewDeliveryAndOtherReasons() {
+    var session = Session()
+    func hear(_ text: String) -> [Session.Effect] {
+        session.heard(Heard(text, started: .now, ended: .now), followUps: true)
+    }
+    _ = session.toggle()
+    _ = hear("find flowers")
+    _ = session.delegate()
+    _ = session.agentStarted()
+    let hold = session.speechStarted()
+    #expect(hold == [.hold])
+    #expect(hear("open Leaf") == [.follow("open Leaf", .local)])
+    #expect(hear("yes").isEmpty)
+    let blocked = session.ask(.agent(1))
+    #expect(!blocked)
+    let after = session.followed(switchedApp: true)
+    #expect(after.isEmpty && session.holding == .user)
+    #expect(hear("yes").isEmpty && session.holding == .user)
+    #expect(hear("continue") == [.say("continue")])
+    #expect(hear("scroll down") == [.hold, .follow("scroll down", .local)])
+    _ = session.microphone(busy: true)
+    #expect(hear("open Leaf").isEmpty)
+    let during = session.followed()
+    #expect(during.isEmpty && session.holding == .call)
+    _ = session.userInput()
+    _ = session.microphone(busy: false)
+    #expect(session.holding == .user)
+    #expect(hear("wait").isEmpty)
+    #expect(hear("No, the other one") == [.say("No, the other one")])
+    var escape = session
+    let esc = escape.escape()
+    #expect(esc == [.stopAction])
+    #expect(hear("stop") == [.stopAction])
+}
+
+@Test func workingSpeechReplays() throws {
+    // Two takes of the same button, including the repeat at the end.
+    let examples: [(FollowUp, [String])] = [
+        (.correction, ["Sorry, use the program not the page", "No", "Not accepted"]),
+        (.agent, ["Just type it in the field", "Right click columns and", "Can you make a weather station", "Try up", "Publish that", "Can you draw a ring around the folder I need", "And then scroll to the top of that list", "Send it"]),
+        (.remark, ["It isn't working so", "Do a garden", "Do la la la", "my sister and tell her greetings", "Yellow I think I enjoy it", "Previous pasture"]),
+        (.heard, ["En tal", "even er some", "Swiftly"]),
+        (.control, ["continue", "continue", "continue", "continue", "yes"]),
+        (.local, ["click refresh", "Go to the next tab", "Next tab", "pause it", "press play", "press play", "open Leaf", "open Ivy", "We'll go to the next tab", "focus Petal", "click Branch", "click Branch"])
+    ]
+    #expect(examples.flatMap(\.1).count == 37)
+    for (kind, words) in examples {
+        for text in words { #expect(FollowUp(text) == kind, "\(text)") }
+    }
+    let targets = ["Orchid", "Daisy", "Iris", "Tulip", "Maple"]
+    let groups: [(FollowUp, [String])] = [
+        (.correction, ["No open", "Not", "Instead click", "Actually open", "Sorry I meant", "Wait click", "But choose", "I meant"]),
+        (.agent, ["Also include", "And add", "Type", "Send that to", "Paste into"]),
+        (.local, ["Open", "Click", "Hide", "Focus", "Launch"]),
+        (.remark, ["Maybe", "Was it"])
+    ]
+    #expect(groups.flatMap(\.1).count * targets.count == 100)
+    for (kind, prefixes) in groups {
+        for prefix in prefixes {
+            for target in targets {
+                let text = prefix + " " + target
+                #expect(FollowUp(text) == kind, "\(text)")
+            }
+        }
+    }
+}

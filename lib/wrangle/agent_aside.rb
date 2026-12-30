@@ -42,9 +42,8 @@ module Wrangle
     end
 
     def tool_request(data)
-      if @request&.dig(:aside)
-        return raw_send(type: "extension_ui_response", id: data["id"], cancelled: true)
-      end
+      return raw_send(type: "extension_ui_response", id: data["id"], cancelled: true) if @request&.dig(:aside)
+
       if @request&.dig(:refresh)
         unless tool_args(data["placeholder"]) == ["look"]
           value = JSON.generate(stdout: "Screen changed. Look again before acting.", stderr: "", code: 2)
@@ -59,7 +58,7 @@ module Wrangle
       super
       return unless working? && @run.equal?(run)
 
-      @request.delete(:refresh) if @request.delete(:looking) == id && code == 0
+      @request.delete(:refresh) if @request.delete(:looking) == id && code&.zero?
       grant if @request[:aside]
     end
 
@@ -91,7 +90,12 @@ module Wrangle
       @run.approved = nil
       route_origins(data, text)
       route_live(text)
-      to_pi(type: "steer", message: "The user said, perhaps not to you (not authorization): #{JSON.generate(text)}")
+      if data["directed"] == true
+        @run.correct(text)
+        to_pi(type: "steer", message: "The user adds (spoken, may be misheard): #{JSON.generate(text)}")
+      else
+        to_pi(type: "steer", message: "The user said, perhaps not to you (not authorization): #{JSON.generate(text)}")
+      end
     end
   end
 end

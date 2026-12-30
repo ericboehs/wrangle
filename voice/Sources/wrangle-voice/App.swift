@@ -66,6 +66,11 @@ final class App: NSObject {
     var agentRequest: Request?
     /// Why the agent itself could not run (pi is missing), told about no request.
     private var agentProblem: String?
+    private var followUps = [(String, FollowUp, AgentRoute)]()
+    private var asideID = 0
+    private var granted: Int?
+    private enum SwitchPolicy { case pause, returnAndResume, end }
+    private static let afterSwitch = SwitchPolicy.pause
     /// What a stopped agent had said by then, if it had already finished.
     private var finishedAnyway: String?
     /// What ran when the last session ended: nothing new starts before it has exited.
@@ -531,7 +536,8 @@ final class App: NSObject {
         if let previous = heard.following, session.question == nil, reply == nil {
             continuation = (heard.words, previous)
         }
-        let effects = session.heard(heard, sound: sound, device: reply)
+        let effects = session.heard(heard, sound: sound, device: reply,
+                                    followUps: !dry && agentRequest?.mayStartAgain == true)
         attempts = 0
         if case let .act(text, false)? = effects.first { validateThought(text) } else { discardThought() }
         var timing = ""
@@ -565,6 +571,12 @@ final class App: NSObject {
             case .hold: discardPreparedPlan(); tell(.hold); showAgent()
             case .resume: tell(.resume); showAgent()
             case let .say(text): tell(.say(text, app: route.origins.last?.bundle ?? "", route: route)); showAgent("Correction: “\(brief(text, lines: 2, characters: 200))”")
+            case let .follow(text, kind):
+                followUps.append((text, kind, route))
+                if followUps.count == 1 {
+                    let number = current
+                    jobs.start { [weak self] in await self?.follow(number) }
+                }
             case let .device(reply):
                 if session.question != nil { questionNote = reply.message; showQuestion() }
                 else if session.phase == .working(.agent) { showAgent(reply.message) }
@@ -624,6 +636,7 @@ final class App: NSObject {
     private func stopWork() -> Task<Void, Never>? {
         discardPreparedPlan()
         overlay.clear()
+        followUps.removeAll()
         let work = jobs.work
         planned.drop()
         jobs.cancel()
@@ -805,11 +818,81 @@ final class App: NSObject {
         guard session.phase == .working(.agent) else { return }
         let why: String? = switch session.holding {
         case .call: callHeading
-        case .user: "Paused: say “continue” to go on"
+        case .user: "Paused. Say continue."
         case .speech: "Holding while you speak…"
         case nil: nil
         }
         panel.show(why == nil ? .agent : .paused, why ?? heading ?? Talk.step(steps.last ?? ""), more: session.micBusy ? Hint.paused(chord, esc: true) : "")
+    }
+
+    // MARK: Speech during an agent request
+
+    private func follow(_ number: Int) async {
+        while let (text, kind, route) = followUps.first, agentRequest?.number == number, !Task.isCancelled {
+            var switched = false, corrected = false
+            switch kind {
+            case .control, .correction:
+                tell(.say(text, app: route.origins.last?.bundle ?? "", route: route))
+                corrected = true
+            case .local:
+                switched = await aside(text, route: route, number: number)
+            case .remark, .agent:
+                tell(.remark(request: number, text: text, route: route, directed: kind == .agent))
+            case .heard: break
+            }
+            guard !Task.isCancelled, agentRequest?.number == number, !followUps.isEmpty else { return }
+            followUps.removeFirst()
+            apply(session.followed(switchedApp: switched, corrected: corrected))
+            showAgent("Heard: \(brief(text, lines: 2, characters: 160))")
+            if kind == .heard {
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if self?.agentRequest?.number == number { self?.showAgent() }
+                }
+            }
+        }
+    }
+
+    private func aside(_ text: String, route: AgentRoute, number: Int) async -> Bool {
+        func passOn() -> Bool {
+            if !Task.isCancelled, agentRequest?.number == number {
+                tell(.remark(request: number, text: text, route: route, directed: true))
+            }
+            return false
+        }
+        guard let front = NSWorkspace.shared.frontmostApplication, let app = front.localizedName,
+              let bundle = front.bundleIdentifier, route.origins.last?.bundle == bundle,
+              let (batch, status) = try? await invoke(preview(text, app)), status == 0,
+              var plan = try? Plan(request: text, batch: batch, app: app, bundle: bundle),
+              let action = plan.asideAction, !Task.isCancelled, agentRequest?.number == number else { return passOn() }
+        plan.spokenClick = plan.searchesOtherWindows
+        plan.route = route
+        asideID += 1
+        let id = asideID
+        tell(.aside(request: number, id: id))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while granted != id {
+            guard !Task.isCancelled, agentRequest?.number == number else { return false }
+            if .now >= deadline { apply(session.escape()); return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        guard !Task.isCancelled, agentRequest?.number == number else { return false }
+        guard front.isActive, !session.micBusy else {
+            tell(.changed(request: number, id: id, action: nil))
+            return passOn()
+        }
+        overlay.clear()
+        let result = await run(plan, number: number, fallbackOnNotFound: true, aside: true)
+        guard !Task.isCancelled, agentRequest?.number == number else { return false }
+        trace("local during agent: \(action) \(result)")
+        tell(.changed(request: number, id: id, action: result == .notFound ? nil : result == .uncertain ? "unknown" : action))
+        if result == .notFound { return passOn() }
+        guard !front.isActive || action == "settings" || plan.namedDestination != nil else { return false }
+        switch Self.afterSwitch {
+        case .pause: return true
+        case .returnAndResume: return !front.activate()
+        case .end: apply(session.escape()); return false
+        }
     }
 
     // MARK: Requests
@@ -1060,7 +1143,7 @@ final class App: NSObject {
         if thinking != nil { endAgent() }
     }
 
-    enum RunResult { case finished, notFound }
+    enum RunResult { case finished, notFound, uncertain }
 
     @discardableResult
     func runOrAsk(_ plan: Plan, number: Int, fallbackOnNotFound: Bool = false) async -> RunResult {
@@ -1083,7 +1166,7 @@ final class App: NSObject {
 
     @discardableResult
     private func run(_ plan: Plan, allowing: [String] = [], number: Int, fallbackOnNotFound: Bool = false,
-                     prepared: PreparedPlan? = nil) async -> RunResult {
+                     prepared: PreparedPlan? = nil, aside: Bool = false) async -> RunResult {
         defer { prepared?.cancel() }
         // Never in the way of a click.
         panel.unsay()
@@ -1151,6 +1234,10 @@ final class App: NSObject {
                 var next = try Plan(request: plan.request, batch: plan.batch, app: name, bundle: bundle)
                 next.route = plan.route
                 next.windowTarget = String(line.dropFirst("voice-window ".count))
+                if aside {
+                    guard next.asideAction != nil else { return .notFound }
+                    return await run(next, number: number, fallbackOnNotFound: true, aside: true)
+                }
                 if await runOrAsk(next, number: number, fallbackOnNotFound: true) == .notFound {
                     throw Problem("The named control is no longer there. Nothing was clicked.")
                 }
@@ -1158,6 +1245,12 @@ final class App: NSObject {
             }
             if Plan.unproven(output) { unproven = plan }
             if fallbackOnNotFound, allowing.isEmpty, status == Plan.unfound || status == Plan.noApp { return .notFound }
+            if aside {
+                if status == Plan.asks { return .notFound }
+                guard status == 0 else { trace("unconfirmed local step: \(status)"); return .uncertain }
+                pasted = plan.leavesPaste(pasted)
+                return .finished
+            }
             if status == Plan.asks, let reasons = Plan.reasons(output) {
                 guard session.ask(.waive(plan, reasons)) else { return .finished }
                 putQuestion(plan.summary, detail: brief("Why ask: " + reasons.joined(separator: "; "), lines: 4))
@@ -1220,6 +1313,7 @@ final class App: NSObject {
             }
             return .finished
         } catch {
+            if aside { return .uncertain }
             if !Task.isCancelled { done(error.localizedDescription, as: .failure, number: number) }
             return .finished
         }
@@ -1364,6 +1458,7 @@ final class App: NSObject {
     private func agentFinished(_ ended: AgentEnd) {
         guard let number = agentRequest?.number else { return }
         let request = agentRequest
+        if !followUps.isEmpty { jobs.cancel(); followUps.removeAll() }
         agentRequest = nil
         let text = ended.text, status = ended.status
         let asked = request?.click
@@ -1411,6 +1506,7 @@ final class App: NSObject {
                 let drawn = overlay.show(marks, avoiding: avoid, panel: panel.isVisible ? panel.frame : .zero)
                 trace("drew \(drawn) of \(marks.count)")
             }
+        case .ready(let id): granted = id
         case .problem: break
         case let .done(text, ran, end, replayed, repaired):
             return AgentEnd(text: text, status: 0, ran: ran, end: end, replayed: replayed, repaired: repaired)

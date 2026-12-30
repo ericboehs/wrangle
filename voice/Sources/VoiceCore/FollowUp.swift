@@ -1,0 +1,50 @@
+import Foundation
+
+/// Speech intent is only a veto. Even a local candidate still needs a complete, checked preview.
+public enum FollowUp: Equatable, Sendable {
+    case control, correction, agent, local, remark, heard
+
+    public init(_ text: String) {
+        let words = Heard.words(text).replacingOccurrences(of: Session.leadingFillers, with: "", options: .regularExpression)
+        if Session.isYes(words) || Session.stops(words) || Session.holdsAgent(words) || words == "continue" {
+            self = .control
+        } else if words.contains(/^(?:no|nope|not|instead|actually|sorry|i meant|wait|but|wrong|don t|dont|do not|start over|go back|the other one)\b|\b(?:instead|i meant|not that|but not)\b/) {
+            self = .correction
+        } else if words.contains(/^(?:also|and|then|after|only|include|add|try|just|please just|do that|make|find|show|send|publish|post|type|paste|copy|cut|write|select|draw|delete|right click|double click|create|change|use|choose|the \w+ one)\b/) {
+            self = .agent
+        } else if words.contains(/^(?:previous|next|last|first|second|third|fourth|fifth|sixth|seventh|eighth)\b/), !words.contains(/\b(?:tab|window)\b/) {
+            self = .remark
+        } else if words.contains(/^(?:(?:can|could|would) you |please |we ll |you )*(?:open|launch|start|go|switch|focus|bring|click|scroll|play|pause|hit|press|skip|rewind|restart|mute|unmute|turn|volume|hide|move|put|place|center|maximize|minimize|resize|left|right|top|bottom|full|exit|leave|restore|next|previous|last|first|second|third|fourth|fifth|sixth|seventh|eighth|tab|new|close|reopen)\b/), !words.contains(/\b(?:then|and|instead|not|don t|but)\b/) {
+            self = .local
+        } else if words.contains(/\b(?:can you|could you|would you|click|type|draw|open|scroll|send|go to|add|include|change|choose|make|create|find|try)\b/) {
+            self = .agent
+        } else if words.wholeMatch(of: /(?:\w+|\w{1,2} \w{1,4}|\w+ (?:er|uh|um) \w+)/) != nil,
+                  !words.contains(/^(?:there|here|that|this|it|again|other|more|less|back|forward|up|down|faster|slower|yes|skip|undo|redo|resume)$/) {
+            self = .heard
+        } else {
+            self = .remark
+        }
+    }
+}
+
+extension Plan {
+    public var asideAction: String? {
+        guard FollowUp(request) == .local, !pastes, !asks(secretClipboard: false, pasted: true),
+              let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)), steps.count == 1,
+              let step = steps.first else { return nil }
+        let words = Heard.words(request)
+        if ["play", "pause", "seek", "mute", "unmute", "volume"].contains(step.action) { return step.action }
+        guard !words.contains(/\b(?:it|that|this one|the other one|there|them|those|these)\b/) else { return nil }
+        switch step.action {
+        case "click":
+            guard searchesOtherWindows, step.says?.isEmpty == false, words.contains(/\bclick\b/) else { return nil }
+        case "key":
+            guard words.contains(/\b(?:tab|window|minimize)\b/),
+                  let key = step.key?.lowercased(),
+                  key.wholeMatch(of: /(?:ctrl\+(?:shift\+)?tab|super\+(?:shift\+)?(?:[1-9twnm]|bracketleft|bracketright)|super\+alt\+(?:left|right))/) != nil else { return nil }
+        case "wheel", "open", "hide", "settings", "place": break
+        default: return nil
+        }
+        return step.action
+    }
+}

@@ -66,6 +66,12 @@ enum NamedElements {
         if !FocusGuard.textRoles.contains(role), valued.contains(role) || (cellValues && role == "AXCell") || !FocusGuard.nonBlank(said).isEmpty {
             value = copy(element, kAXValueAttribute) as? String ?? ""
         }
+        var inputLabels: [String] = []
+        if role == "AXButton", !query.isEmpty {
+            let raw = copy(element, "AXUserInputLabels") as? [Any] ?? []
+            inputLabels = FocusGuard.nonBlank(raw.compactMap { $0 as? String })
+            said += inputLabels
+        }
         if valued.contains(role), !value.isEmpty { said.append(value) }
         var origin = CGPoint.zero
         var size = CGSize.zero
@@ -74,6 +80,8 @@ enum NamedElements {
         var node = NamedNode(role: role, subrole: values[1] as? String ?? "", names: said, value: value,
                              help: values[4] as? String ?? "", frame: CGRect(origin: origin, size: size), hidden: values[7] as? Bool ?? false,
                              enabled: values[8] as? Bool ?? true)
+        node.inputLabels = inputLabels
+        node.valueIsName = valued.contains(role) && !value.isEmpty
         if FocusGuard.dialogSubroles.contains(node.subrole) {
             node.modal = copy(element, kAXModalAttribute) as? Bool == true
         }

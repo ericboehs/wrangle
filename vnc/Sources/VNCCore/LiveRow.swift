@@ -2,11 +2,14 @@ import Foundation
 
 extension NamedNode {
     public func liveTitle(_ query: String, refused: NSRegularExpression?) -> Bool {
-        let labels = FocusGuard.nonBlank(names)
+        let titles = valueIsName && names.last == value ? Array(names.dropLast()) : names
+        let labels = FocusGuard.nonBlank(titles)
+        let exact = FocusGuard.nonBlank(inputLabels)
+        let wanted = exact.isEmpty ? labels : exact
         return (role == "AXButton" || role == "AXGenericElement" || (role == "AXStaticText" && scrollsByPage))
-            && enabled && (presses || role == "AXButton") && !hidden && !labels.isEmpty
-            && labels.allSatisfy { VNCSays.normalize($0) == VNCSays.normalize(query) }
-            && LookOnce.harmless(labels + [value, help, query], address: nil, refused: refused)
+            && enabled && presses && !hidden && !wanted.isEmpty
+            && wanted.allSatisfy { VNCSays.normalize($0) == VNCSays.normalize(query) }
+            && LookOnce.harmless(labels + exact + [value, help, query], address: nil, refused: refused)
     }
 }
 
@@ -54,7 +57,6 @@ extension DirectPress {
             try sure?()
             guard world.scene() == scene, let hit = world.hit(at: point).first, world.same(hit, element),
                   world.takesPress(hit) else { continue }
-            guard world.takesPress(hit) else { continue }
             let final = world.read(again: hit, query).tree
             guard final.complete, final.nodes.count == 1, final.nodes[0].liveTitle(query, refused: refused),
                   final.nodes[0].role == role, final.nodes[0].frame == frame else { continue }

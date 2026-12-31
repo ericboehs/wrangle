@@ -165,9 +165,7 @@ module Wrangle
       raise Invalid, "The saved end could not be read." unless END_FIELDS.all? { ending[_1].is_a?(String) }
     end
 
-    def self.sensitive?(text)
-      AgentGuard.new(front: "Replay", run: nil, browser: nil).sensitive?(text.to_s)
-    end
+    def self.sensitive?(text) = AgentGuard.new(front: "Replay", run: nil, browser: nil).sensitive?(text.to_s)
 
     def initialize(data)
       @data = data
@@ -362,8 +360,7 @@ module Wrangle
         number = index + 1
         raise Invalid, "Step #{number} clicks by position on the page, which can change." if entry["_position"]
         if entry["step"]["number"] || entry["step"]["near"]
-          raise Invalid,
-                "Step #{number} counts places on the page, which can change."
+          raise Invalid, "Step #{number} counts places on the page, which can change."
         end
         next unless entry["step"]["button"] == "right"
 

@@ -75,6 +75,29 @@ final class NamedElementTests: XCTestCase {
         XCTAssertNil(NamedTree.match("to", "2"))
     }
 
+    func testLiveTitleIgnoresItsLiveStatusValue() {
+        var button = NamedNode(role: "AXButton", names: ["Rose", "Working"], value: "Working", presses: true)
+        button.valueIsName = true
+        XCTAssertTrue(button.liveTitle("Rose", refused: nil))
+        button.names = ["Rose", "Rose garden", "Rose garden"]
+        XCTAssertFalse(button.liveTitle("Rose", refused: nil))
+    }
+
+    func testLiveWideButtonUsesItsExactInputLabel() {
+        var wide = NamedNode(role: "AXButton", names: ["Rose, Working, 3m", "Rose"], presses: true)
+        wide.inputLabels = ["Rose"]
+        XCTAssertTrue(wide.liveTitle("Rose", refused: nil))
+        wide.inputLabels = ["Rose garden"]
+        XCTAssertFalse(wide.liveTitle("Rose", refused: nil))
+    }
+
+    func testNamedButtonAsksWhetherItTakesAPress() {
+        let button = NamedNode(role: "AXButton", names: ["Rose"])
+        XCTAssertTrue(NamedTree.mayPress("Rose", button))
+        XCTAssertFalse(NamedTree.mayPress("Rose", NamedNode(role: "AXButton", names: ["Lily"])))
+        XCTAssertFalse(NamedTree.mayPress("Rose", NamedNode(role: "AXLink", names: ["Rose"])))
+    }
+
     func testOtherWindowsNeedWholeVisibleControlNames() {
         let rose = Item("AXButton", ["Rose"])
         let page = tree([rose, Item("AXHeading", ["Rose"]), Item("AXButton", ["Rose Garden"])])

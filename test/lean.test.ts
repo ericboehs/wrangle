@@ -132,13 +132,13 @@ test("a tool named in --tools stays active with its first-use rules, and tool_se
   assert.doesNotMatch(second.content[0].text, /Replies after an input action are brief/);
 });
 
-test("each loaded tool costs at most about 1,500 tokens, schema and rules together", async () => {
+test("each loaded tool costs at most about 1,650 tokens, schema and rules together", async () => {
   const s = stubPi();
   await loadAll(s.pi);
   for (const tool of s.registered) {
     const chars = tool.description.length + JSON.stringify(tool.parameters).length +
       JSON.stringify(tool.promptGuidelines ?? []).length + (tool.promptSnippet?.length ?? 0);
-    assert.ok(chars <= 4200, `${tool.name} is ${chars} chars (${Math.round(chars / 2.8)} tokens)`);
+    assert.ok(chars <= 4600, `${tool.name} is ${chars} chars (${Math.round(chars / 2.8)} tokens)`);
     assert.equal(tool.promptGuidelines, undefined, `${tool.name} carries no always-on how-to rules`);
   }
 });
@@ -205,6 +205,32 @@ test("first-use rules come once per session and tool, and shared rules stand onc
   await s.fire("session_start");
   const nextSession = await execute(desktop, { action: "observe" }, s.pi);
   assert.match(nextSession.content[0].text, /regular upkeep/, "a new session gets the shared rules again");
+});
+
+test("the rules come again after a summary or a jump to another branch, which may have dropped them", async () => {
+  for (const event of ["session_compact", "session_tree"]) {
+    const s = stubPi();
+    await loadAll(s.pi);
+    await s.fire("session_start");
+    const safari = s.tool("safari");
+    await execute(safari, { action: "observe" }, s.pi);
+    assert.doesNotMatch((await execute(safari, { action: "observe" }, s.pi)).content[0].text, /Start with open/);
+    await s.fire(event);
+    const again = (await execute(safari, { action: "observe" }, s.pi)).content[0].text;
+    assert.match(again, /Start with open/, event);
+    assert.match(again, /regular upkeep/, event);
+  }
+});
+
+test("the rules come with the first answer whatever it is, but never with a failure", async () => {
+  let code = 5;
+  const s = stubPi({ exec: async () => ({ stdout: "ok\n", stderr: "", code }) });
+  await loadAll(s.pi);
+  await s.fire("session_start");
+  await assert.rejects(execute(s.tool("safari"), { action: "windows" }, s.pi));
+  code = 0;
+  assert.match((await execute(s.tool("safari"), { action: "windows" }, s.pi)).content[0].text, /Start with open/);
+  assert.match((await execute(s.tool("vnc"), { action: "key", key: "Escape" }, s.pi)).content[0].text, /remote VM/);
 });
 
 test("vnc, atspi and youtube deliver their how-to rules with the first successful answer", async () => {

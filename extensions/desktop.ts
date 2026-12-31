@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { approvalArgs } from "./lib/approvals.ts";
-import { APPROVE_RULE, CLOSE_RULE, REF_RULE, SAFETY_RULE, SECRETS_RULE, rulesText, setupWrangleTool, takeSharedRules } from "./lib/lean.ts";
+import { APPROVE_RULE, CLOSE_RULE, REF_RULE, SAFETY_RULE, SECRETS_RULE, setupWrangleTool } from "./lib/lean.ts";
 import { runWrangle, screenshotContent, sendNewestShots, shotPath } from "./lib/wrangle.ts";
 
 // Step through one macOS application window by ref, the way the safari tool steps through a page.
@@ -144,7 +144,7 @@ const FIRST_USE_RULES =
 
 export default function desktop(pi: ExtensionAPI) {
   sendNewestShots(pi, "desktop");
-  const firstUse = setupWrangleTool(pi, "desktop");
+  const firstUse = setupWrangleTool(pi, "desktop", () => [FIRST_USE_RULES]);
   pi.registerTool({
     name: "desktop",
     label: "Desktop",
@@ -158,12 +158,10 @@ export default function desktop(pi: ExtensionAPI) {
       const session = params.session || "pi-desktop";
       const shot = params.action === "screenshot" ? shotPath() : null;
       const output = await runWrangle(pi, argumentsFor(params, session, shot), signal);
-      const attached = params.action === "attach" || params.action === "observe";
-      const rules = attached && firstUse.takeFirstUse() ? rulesText([takeSharedRules(), FIRST_USE_RULES]) : "";
       const content = shot
         ? screenshotContent(output)
-        : [{ type: "text" as const, text: `${output || "(no output)"}${rules}` }];
-      return { content, details: { action: params.action, session } };
+        : [{ type: "text" as const, text: output || "(no output)" }];
+      return { content: firstUse.withRules(content), details: { action: params.action, session } };
     },
 
     renderCall(args: Params, theme) {

@@ -21,22 +21,10 @@ export const SHARED_RULES =
   "may be lost), handle it before anything else and in as few calls as you can. When one requirement has failed about five " +
   "different tries, stop guessing: look up the general idea behind it before trying again.";
 
-let sharedDelivered = false;
+// Pi may load this file once for each extension, so what the tools share stands outside it.
+const shared = globalThis as unknown as { wrangleSharedRulesGiven?: boolean };
 
-export function resetSharedRules(): void {
-  sharedDelivered = false;
-}
-
-export function takeSharedRules(): string {
-  if (sharedDelivered) return "";
-  sharedDelivered = true;
-  return SHARED_RULES;
-}
-
-export function rulesText(parts: string[]): string {
-  const text = parts.filter(Boolean).join("\n");
-  return text ? `\n\n${text}` : "";
-}
+type Part = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 export function activateToolSearch(pi: ExtensionAPI): void {
   // Child subagents stay lean, as they do for agent-link; --tools names the tools they need.
@@ -54,14 +42,20 @@ export function activateToolSearch(pi: ExtensionAPI): void {
   pi.setActiveTools([...active, "tool_search"]);
 }
 
-// Registers the session hooks every Wrangle tool uses. `takeFirstUse` is true once per pi session
-// and tool, so the how-to rules go out with the first successful open/attach/observe answer.
-export function setupWrangleTool(pi: ExtensionAPI, name: string): { takeFirstUse: () => boolean } {
-  let delivered = false;
+// Registers the session hooks every Wrangle tool uses. `withRules` adds the how-to rules to a tool's first
+// successful answer, whatever the action, and to the first one after the model may have lost them.
+export function setupWrangleTool(pi: ExtensionAPI, name: string, rules: () => string[], sharesRules = true) {
+  let given = false;
+  const forget = () => {
+    given = false;
+    shared.wrangleSharedRulesGiven = false;
+  };
   if (typeof pi.on === "function") {
+    // A summary keeps none of an old answer, and another branch may never have had it.
+    pi.on("session_compact", forget);
+    pi.on("session_tree", forget);
     pi.on("session_start", () => {
-      delivered = false;
-      resetSharedRules();
+      forget();
       const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
       // Older pi has no exposure and registers the tool active; --tools and defaultTools naming it
       // also make it active from the start. Leave those alone.
@@ -77,10 +71,14 @@ export function setupWrangleTool(pi: ExtensionAPI, name: string): { takeFirstUse
     });
   }
   return {
-    takeFirstUse() {
-      if (delivered) return false;
-      delivered = true;
-      return true;
+    withRules<T extends Part>(content: T[]): T[] {
+      const at = content.findIndex((part) => part.type === "text");
+      if (given || at < 0) return content;
+      given = true;
+      const common = sharesRules && !shared.wrangleSharedRulesGiven ? [SHARED_RULES] : [];
+      if (common.length) shared.wrangleSharedRulesGiven = true;
+      const text = [...common, ...rules()].join("\n");
+      return content.map((part, i) => (i === at && part.type === "text" ? { ...part, text: `${part.text}\n\n${text}` } : part));
     },
   };
 }

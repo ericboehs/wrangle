@@ -16,7 +16,7 @@ import {
   vncGuidance,
   type VncParams,
 } from "./lib/vnc.ts";
-import { REF_RULE, SAFETY_RULE, rulesText, setupWrangleTool, takeSharedRules } from "./lib/lean.ts";
+import { REF_RULE, SAFETY_RULE, setupWrangleTool } from "./lib/lean.ts";
 import { EXIT_HINTS, runWrangle, sendNewestShots, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for `wrangle vnc`: observe the remote VM's framebuffer as numbered OCR refs, then
@@ -32,7 +32,7 @@ const ACTIONS = (grounderConfigured(process.env)
 const Step = Type.Object({
   action: StringEnum(["click", "type", "key", "scroll", "drag"] as const, { description: "input action" }),
   ref: Type.Optional(Type.Integer({ minimum: 1 })),
-  says: Type.Optional(Type.String({ description: "click: text instead of ref" })),
+  says: Type.Optional(Type.String({ description: "click: visible text instead of ref/x/y, for what an earlier step opens" })),
   x: Type.Optional(Type.Integer({ minimum: 0 })),
   y: Type.Optional(Type.Integer({ minimum: 0 })),
   button: Type.Optional(StringEnum(["left", "middle", "right"] as const)),
@@ -48,7 +48,7 @@ const Step = Type.Object({
   to_x: Type.Optional(Type.Integer({ minimum: 0 })),
   to_y: Type.Optional(Type.Integer({ minimum: 0 })),
   wait: Type.Optional(Type.Number({ minimum: 0, maximum: 5, description: "seconds after step" })),
-  expect: Type.Optional(Type.String({ minLength: 1, description: "text that must show after step" })),
+  expect: Type.Optional(Type.String({ minLength: 1, description: "text the screen must show after this step, else the batch stops" })),
 });
 
 const Parameters = Type.Object({
@@ -101,7 +101,9 @@ const Description =
 
 export default function vnc(pi: ExtensionAPI) {
   sendNewestShots(pi, "vnc");
-  const firstUse = setupWrangleTool(pi, "vnc");
+  const firstUse = setupWrangleTool(pi, "vnc", () => [
+    ...vncGuidance, ...(grounderConfigured(process.env) ? groundGuidance : []),
+  ]);
   const ensureSession = createSessionStarter(process.env, async () => {
     const config = vncConfig(process.env);
     try {
@@ -137,7 +139,7 @@ export default function vnc(pi: ExtensionAPI) {
         const note = image ? `\n(screenshot taken right after the ${params.action}; each box in the image is labelled with its ref from the list above.)` : "";
         const text = `${output.replace(/^shot[ \t]+.*\n?/m, "").trimEnd()}${note}`;
         return {
-          content: [{ type: "text" as const, text }, ...(image ? [image] : [])],
+          content: firstUse.withRules([{ type: "text" as const, text }, ...(image ? [image] : [])]),
           details: { action: params.action, stopped: run.code === 1 },
         };
       }
@@ -152,7 +154,7 @@ export default function vnc(pi: ExtensionAPI) {
         const image = imageFor(shotPathFromOutput(output) ?? shot);
         const point = groundPointFromOutput(output);
         return {
-          content: [{ type: "text" as const, text: output }, ...(image ? [image] : [])],
+          content: firstUse.withRules([{ type: "text" as const, text: output }, ...(image ? [image] : [])]),
           details: { action: params.action, ...(point ? { point } : {}) },
         };
       }
@@ -163,19 +165,12 @@ export default function vnc(pi: ExtensionAPI) {
 
       if (params.action === "observe") {
         const image = imageFor(shotPathFromOutput(output) ?? shot);
-        const rules = firstUse.takeFirstUse()
-          ? rulesText([
-            takeSharedRules(),
-            ...vncGuidance,
-            ...(grounderConfigured(process.env) ? groundGuidance : []),
-          ])
-          : "";
-        const text = `${output}\nEach box in the image is labelled with its ref from the list above.${rules}`;
-        return { content: [{ type: "text" as const, text }, ...(image ? [image] : [])], details };
+        const text = `${output}\nEach box in the image is labelled with its ref from the list above.`;
+        return { content: firstUse.withRules([{ type: "text" as const, text }, ...(image ? [image] : [])]), details };
       }
       if (params.action === "screenshot") {
         const image = imageFor(shotPathFromOutput(output) ?? shot);
-        return { content: [{ type: "text" as const, text: output || "(no screenshot)" }, ...(image ? [image] : [])], details };
+        return { content: firstUse.withRules([{ type: "text" as const, text: output || "(no screenshot)" }, ...(image ? [image] : [])]), details };
       }
 
       // The input action observed in the same session, so its output already has the fresh refs
@@ -183,7 +178,7 @@ export default function vnc(pi: ExtensionAPI) {
       const refs = output.replace(/^shot[ \t]+.*\n?/m, "").trimEnd();
       const image = imageFor(shotPathFromOutput(output) ?? shot);
       const text = `${refs}\n(screenshot taken right after the ${params.action}; each box in the image is labelled with its ref from the list above.)`;
-      return { content: [{ type: "text" as const, text }, ...(image ? [image] : [])], details };
+      return { content: firstUse.withRules([{ type: "text" as const, text }, ...(image ? [image] : [])]), details };
     },
 
     renderCall(args: Params, theme) {

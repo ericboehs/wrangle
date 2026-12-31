@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { atspiArguments, atspiConfigured, atspiGuidance, atspiReply, type AtspiParams } from "./lib/atspi.ts";
-import { REF_RULE, SAFETY_RULE, rulesText, setupWrangleTool, takeSharedRules } from "./lib/lean.ts";
+import { REF_RULE, SAFETY_RULE, setupWrangleTool } from "./lib/lean.ts";
 import { wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for `wrangle atspi`: one Linux app's controls by name, read and pressed over ssh.
@@ -37,7 +37,7 @@ const Description =
 export default function atspi(pi: ExtensionAPI) {
   // With neither a Linux desktop here nor an ssh command to one, the tool is not offered at all.
   if (!atspiConfigured(process.env)) return;
-  const firstUse = setupWrangleTool(pi, "atspi");
+  const firstUse = setupWrangleTool(pi, "atspi", () => atspiGuidance);
 
   pi.registerTool({
     name: "atspi",
@@ -53,13 +53,10 @@ export default function atspi(pi: ExtensionAPI) {
       const batch = params.action === "steps";
       const timeout = batch ? 360_000 : 60_000;
       const run = await pi.exec(command, [...prefix, ...atspiArguments(params)], { signal, timeout });
-      const reply = atspiReply(run.code, run.stdout, run.stderr, batch);
-      const rules = params.action === "observe" && firstUse.takeFirstUse()
-        ? rulesText([takeSharedRules(), ...atspiGuidance])
-        : "";
-      const text = `${reply}${rules}`;
+      const text = atspiReply(run.code, run.stdout, run.stderr, batch);
+      const content = [{ type: "text" as const, text }];
       return {
-        content: [{ type: "text" as const, text }],
+        content: run.code === 0 ? firstUse.withRules(content) : content,
         details: { action: params.action, confirmed: run.code === 0, ...(batch ? { stopped: run.code !== 0, exit: run.code } : {}) },
       };
     },

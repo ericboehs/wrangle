@@ -3,7 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { cdpEndpoint, cdpOpenArguments, cdpRefusal } from "./lib/cdp.ts";
-import { APPROVE_RULE, CLOSE_RULE, REF_RULE, SAFETY_RULE, SECRETS_RULE, rulesText, setupWrangleTool, takeSharedRules } from "./lib/lean.ts";
+import { APPROVE_RULE, CLOSE_RULE, REF_RULE, SAFETY_RULE, SECRETS_RULE, setupWrangleTool } from "./lib/lean.ts";
 import { fileArguments, runWrangle, screenshotContent, sendNewestShots, shotPath, wrangleCommand } from "./lib/wrangle.ts";
 
 // A typed front for Wrangle's Safari session, so an agent drives a real Safari window through one
@@ -14,7 +14,7 @@ const ACTIONS = ["windows", "open", "attach", "observe", "act", "steps", "text",
 const SIDES = ["left", "right", "full"] as const;
 
 const ScrollAmount = Type.Optional(Type.Number({
-  minimum: 0.1, maximum: 5, description: "screens (0.1–5)",
+  minimum: 0.1, maximum: 5, description: "scroll: screens (0.1–5, default 0.5)",
 }));
 const UploadFile = Type.Union([
   Type.String({ minLength: 1 }),
@@ -33,7 +33,7 @@ const Parameters = Type.Object({
   ref: Type.Optional(Type.Integer({ minimum: 1, description: "act/screenshot/color: latest ref" })),
   region: Type.Optional(Type.String({
     pattern: "^[0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+$",
-    description: "screenshot/color: l,t,w,h fractions",
+    description: "screenshot/color: left,top,width,height as fractions of the window, e.g. 0.3,0.45,0.4,0.3",
   })),
   side: Type.Optional(StringEnum(SIDES, { description: "open/place: left (default), right, full" })),
   text: Type.Optional(Type.String({ minLength: 1, maxLength: 2000, description: "act: fill text" })),
@@ -49,14 +49,14 @@ const Parameters = Type.Object({
     shot: Type.Optional(Type.Union([Type.Boolean(), Type.Literal("window")])),
   }), { minItems: 1, maxItems: 32, description: "steps: acts in order" })),
   approve: Type.Optional(Type.Boolean({
-    description: "act: Safari prompt button after explicit user yes",
+    description: "act: only for a button of Safari's own prompt, after the user's explicit yes to exactly that prompt",
   })),
   direction: Type.Optional(StringEnum(["left", "right", "up", "down"], {
     description: "act: drag direction (default left)",
   })),
   select_range: Type.Optional(Type.String({
     pattern: "^[0-9]+:[0-9]+$",
-    description: "act: START:END on fill ref (Unicode code points)",
+    description: "act: select START:END on a fill ref instead of typing (zero-based code points, end exclusive)",
   })),
   match: Type.Optional(Type.String({ description: "observe/text: regex filter" })),
   context: Type.Optional(Type.Integer({ minimum: 0, maximum: 50, description: "text: lines around match" })),
@@ -68,9 +68,9 @@ const Parameters = Type.Object({
   display: Type.Optional(Type.Integer({ minimum: 0, description: "open: display index" })),
   session: Type.Optional(Type.String({ description: "session name (default \"pi\")" })),
   secret: Type.Optional(Type.String({ description: "copy_secret: placeholder N" })),
-  tab_of: Type.Optional(Type.String({ description: "open: tab in that session (e.g. \"pi\")" })),
+  tab_of: Type.Optional(Type.String({ description: "open: as a new tab in that session's window (e.g. \"pi\"); closing this session closes the tab" })),
   backend: Type.Optional(StringEnum(["jxa", "mcp"] as const, {
-    description: "open: jxa (default) or mcp",
+    description: "open: jxa (default) is the user's real Safari; mcp an isolated automation tab",
   })),
 });
 
@@ -202,7 +202,7 @@ const FIRST_USE_RULES =
 
 export default function safari(pi: ExtensionAPI) {
   sendNewestShots(pi, "safari");
-  const firstUse = setupWrangleTool(pi, "safari");
+  const firstUse = setupWrangleTool(pi, "safari", () => [FIRST_USE_RULES]);
   const layout = new Map<string, Placed>();
 
   // Best effort: a window that cannot move (gone, or not this session's) just stays where it is.
@@ -293,12 +293,10 @@ export default function safari(pi: ExtensionAPI) {
       }
       if (params.action === "close") await giveBack(session, signal);
       const batchShot = params.action === "steps" && output.startsWith("shot    ");
-      const opened = params.action === "open" || params.action === "attach" || params.action === "observe";
-      const rules = opened && firstUse.takeFirstUse() ? rulesText([takeSharedRules(), FIRST_USE_RULES]) : "";
       const content = shot || batchShot
         ? screenshotContent(output, !batchShot)
-        : [{ type: "text" as const, text: `${output || "(no output)"}${rules}` }];
-      return { content, details: { action: params.action, session } };
+        : [{ type: "text" as const, text: output || "(no output)" }];
+      return { content: firstUse.withRules(content), details: { action: params.action, session } };
     },
 
     renderCall(args: Params, theme) {

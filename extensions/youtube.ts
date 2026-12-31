@@ -6,7 +6,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duration, parseVtt, seconds, timestamp, videoUrl } from "./lib/youtube.ts";
-import { SAFETY_RULE, rulesText, setupWrangleTool } from "./lib/lean.ts";
+import { SAFETY_RULE, setupWrangleTool } from "./lib/lean.ts";
 
 const Time = Type.Union([Type.Number({ minimum: 0 }), Type.String()], { description: "Seconds, m:ss or h:mm:ss" });
 const Parameters = Type.Object({
@@ -156,7 +156,7 @@ const FIRST_USE_RULES =
 
 export default function youtube(pi: ExtensionAPI) {
   const streams = new Map<string, { expires: number; stream: string }>();
-  const firstUse = setupWrangleTool(pi, "youtube");
+  const firstUse = setupWrangleTool(pi, "youtube", () => [FIRST_USE_RULES], false);
   pi.registerTool({
     name: "youtube", label: "YouTube",
     description: Description,
@@ -174,14 +174,13 @@ export default function youtube(pi: ExtensionAPI) {
         return result.stdout.trim();
       };
       const details = { action: p.action };
-      const extra = () => (firstUse.takeFirstUse() ? rulesText([FIRST_USE_RULES]) : "");
-      const reply = (text: string) => ({ content: [{ type: "text" as const, text }], details });
-      if (p.action === "search") return reply((await search(p, run)) + extra());
+      const reply = (text: string) => ({ content: firstUse.withRules([{ type: "text" as const, text }]), details });
+      if (p.action === "search") return reply(await search(p, run));
       const url = videoUrl(p.url);
-      if (p.action === "info") return reply((await info(url, run)) + extra());
+      if (p.action === "info") return reply(await info(url, run));
       const dir = await mkdtemp(join(tmpdir(), "wrangle-youtube-"));
       try {
-        if (p.action === "transcript") return reply((await transcript(url, p, run, dir)) + extra());
+        if (p.action === "transcript") return reply(await transcript(url, p, run, dir));
         const times = frameTimes(p);
         for (const [key, entry] of streams) if (entry.expires <= Date.now()) streams.delete(key);
         let cached = streams.get(url);
@@ -191,14 +190,7 @@ export default function youtube(pi: ExtensionAPI) {
           cached = { stream, expires: Date.now() + 240000 };
           streams.set(url, cached);
         }
-        const content = await frames(cached.stream, times, dir, run);
-        const rules = extra();
-        return {
-          content: rules
-            ? content.map((part, i) => (i === 0 && part.type === "text" ? { ...part, text: part.text + rules } : part))
-            : content,
-          details,
-        };
+        return { content: firstUse.withRules(await frames(cached.stream, times, dir, run)), details };
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

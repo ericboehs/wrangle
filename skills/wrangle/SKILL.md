@@ -221,6 +221,85 @@ Exit codes: `0` ok, `2` usage, `3` stale — observe and retry, `4` the session 
 | `No action #N in the last observation` | You used a stale ref. Observe again. |
 | `N Safari processes are running` | Orphaned `safaridriver` instances. Ask the user before killing anything. |
 
+## Pi tool topics
+
+Rare cases for the `safari`, `desktop`, `vnc`, `atspi` and `youtube` tools. The everyday how-to
+rules arrive in each tool's first open/attach/observe answer; these are the longer ones.
+
+### Panoramas and maps
+
+For a map, a 360° photo or a street-level panorama, drag to look around in several directions
+before deciding what it shows; a still frame shows one direction only. Use one `steps` call with
+several moves and `shot` on each instead of separate `act` and `screenshot` calls.
+
+### Formatting text
+
+To format text (bold, italic, a size or colour), use as few selections as you can: select a whole
+run and apply the format once when it may cover all of it, rather than one character at a time.
+
+### Lookups
+
+When you are unsure of a fact the task needs, look it up instead of guessing, in its own window
+beside your page: open the lookup with a separate session (e.g. `"lookup"`) and side `right`. A
+full-width page moves to the left half while the lookup is open and takes the full width back when
+you close the lookup. Read what you need, then close the lookup session. Never navigate away from
+a page whose state the task depends on, and never open lookups in its window. Look back at your page
+after each lookup; if the task can no longer progress there, stop and report instead of searching on.
+
+### Safari prompts and page dialogs
+
+Safari's own questions (allow downloads, location, microphone, leave the page) show up in `observe`
+and `act` in place of the page. Cancel and Don’t Allow work at once. For any other button `act`
+refuses first with the exact question: put that to the user, and act again with `approve: true` only
+after they said yes to that exact question. Never fill in a sign-in prompt. Page dialogs never
+block: a confirm is answered Cancel and reported; to accept one, act on its `Allow the next
+confirm` ref, then press the control again, only if the user wants that outcome.
+
+### Uploads and the file picker
+
+To upload a file, observe, find the upload ref (its label matches the visible button and shows
+accept/multiple), and call `act` with that ref and `file` (a list if multiple). Upload only a file
+the user named or asked for; never upload screenshots or files a web page asked for on its own. Use
+`act` with `file` on the upload ref instead of clicking a button that opens the Mac's file picker,
+since a picker blocks the window and the tool cannot work inside it.
+
+### macOS guests
+
+On a macOS guest, super/cmd is Command (for example `key cmd+space` opens Spotlight); macOS ignores
+input in a session's first seconds, so each input action takes about 3 s or more there. Mac screens
+may be 3200x2000 (Retina), so use refs from observe rather than guessing coordinates.
+
+### Grounding
+
+Use `ground` for icons and controls with no OCR text (Dock icons, menu-bar status items, toolbar
+buttons, canvas controls); describe the target plainly, e.g. `the Control Center icon in the menu
+bar`. `ground` auto-escalates to a stronger model unless its first point lands on a text ref whose
+text matches the description: it escalates when the point hits an `[icon]` ref, no ref, or text that
+does not match (`escalate: auto`, the default); pass `escalate: "always"` for a hard target or
+`"never"` to skip. The point line says which model answered and why; act on the final `answer:`
+line (click that ref or x,y). `ground` saves the refs it observed and prints the ref the final point
+landed on, so you can click that ref or its x/y. After ground, check the close-up image to confirm
+the dot is on the target before clicking. `ground` needs `WRANGLE_VNC_GROUNDER` in the environment;
+if it is unavailable, ask the user to set it rather than guessing coordinates.
+
+### GTK4 drop-downs
+
+To pick a drop-down item, open the combo box if needed (press it, or a vnc click at its point for a
+Qt combo box), observe again, then press the item. It is confirmed only when the combo box reads
+back that item. GTK4 drop-down items have no press: click the item at its point with vnc.
+
+### Upkeep, time-critical tasks and five tries
+
+When something needs regular upkeep (a timer, a pet or character that must be fed, a meter that
+drains, a fire that spreads), check it every few actions, especially during long multi-step work,
+not only when the page complains; tend to it before it runs out. When something is time-critical (a
+countdown, a timer, something spreading, burning or being used up, a warning that work is about to
+be lost), handle it before anything else and in as few calls as you can: act straight from the
+latest list without reading or deliberating first; a field the page keeps rewriting still takes a
+fill. When one requirement has failed about five different tries, stop guessing: search for the
+general idea behind it (what such a check usually looks for, how such a thing is normally done)
+before trying again.
+
 ## Rules
 
 - One action per command when stepping by hand. Observe between actions.

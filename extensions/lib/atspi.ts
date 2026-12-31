@@ -77,13 +77,8 @@ export function atspiReply(code: number, stdout: string, stderr: string, batch =
 }
 
 export const atspiGuidance: string[] = [
-  "atspi reads and presses the controls of one Linux app by name, without a screenshot, and checks each press itself. Prefer it to vnc for menus, buttons, toggles, dialogs and reading a document or a spreadsheet; use vnc for keys, typing at the cursor, selecting text, dragging, and seeing layout or formatting.",
-  "To run a command, observe the app with match (for example 'sort|line spacing'): it searches closed menus too, and an item such as \"Data > Sort Ascending\" can be pressed directly. Do not open the menus first.",
-  "atspi refs and vnc refs are different numbers: use each only with its own tool. atspi refs keep their number while the control exists.",
-  "'at X,Y' in an atspi list is where that element is on the screen: click it with vnc x and y. Text and cells have no press, so select or place the cursor that way.",
-  "A press replies 'confirmed' with what changed, so no extra look is needed. 'NOT CONFIRMED' means it was delivered but nothing proved it worked: look before repeating it.",
-  "To pick a drop-down item, open the combo box if needed (press it, or a vnc click at its point for a Qt combo box), observe again, then press the item. It is confirmed only when the combo box reads back that item. GTK4 drop-down items have no press: click the item at its point with vnc.",
-  "set_text replaces a field's whole text and reads it back. Do not use it on a document's paragraphs, where it would drop their formatting.",
-  "When you already know the sequence, send it as one steps call. Use name for what an earlier step brings up; every step is still checked and the batch stops at the first that is not confirmed. Never batch past something consequential or something you must read first.",
-  "Stop and ask before anything consequential, and never enter passwords or secrets.",
+  "atspi reads and presses one Linux app's controls by name, without a screenshot, and checks each press itself. Prefer it to vnc for menus, buttons, toggles, dialogs and reading a document or a spreadsheet; use vnc for keys, typing at the cursor, selecting text, dragging, and seeing layout or formatting.",
+  "Observe with match (for example 'sort|line spacing'): it searches closed menus too, and an item such as \"Data > Sort Ascending\" can be pressed directly without opening menus. atspi refs and vnc refs are different numbers; atspi refs keep their number while the control exists. 'at X,Y' is where that element is on the screen: click it with vnc x and y. Text and cells have no press, so select or place the cursor that way.",
+  "A press replies 'confirmed' with what changed; 'NOT CONFIRMED' means it was delivered but nothing proved it worked, so look before repeating it. set_text replaces a field's whole text and reads it back; do not use it on a document's paragraphs, where it would drop their formatting.",
+  "When you already know the sequence, send it as one steps call. Use name for what an earlier step brings up; every step is still checked and the batch stops at the first that is not confirmed. Never batch past something consequential or something you must read first. More detail in the wrangle skill: GTK4 drop-downs, upkeep, time-critical apps, five tries.",
 ];

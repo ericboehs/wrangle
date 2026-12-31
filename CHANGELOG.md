@@ -2,27 +2,27 @@
 
 ## [Unreleased]
 
-### Fixed
-- A web control known to be covered at its words can no longer be clicked by rereading them through the cover.
-  Modal page dialogs restrict named clicks to dialogs, but a cookie banner need not block the page.
-- The Mac agent reads an open menu separately from the document behind it, so it can find short items like
-  Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
-
-### Changed
-- A harmless named mouse click can use one fresh picture without waiting for hover. This can miss a last-instant
-  change of target. `wrangle voice --careful-clicks` restores the additional checks for voice and its agent.
-- The voice agent can compose and type a draft without asking, including after “Continue”. Sending, replacing
-  selected text and typing an unspoken secret still need approval.
-- Voice treats “hmm”, “okay, thanks”, “bye” and the like as silence unless you’re answering a question. They no
-  longer start or steer the agent on Mac or show an error on Linux.
-- When an exact web link would beat a longer phrase, Wrangle checks for stray words drawn just outside the link too.
-- A web click can skip the wait for words that the page puts out of view, and end the scroll wait once the control
-  and picture stand still.
-- A web click can take the quick way to an exact label in a table row with other plain text cells.
-- Plain web clicks start the blue pointer while checking the drawing. A lone text label can take the same shortcut as a
-  link. An unreadable icon with a unique name no longer has to wait for its name to appear as text on the screen.
-
 ### Added
+- The voice agent can work in terminals, and in vim, Neovim and nano there. Ordinary commands run at once; deleting,
+  overwriting, `sudo`, installs, `git push`, code piped into a shell and programs it doesn't know ask first, with the
+  whole line in the question. It is not a sandbox: a build or script does whatever is written in it. Terminals were
+  blocked before; code editor apps still are.
+- “Delete this note” in Notes, and “delete this file” or “move this file to the trash” in Finder, need no question for the
+  one selected item, as it can be restored. Shared and locked notes and deleting for good still ask.
+- Full auto: “full auto on”, or the menu bar, answers every question yes until “full auto off”, an hour without a
+  request, or the app quits. That includes buying, sending and risky terminal commands. Blocked apps stay blocked.
+- An AI menu, and “use NAME”, pick the agent's model. `~/.wrangle/voice.json` names the models, and its rules keep
+  chosen apps, sites or words on one model.
+- `click "Edit" for "Blue Lamp"` clicks the control that belongs to that card or row. If that isn't clear, nothing is
+  clicked and the places are listed with the text near them.
+- By voice and without a model: “open Atlas and go to Blue River”, “refresh”, “the other window”, “scroll some more”,
+  “move the mouse to the menu bar”, and numbers in words up to 999.
+- “Play”, “pause” and “skip 30 seconds” work on YouTube, and “play” and “pause” on Music and Spotify.
+- “Open display settings” opens that page of System Settings, “search the web for …” searches Google, and
+  `voice.json` can hold your own links and app spellings.
+- “Type green in the address bar” replaces Safari's address and leaves the browser's suggestions up.
+- Named apps can be placed by voice (“Notes left, Safari right”), and “undo that” puts the windows back.
+- “Remember that as go to billing” saves the steps of a finished task, to run again without a model.
 - “Click my avatar” and “click my profile picture” can go straight to the agent after a page search finds no such name.
 - Plain voice clicks and the agent ask before more risky actions, including Move to bin, Force push, Clear history,
   Start free trial and Make public. Plain Archive, Clear, Quit and Disable still need no question.
@@ -65,6 +65,26 @@
   start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` does the same for `wrangle do`. Never a name.
 
 ### Changed
+- You can speak while the agent works. It holds, simple commands such as “scroll down” run at once, and corrections
+  change its next step. After you switch apps it waits for “continue”.
+- An exactly named app, address or settings page can open in a pause, before the sentence is over. With
+  `--agent-direct`, the words so far can also go to the agent then. `--no-early-open` and `--no-think-ahead` turn these off.
+- List rows that move or change their status are followed by name and pressed directly, for the agent too. On a busy
+  Mac, Wrangle waits longer for the app's answers instead of giving up.
+- A spoken yes counts while a paused player keeps the sound output open, if the Mac measurably played nothing.
+- The agent reports simple orders itself when every step was seen to work, without another turn of the model.
+- A harmless named mouse click can use one fresh picture without waiting for hover. This can miss a last-instant
+  change of target. `wrangle voice --careful-clicks` restores the additional checks for voice and its agent.
+- The voice agent can compose and type a draft without asking, including after “Continue”. Sending, replacing
+  selected text and typing an unspoken secret still need approval.
+- Voice treats “hmm”, “okay, thanks”, “bye” and the like as silence unless you’re answering a question. They no
+  longer start or steer the agent on Mac or show an error on Linux.
+- When an exact web link would beat a longer phrase, Wrangle checks for stray words drawn just outside the link too.
+- A web click can skip the wait for words that the page puts out of view, and end the scroll wait once the control
+  and picture stand still.
+- A web click can take the quick way to an exact label in a table row with other plain text cells.
+- Plain web clicks start the blue pointer while checking the drawing. A lone text label can take the same shortcut as a
+  link. An unreadable icon with a unique name no longer has to wait for its name to appear as text on the screen.
 - A plain click on a web page (“click billing” by voice, or `wrangle do`; not the agent's) looks for the control by its
   accessibility name first, and reads only the screen's text on it instead of the whole screen twice. The mouse still
   clicks, after all the usual checks. On a loaded page the control must show the words too. One whole name confirmed
@@ -76,8 +96,8 @@
 - `WRANGLE_CLICK_TRACE=1` gives the stages of a click by the mouse too, as on every web page. A picture's text is used
   again only when every pixel is the same.
 - The voice agent's plain click on a name that you said yourself is a press too, after all its usual checks. It reads only
-  the screen's text level with the control instead of the whole screen twice: about half the time in a virtual Mac. Rows
-  of a list, and whatever is in doubt or asks, go by the mouse as before.
+  the screen's text level with the control instead of the whole screen twice: about half the time in a virtual Mac. What
+  is in doubt or asks goes by the mouse as before.
 - Wrangle Voice transcribes what you said and works out its steps while it waits to hear whether you are done, and throws that
   away if you go on. The length of that quiet is the same, and nothing is done before it is over. Not with `--speech apple`.
 - A button that shows just the words you said but has a longer accessibility name (“Update”, called “Build 412 is in TestFlight
@@ -108,6 +128,12 @@
   takes no names.
 
 ### Fixed
+- Buttons repeated on every card, such as Edit, are no longer chosen by the agent counting them in the picture, which
+  could open the wrong one.
+- A web control known to be covered at its words can no longer be clicked by rereading them through the cover.
+  Modal page dialogs restrict named clicks to dialogs, but a cookie banner need not block the page.
+- The Mac agent reads an open menu separately from the document behind it, so it can find short items like
+  Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
 - Changing the system clock no longer changes how long Wrangle waits for the screen to settle or a click to take effect.
 - A mouse click by accessibility name also checks what is drawn on the control, before and after the mouse arrives.
   A risky word you did not say (such as “Delete” on a button called “Billing”) stops the click. The agent asks instead.

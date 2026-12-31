@@ -674,6 +674,12 @@ anything to ask, a word such as “OK” or “Open” in all the control says o
 a row of a list, a click after a right click or after a yes, or any case above that is the
 mouse's, the mouse does it as before.
 
+**Rows that move.** Some apps have lists whose rows change places, or show a status that changes by itself. When a row is
+a control of its own with exactly the name you said, one of several alike in a list and with no risky word in what it
+says, it is pressed directly, for your clicks and the agent's. Wrangle follows the row by its name, not its place: it
+looks up to eight times within about a second and a half, longer on a busy Mac, and presses once, when the row is where
+it was a moment before. Otherwise it says “what is under the pointer changed; nothing was clicked”.
+
 “Last tab” alone means the previous tab; “go to the last tab” is the one at the end. “Open” and “go to” take app
 names and addresses; for something on the screen (“go to the pricing page”) `wrangle do` refuses and the voice app
 turns to its agent. Put quotes around an app name that reads like that. Tabs by number, and closing a tab in a named
@@ -773,9 +779,10 @@ it from Finder, it starts with the options `wrangle voice` last used: `--key`, `
 quits by itself within about five seconds. Options it cannot use are refused with a message, not replaced.
 
 **Full auto.** Say “full auto on”, or choose it in the menu bar, and Wrangle stops asking: every question is answered
-yes at once, sending, deleting, buying and cancelling included. “Auto” stands beside the menu bar icon meanwhile. Say
-“full auto off” to end it; it also ends when the app quits or after an hour without a request. “Stop” and Esc work as
-always. What is never allowed stays refused, such as password fields and blocked apps. Use it only for pages you trust:
+yes at once, sending, deleting, buying and cancelling included, and so are risky terminal commands such as `rm` or
+`git push --force`. Only saving a task and “forget everything” still ask. “Auto” stands beside the menu bar icon
+meanwhile. Say “full auto off” to end it; it also ends when the app quits or after an hour without a request. “Stop”
+and Esc work as always. What is never allowed stays refused, such as password fields and blocked apps. Use it only for pages you trust:
 nobody checks a step that a page tricked the agent into.
 
 **Questions are answered by voice.** A risky local step, “Ask the agent?”, the agent's questions and questions to
@@ -810,9 +817,11 @@ question is up is not ruled out. Answers from your agent sessions are only shown
 **A head start in the pause.** A sentence is over after about 0.8 s of quiet, as before. From the first quarter second of
 it, the words so far are already transcribed and their steps worked out on this Mac (`wrangle do --dry-run`, which sends
 nothing). If the quiet lasts, that is used, and only for the same words with the same app in front. If you go on
-speaking, it is thrown away, as it is by “stop”, Esc, the end of the session or a call. Nothing is pressed, typed, opened,
-asked or sent before the sentence is over, and the screen is read anew for every click. Only with Parakeet: Apple's
-recognizer gets ready for one sentence at a time.
+speaking, it is thrown away, as it is by “stop”, Esc, the end of the session or a call. Nothing is pressed, typed or
+asked before the sentence is over, and the screen is read anew for every click. Two things can happen earlier, both
+described under “Optional pi fallback”: an exactly named app, address or settings page can open (`--no-early-open` turns
+that off), and with `--agent-direct` the words so far can go to a fresh agent (`--no-think-ahead`). Only with Parakeet:
+Apple's recognizer gets ready for one sentence at a time.
 
 **Saved tasks you can replay.** After something finished well, say “remember that as go to billing”. Wrangle shows
 the steps on a card and saves them only after your yes; “what do you remember?” lists them, “show go to billing”
@@ -869,6 +878,18 @@ counts. With `WRANGLE_VOICE_TRACE=1` either app writes what it heard and did to 
 why a step of the agent's failed. For a click it also says whether it was a press or the mouse, why the mouse, and the
 milliseconds each stage took. Once the mouse takes over, that click and the steps after it share one line; steps that
 start with a key or typed text have none. `WRANGLE_CLICK_TRACE=1` makes `wrangle do` print that line; it never holds a name.
+
+**More short commands by voice.** These need no model:
+
+| Say | |
+|---|---|
+| “open Atlas and go to Blue River” | opens the app, then clicks the one row, tab or chat with that name; if it can't, the agent gets the request |
+| “refresh”, “reload the page” | reloads the page in a browser |
+| “the other window”, “next window” | the next window of the app in front |
+| “more”, “keep scrolling”, “scroll some more”, “a bit more” | the same scroll again, within ten seconds and in the same app |
+| “move the mouse to the menu bar” | also the top, bottom, left, right, middle or a corner; it doesn't click |
+
+A number can be said in words: “click show sixty-eight posts” finds “Show 68 posts”, up to 999.
 
 **Play and pause on this Mac.** “Play” and “pause” use the player in front: a YouTube watch page, Music
 or Spotify. From another window, “pause” picks the only one playing. “Play” needs just one available player.
@@ -1125,10 +1146,36 @@ address field. The agent is not given the clipboard, but it sees what was pasted
 only the kinds of data on the clipboard are read, never what it holds: one a password manager marked secret is asked
 about first, and the yes holds for that content only. Return after a paste is asked about as after typing.
 
+**In a terminal.** The agent can work in Terminal, Ghostty, iTerm2, kitty, Alacritty, WezTerm, Warp and a few others. It
+types one line, looks, and presses Return in a step of its own. Before that Return, Wrangle takes the line apart without
+running anything:
+
+- **Ordinary commands run at once:** looking around (`ls`, `cat`, `grep`, `git status`), builds and tests (`make`,
+  `npm test`, `rspec`), a script given by its file (`ruby report.rb`), `git add`, `git commit`, `git pull`, `mkdir`, and
+  opening vim, Neovim, nano or view.
+- **Risky ones ask**, with the whole line in the question: deleting, overwriting (`mv` and `cp` without `-n`, `>`),
+  `sudo`, installs, `git push`, stopping programs, other computers, uploads, code given on the line (`ruby -e`), anything
+  piped into a shell or interpreter, variables other than `$HOME` and `$PWD`, and commands inside commands.
+- **A program Wrangle doesn't know asks**, unless you named it in your request. So does one run from an unusual folder.
+- **A line it can't be sure of asks:** one that wasn't typed by this request at an empty prompt, that was edited with
+  other keys, or that you may have touched. More text behind the line, such as a shell's grey suggestion, must be harmless
+  too.
+- **In vim and Neovim** it can insert text, move, and use `:w`, `:q` and `:wq`. `:!`, `:q!`, `:w!`, `:source`, `:lua` and
+  other commands ask. In Claude Code, Codex, pi and Gemini, Return asks unless your last words are “send it” or the like.
+
+Paste, Control keys other than those that clear or send the line, and menu commands of the terminal ask as well. This is
+no sandbox: a build, test or script does whatever is written in it.
+
+**Deleting what can be restored.** “Delete this note”, or “delete the garden note” with that note selected in Notes, needs
+no question, as the note goes to Recently Deleted. The same goes for “delete this file” and “move this file to the
+trash” in Finder. It has to be your own request, not a correction or a saved task, with exactly one item selected
+that stays the same up to the press. Shared or locked notes, notes already in Recently Deleted, and files outside
+your home folder, in Library or in hidden folders still ask, and so does deleting anything for good. Notes in iCloud are untested.
+
 **Asked first** (refused when nobody can answer): a click whose label or line reads as risky, a risky control under
 the pointer or with the keyboard, a generic button in a risky or unreadable dialog, Return where a dialog's
 default button is risky, Return or a newline outside
-TextEdit and Notes, a typed tab, typing something that looks like a secret you did not say, typing into a field
+TextEdit, Notes and ordinary terminal commands, a typed tab, typing something that looks like a secret you did not say, typing into a field
 labelled like a card number or verification code, opening a site, path, `?` or `#` you did not say, Command–Q,
 Command–Return, typing or any key that may replace text it selected or everything after Select All (Return, Tab,
 Space, Delete, Control–D and the like; not moving, nor Command shortcuts), and cut or paste after Select All. The question quotes only the risky word it found (at
@@ -1141,7 +1188,7 @@ front, its window title, what has the keyboard, the reasons asked about and a on
 `wrangle agent` itself; nothing the model sends can make or reuse one.
 
 **Never, with no question:** any button in a system password, permission or downloaded-app prompt, in a blocked app's
-dialog, or in another process's dialog that cannot be read, password stores and password fields, terminals, editors, launchers, System Settings
+dialog, or in another process's dialog that cannot be read, password stores and password fields, code editor apps, launchers, System Settings
 and the other blocked apps below, addresses other than `http(s)`, addresses with a user name, Option–Space,
 Command–Space, Control–F-keys, Force Quit, any key but Escape while a menu of the Mac is open, single letter, digit or sign keys, Command–L, –T, –N,
 –D, –Delete and –Backspace, Mail's archive and junk shortcuts (a yes to these would not be informed:
@@ -1158,7 +1205,8 @@ the selected file). In more detail:
   accessibility name differently are refused. Your yes is for the menu that was open then: in another one, also one with
   the same item, it asks again. In a menu a page draws itself, the first click after the right click follows the same
   rule, but its menus cannot be told apart. An item with a submenu needs no click: macOS opens it for the mouse.
-- Return and typed newlines go without a question only in TextEdit and Notes. Pages are reached with
+- Return and typed newlines go without a question only in TextEdit and Notes, and Return for ordinary commands in a
+  terminal (above). Pages are reached with
   `open ADDRESS`, never by typing into the address bar.
 - When you ask for a web lookup, it can show and open up to three short searches on Google, DuckDuckGo or Bing
   without asking. Each must share a word about the subject you named, with no links, email or apparent secrets.
@@ -1179,7 +1227,7 @@ the selected file). In more detail:
   or Backspace without asking in an editable text field. Not in Mail, Finder or Messages, or in a list.
 - Select All, or text it selected, stays marked until a click or an open, even across a key this-mac refused.
 - Risky words include Repost, Retweet, Comment, Reply, Commit, Push, Run, Execute, Follow, Like, Paste and Autofill.
-- It touches nothing in terminals, code editors, launchers such as Raycast and Alfred, password stores, System
+- It touches nothing in code editor apps, launchers such as Raycast and Alfred, password stores, System
   Settings or automation apps (Hammerspoon, Keyboard Maestro, BetterTouchTool and more), remote desktops, VMs or
   Docker, matched by name and by bundle identifier, and takes no picture of a password store.
 - The Claude and ChatGPT apps can run code on the Mac, so there the agent asks before Return, before space, before a

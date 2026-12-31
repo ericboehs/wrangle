@@ -44,7 +44,7 @@ confidence-only destructive policy, or retry semantics.
 
 ## Consequences
 
-- A request such as “Check the #notifications channel in Boehs Slack” is one `computer` call rather
+- A request such as “Check the #notifications channel in Acme Slack” is one `computer` call rather
   than a sequence authored by the outer model.
 - Loop limits and cleanup are enforced in the engine, not dependent on the outer agent remembering to
   call `finish`.

@@ -379,7 +379,7 @@ fallback. Guest sessions expose observe/drill/inspect, identify themselves as re
 Pi discovers [`.pi/extensions/computer.ts`](.pi/extensions/computer.ts) in this checkout. Users can
 ask naturally:
 
-> Check the #notifications channel in Boehs Slack.
+> Check the #notifications channel in Acme Slack.
 
 The agent calls `computer` once with only the natural goal and application name. Wrangle performs
 window selection, progressive observation, typed decisions, proposals, dispatch, verification, and

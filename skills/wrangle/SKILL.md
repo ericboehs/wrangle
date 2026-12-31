@@ -1,6 +1,6 @@
 ---
 name: wrangle
-description: Use a real, scoped macOS app or Safari window for requests such as "Check the #notifications channel in Boehs Slack", "use my browser", or "/wrangle". Prefer the computer tool when available; otherwise use the Safari CLI. Not for static public pages that normal HTTP can fetch.
+description: Wrangle's command line for a real Safari window, Mac app or VM ("use my browser", "/wrangle"), and rare cases of its pi tools (panoramas, grounding, macOS guests, formatting, upkeep). In pi, load the safari, desktop, vnc or youtube tool with tool_search first instead of reading this. Not for static public pages that normal HTTP can fetch.
 compatibility: macOS with Wrangle on PATH. Desktop use requires the repository Pi computer extension, Jev credentials (or an explicitly configured alternative provider), and Accessibility permission. Safari additionally requires JavaScript from Apple Events and its one-time permission prompt.
 ---
 
@@ -26,7 +26,7 @@ read → typed decision → policy → action → verification loop.
 
 For example, when the user says:
 
-> Check the #notifications channel in Boehs Slack.
+> Check the #notifications channel in Acme Slack.
 
 call `computer` once with that goal and `app: "Slack"`, then summarize the returned visible evidence.
 Do not manually list, attach, observe, drill, find, preview, execute, or finish.

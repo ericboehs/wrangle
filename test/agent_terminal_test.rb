@@ -347,4 +347,247 @@ class AgentTerminalTest < Minitest::Test
     assert_equal "git status", rules.steps("type git status", spoken: true).first["text"]
     assert_equal "en vim", rules.steps("type en vim").first["text"]
   end
+
+  def test_shell_line_more_safe_and_risky_branches
+    assert Wrangle::ShellLine.ordinary?('echo "$HOME"')
+    assert_equal "it expands variables or runs a command", Wrangle::ShellLine.reason('echo "$USER"')
+    assert_equal "it has an unclosed quote", Wrangle::ShellLine.reason('echo "abc')
+    assert_equal "it redirects input", Wrangle::ShellLine.reason("cat <> notes.txt")
+    assert_equal "it runs a variable as a command", Wrangle::ShellLine.reason("$HOME/bin/tool")
+    assert_equal "it runs a file chosen by the shell", Wrangle::ShellLine.reason("*.txt")
+    verdict = Wrangle::ShellLine.verdict("FOO=1")
+    assert_equal :unknown, verdict.kind
+    assert_equal "it sets variables", verdict.reason
+    assert_nil verdict.program
+    assert_equal "it sets variables before a command", Wrangle::ShellLine.reason("env rm notes.txt")
+    assert_equal "it changes branches", Wrangle::ShellLine.reason("git branch topic")
+    assert_equal "it installs or changes software", Wrangle::ShellLine.reason("apt purge notes")
+    assert_equal "it installs or changes software", Wrangle::ShellLine.reason("dnf clean all")
+    assert_equal "it forces a change", Wrangle::ShellLine.reason("git switch -f main")
+    assert Wrangle::ShellLine.ordinary?("git remote -v")
+    assert_equal "it sends a request to gh", Wrangle::ShellLine.reason("gh pr list -X POST")
+    assert_equal "it installs or changes software", Wrangle::ShellLine.reason("npm exec foo")
+    assert_equal "it runs code from the command line", Wrangle::ShellLine.reason("bash -i")
+    assert Wrangle::ShellLine.ordinary?("ruby")
+    assert_equal "it changes the clock", Wrangle::ShellLine.reason("date 010100002026")
+    assert Wrangle::ShellLine.ordinary?("docker help")
+    assert Wrangle::ShellLine.ordinary?("docker")
+    unknown = Wrangle::ShellLine.verdict("mytool; othertool", spoken: "run mytool")
+    assert_equal :unknown, unknown.kind
+    assert_equal "othertool", unknown.program
+    git_c = Wrangle::ShellLine.verdict("git -C")
+    assert_equal :unknown, git_c.kind
+    refute_nil git_c.reason
+    refute Wrangle::ShellLine.run?("git -C")
+  end
+
+  def test_package_manager_reads_run_and_other_subcommands_ask
+    ["brew config", "gem search rails", "npm start", "pnpm test", "yarn lint", "pip3 list",
+     "bundle list", "cargo bench", "go env", "swift run", "apt list --installed",
+     "yum info bash", "dnf search editor", "apk info curl", "pacman -Q"].each do |line|
+      assert Wrangle::ShellLine.ordinary?(line), line
+    end
+    ["brew frobnicate", "gem frobnicate", "npm frobnicate", "pnpm frobnicate", "pip frobnicate",
+     "bundle frobnicate", "cargo frobnicate", "go frobnicate", "swift frobnicate", "apt frobnicate",
+     "yum frobnicate", "dnf frobnicate", "apk frobnicate", "pacman frobnicate"].each do |line|
+      verdict = Wrangle::ShellLine.verdict(line)
+      assert_equal :unknown, verdict.kind, line
+      assert_equal "you did not name #{line.split.first}", verdict.reason, line
+    end
+  end
+
+  def test_terminal_line_read_handles_output_failure_and_bad_json
+    Dir.mktmpdir do |dir|
+      good = File.join(dir, "good")
+      File.write(good, "#!/bin/sh\nprintf '%s' '{\"token\":\"digest\"}'\n")
+      File.chmod(0o755, good)
+      with_vnc_binary(good) do
+        assert_equal({ "token" => "digest" }, Wrangle::TerminalLine.read)
+      end
+      bad = File.join(dir, "bad")
+      File.write(bad, "#!/bin/sh\nprintf '%s' 'not json'\n")
+      File.chmod(0o755, bad)
+      with_vnc_binary(bad) do
+        assert_equal({}, Wrangle::TerminalLine.read)
+      end
+      failed = File.join(dir, "failed")
+      File.write(failed, "#!/bin/sh\nprintf '%s' '{\"token\":\"digest\"}'\nexit 1\n")
+      File.chmod(0o755, failed)
+      with_vnc_binary(failed) do
+        assert_equal({}, Wrangle::TerminalLine.read)
+      end
+      with_vnc_binary(File.join(dir, "missing")) do
+        assert_equal({}, Wrangle::TerminalLine.read)
+      end
+    end
+  end
+
+  def test_terminal_line_without_token_non_shell_and_row_fallback
+    assert_nil line({}, nil).after("action" => "key", "key" => "a")
+    assert_equal "the line can't be read", line({}, nil).return_reason
+    assert_equal "the line can't be read", Wrangle::TerminalLine.new("bad", nil, "").return_reason
+    assert_nil line(input("", "zsh", row: "guest@test ~ % \n")).return_reason
+    chat = line(input("hello", "pi"))
+    assert_equal true, chat.after("action" => "key", "key" => "a")["dirty"]
+    assert_equal "", chat.after("action" => "key", "key" => "Return")["typed"]
+    assert_equal true, line(input("hello", "pi")).after("action" => "type", "text" => " there")["dirty"]
+  end
+
+  def terminal_run(snapshot)
+    run = Wrangle::AgentRun.new(pins: [%w[Terminal com.apple.Terminal]], asks: true)
+    Wrangle::AgentGuard.new(front: "Terminal", run: run, asks: true, input: -> { snapshot })
+  end
+
+  def test_terminal_return_control_keys
+    snapshot = input("guest@test ~ % \n")
+    guard = terminal_run(snapshot)
+    assert_empty guard.checked("press ctrl+u").first.asks
+    step = guard.checked("press ctrl+r").first
+    assert_includes step.asks, "ctrl+r can run terminal input"
+  end
+
+  def vim_state(program = "nvim")
+    typed = line(input("guest@test ~ % \n"), nil, "start #{program}").after("action" => "type", "text" => program)
+    line(input("guest@test ~ % #{program}\n"), typed, "start #{program}").after("action" => "key", "key" => "Return")
+  end
+
+  def test_terminal_line_view_and_vim_editor_identity
+    started_view = vim_state("view")
+    assert_equal "view", started_view["editor"]
+    vim = input("~\n~\n", "vim", "11", parent: "10")
+    insert = line(vim, started_view).after("action" => "type", "text" => "i")
+    assert line(input("~\n~\n-- INSERT --\n", "vim", "11", parent: "10"), insert).inserting?
+
+    started_vim = vim_state("vim")
+    view = input("~\n~\n", "view", "11", parent: "10")
+    insert = line(view, started_vim).after("action" => "type", "text" => "i")
+    assert line(input("~\n~\n-- INSERT --\n", "view", "11", parent: "10"), insert).inserting?
+  end
+
+  def test_terminal_line_editor_mode_keys_and_unknown_commands
+    started = vim_state("vim")
+    vim = input("~\n~\n", "vim", "11", parent: "10")
+    insert = line(vim, started).after("action" => "type", "text" => "i")
+    assert line(input("~\n~\n", "vim", "11", parent: "10"), insert).inserting?
+    assert line(input("~\n~\n-- INSERT --\n", "vim", "11", parent: "10"), insert).inserting?
+    refute line(input("~\n~\n-- NORMAL --\n", "vim", "11", parent: "10"), insert).inserting?
+
+    escape = line(vim, started).after("action" => "key", "key" => "Escape")
+    assert_equal "", escape["typed"]
+    refute escape["dirty"]
+    down = line(vim, started).after("action" => "key", "key" => "Down")
+    assert_equal "", down["typed"]
+    back = line(vim, started).after("action" => "key", "key" => "BackSpace")
+    assert_equal true, back["dirty"]
+
+    typed = line(vim, started).after("action" => "type", "text" => "x")
+    assert_equal true, typed["dirty"]
+
+    ex = line(vim, started).after("action" => "type", "text" => ":normal dd")
+    problem = line(input("", "vim", "11", parent: "10"), ex).return_problem
+    assert_equal "it runs an editor command", problem[:reason]
+    assert_equal ":normal dd", problem[:line]
+  end
+
+  def test_terminal_line_editor_submit_paste_and_insert
+    started = vim_state("vim")
+    vim = input("~\n~\n", "vim", "11", parent: "10")
+    insert = line(vim, started).after("action" => "type", "text" => "i")
+    submitting = line(input("~\n~\n-- INSERT --\n", "vim", "11", parent: "10"), insert)
+    state = submitting.after("action" => "key", "key" => "Return")
+    assert_equal true, state["insert"]
+    assert_equal "", state["typed"]
+
+    paste = line(vim, started).after("action" => "type", "text" => ":set paste")
+    pasted = line(input("", "vim", "11", parent: "10"), paste).after("action" => "key", "key" => "Return")
+    assert_equal true, pasted["paste"]
+    nopaste = line(input("", "vim", "11", parent: "10"), pasted).after("action" => "type", "text" => ":set nopaste")
+    unpasted = line(input("", "vim", "11", parent: "10"), nopaste).after("action" => "key", "key" => "Return")
+    assert_equal false, unpasted["paste"]
+    write = line(input("", "vim", "11", parent: "10"), started).after("action" => "type", "text" => ":w")
+    saved = line(input("", "vim", "11", parent: "10"), write).after("action" => "key", "key" => "Return")
+    assert_equal false, saved["paste"]
+    assert_equal "", saved["typed"]
+
+    nano_typed = line(input("guest@test ~ % \n"), nil, "start nano").after("action" => "type", "text" => "nano")
+    nano_screen = input("guest@test ~ % nano\n")
+    nano_started = line(nano_screen, nano_typed, "start nano").after("action" => "key", "key" => "Return")
+    nano = input("", "nano", "11", parent: "10")
+    assert line(nano, nano_started).inserting?
+    nano_typed_text = line(nano, nano_started).after("action" => "type", "text" => "hello")
+    assert_equal true, nano_typed_text["insert"]
+    nano_return = line(nano, nano_typed_text).after("action" => "key", "key" => "Return")
+    assert_equal true, nano_return["insert"]
+  end
+
+  def test_terminal_line_shell_submit_non_editor_and_dirty
+    typed = line(input("guest@test ~ % \n"), nil, "run vim -c q").after("action" => "type", "text" => "vim -c q")
+    risky = line(input("guest@test ~ % vim -c q\n"), typed, "run vim -c q").after("action" => "key", "key" => "Return")
+    refute risky.key?("editor")
+    assert_equal "", risky["typed"]
+
+    dirty = line(input("guest@test ~ % vim\n"), typed).after("action" => "key", "key" => "BackSpace")
+    submitted = line(input("guest@test ~ % vim\n"), dirty).after("action" => "key", "key" => "Return")
+    refute submitted.key?("editor")
+    assert_equal "", submitted["typed"]
+    cleared = line(input("guest@test ~ % vim\n"), typed).after("action" => "key", "key" => "ctrl+u")
+    assert_equal "", cleared["typed"]
+    refute cleared["dirty"]
+  end
+
+  def test_terminal_return_in_other_apps_and_clear_shell
+    safari = Wrangle::AgentGuard.new(front: "Safari", run: nil, asks: true)
+    assert_includes safari.checked("press return").first.asks, "Return may send in Safari"
+    textedit = Wrangle::AgentGuard.new(front: "TextEdit", run: nil, asks: true)
+    assert_empty textedit.checked("press return").first.asks
+    assert_empty textedit.checked("type hello").first.asks
+    snapshot = input("guest@test ~ % \n")
+    assert_empty terminal_run(snapshot).checked("press return").first.asks
+    terminal = Wrangle::AgentGuard.new(front: "Terminal", run: nil, asks: true)
+    assert_empty terminal.checked("click \"OK\"").first.asks
+    opened = Wrangle::AgentGuard.new(front: "Safari", run: nil, asks: true)
+    steps = opened.checked("open Terminal then type ls")
+    assert_equal(%w[open type], steps.map { |step| step.step["action"] })
+  end
+
+  def test_terminal_line_mismatched_program_blank_line_and_named_unknown
+    started = vim_state("vim")
+    nano = input("", "nano", "11", parent: "10")
+    assert_equal "the program there isn't known", line(nano, started).return_reason
+
+    typed = line(input("guest@test ~ % \n"), nil, "run ls").after("action" => "type", "text" => "ls")
+    screen = input("some output\n\nguest@test ~ % ls\n")
+    assert_nil line(screen, typed, "run ls").return_reason
+
+    blank = line(input("\n", "zsh"))
+    assert_equal "the line can't be read", blank.return_reason
+
+    no_prompt = line(input("ls\n"), typed, "run ls").return_problem
+    assert no_prompt[:unknown]
+    assert_equal "the line can't be read", no_prompt[:reason]
+
+    missing = line(input("guest@test ~ % \n"), typed, "run ls", reader: -> { {} }).return_problem
+    assert missing[:unknown]
+    assert_equal "the text isn't on the screen", missing[:reason]
+
+    tool_typed = line(input("guest@test ~ % \n"), nil, "run mytool").after("action" => "type", "text" => "mytool --x")
+    assert_nil line(input("guest@test ~ % mytool --x\n"), tool_typed, "run mytool").return_reason
+
+    busy = line(input("guest@test ~ % old\n"), nil).after("action" => "type", "text" => "ls")
+    assert_equal true, busy["dirty"]
+    assert_equal "ls", busy["typed"]
+
+    typed = line(input("guest@test ~ % \n"), nil, "run ls").after("action" => "type", "text" => "ls")
+    more = line(input("guest@test ~ % ls\n", "zsh", "11"), typed, "run ls").after("action" => "type", "text" => " -la")
+    assert_equal true, more["dirty"]
+    assert_equal "ls -la", more["typed"]
+  end
+
+  def with_vnc_binary(path)
+    original = Wrangle::VncTool.method(:binary)
+    Wrangle::VncTool.define_singleton_method(:binary) { |**| path }
+    yield
+  ensure
+    Wrangle::VncTool.define_singleton_method(:binary, original)
+  end
 end

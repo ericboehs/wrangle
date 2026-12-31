@@ -91,4 +91,77 @@ class AgentRecoveryTest < Minitest::Test
     assert_equal ["garden"], Wrangle::AgentRecovery.note_words("delete the garden note then empty the trash")
     assert_nil Wrangle::AgentRecovery.note_words("do not delete this note")
   end
+
+  def test_capture_returns_token_and_note_words_for_the_matching_app
+    token = "a" * 64
+    Dir.mktmpdir do |dir|
+      log = File.join(dir, "args")
+      script = File.join(dir, "vnc")
+      File.write(script, <<~SH)
+        #!/bin/sh
+        printf '%s\n' "$*" >> "#{log}"
+        printf '%s' "#{token}"
+      SH
+      File.chmod(0o755, script)
+      with_vnc_binary(script) do
+        assert_equal token, Wrangle::AgentRecovery.capture(NOTES, "delete this note")
+        assert_equal token, Wrangle::AgentRecovery.capture(FINDER, "move this file to the trash")
+        assert_equal "#{token}\tgarden",
+                     Wrangle::AgentRecovery.capture(NOTES, "delete the note about the garden")
+        assert_nil Wrangle::AgentRecovery.capture(NOTES, "open the note")
+      end
+      assert_equal ["this-mac --recovery-target", "this-mac --recovery-target",
+                    "this-mac --recovery-target garden"], File.readlines(log, chomp: true)
+    end
+  end
+
+  def test_capture_refuses_a_failed_or_bad_token_and_missing_tool
+    Dir.mktmpdir do |dir|
+      bad_token = File.join(dir, "bad_token")
+      File.write(bad_token, "#!/bin/sh\nprintf '%s' 'not-a-token'\n")
+      File.chmod(0o755, bad_token)
+      with_vnc_binary(bad_token) do
+        assert_nil Wrangle::AgentRecovery.capture(NOTES, "delete this note")
+      end
+      failed = File.join(dir, "failed")
+      File.write(failed, "#!/bin/sh\nprintf '%s' '#{"b" * 64}'\nexit 1\n")
+      File.chmod(0o755, failed)
+      with_vnc_binary(failed) do
+        assert_nil Wrangle::AgentRecovery.capture(NOTES, "delete this note")
+      end
+      with_vnc_binary(File.join(dir, "missing")) do
+        assert_nil Wrangle::AgentRecovery.capture(NOTES, "delete this note")
+      end
+    end
+    assert_nil Wrangle::AgentRecovery.path("com.apple.safari", "delete this note")
+  end
+
+  def test_recovery_requires_the_same_words_spoken_now
+    run = Wrangle::AgentRun.new(said: "delete this note", pins: [NOTES], asks: true, recovery: "proof")
+    guard = Wrangle::AgentGuard.new(front: NOTES, run: run, spoken: "delete that note")
+    step = guard.checked("choose Edit > Delete Note").first
+    refute_empty step.asks
+    refute_includes guard.strict(step), "--recoverable"
+  end
+
+  def test_notes_recovery_does_not_cover_other_actions
+    allowed = guard(NOTES, "delete this note")
+    step = allowed.checked("type hello").first
+    refute_includes allowed.strict(step), "--recoverable"
+  end
+
+  def test_recovery_without_a_run_never_offers_the_exception
+    guard = Wrangle::AgentGuard.new(front: NOTES, run: nil, asks: true)
+    step = guard.checked("choose Edit > Delete Note").first
+    refute_empty step.asks
+    refute_includes guard.strict(step), "--recoverable"
+  end
+
+  def with_vnc_binary(path)
+    original = Wrangle::VncTool.method(:binary)
+    Wrangle::VncTool.define_singleton_method(:binary) { |**| path }
+    yield
+  ensure
+    Wrangle::VncTool.define_singleton_method(:binary, original)
+  end
 end

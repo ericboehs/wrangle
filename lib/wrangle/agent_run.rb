@@ -97,7 +97,13 @@ module Wrangle
     # A correction counts as said.
     def correct(text)
       use_up_recovery
+      invalidate_terminal
       @said += "\n#{text}"
+    end
+
+    # A hold or correction means the user's own keyboard may have changed the terminal line.
+    def invalidate_terminal
+      self.terminal = nil
     end
 
     def use_up_recovery
@@ -152,7 +158,9 @@ module Wrangle
       end
       while !@corrected && @input&.wait_readable(@held ? nil : 0)
         case @input.gets&.strip
-        when "hold" then @held = @waited = true
+        when "hold"
+          @held = @waited = true
+          invalidate_terminal
         when "resume" then @held = false
         when "corrected", nil then @corrected = true
         end

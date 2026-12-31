@@ -2,9 +2,10 @@ import Foundation
 
 /// Positive evidence only. Missing or unfamiliar metadata leaves the ordinary deletion question intact.
 public enum Recovery {
-    public static func note(_ collection: String, cells: [String], lockAvailable: Bool) -> Bool {
-        guard lockAvailable, cells.count == 1,
-              collection.range(of: #"\AAll on My Mac [–—-] [0-9]+ notes?\z"#, options: .regularExpression) != nil,
+    public static func note(_ collection: String, cells: [String], lockAvailable: Bool, shared: Bool = false) -> Bool {
+        guard lockAvailable, !shared, cells.count == 1,
+              collection.range(of: #"\A.+ [–—-] [0-9]+ notes?\z"#, options: .regularExpression) != nil,
+              collection.range(of: #"(?i)^(?:recently deleted|shared)\b"#, options: .regularExpression) == nil,
               cells[0].hasPrefix("ICMNoteListCell, Note[id="), cells[0].hasSuffix("]") else { return false }
         return UUID(uuidString: String(cells[0].dropFirst("ICMNoteListCell, Note[id=".count).dropLast())) != nil
     }

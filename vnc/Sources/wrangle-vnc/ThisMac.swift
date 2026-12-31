@@ -45,6 +45,8 @@ enum ThisMac {
     static var said = false
     static var clearText = false
     static var recoveryToken: String?
+    static var recoveryWords: String?
+    private static var recoveryClick: String?
     private static var requiredInput: String?
     /// With --misheard: all that Wrangle Voice heard, for a click whose verb came out as another word.
     static var misheard: MisheardClick?
@@ -68,10 +70,11 @@ enum ThisMac {
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
 
     static func run(_ arguments: [String]) async throws -> Int32 {
-        if arguments == ["--recovery-target"] {
+        if arguments.first == "--recovery-target" {
             expected = frontmost()
             limitAccessibility()
-            if let selection = recoveryTarget() { print(selection) }
+            let words = arguments.dropFirst().joined(separator: " ")
+            if let selection = recoveryTarget(words: words.isEmpty ? nil : words) { print(selection) }
             return 0
         }
         if arguments == ["--terminal-input"] {
@@ -147,6 +150,11 @@ enum ThisMac {
             if flag == "--recoverable" {
                 guard !args.isEmpty else { throw VNCUsageError(usage) }
                 recoveryToken = args.removeFirst()
+                continue
+            }
+            if flag == "--recovery-words" {
+                guard !args.isEmpty else { throw VNCUsageError(usage) }
+                recoveryWords = args.removeFirst()
                 continue
             }
             if flag == "--require-input" {
@@ -2028,6 +2036,13 @@ enum ThisMac {
         switch step.action {
         case .click:
             guard let target else { break }
+            recoveryClick = nil
+            if let token = recoveryToken, case .click(.says(let words), let button, let count) = step.action,
+               words.caseInsensitiveCompare("Delete") == .orderedSame, button == 1, count == 1,
+               NSRunningApplication(processIdentifier: expected)?.bundleIdentifier == "com.apple.Notes",
+               token == recoveryTarget(path: ["Delete"], words: recoveryWords) {
+                recoveryClick = token
+            }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
             if case .click(.says(let words), _, _) = step.action, close == nil, SystemDialogs.root == nil,
                 picturedMenus.isEmpty, Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
@@ -2051,6 +2066,11 @@ enum ThisMac {
             // A yes to one of several alike is for the one that was there: were the page to move, it asks again.
             if step.number != nil, checkOnly || !allowedAsks.isEmpty || reasons.contains(where: { $0 != nil }) {
                 reasons.append((arrived ?? place(at: point, target: target)).reason(at: point))
+            }
+            if recoveryClick != nil {
+                for reason in reasons.compactMap({ $0 }) where recoveryWaivable(reason) && !allowedAsks.contains(reason) {
+                    allowedAsks.append(reason)
+                }
             }
         case .key(_, let keysyms):
             if strict, nativeMenu().open {
@@ -2183,7 +2203,11 @@ enum ThisMac {
         let target = VNCBatchPoint(x: Int((point.x - origin.x) * scale), y: Int((point.y - origin.y) * scale))
         let found = named + controlReasons(at: point, target: target, refused: refused) + [try pickReason(at: point, target: target)]
         switch FocusGuard.verdict(found, allowed: allowedAsks, askable: askable) {
-        case .proceed: return
+        case .proceed:
+            if let token = recoveryClick, token != recoveryTarget(path: ["Delete"], words: recoveryWords) {
+                throw VNCTransportError("the selection changed; nothing was clicked")
+            }
+            return
         case .ask(let reason): throw AskFirst(reason)
         case .block(let reason):
             throw VNCTransportError("Blocked: \(reason). Do not try to get around this; tell the user.")
@@ -2219,6 +2243,13 @@ enum ThisMac {
     }
 
     static func refuses(_ texts: [String]) -> Bool { refused.map { FocusGuard.risky(texts, refused: $0) != nil } ?? true }
+
+    /// The ordinary risk reason for a Delete click alone, which a valid recoverable note selection waives.
+    private static func recoveryWaivable(_ reason: String) -> Bool {
+        let lower = reason.lowercased()
+        guard lower.contains("\"delete\"") else { return false }
+        return !lower.replacingOccurrences(of: "\"delete\"", with: "").contains("\"")
+    }
 
     /// For a press of the agent's on the control in `box`: all that is checked before a click of its, by the text of the
     /// screen level with the control. A reason to ask leaves it to the mouse way, which asks; what is refused throws, as
@@ -2531,10 +2562,14 @@ enum ThisMac {
             try verifyTerminalInput()
             let field = pinned ? checkedFocus : nil
             let before = field.flatMap { isPassword($0) ? nil : attribute($0, kAXValueAttribute) as? String }
-            for (number, run) in runs.enumerated() {
-                switch run {
-                case .keys(let keysyms): try await type(keysyms.map(text(of:)), first: number == 0)
-                case .paste(let text): try await type(text.map(String.init), first: number == 0)
+            if step.bracket {
+                try pasteBracket(text)
+            } else {
+                for (number, run) in runs.enumerated() {
+                    switch run {
+                    case .keys(let keysyms): try await type(keysyms.map(text(of:)), first: number == 0)
+                    case .paste(let text): try await type(text.map(String.init), first: number == 0)
+                    }
                 }
             }
             if let field, let before, before.utf16.count < 100_000, frontmost() == expected,
@@ -3362,6 +3397,32 @@ enum ThisMac {
         guard let requiredInput else { return }
         let snapshot = try terminalInput(expected)
         guard snapshot["token"] == requiredInput else { throw blocked("the terminal input changed") }
+    }
+
+    /// Insert multiline text literally in a terminal editor: the terminal wraps a paste in bracketed
+    /// paste (ESC[200~ ... ESC[201~), which Neovim and Vim insert without auto-indent or auto-pairs.
+    /// The user's clipboard is put back exactly as it was.
+    private static func pasteBracket(_ text: String) throws {
+        precondition(!checkOnly, "--check-only never sends")
+        try checkFront()
+        try checkNoPassword()
+        let pasteboard = NSPasteboard.general
+        let saved = (pasteboard.pasteboardItems ?? []).map { item -> NSPasteboardItem in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+            }
+            return copy
+        }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        defer {
+            pasteboard.clearContents()
+            if !saved.isEmpty { pasteboard.writeObjects(saved) }
+        }
+        let keysyms = try VNCInput.parseKeyCombo("super+v")
+        try press(keysyms, combo: "super+v")
+        usleep(350_000)
     }
 
     private static func type(_ characters: [String], first: Bool) async throws {

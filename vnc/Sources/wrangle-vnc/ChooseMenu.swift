@@ -10,9 +10,9 @@ extension ThisMac {
     }
 
     /// Read the app's own menu bar, not the system-wide menu extras or an open pop-up.
-    private static func command(_ choice: MenuChoice) throws -> Command? {
+    private static func command(_ choice: MenuChoice, allowingMenu: Bool = false) throws -> Command? {
         try checkFront()
-        guard !nativeMenu().open, SystemDialogs.find(front: expected) == nil,
+        guard allowingMenu || !nativeMenu().open, SystemDialogs.find(front: expected) == nil,
               !SystemDialogs.passwordPrompt(front: expected) else {
             throw VNCTransportError("a menu or prompt is open; nothing was chosen")
         }
@@ -33,8 +33,45 @@ extension ThisMac {
         return Command(heads: titles, items: labels, head: heads[h], item: items[i], path: [titles[h].title, labels[i].title])
     }
 
+    private static func noteTitle(cell: AXUIElement) -> String? {
+        var queue = children(cell)
+        var visited = 0
+        while let item = queue.popLast() {
+            visited += 1
+            guard visited < 200 else { break }
+            if [kAXStaticTextRole, kAXTextFieldRole, kAXTextAreaRole].contains(role(item) ?? "") {
+                if let value = attribute(item, kAXValueAttribute) as? String, !value.isEmpty,
+                   !value.contains("ICMNoteListCell") {
+                    return value
+                }
+                if let title = attribute(item, kAXTitleAttribute) as? String, !title.isEmpty { return title }
+            }
+            queue += children(item)
+        }
+        return nil
+    }
+
+    /// A share indicator on the note cell, never a word in the note's own title.
+    private static func sharedNote(cell: AXUIElement) -> Bool {
+        var queue = children(cell)
+        var visited = 0
+        while let item = queue.popLast() {
+            visited += 1
+            guard visited < 200 else { break }
+            if ["AXImage", "AXButton"].contains(role(item) ?? "") {
+                let texts = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute]
+                    .compactMap { attribute(item, $0) as? String }
+                if texts.contains(where: { $0.range(of: #"\b(?:shared|share|sharing)\b"#, options: [.regularExpression, .caseInsensitive]) != nil }) {
+                    return true
+                }
+            }
+            queue += children(item)
+        }
+        return false
+    }
+
     /// The same native selection must survive from before the model's first look until the menu press.
-    static func recoveryTarget(path: [String]? = nil) -> String? {
+    static func recoveryTarget(path: [String]? = nil, words: String? = nil) -> String? {
         let app = AXUIElementCreateApplication(expected)
         guard frontmost() == expected, let bundle = NSRunningApplication(processIdentifier: expected)?.bundleIdentifier,
               let window = element(attribute(app, kAXFocusedWindowAttribute)),
@@ -45,13 +82,20 @@ extension ThisMac {
         switch bundle {
         case "com.apple.Notes":
             let rows = selectedRows(window, roles: [kAXTableRole])
-            guard path == nil || path == ["Edit", "Delete Note"],
+            let allowed = path == nil || path == ["Edit", "Delete Note"] || path == ["Delete"] || path == ["Delete Note"]
+            guard allowed,
                   let title = attribute(window, kAXTitleAttribute) as? String,
                   let lock = MenuChoice(menu: "File", item: "Lock Note"), rows.count == 1,
                   let cell = children(rows[0]).first, let note = children(cell).first,
                   let id = attribute(note, kAXIdentifierAttribute) as? String,
-                  Recovery.note(title, cells: [id], lockAvailable: (try? command(lock))?.path == ["File", "Lock Note"])
+                  Recovery.note(title, cells: [id], lockAvailable: (try? command(lock, allowingMenu: true))?.path == ["File", "Lock Note"],
+                                shared: sharedNote(cell: cell))
             else { return nil }
+            if let words, !words.isEmpty {
+                let wanted = words.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+                let noteTitle = noteTitle(cell: cell)?.lowercased() ?? ""
+                guard wanted.allSatisfy({ noteTitle.contains($0) }) else { return nil }
+            }
             identity = id
         case "com.apple.finder":
             guard path == nil || path == ["File", "Move to Trash"], let file = selectedLocalFile(window) else { return nil }
@@ -104,7 +148,7 @@ extension ThisMac {
             return LocalBatch.unfound
         }
         let reason = OpenMenu.reason(first.path)
-        let recover = recoveryToken.flatMap { $0 == recoveryTarget(path: first.path) ? $0 : nil }
+        let recover = recoveryToken.flatMap { $0 == recoveryTarget(path: first.path, words: recoveryWords) ? $0 : nil }
         // By the item's own name, which may have an ellipsis that was not said.
         let clip = ClipboardKey(menuItem: first.path[1])
         if strict {
@@ -123,7 +167,7 @@ extension ThisMac {
             throw VNCTransportError("the menu changed; nothing was chosen")
         }
         if clip == .paste { try checkPasteTarget() }
-        if let recover, recover != recoveryTarget(path: last.path) {
+        if let recover, recover != recoveryTarget(path: last.path, words: recoveryWords) {
             throw VNCTransportError("the selection changed; nothing was chosen")
         }
         try checkFront()

@@ -21,7 +21,7 @@ require_relative "agent_guard_replay"
 module Wrangle
   # Check the entire parsed batch before handing anything to the Mac. Only explicit opens change targets.
   # Apps match by name or by bundle identifier, which stays the same in every language.
-  class AgentGuard
+  class AgentGuard # rubocop:disable Metrics/ClassLength
     include AgentClipboard
     include AgentSearch
     include AgentAiApps
@@ -146,7 +146,8 @@ module Wrangle
       checked(request).then { |steps| look + strict(*steps) + ["--batch", JSON.generate(steps.map(&:step))] }
     end
 
-    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, :clear_text, :terminal, :recovery, keyword_init: true)
+    Checked = Struct.new(:step, :asks, :app, :bundle, :selected, :clear_text, :terminal, :terminal_problem,
+                         :recovery, keyword_init: true)
 
     # "Skip forward 45 seconds" means a video: the Mac tool refuses it unless a watch page is in front.
     WATCH = -> { true }
@@ -181,12 +182,30 @@ module Wrangle
     # What the user is asked, composed here from the checked step and never from the model's words. Nil when it is
     # too long to show whole, which refuses instead.
     def self.question(checked, reasons = checked.asks)
+      app = checked.app == "browser" ? "your browser" : visible(checked.app)
+      if (problem = checked.terminal_problem)
+        return terminal_question(problem, app)
+      end
+
       detail = "#{visible(words(checked.step))}\nWhy ask: #{visible(shown(reasons).join("; "))}"
       return if detail.lines.size > 6 || detail.size > 400
 
       # An address has no app of its own: it goes to whichever browser is the default.
-      app = checked.app == "browser" ? "your browser" : visible(checked.app)
       ["Let the agent do this in #{app}?", detail]
+    end
+
+    def self.terminal_question(problem, app)
+      if problem[:unknown] || problem[:line].nil?
+        question = "Run a line that can't be read in #{app}?"
+        detail = ["Typed: #{visible(problem[:typed])}", "On screen: #{visible(problem[:visible])}",
+                  "Why ask: #{visible(problem[:reason])}"].join("\n")
+      else
+        question = "Run \"#{visible(problem[:line])}\" in #{app}?"
+        detail = "Why ask: #{visible(problem[:reason])}"
+      end
+      return if detail.lines.size > 6 || detail.size > 400 || question.size > 400
+
+      [question, detail]
     end
 
     # The reasons as the question says them: the text and the control under one click that read the same words
@@ -285,12 +304,15 @@ module Wrangle
         app = [step.fetch("app", "browser"), ""] if step["action"] == "open"
         before = @selected
         @reasons = []
+        @terminal_problem = nil
         @terminal = terminal_line(step, app)
         @recovery = recovery_for(step, app.last)
         check(step, *app)
+        step["bracket"] = true if @terminal && step["action"] == "type" && @terminal.bracket_paste?(step["text"].to_s)
         check_selection(step, *app)
         Checked.new(step:, asks: @reasons, app: app.first, bundle: app.last, selected: before || false,
-                    clear_text: @clear_text, terminal: @terminal, recovery: @recovery)
+                    clear_text: @clear_text, terminal: @terminal, terminal_problem: @terminal_problem,
+                    recovery: @recovery)
       end
     end
 

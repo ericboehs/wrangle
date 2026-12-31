@@ -26,12 +26,16 @@ public struct VNCBatchStep: Equatable, Sendable {
     public var expect: String?
     /// Which of several places that say a click's words, as `VNCSays.places` counts them; -1 is the last.
     public var number: Int?
+    /// Wrap typed text in the terminal's bracketed paste sequence (Neovim inserts it literally).
+    public var bracket: Bool
 
-    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil) {
+    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil,
+                bracket: Bool = false) {
         self.action = action
         self.wait = wait
         self.expect = expect
         self.number = number
+        self.bracket = bracket
     }
 
     /// Every ref this step would act on, in the order it would use them.
@@ -99,7 +103,7 @@ public enum VNCBatch {
         case "click":
             allowed = ["action", "ref", "x", "y", "says", "button", "count", "number", "wait"]
         case "type":
-            allowed = ["action", "text", "wait"]
+            allowed = ["action", "text", "wait", "bracket"]
         case "key":
             allowed = ["action", "key", "wait"]
         case "scroll":
@@ -185,7 +189,14 @@ public enum VNCBatch {
                 throw VNCUsageError("step \(number): number goes with says, from 1, or -1 for the last")
             }
         }
-        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which)
+        var bracket = false
+        if let raw = fields["bracket"] {
+            guard case .type = action, let value = raw as? Bool else {
+                throw VNCUsageError("step \(number): bracket goes with type and must be true or false")
+            }
+            bracket = value
+        }
+        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which, bracket: bracket)
     }
 
     /// Parses a ref, an x/y pair or a says text; `required` is true for actions that always need

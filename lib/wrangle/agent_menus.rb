@@ -51,7 +51,7 @@ module Wrangle
       check_click(step, finder?(app, bundle))
       check_ai_click(step, app, bundle)
       if listed?(self.class::TERMINALS, app, bundle)
-        refuse("cannot choose a terminal menu command") if step["action"] == "choose"
+        ask("this menu command in the terminal may run input") if step["action"] == "choose"
         ask("this can run terminal input") if @run&.menu || step["says"].match?(/\b(?:paste|run|execute)\b/i)
       end
       return unless step["action"] == "choose"

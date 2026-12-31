@@ -19,14 +19,22 @@ public enum DirectWords {
         return (String(match.1), String(match.2))
     }
 
-    public static func row(_ row: String, in names: [String]) -> String? {
+    /// The name alone: "the Blue River tab" is Blue River.
+    public static func name(_ row: String) -> String {
+        row.replacing(/(?i) (?:tab|chat|window)$/, with: "").replacing(/(?i)^the\s/, with: "")
+    }
+
+    /// `names` may be cut short: `none` is then no proof that the row is missing, `several` is one that it is unclear.
+    public enum Row: Equatable { case one(String), several, none }
+
+    public static func row(_ row: String, in names: [String]) -> Row {
         let short = row.replacing(/(?i) (?:tab|chat|window)$/, with: "")
-        let choices = [row, row.replacing(/(?i)^the\s/, with: ""), short, short.replacing(/(?i)^the\s/, with: "")]
+        let choices = [row, row.replacing(/(?i)^the\s/, with: ""), short, name(row)]
         for choice in choices {
             let found = names.filter { $0.caseInsensitiveCompare(choice) == .orderedSame }
-            if !found.isEmpty { return found.count == 1 ? found[0] : nil }
+            if !found.isEmpty { return found.count == 1 ? .one(found[0]) : .several }
         }
-        return nil
+        return .none
     }
 }
 

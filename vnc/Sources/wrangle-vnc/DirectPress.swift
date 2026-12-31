@@ -200,7 +200,12 @@ private final class FrontApp: PressWorld {
         // A row can disappear during the walk. Never fall through to OCR at an old
         // coordinate on the strength of that partial read.
         if followsRows, !found.tree.complete, found.tree.nodes.contains(where: { $0.liveTitle(query, refused: nil) }) {
-            found = walk(roots, query, until: Date().addingTimeInterval(Self.budget))
+            // On a busy Mac an answer that is only late counts as none, and one of them spoils the whole reading. The
+            // mouse way is out for a row, so waiting holds up nothing else.
+            ThisMac.limitAccessibility(to: 1)
+            for _ in 0..<3 where !found.tree.complete {
+                found = walk(roots, query, until: Date().addingTimeInterval(Self.budget * 3))
+            }
             guard found.tree.complete else {
                 throw VNCTransportError("what is under the pointer changed; nothing was clicked")
             }

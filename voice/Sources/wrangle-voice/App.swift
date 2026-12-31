@@ -1175,14 +1175,21 @@ final class App: NSObject {
         var route = route
         route.opened = true
         let groups = !ScreenNames.hasMessages(app: app, bundle: id)
-        var label: String?
+        var found = DirectWords.Row.none
         for attempt in 0..<5 {
             if attempt > 0 { try await Task.sleep(for: .milliseconds(100)) }
             try Task.checkCancellation()
             guard target.isActive else { throw Problem("The opened app is no longer in front.") }
             let names = await NameWatch.now(target.processIdentifier, groups: groups)
-            label = DirectWords.row(destination.row, in: names)
-            if label != nil { break }
+            found = DirectWords.row(destination.row, in: names)
+            if case .one = found { break }
+        }
+        // A large window takes longer to read than these names may. The click itself reads all of it, presses only what
+        // one thing is called, and says when nothing is.
+        let label: String? = switch found {
+        case .one(let name): name
+        case .none: DirectWords.name(destination.row)
+        case .several: nil
         }
         try Task.checkCancellation()
         guard target.isActive else { throw Problem("The opened app is no longer in front.") }

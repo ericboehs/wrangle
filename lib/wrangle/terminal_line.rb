@@ -232,9 +232,17 @@ module Wrangle
       want = want.rstrip
       return true if line == want
 
-      # The prompt was empty before this run typed, and what the user types holds the run, which makes the line unknown.
-      # So behind it stands the shell's grey suggestion or a prompt at the right; Return sends neither.
+      # Behind it may stand a prompt at the right, a grey suggestion, or what the user typed: see #more_behind?.
       line.start_with?(want)
+    end
+
+    # A grey suggestion is not sent by Return, what the user added is, and the text alone does not tell them apart. So
+    # the line needs no question only if it is harmless either way. A prompt at the right stands apart from it.
+    def more_behind?
+      behind = visible_input.to_s.delete_prefix(typed.rstrip)
+      return false if behind.empty? || behind.match?(/\A {2,}[^;&|<>`$]*\z/)
+
+      ShellLine.verdict(visible_input).kind != :ordinary
     end
 
     def typed_visible?(want, text = @text)
@@ -277,6 +285,8 @@ module Wrangle
         return { reason: "you said not to run it", line: typed, unknown: false,
                  typed: typed, visible: visible_input.to_s }
       end
+
+      return unknown_problem("there is more on the line", typed, visible_tail) if more_behind?
 
       verdict = ShellLine.verdict(typed, spoken: spoken_text)
       return nil if verdict.kind == :ordinary

@@ -92,7 +92,8 @@ module Wrangle
     WHICH = /\A(?:the\s+)?(?<number>#{(SelectPhrase::NUMBERS.keys - ["only"]).join("|")}|[1-9]\d{0,2}(?:st|nd|rd|th))\s+
              (?<says>"[^"]+"|“[^”]+”)\z/ix
     # 'click "Edit" for "Rose"': the one of several that belongs to the card or row with those words.
-    NEAR = /\A(?:the\s+)?(?<says>"[^"]+"|“[^”]+”)\s+(?:button\s+|link\s+)?(?:for|next\s+to|beside|near|of|under|below|above|with|in)\s+
+    NEAR = /\A(?:the\s+)?(?<says>"[^"]+"|“[^”]+”)\s+(?:button\s+|link\s+)?
+            (?:for|next\s+to|beside|near|of|under|below|above|with|in)\s+
             (?<near>"[^"]+"|“[^”]+”)\z/ix
     # A target told by what it is like or where it stands, which takes eyes: "the one with the M6 chip in the title",
     # "the second Add to cart", "the top result". Speech writes names with capitals, so "The Last Kingdom", "First

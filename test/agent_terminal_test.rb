@@ -12,7 +12,8 @@ class AgentTerminalTest < Minitest::Test
     "printf '%s\\n' hi", "which ruby", "type ls", "man ls", "history", "env", "env -0", "ps aux", "top", "htop",
     "uptime", "whoami", "mkdir -p tmp/a", "touch notes.txt", "cp -n a.txt b.txt", "mv -n a.txt b.txt",
     "cp -vn a.txt b.txt", "vim", "vim notes.rb", "nvim", "nvim notes.rb", "nano notes.txt", "view README.md",
-    "git status", "git status --short", "git diff", "git diff --stat", "git log -3", "/bin/ls -la", "man ls", "tree -L 2", "git log --oneline",
+    "git status", "git status --short", "git diff", "git diff --stat", "git log -3", "/bin/ls -la", "man ls",
+    "tree -L 2", "git log --oneline", "ruby x.rb | grep a", "ruby x.rb && ruby y.rb",
     "git show HEAD", "git branch", "git branch -a", "git branch -v", "git add .", "git add lib/a.rb",
     "git commit -m 'message'", "git fetch", "git pull", "git switch main", "git checkout -b feature",
     "git stash", "git stash list", "git stash push", "git blame lib/a.rb", "make", "make test", "rake test",
@@ -30,6 +31,9 @@ class AgentTerminalTest < Minitest::Test
     "rm file", "rm -rf build", "rmdir empty", "unlink link", "shred secret", "dd if=a of=b", "truncate file",
     "mkfs.ext4 disk", "diskutil eraseDisk", "mv a b", "mv -i a b", "cp a b", "cp -r src dst",
     "echo hi > file", "echo hi >> file", "echo hi 2>log", "printf x &> file", "tee file", "cat a | tee b",
+    "bash -lc 'rm x'", "zsh -ic 'rm x'", "perl -ne x y", "ruby -ne x y", "python3 -m pip uninstall x",
+    "python3 -Ic x", "node --eval=x", "fish --command=x",
+    "echo 'rm x' | sh", "cat x | bash", "ls | python3", "ls | wc -l | zsh", "ls | ruby x.rb", "ls | /bin/sh",
     "find . -delete", "find . -exec rm {} +", "find . -ok rm {} \\;", "xargs rm", "ls | xargs ls",
     "sudo ls", "su", "doas ls", "brew install vim", "brew upgrade", "gem install thing", "gem i thing",
     "npm install", "npm i", "npm ci", "npm uninstall x", "npm publish", "yarn add x", "yarn install",
@@ -58,7 +62,8 @@ class AgentTerminalTest < Minitest::Test
   ].freeze
 
   UNKNOWN = [
-    "foo", "foo --bar", "/tmp/x/ls", "./make test", "./deploy.sh", "/usr/local/bin/thing", "script.sh arg", "pytest-extra",
+    "foo", "foo --bar", "/tmp/x/ls", "./make test",
+    "./deploy.sh", "/usr/local/bin/thing", "script.sh arg", "pytest-extra",
     "npm frobnicate", "gh weird", "brew weird", "git frobnicate", "git s", "defaults read a b",
     "open README.md", "curl https://example.com", "wget https://example.com"
   ].freeze
@@ -158,10 +163,31 @@ class AgentTerminalTest < Minitest::Test
     screen = "guest@test ~ % echo one two three \nfour five six\n"
     typed = line(input("guest@test ~ % \n")).after("action" => "type", "text" => "echo one two three four five six")
     assert_nil line(input(screen), typed, "run echo one two three four five six").return_reason
-    # The shell's grey suggestion behind it is not part of the line.
-    typed = line(input("guest@test ~ % \n")).after("action" => "type", "text" => "git stat")
-    assert_nil line(input("guest@test ~ % git status --short\n"), typed.merge("typed" => "git status"),
-                    "check").return_reason
+  end
+
+  # The shell's grey suggestion and what the user added look the same, so both readings must be harmless.
+  def test_more_behind_the_typed_line_runs_only_if_harmless_either_way
+    { "git status" => [" --short", "      18:30"], "ls" => [" -la"] }.each do |typed, tails|
+      tails.each { |tail| assert_nil with_tail(typed, tail), typed + tail }
+    end
+    { "ls" => ["; rm -rf notes", " | sh", " > notes.txt", " && ./deploy.sh", "   ; rm notes"],
+      "git status" => [" && git push"], "git branch" => [" -D main"],
+      "echo a" => [" $(rm notes)"] }.each do |typed, more|
+      more.each do |tail|
+        problem = with_tail(typed, tail)
+        assert problem, typed + tail
+        assert problem[:unknown], typed + tail
+        assert_equal typed, problem[:typed]
+        assert_includes problem[:visible], tail.strip
+      end
+    end
+    # Saying a command allows that command, not what stands behind it.
+    assert with_tail("git push", " --force", "run git push")
+  end
+
+  def with_tail(typed, tail, said = "check")
+    before = line(input("guest@test ~ % \n")).after("action" => "type", "text" => typed)
+    line(input("guest@test ~ % #{typed}#{tail}\n"), before, said).return_problem
   end
 
   def test_editing_keys_history_completion_and_user_edits_make_the_line_unknown
@@ -174,6 +200,12 @@ class AgentTerminalTest < Minitest::Test
       assert_equal "git status", problem[:typed]
       assert_includes problem[:visible], "git status"
       assert_match(/can't be read/, problem[:reason])
+    end
+    # Changed in front or in the middle.
+    ["sudo git status", "git -c x status"].each do |now|
+      edited = line(input("guest@test ~ % #{now}\n"), typed).return_problem
+      assert edited[:unknown], now
+      assert_includes edited[:visible], now
     end
     assert line(input("guest@test ~ % git status\n"), typed.merge("dirty" => true)).return_problem
   end

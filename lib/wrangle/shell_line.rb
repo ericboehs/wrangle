@@ -42,10 +42,11 @@ module Wrangle
                      merge create delete close edit comment reopen ready review checkout clone fork gist].freeze
     RISKY_TARGETS = %w[install uninstall upgrade publish deploy release remove purge].freeze
     CLOUD_READ = %w[ps images image inspect logs version info list ls get describe show status output].freeze
-    INTERPRETERS = %w[ruby python python3 node bash sh zsh perl php lua].freeze
+    INTERPRETERS = %w[ruby python python3 node bash sh zsh dash ksh fish perl php lua].freeze
     EVAL_FLAGS = {
       "ruby" => %w[-e -E -r], "python" => %w[-c], "python3" => %w[-c], "node" => %w[-e -p --eval --print],
-      "bash" => %w[-c], "sh" => %w[-c], "zsh" => %w[-c], "perl" => %w[-e -E], "php" => %w[-r], "lua" => %w[-e]
+      "bash" => %w[-c], "sh" => %w[-c], "zsh" => %w[-c], "perl" => %w[-e -E], "dash" => %w[-c], "ksh" => %w[-c],
+      "fish" => %w[-c -C --command --init-command], "php" => %w[-r], "lua" => %w[-e]
     }.freeze
     PACKAGE_MANAGERS = %w[brew gem npm yarn pnpm pip pip3 bundle cargo go swift apt apt-get yum dnf apk pacman].freeze
     PROJECT_TOOLS = %w[pytest rspec rubocop].freeze
@@ -54,7 +55,11 @@ module Wrangle
     READ_GH = %w[pr issue repo release run workflow auth status search browse gist].freeze
     READ_GH_VERBS = %w[list view status checks diff watch show].freeze
 
+    LESS_RUNS = /\A(?:\+|-[a-zA-Z]*[oOkp]|--(?:log|lesskey|pattern))/i
+
     module_function
+
+    def piped_into?(commands, idx) = idx.positive? && commands[idx - 1][:sep] == "|"
 
     # True only for the ordinary class, independent of what the user said.
     def ordinary?(line) = verdict(line).kind == :ordinary
@@ -348,10 +353,9 @@ module Wrangle
       return risky("it can run another program") if base == "man" && args.any? do
         _1.match?(/\A(?:-[PHCM]|--(?:pager|html|config))/)
       end
-      return risky("it can run a command or write a file") if base == "less" &&
-                                                              args.any? do
-                                                                _1.match?(/\A(?:\+|-[a-zA-Z]*[oOkp]|--(?:log|lesskey|pattern))/i)
-                                                              end
+      return risky("it can run a command or write a file") if base == "less" && args.any? { _1.match?(LESS_RUNS) }
+      # What comes through a pipe is their program, or can be: `echo "rm x" | sh`.
+      return risky("it runs what comes through the pipe") if INTERPRETERS.include?(base) && piped_into?(commands, idx)
 
       case base
       when "mv", "cp" then clobber_verdict(args)
@@ -551,11 +555,14 @@ module Wrangle
 
     def interpreter_verdict(base, args)
       flags = EVAL_FLAGS.fetch(base, [])
-      return risky("it runs code from the command line") if args.any? do |a|
-        flags.include?(a) || flags.any? do |f|
-          f.length == 2 && a.start_with?(f) && a.length > 2
-        end
+      letters = flags.grep(/\A-\w\z/).map { _1[1] }.join
+      # Letters can stand together: `bash -lc "rm x"`, `perl -ne`.
+      together = /\A-\w*[#{letters}]/
+      return risky("it runs code from the command line") if args.take_while { _1.start_with?("-") }.any? do |a|
+        a.match?(together) || flags.any? { |f| a == f || a.start_with?("#{f}=") }
       end
+      return risky("it runs code from the command line") if args.any? { flags.include?(_1) }
+      return risky("it runs a module") if base.start_with?("python") && args.any? { _1.match?(/\A-\w*m/) }
       return ordinary if args.empty?
       return ordinary if args.intersect?(%w[--version -v -V --help -h])
 

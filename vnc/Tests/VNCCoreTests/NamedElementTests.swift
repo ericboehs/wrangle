@@ -75,6 +75,13 @@ final class NamedElementTests: XCTestCase {
         XCTAssertNil(NamedTree.match("to", "2"))
     }
 
+    func testNamedButtonAsksWhetherItTakesAPress() {
+        let button = NamedNode(role: "AXButton", names: ["Rose"])
+        XCTAssertTrue(NamedTree.mayPress("Rose", button))
+        XCTAssertFalse(NamedTree.mayPress("Rose", NamedNode(role: "AXButton", names: ["Lily"])))
+        XCTAssertFalse(NamedTree.mayPress("Rose", NamedNode(role: "AXLink", names: ["Rose"])))
+    }
+
     func testOtherWindowsNeedWholeVisibleControlNames() {
         let rose = Item("AXButton", ["Rose"])
         let page = tree([rose, Item("AXHeading", ["Rose"]), Item("AXButton", ["Rose Garden"])])

@@ -2664,7 +2664,7 @@ enum ThisMac {
     /// ordinary input check. No relocation, prepared approval or inherited answer here.
     private static func pressAgentRow(_ query: String, step: VNCBatchStep, point: CGPoint, target: VNCBatchPoint) async throws -> Bool {
         guard let hit = hitElement(at: point), let refused,
-              ["AXGenericElement", "AXStaticText"].contains(role(hit)),
+              ["AXButton", "AXGenericElement", "AXStaticText"].contains(role(hit)),
               let initial = NamedElements.read(hit, query: query), initial.node.liveTitle(query, refused: refused),
               let window = clickWindow(), SystemDialogs.shown == nil, picturedMenus.isEmpty, menuWindows().isEmpty,
               !NamedElements.inPage(hit), !passwordFocused(), !SystemDialogs.passwordPrompt(front: expected),

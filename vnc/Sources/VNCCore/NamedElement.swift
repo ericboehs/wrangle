@@ -176,7 +176,10 @@ public struct NamedTree: Sendable {
 
     /// Whether to ask the app if it takes a press: its role does not say, and it has a name to be judged by.
     public static func mayPress(_ query: String, _ node: NamedNode) -> Bool {
-        if controls.contains(node.role) || rows.contains(node.role) { return false }
+        if controls.contains(node.role) || rows.contains(node.role) {
+            // A live row's title is only trusted when its button really takes a press.
+            return node.role == "AXButton" && names(query, node)
+        }
         return names(query, node)
             || (["AXGroup", "AXImage"].contains(node.role) && !FocusGuard.nonBlank(node.names + [node.help]).isEmpty)
     }

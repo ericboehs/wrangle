@@ -12,7 +12,7 @@ class AgentTerminalTest < Minitest::Test
     "printf '%s\\n' hi", "which ruby", "type ls", "man ls", "history", "env", "env -0", "ps aux", "top", "htop",
     "uptime", "whoami", "mkdir -p tmp/a", "touch notes.txt", "cp -n a.txt b.txt", "mv -n a.txt b.txt",
     "cp -vn a.txt b.txt", "vim", "vim notes.rb", "nvim", "nvim notes.rb", "nano notes.txt", "view README.md",
-    "git status", "git status --short", "git diff", "git diff --stat", "git log -3", "git log --oneline",
+    "git status", "git status --short", "git diff", "git diff --stat", "git log -3", "/bin/ls -la", "man ls", "tree -L 2", "git log --oneline",
     "git show HEAD", "git branch", "git branch -a", "git branch -v", "git add .", "git add lib/a.rb",
     "git commit -m 'message'", "git fetch", "git pull", "git switch main", "git checkout -b feature",
     "git stash", "git stash list", "git stash push", "git blame lib/a.rb", "make", "make test", "rake test",
@@ -35,6 +35,7 @@ class AgentTerminalTest < Minitest::Test
     "npm install", "npm i", "npm ci", "npm uninstall x", "npm publish", "yarn add x", "yarn install",
     "pip install kit", "apt upgrade", "apt-get install x", "cargo install ripgrep", "cargo publish",
     "go install x", "bundle install", "bundle add x", "swift package install", "make install",
+    "git log --output=x", "git fetch --upload-pack=x", "man -P thing ls", "less -o x y", "tree -o x",
     "git push", "git push --force", "git push -f", "git reset --hard", "git clean -fd", "git rebase main",
     "git checkout file.rb", "git checkout -f main", "git branch -D old", "git branch -d old", "git stash drop",
     "git stash clear", "git stash pop", "git config user.name x", "git remote add origin x",
@@ -57,7 +58,7 @@ class AgentTerminalTest < Minitest::Test
   ].freeze
 
   UNKNOWN = [
-    "foo", "foo --bar", "./deploy.sh", "/usr/local/bin/thing", "script.sh arg", "pytest-extra",
+    "foo", "foo --bar", "/tmp/x/ls", "./make test", "./deploy.sh", "/usr/local/bin/thing", "script.sh arg", "pytest-extra",
     "npm frobnicate", "gh weird", "brew weird", "git frobnicate", "git s", "defaults read a b",
     "open README.md", "curl https://example.com", "wget https://example.com"
   ].freeze

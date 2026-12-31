@@ -231,10 +231,7 @@ module Wrangle
 
       want = want.rstrip
       return true if line == want
-      return true if line.match?(/\A#{Regexp.escape(want)} {2,}\S/)
-      return true if line.match?(/\A#{Regexp.escape(want)} {2,}\z/)
-
-      false
+      line.match?(/\A#{Regexp.escape(want)} {2,}(?:\S|\z)/)
     end
 
     def typed_visible?(want, text = @text)

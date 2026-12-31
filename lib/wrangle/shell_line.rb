@@ -49,6 +49,8 @@ module Wrangle
     }.freeze
     PACKAGE_MANAGERS = %w[brew gem npm yarn pnpm pip pip3 bundle cargo go swift apt apt-get yum dnf apk pacman].freeze
     PROJECT_TOOLS = %w[pytest rspec rubocop].freeze
+    # A program given by its path is only what its name says in the folders the system and package managers fill.
+    TRUSTED = %w[/bin /sbin /usr/bin /usr/sbin /usr/local/bin /opt/homebrew/bin].freeze
     READ_GH = %w[pr issue repo release run workflow auth status search browse gist].freeze
     READ_GH_VERBS = %w[list view status checks diff watch show].freeze
 
@@ -316,6 +318,9 @@ module Wrangle
       end
 
       verdict = classify(base, args, commands, idx, sep)
+      if name.include?("/") && verdict.kind == :ordinary && !TRUSTED.include?(File.dirname(name))
+        return Verdict.new(kind: :unknown, reason: "it runs a program from an unusual folder", program: name)
+      end
       verdict.program ||= base
       verdict
     end
@@ -338,6 +343,10 @@ module Wrangle
       return risky("it runs commands from elsewhere") if base == "xargs"
       return risky("it changes command aliases") if %w[alias unalias].include?(base)
       return risky("it writes to a file") if base == "tee"
+      return risky("it writes to a file") if base == "tree" && args.any? { _1.match?(/\A-[a-zA-Z]*o/) }
+      return risky("it can run another program") if base == "man" && args.any? { _1.match?(/\A(?:-[PHCM]|--(?:pager|html|config))/) }
+      return risky("it can run a command or write a file") if base == "less" &&
+                                                             args.any? { _1.match?(/\A(?:\+|-[a-zA-Z]*[oOkp]|--(?:log|lesskey|pattern))/i) }
 
       case base
       when "mv", "cp" then clobber_verdict(args)
@@ -433,11 +442,13 @@ module Wrangle
       return risky("it changes git settings") if rest.intersect?(%w[-c --exec-path --config-env])
       return risky("it forces a change") if rest.any? { _1 == "--force" || _1.start_with?("--force-with-lease") }
 
+      return risky("it can run another program") if rest.any? { _1.match?(/\A--(?:upload|receive)-pack|\Aext::/) }
+
       sub = rest[0]
       a = rest.drop(1)
       case sub
       when "status", "diff", "log", "show", "blame"
-        return risky("it writes to a file") if a.intersect?(%w[--output -o --ext-diff --textconv])
+        return risky("it writes to a file") if a.any? { _1.match?(/\A(?:--output(?:=|\z)|-o|--ext-diff|--textconv)/) }
 
         ordinary
       when "branch"

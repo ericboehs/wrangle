@@ -1156,6 +1156,7 @@ running anything:
 - **Risky ones ask**, with the whole line in the question: deleting, overwriting (`mv` and `cp` without `-n`, `>`),
   `sudo`, installs, `git push`, stopping programs, other computers, uploads, code given on the line (`ruby -e`), anything
   piped into a shell or interpreter, variables other than `$HOME` and `$PWD`, and commands inside commands.
+- **An option Wrangle doesn't know to be harmless asks**, also of a program it knows: `rubocop` runs, `rubocop -A` asks.
 - **A program Wrangle doesn't know asks**, unless you named it in your request. So does one run from an unusual folder.
 - **A line it can't be sure of asks:** one that wasn't typed by this request at an empty prompt, that was edited with
   other keys, or that you may have touched. More text behind the line, such as a shell's grey suggestion, must be harmless

@@ -18,7 +18,7 @@ class AgentTerminalTest < Minitest::Test
     "git commit -m 'message'", "git fetch", "git pull", "git switch main", "git checkout -b feature",
     "git stash", "git stash list", "git stash push", "git blame lib/a.rb", "make", "make test", "rake test",
     "rake", "just test", "bundle exec rake test", "bundle exec rspec", "npm test", "npm run build",
-    "npm ls", "npm view thing", "yarn", "yarn test", "cargo test", "cargo build", "cargo run", "go test ./...",
+    "npm ls", "npm view thing", "yarn test", "cargo test", "cargo build", "cargo run", "go test ./...",
     "go build ./...", "swift test", "swift build", "pytest", "pytest -q", "rspec", "rspec spec/a_spec.rb",
     "rubocop", "rubocop lib", "ruby script.rb", "python script.py", "node script.js", "bash script.sh",
     "ruby --version", "python3 --version", "gh pr list", "gh pr view 12", "gh issue list", "gh status",
@@ -64,8 +64,7 @@ class AgentTerminalTest < Minitest::Test
   UNKNOWN = [
     "foo", "foo --bar", "/tmp/x/ls", "./make test",
     "./deploy.sh", "/usr/local/bin/thing", "script.sh arg", "pytest-extra",
-    "npm frobnicate", "gh weird", "brew weird", "git frobnicate", "git s", "defaults read a b",
-    "open README.md", "curl https://example.com", "wget https://example.com"
+    "defaults read a b", "open README.md", "curl https://example.com", "wget --spider https://example.com"
   ].freeze
 
   def test_ordinary_table
@@ -359,15 +358,15 @@ class AgentTerminalTest < Minitest::Test
     assert_equal :unknown, verdict.kind
     assert_equal "it sets variables", verdict.reason
     assert_nil verdict.program
-    assert_equal "it sets variables before a command", Wrangle::ShellLine.reason("env rm notes.txt")
+    assert_equal "it sets variables or runs another command", Wrangle::ShellLine.reason("env rm notes.txt")
     assert_equal "it changes branches", Wrangle::ShellLine.reason("git branch topic")
-    assert_equal "it installs or changes software", Wrangle::ShellLine.reason("apt purge notes")
-    assert_equal "it installs or changes software", Wrangle::ShellLine.reason("dnf clean all")
+    assert_equal "it may install or change something", Wrangle::ShellLine.reason("apt purge notes")
+    assert_equal "it may install or change something", Wrangle::ShellLine.reason("dnf clean all")
     assert_equal "it forces a change", Wrangle::ShellLine.reason("git switch -f main")
     assert Wrangle::ShellLine.ordinary?("git remote -v")
-    assert_equal "it sends a request to gh", Wrangle::ShellLine.reason("gh pr list -X POST")
-    assert_equal "it installs or changes software", Wrangle::ShellLine.reason("npm exec foo")
-    assert_equal "it runs code from the command line", Wrangle::ShellLine.reason("bash -i")
+    assert_equal "Wrangle doesn't know what -X does there", Wrangle::ShellLine.reason("gh pr list -X POST")
+    assert_equal "it may install or change something", Wrangle::ShellLine.reason("npm exec foo")
+    assert_equal "it runs code from the command line", Wrangle::ShellLine.reason("bash -c ls")
     assert Wrangle::ShellLine.ordinary?("ruby")
     assert_equal "it changes the clock", Wrangle::ShellLine.reason("date 010100002026")
     assert Wrangle::ShellLine.ordinary?("docker help")
@@ -375,25 +374,83 @@ class AgentTerminalTest < Minitest::Test
     unknown = Wrangle::ShellLine.verdict("mytool; othertool", spoken: "run mytool")
     assert_equal :unknown, unknown.kind
     assert_equal "othertool", unknown.program
-    git_c = Wrangle::ShellLine.verdict("git -C")
-    assert_equal :unknown, git_c.kind
-    refute_nil git_c.reason
+    assert_equal "it is not complete", Wrangle::ShellLine.reason("git -C")
     refute Wrangle::ShellLine.run?("git -C")
   end
 
   def test_package_manager_reads_run_and_other_subcommands_ask
     ["brew config", "gem search rails", "npm start", "pnpm test", "yarn lint", "pip3 list",
      "bundle list", "cargo bench", "go env", "swift run", "apt list --installed",
-     "yum info bash", "dnf search editor", "apk info curl", "pacman -Q"].each do |line|
+     "yum info bash", "dnf search editor", "apk info curl"].each do |line|
       assert Wrangle::ShellLine.ordinary?(line), line
     end
     ["brew frobnicate", "gem frobnicate", "npm frobnicate", "pnpm frobnicate", "pip frobnicate",
      "bundle frobnicate", "cargo frobnicate", "go frobnicate", "swift frobnicate", "apt frobnicate",
      "yum frobnicate", "dnf frobnicate", "apk frobnicate", "pacman frobnicate"].each do |line|
-      verdict = Wrangle::ShellLine.verdict(line)
-      assert_equal :unknown, verdict.kind, line
-      assert_equal "you did not name #{line.split.first}", verdict.reason, line
+      assert_equal "it may install or change something", Wrangle::ShellLine.reason(line), line
+      # Naming a program is not naming what it does.
+      refute Wrangle::ShellLine.run?(line, spoken: "run #{line.split.first}"), line
     end
+  end
+
+  # Each of these once ran without a question: their harm is in an option, or in where a word stands.
+  HIDDEN = [
+    "sort --output=out in", "sort --out=out in", "sort --compress-program=sh in", "fd --exec=rm", "fd --exec-batch=rm",
+    "fd -Hx rm", "rg --hostname-bin=sh foo", "rg -z foo", "history -w /tmp/x", "history -a", "env --split-string=ls",
+    "env -S ls", "tree -R -H . -L 2 -o x", "man --pager=sh ls", "less -Oout x", "file --compile",
+    "rubocop -A", "rubocop -a", "rubocop --autocorrect-all", "rubocop -o out", "rubocop -r ./x.rb", "rubocop --init",
+    "rubocop -c other.yml", "rspec -r ./x.rb", "rspec --out out", "rspec -o out", "rspec --init",
+    "pytest --basetemp=x", "pytest --junitxml=x", "pytest -p thing", "pytest --override-ini=x=y", "pytest -c other.ini",
+    "yarn", "bundle", "yarn config set a b", "yarn cache clean", "yarn dlx thing", "yarn node -e 1", "yarn sh",
+    "yarn --cwd . exec sh", "yarn plugin import x", "yarn set version x", "yarn up x", "yarn workspaces focus",
+    "npm audit fix", "npm audit fix --force", "pnpm audit --fix", "npm test --script-shell=sh", "npm run deploy:live",
+    "npm run db-reset", "npm --prefix ../x test", "bundle --quiet exec ruby -e 1", "bundle exec ruby -e 1",
+    "bundle exec rubocop -A", "bundle --gemfile=x exec ls", "pip list --python x", "pip list --log x",
+    "cargo build --config=build.x", "cargo test --config x", "cargo run --manifest-path x", "cargo +nightly build",
+    "go env -w A=b", "go test -exec sh ./...", "go build -toolexec sh .", "go vet -vettool=sh", "go build -o x .",
+    "go run example.com/x@latest", "swift build --package-path x", "swift test --package-path x",
+    "pacman -Syu --noconfirm", "pacman -Sc", "ruby -i -p x.rb notes", "ruby -ip x.rb notes", "ruby -I. x.rb",
+    "perl -i -p x.pl notes", "perl -Mthing x.pl", "lua -l thing x.lua", "lua -lthing x.lua", "node -r ./x.js y.js",
+    "node --require=./x.js y.js", "node --import ./x.mjs y.js", "node --loader ./x.mjs y.js", "node --run build",
+    "bash --init-file x -i", "bash --rcfile x -i", "zsh -i", "php -d a=b x.php", "php -R x", "php -S 0.0.0.0:80",
+    "rake -e x", "rake -r ./x", "rake -f x", "make -f x", "make --eval=x", "make SHELL=./x", "make -C ../x",
+    "rake db:drop", "make clean", "just -f x", "git branch --set-upstream-to=origin/main",
+    "git branch --unset-upstream", "git switch -C main", "git commit --amend", "git commit --no-verify -m x",
+    "git log --outp=x", "git --git-dir=x status", "git -p log", "git pull https://example.com/x", "git pull ../x",
+    "git fetch git@example.com:x", "git bisect run sh", "git stash branch x", "git checkout -b", "git frobnicate",
+    "cp -n -f a b", "mv -nf a b", "cp --no-clobber -f a b", "cp -n -t x a", "docker run alpine help",
+    "docker run x --help", "kubectl patch pod list", "helm rollback list", "kubectl --kubeconfig get delete pod",
+    "kubectl get secret -o yaml", "gh auth status --show-token", "gh auth token", "gh release download", "gh weird",
+    "curl -sO x", "curl -oout x", "curl -K x", "wget x", "vim -s x", "vim -es x", "nvim -l x", "nvim --headless",
+    "nano -s x", "date --set=x"
+  ].freeze
+
+  EVERYDAY = [
+    "git log --oneline -5", "git log --since=yesterday --author=Rose", "git diff HEAD~1 -- lib", "git diff --cached",
+    "git show --stat HEAD", "git commit -am 'x'", "git pull --rebase", "git fetch origin main",
+    "git switch -c blue-river", "git switch -", "git stash -u", "git stash show -p", "git branch -vv",
+    "ls -lah | sort -rn", "sort -k2 -t: a", "tree -L 3 -a", "man 5 crontab", "rg -n --hidden -g '*.rb' x",
+    "fd -e rb x", "file -b x",
+    "bundle exec rspec spec/x_spec.rb:12 --format documentation", "bundle exec rubocop lib", "rspec -fd", "pytest -xvs",
+    "pytest -k name --tb=short", "npm run build --silent", "npm test -- --watch", "yarn run lint", "yarn build",
+    "npm audit", "cargo test --release -- --nocapture", "cargo build -p x", "go test -run TestX -v ./...",
+    "go build ./...", "swift test --filter X", "swift build -c release", "make -j4", "make test V=1",
+    "rake test TEST=test/x_test.rb", "rake -T", "ruby -w x.rb -o y", "python3 -u x.py --out y", "node --test x.js",
+    "bash -x x.sh", "docker compose ps", "docker logs x", "docker volume ls", "kubectl get pods", "aws s3 ls",
+    "gh pr view 12 --comments", "gh pr checks 12", "gh run view 5 --log", "gh pr list --author Rose -L 5",
+    "vim -R x", "nvim x y", "brew --version", "cp -nr a b", "date -u +%F"
+  ].freeze
+
+  def test_harm_in_an_option_or_in_the_place_of_a_word_asks
+    HIDDEN.each { refute Wrangle::ShellLine.ordinary?(_1), _1 }
+    # Nor does it help to have named the program.
+    named = HIDDEN.select { Wrangle::ShellLine.run?(_1, spoken: "use #{_1.split.first}") }
+    assert_empty named
+  end
+
+  def test_everyday_options_need_no_question
+    asked = EVERYDAY.reject { Wrangle::ShellLine.ordinary?(_1) }
+    assert_empty(asked.map { "#{_1}: #{Wrangle::ShellLine.reason(_1)}" })
   end
 
   def test_terminal_line_read_handles_output_failure_and_bad_json

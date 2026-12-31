@@ -382,7 +382,7 @@ extension ThisMac {
             defer { limitAccessibility(to: nil) }
             do {
                 let outcome = try await DirectPress.agentRow(query, world: FrontApp(expected, keeps: false), refused: risk) { box in
-                    try await checkAround(box, step)
+                    try await checkAround(box, step, live: true)
                 }
                 if case .pressed(let remark, _) = outcome {
                     opening = false

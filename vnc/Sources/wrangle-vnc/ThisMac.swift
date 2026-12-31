@@ -2200,7 +2200,8 @@ enum ThisMac {
     /// For a press of the agent's on the control in `box`: all that is checked before a click of its, by the text of the
     /// screen level with the control. A reason to ask leaves it to the mouse way, which asks; what is refused throws, as
     /// there. Reading took a moment, so the screen must still look the same there. Returns the check for right before.
-    static func checkAround(_ box: CGRect, _ step: VNCBatchStep, toolbar: AXUIElement? = nil) async throws -> () throws -> Void {
+    static func checkAround(_ box: CGRect, _ step: VNCBatchStep, toolbar: AXUIElement? = nil,
+                            live: Bool = false) async throws -> () throws -> Void {
         let picture = try await capture()
         guard display.contains(box), let area = PressRules.surroundings(
             of: box.offsetBy(dx: -origin.x, dy: -origin.y), scale: scale, width: picture.width, height: picture.height)
@@ -2227,11 +2228,15 @@ enum ThisMac {
         }) || (toolbar != nil && VNCSays.places(query: words, in: onScreen).isEmpty) else { throw PressDecline.notWritten }
         guard try await preInput(step, to: target).isEmpty else { throw PressDecline.asks }
         // A cursor that blinks level with it is no other text: read again, twice and no more.
-        for last in [false, true] {
-            let now = try await keepPictureBounds ? capture(only: wholeScreen).cropped(to: area) : capture(only: area)
-            if ClickEffect.alike(known, now) { break }
-            guard !last, try await read(now).map(\.text) == lines.map(\.text) else { throw PressDecline.changed }
-            known = now
+        // A live row and its neighbours change their status by themselves; the row itself is read
+        // again and checked after this, so only the checks above apply to its changing strip.
+        if !live {
+            for last in [false, true] {
+                let now = try await keepPictureBounds ? capture(only: wholeScreen).cropped(to: area) : capture(only: area)
+                if ClickEffect.alike(known, now) { break }
+                guard !last, try await read(now).map(\.text) == lines.map(\.text) else { throw PressDecline.changed }
+                known = now
+            }
         }
         return {
             try checkControl(at: point, askable: true)

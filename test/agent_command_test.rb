@@ -484,4 +484,58 @@ class AgentCommandTest < Minitest::Test
     command&.instance_variable_get(:@terminal_reader)&.kill
     [reader, writer].each { _1&.close }
   end
+
+  def test_hold_after_yes_for_a_plain_question_holds_and_approves_once
+    command, sent = bare_command
+    run = command.instance_variable_get(:@run)
+    run.ask(from: 0, question: "Send?", detail: "Mail", digest: "abc")
+    command.instance_variable_set(:@asked, { id: 1, pi: "x1", digest: "abc" })
+    command.send(:app_event, { "type" => "answer", "id" => 1, "yes" => true, "holdAfter" => true })
+    assert_equal({ type: "extension_ui_response", id: "x1", confirmed: true }, sent.last)
+    assert_path_exists File.join(@dir, "hold")
+    command.send(:app_event, { "type" => "answer", "id" => 1, "yes" => true })
+    assert_equal 1, sent.size
+    given = JSON.parse(run.hand_over(held: true))
+    assert_equal ["abc", true], given.values_at("approved", "held")
+  end
+
+  def test_stop_and_unknown_events
+    command, sent = bare_command
+    command.send(:app_event, { "type" => "unknown" })
+    assert_empty sent
+    assert_nil command.instance_variable_get(:@failure)
+    command.send(:app_event, { "type" => "stop" })
+    assert_equal "Stopped", command.instance_variable_get(:@failure)
+  end
+
+  def test_hold_before_a_request_still_writes_the_hold_file
+    command, sent = bare_command
+    command.instance_variable_set(:@run, nil)
+    command.send(:app_event, { "type" => "hold" })
+    assert_path_exists File.join(@dir, "hold")
+    assert_empty sent
+    command.send(:app_event, { "type" => "resume" })
+    refute_path_exists File.join(@dir, "hold")
+  end
+
+  def test_a_tool_that_is_still_running_is_kept_for_a_stop
+    command, = bare_command
+    waiter = Process.detach(Process.spawn("/bin/sleep", "5", pgroup: true))
+    command.instance_variable_set(:@tool, waiter)
+    command.send(:tool_done, "t", command.instance_variable_get(:@run), "", "", "", 0)
+    assert_equal waiter.pid, command.send(:tool_group)
+  ensure
+    begin
+      Process.kill("KILL", -waiter.pid) if waiter
+      Process.wait(waiter.pid) if waiter
+    rescue Errno::ECHILD, Errno::ESRCH
+      nil
+    end
+  end
+
+  def test_a_bad_tool_placeholder_is_cancelled
+    command, sent = bare_command
+    command.send(:tool_request, { "id" => "t", "placeholder" => "{" })
+    assert_equal({ type: "extension_ui_response", id: "t", cancelled: true }, sent.last)
+  end
 end

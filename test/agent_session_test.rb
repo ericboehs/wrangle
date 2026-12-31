@@ -3,6 +3,7 @@
 require "test_helper"
 require "open3"
 require "timeout"
+require "stringio"
 
 class AgentSessionTest < Minitest::Test
   include AsMac
@@ -59,6 +60,10 @@ class AgentSessionTest < Minitest::Test
           if text.include?('outage')
             puts JSON.generate(type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'outage' })
             puts JSON.generate(type: 'agent_settled', aborted: false)
+            next
+          end
+          if text.include?('refused')
+            puts JSON.generate(type: 'response', id: 'p', command: 'prompt', success: false, error: 'provider refused')
             next
           end
           exit 3 if text.include?('crash')
@@ -827,5 +832,125 @@ class AgentSessionTest < Minitest::Test
     yield
   ensure
     saved.each { |key, value| ENV[key] = value }
+  end
+
+  def direct_session(models: Wrangle::AgentModels.new({}), front: %w[Notes com.apple.Notes])
+    session = Wrangle::AgentSession.new(front: -> { front })
+    session.instance_variable_set(:@dir, @dir)
+    session.instance_variable_set(:@models, models)
+    session.instance_variable_set(:@request, { id: 1 })
+    session.instance_variable_set(:@run, Wrangle::AgentRun.new(said: "read"))
+    session.instance_variable_set(:@to_pi, StringIO.new)
+    session
+  end
+
+  def direct_lines(session)
+    session.instance_variable_get(:@to_pi).string.lines.map { JSON.parse(_1) }
+  end
+
+  def replies_until_done(*lines)
+    Open3.popen3(@env, RbConfig.ruby, Wrangle::AgentCommand::EXE, "agent", "--session") do |input, output, _, child|
+      Timeout.timeout(20) do
+        lines.each { input.puts(JSON.generate(_1)) }
+        input.flush
+        replies = []
+        loop do
+          reply = JSON.parse(output.gets)
+          replies << reply
+          break if %w[done failed].include?(reply["type"])
+        end
+        input.close
+        [replies, child.value]
+      end
+    end
+  end
+
+  def test_fallback_after_a_model_error_resends_the_prompt
+    configure(model: "sample/fast")
+    replies, = replies_until_done({ type: "request", text: "outage", app: "Notes" })
+    assert_includes replies.find { _1["type"] == "step" }["text"], "Using pi’s default."
+    assert_equal "failed", replies.last["type"]
+    assert_equal 2, types.count("prompt")
+    assert_equal ["Spoken request: outage"] * 2, seen.map(&:first)
+  end
+
+  def test_prompt_refusal_falls_back_once_for_the_usual_model
+    configure(model: "sample/fast")
+    replies, = replies_until_done({ type: "request", text: "refused", app: "Notes" })
+    assert_includes replies.find { _1["type"] == "step" }["text"], "Using pi’s default."
+    assert_equal "failed", replies.last["type"]
+    assert_includes replies.last["text"], "provider refused"
+    assert_equal 2, types.count("prompt")
+  end
+
+  def test_prompt_refusal_never_falls_back_for_a_rule_model
+    configure(rules: [{ words: ["refused"], model: "sample/private" }])
+    replies, = session({ type: "request", text: "refused", app: "Notes" })
+    assert_equal "failed", replies.first["type"]
+    assert_includes replies.first["text"], "Could not use agent model sample/private."
+    refute(replies.any? { _1["type"] == "step" && _1["text"].to_s.include?("default") })
+    assert_equal 1, types.count("prompt")
+  end
+
+  def test_prompt_waits_for_the_model_switch_to_be_acknowledged
+    models = Wrangle::AgentModels.new("agent" => { "rules" => [{ "apps" => ["Writer"], "model" => "sample/private" }] })
+    session = direct_session(models:, front: %w[Writer org.writer])
+    session.send(:to_pi, { type: "prompt", message: "Spoken request: read" })
+    lines = direct_lines(session)
+    assert_equal 1, lines.size
+    assert_equal({ "type" => "set_model", "id" => lines[0]["id"], "provider" => "sample", "modelId" => "private" },
+                 lines[0])
+    session.send(:to_pi, { type: "steer", message: "The user corrects you: wait" })
+    assert_equal 1, direct_lines(session).size
+    session.send(:model_response, { "success" => true, "data" => { "provider" => "sample", "id" => "private" } })
+    sent = direct_lines(session)
+    assert_equal(%w[set_model prompt steer], sent.map { _1["type"] })
+    assert_equal(["Spoken request: read", "The user corrects you: wait"], sent.drop(1).map { _1["message"] })
+  end
+
+  def test_late_model_response_after_the_request_ended_changes_nothing
+    models = Wrangle::AgentModels.new("agent" => { "rules" => [{ "apps" => ["Writer"], "model" => "sample/private" }] })
+    session = direct_session(models:, front: %w[Writer org.writer])
+    session.send(:to_pi, { type: "prompt", message: "Spoken request: read" })
+    session.instance_variable_set(:@request, nil)
+    session.send(:model_response, { "success" => true, "data" => { "provider" => "sample", "id" => "private" } })
+    assert_equal(%w[set_model], direct_lines(session).map { _1["type"] })
+  end
+
+  def test_to_pi_after_the_request_ended_sends_nothing
+    session = direct_session
+    session.instance_variable_set(:@request, nil)
+    assert_nil session.send(:to_pi, { type: "prompt", message: "Spoken request: read" })
+    assert_empty session.instance_variable_get(:@to_pi).string
+  end
+
+  def test_an_opened_step_routes_the_speech_origin_not_the_page
+    models = Wrangle::AgentModels.new("agent" => { "unknown_site" => "sample/unknown",
+                                                   "rules" => [{ "sites" => ["example.com"],
+                                                                 "model" => "sample/private" }] })
+    session = direct_session(models:)
+    entry = { "step" => { "action" => "open", "app" => "Safari" }, "app" => "Safari",
+              "bundle" => "com.apple.Safari", "site" => "" }
+    session.instance_variable_get(:@run).record_ran(entry)
+    session.send(:to_pi, { type: "prompt", message: "Spoken request: read" })
+    assert_equal([["prompt", "Spoken request: read"]], direct_lines(session).map { [_1["type"], _1["message"]] })
+  end
+
+  def test_tool_request_with_an_unknown_front_is_cancelled_and_fails
+    models = Wrangle::AgentModels.new("agent" => { "rules" => [{ "apps" => ["Writer"], "model" => "sample/private" }] })
+    session = direct_session(models:, front: ["", ""])
+    error = assert_raises(Wrangle::AgentSources::UnknownFront) do
+      session.send(:tool_request, { "id" => "t", "placeholder" => JSON.generate(["look"]) })
+    end
+    assert_includes error.message, "front app is unknown"
+    assert_equal [{ "type" => "extension_ui_response", "id" => "t", "cancelled" => true }], direct_lines(session)
+  end
+
+  def test_tool_request_after_the_request_ended_is_cancelled_without_routing
+    models = Wrangle::AgentModels.new("agent" => { "rules" => [{ "apps" => ["Writer"], "model" => "sample/private" }] })
+    session = direct_session(models:, front: ["", ""])
+    session.instance_variable_set(:@request, nil)
+    session.send(:tool_request, { "id" => "t", "placeholder" => JSON.generate(["look"]) })
+    assert_equal [{ "type" => "extension_ui_response", "id" => "t", "cancelled" => true }], direct_lines(session)
   end
 end

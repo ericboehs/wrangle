@@ -65,4 +65,39 @@ class AgentFinishTest < Minitest::Test
     assert_nil finish("#{order} then click Green")
     assert_nil finish("#{order}?")
   end
+
+  def prove(said, steps)
+    session = Wrangle::AgentSession.new
+    session.instance_variable_set(:@corrections, 0)
+    run = Wrangle::AgentRun.new(said:)
+    steps.each { run.record_ran(_1) }
+    run.learn("{\"observed_step\":true}\n" * steps.size)
+    session.send(:final_steps, run)
+  end
+
+  def test_scroll_in_an_app_needs_the_opened_app_recorded
+    steps = [{ "step" => { "action" => "open" } },
+             { "step" => { "action" => "wheel", "to" => "down" }, "app" => "Reader" }]
+    assert_nil prove("Scroll down in Reader", steps)
+  end
+
+  def test_two_playback_steps_are_not_summarized
+    steps = [{ "step" => { "action" => "play", "app" => "Reader" }, "app" => "Reader" },
+             { "step" => { "action" => "pause", "app" => "Reader" }, "app" => "Reader" }]
+    assert_nil prove("play Reader then pause Reader", steps)
+  end
+
+  def test_unknown_action_is_not_summarized
+    assert_nil prove("Hide Reader", [{ "step" => { "action" => "hide" }, "app" => "Reader" }])
+  end
+
+  def test_scroll_words_that_are_not_a_plain_direction_are_not_summarized
+    step = { "action" => "wheel", "to" => "down" }
+    assert_nil prove("Scroll down a little", [{ "step" => step, "app" => "Reader" }])
+  end
+
+  def test_open_wording_that_is_not_an_open_command_is_not_summarized
+    step = { "action" => "open", "app" => "Reader" }
+    assert_nil prove("Visit Reader", [{ "step" => step, "app" => "Reader" }])
+  end
 end

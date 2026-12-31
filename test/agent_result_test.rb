@@ -1,10 +1,11 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "stringio"
 
 class AgentResultTest < Minitest::Test
   class Session < Wrangle::AgentSession
-    attr_reader :response, :run
+    attr_reader :response, :run, :messages
 
     def prepare(text, dir, restricted: false, repaired: false)
       @dir = dir
@@ -21,11 +22,12 @@ class AgentResultTest < Minitest::Test
     def emit(*) = nil
 
     def raw_send(message)
+      (@messages ||= []) << message
       @response = JSON.parse(message[:value]) if message[:value]
     end
 
-    def result(report, code: 0, run: @run)
-      tool_done("tool", run, "private label", "private error", report, code)
+    def result(report, code: 0, run: @run, stdout: "private label")
+      tool_done("tool", run, stdout, "private error", report, code)
       @response
     end
   end
@@ -155,8 +157,8 @@ class AgentResultTest < Minitest::Test
   end
 
   def test_failure_reasons_without_unbound_labels
-    { 1 => "Step failed", 2 => "Blocked", 5 => "Could not confirm", 6 => "Paused",
-      7 => "Nothing was clicked" }.each do |code, reason|
+    { 1 => "Step failed", 2 => "Blocked", 4 => "Waiting for permission", 5 => "Could not confirm",
+      6 => "Paused", 7 => "Nothing was clicked" }.each do |code, reason|
       @session.prepare("act", @dir, restricted: true)
       photo = source("Writer", "demo.writer", "")
       report = JSON.generate(ran: { app: "Writer", bundle: "demo.writer", step: { action: "click", says: "Blue" } })
@@ -166,5 +168,125 @@ class AgentResultTest < Minitest::Test
       assert_includes value["stdout"], "Already done"
       refute_includes value.to_s, "private"
     end
+  end
+
+  def raw_source(content, photo: true)
+    path = File.join(@dir, "screen.jpg")
+    File.write(path, "photo") if photo
+    File.write("#{path}.sources", content, perm: 0o600)
+    @session.instance_variable_set(:@sources, "#{path}.sources")
+    path
+  end
+
+  def test_unreadable_or_mismatched_sources_are_withheld
+    cases = {
+      "not json" => "not json\n",
+      "a group of the wrong size" => "#{JSON.generate([["Writer", "demo.writer", ""]])}\n",
+      "a source that is not three strings" => "#{JSON.generate([["Writer", 1, ""]] * 3)}\n",
+      "a source without an app" => "#{JSON.generate([["", "demo.writer", ""]] * 3)}\n",
+      "a source without a bundle" => "#{JSON.generate([["Writer", "", ""]] * 3)}\n"
+    }
+    cases.each do |name, content|
+      @session.prepare("act", @dir, restricted: true)
+      photo = raw_source(content)
+      value = @session.result("private label", code: 0)
+      assert_includes value["stdout"], "No picture available", name
+      refute_includes value.to_s, "private label", name
+      refute_path_exists photo, name
+    end
+  end
+
+  def test_a_picture_with_no_sources_or_more_shots_than_sources_is_withheld
+    @session.prepare("act", @dir, restricted: true)
+    photo = raw_source("")
+    assert_includes @session.result("", code: 0)["stdout"], "No picture available"
+    refute_path_exists photo
+    @session.prepare("act", @dir, restricted: true)
+    raw_source(JSON.generate([["Writer", "demo.writer", ""]] * 3))
+    value = @session.result("", code: 0, stdout: "shot 1\nshot 2\nshot 3\nshot 4\n")
+    assert_includes value["stdout"], "No picture available"
+  end
+
+  def test_failed_step_with_nil_exit_status_needs_its_capture
+    @session.prepare("act", @dir, restricted: true)
+    raw_source(JSON.generate([["Writer", "demo.writer", ""]] * 3))
+    report = JSON.generate(ran: { app: "Writer", bundle: "demo.writer", step: { action: "click", says: "Blue" } })
+    value = @session.result(report, code: nil)
+    assert_includes value["stdout"], "No picture available"
+    assert_includes value["stdout"], "Already done"
+  end
+
+  def test_withheld_result_skips_unreadable_report_lines
+    @session.prepare("act", @dir, restricted: true)
+    raw_source(JSON.generate([["Writer", "demo.writer", ""]] * 3))
+    ran = { app: "Writer", bundle: "demo.writer", site: "", step: { action: "click", says: "Blue" } }
+    report = "not json\n#{JSON.generate(ran:)}\n"
+    value = @session.result(report, code: 5)
+    assert_includes value["stdout"], "Could not confirm"
+    assert_includes value["stdout"], "Already done, do not do again: the first 1 steps"
+  end
+
+  def test_a_result_from_an_old_tool_is_cancelled_but_keeps_the_new_capture
+    @session.prepare("act", @dir, restricted: true)
+    photo = raw_source(JSON.generate([["Writer", "demo.writer", ""]] * 3))
+    @session.instance_variable_set(:@source_owner, StringIO.new)
+    @session.instance_variable_set(:@to_pi, to_pi = StringIO.new)
+    @session.send(:tool_done, "tool", @session.run, "private", "", "", 0, StringIO.new)
+    assert_equal({ "type" => "extension_ui_response", "id" => "tool", "cancelled" => true },
+                 JSON.parse(to_pi.string.lines.last))
+    assert_path_exists photo
+  end
+
+  def test_repeated_failure_is_refused_before_another_tool_starts
+    @session.prepare("act", @dir)
+    twice = -> { @session.send(:repeated_failure?, ["act", "click Blue"]) }
+    twice.call
+    @session.result("", code: 7)
+    twice.call
+    @session.result("", code: 7)
+    @session.send(:tool_request, { "id" => "t", "placeholder" => JSON.generate(["act", "click Blue"]) })
+    assert_equal 2, @session.response["code"]
+    assert_includes @session.response["stdout"], "failed twice"
+  end
+
+  def test_tool_request_reports_a_sealed_change
+    @session.prepare("look", @dir)
+    @session.define_singleton_method(:start_tool) do |_args|
+      raise Wrangle::DriverError, "Wrangle Voice changed since it started; run `wrangle voice` again."
+    end
+    @session.send(:tool_request, { "id" => "t", "placeholder" => JSON.generate(["look"]) })
+    assert_equal 1, @session.response["code"]
+    assert_includes @session.response["stderr"], "changed since it started"
+  end
+
+  def test_failed_step_without_exit_status_still_counts_for_repeat
+    @session.prepare("act", @dir)
+    twice = -> { @session.send(:repeated_failure?, ["act", "click Blue"]) }
+    refute twice.call
+    @session.result("", code: nil)
+    twice.call
+    assert_includes @session.result("", code: nil)["stdout"], "failed twice"
+  end
+
+  def test_withheld_result_replaces_a_pending_question_with_a_plain_allow
+    @session.prepare("act", @dir, restricted: true)
+    raw_source("not json\n")
+    @session.run.ask(from: 0, question: "Delete the note?", detail: "Notes", done: "done")
+    value = @session.result("", code: 5)
+    assert_equal({ "from" => 0, "question" => "Allow?", "detail" => "the proposed step", "done" => "" },
+                 value["pending"])
+    assert_includes value["stdout"], "No picture available"
+  end
+
+  def test_click_feedback_emits_a_proven_click
+    @session.prepare("click Blue", @dir)
+    emitted = []
+    @session.define_singleton_method(:emit) { |type, **fields| emitted << [type, fields] }
+    report = "#{JSON.generate(observed_step: true)}\n" \
+             "#{JSON.generate(ran: { step: { action: "click", says: "Blue" }, changed: true })}\n"
+    @session.result(report, code: nil)
+    assert_empty emitted
+    @session.result(report, code: 0)
+    assert_includes emitted, ["step", { text: "Clicked “Blue”" }]
   end
 end

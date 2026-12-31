@@ -602,4 +602,85 @@ class AgentGuardTest < Minitest::Test
     run.correct("no, type 4111111111111111")
     assert typing.call
   end
+
+  def test_describe_returns_nil_when_the_tool_is_missing
+    original = Wrangle::VncTool.method(:binary)
+    Wrangle::VncTool.define_singleton_method(:binary) { File.join(Dir.tmpdir, "missing-wrangle-vnc") }
+    assert_nil Wrangle::AgentGuard.describe("--front-name")
+    guard = Wrangle::AgentGuard.new(front: Wrangle::AgentGuard.front, spoken: "", run: nil)
+    error = assert_raises(Wrangle::AgentGuard::Refused) { guard.look }
+    assert_includes error.message, "cannot identify the front app"
+  ensure
+    Wrangle::VncTool.define_singleton_method(:binary, original)
+  end
+
+  def test_checked_refuses_a_start_past_the_end
+    guard = Wrangle::AgentGuard.new(front: "Safari", spoken: "", run: nil, asks: true,
+                                    browser: -> { flunk "no browser" })
+    error = assert_raises(Wrangle::AgentGuard::Refused) { guard.checked("click Save", from: 1) }
+    assert_includes error.message, "no step 2"
+  end
+
+  def test_said_click_without_a_run_uses_the_spoken_words
+    guard = Wrangle::AgentGuard.new(front: "Notes", spoken: "click Save", run: nil, asks: true)
+    click = Wrangle::AgentGuard::Checked.new(step: { "action" => "click", "says" => "Save", "wait" => 0.2 },
+                                             asks: [], app: "Notes", bundle: "com.apple.Notes", selected: false)
+    assert guard.said_click?(click)
+    assert guard.said?("")
+    assert guard.said?(" \t")
+  end
+
+  def test_terminal_question_too_long_is_refused
+    problem = { unknown: true, typed: "x" * 450, visible: "guest@test ~ % x", reason: "the line can't be read" }
+    checked = Wrangle::AgentGuard::Checked.new(step: { "action" => "key", "key" => "Return" },
+                                               asks: [problem[:reason]], app: "Ghostty", terminal_problem: problem)
+    assert_nil Wrangle::AgentGuard.question(checked)
+  end
+
+  def test_pin_browser_without_a_default_browser_pins_the_front
+    pinned = []
+    run = Struct.new(:said, :asks) { define_method(:pin) { |*app| pinned << app } }.new("", true)
+    guard = Wrangle::AgentGuard.new(front: %w[Safari com.apple.Safari], run:, browser: -> {})
+    guard.pin_browser
+    assert_equal [["Safari", "com.apple.Safari"]], pinned
+  end
+
+  def test_open_without_a_known_default_browser_is_refused
+    run = Wrangle::AgentRun.new(pins: [%w[Safari com.apple.Safari]])
+    guard = Wrangle::AgentGuard.new(front: "Safari", spoken: "open github", run:, browser: -> {}, asks: true)
+    error = assert_raises(Wrangle::AgentGuard::Refused) { guard.checked("open https://github.com") }
+    assert_includes error.message, "cannot identify the default browser"
+  end
+
+  def test_multiline_in_insert_mode_is_marked_for_bracketed_paste
+    previous = { "editor" => "nvim", "program" => "nvim", "session" => "one", "pid" => "11", "insert" => true }
+    snapshot = { "text" => "~\n~\n-- INSERT --\n", "program" => "nvim", "pid" => "11", "parent" => "10",
+                 "session" => "one", "token" => "digest" }
+    run = Wrangle::AgentRun.new(pins: [%w[Ghostty com.mitchellh.ghostty]], asks: true, terminal: previous)
+    guard = Wrangle::AgentGuard.new(front: %w[Ghostty com.mitchellh.ghostty], run:, spoken: "write a note",
+                                    input: -> { snapshot })
+    checked = guard.checked_steps([{ "action" => "type", "text" => "a\nb" }]).first
+    assert_equal true, checked.step["bracket"]
+  end
+
+  def test_raw_open_steps_keep_their_never_checks
+    guard = Wrangle::AgentGuard.new(front: "Safari", spoken: "open github", run: nil, asks: true,
+                                    browser: -> { %w[Safari com.apple.Safari] })
+    ["github.com", "ftp://example.com"].each do |url|
+      error = assert_raises(Wrangle::AgentGuard::Refused) do
+        guard.checked_steps([{ "action" => "open", "url" => url }])
+      end
+      assert_includes error.message, "only http and https addresses", url
+    end
+    error = assert_raises(Wrangle::AgentGuard::Refused) do
+      guard.checked_steps([{ "action" => "open", "url" => "https://me@github.com" }])
+    end
+    assert_includes error.message, "an address with a user name"
+    error = assert_raises(Wrangle::AgentGuard::Refused) do
+      guard.checked_steps([{ "action" => "open", "url" => "https://exa mple.com" }])
+    end
+    assert_includes error.message, "not an address"
+    checked = guard.checked_steps([{ "action" => "open", "url" => "https:///x" }]).first
+    assert_includes checked.asks.join, "you did not name"
+  end
 end

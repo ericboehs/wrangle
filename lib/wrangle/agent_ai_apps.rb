@@ -14,9 +14,14 @@ module Wrangle
 
     # What the Mac tool looks for in the button a click really lands on: the label "tests" is found in "Run tests" too.
     # Only a click or a key that presses a button gets the wider list there, so moving around and typing do not ask.
+    # rubocop:disable Metrics/AbcSize
     def strict(*checked)
       extra = checked.any?(&:clear_text) ? ["--clear-text"] : []
-      extra += ["--recoverable", checked.first.recovery] if checked.one? && checked.first.recovery
+      if checked.one? && (recovery = checked.first.recovery)
+        token, words = recovery.split("\t", 2)
+        extra += ["--recoverable", token]
+        extra += ["--recovery-words", words] if words && !words.empty?
+      end
       patterns = [self.class::RISK]
       if checked.any? { %w[com.apple.notes com.apple.finder].include?(normalize(_1.bundle)) }
         patterns << "\\bpermanent(?:ly)?\\b"
@@ -29,6 +34,8 @@ module Wrangle
 
       ["--refuse-text", "(?i)(?:#{patterns.join("|")})", *extra]
     end
+
+    # rubocop:enable Metrics/AbcSize
 
     private
 

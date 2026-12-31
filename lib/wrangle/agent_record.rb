@@ -9,7 +9,8 @@ module Wrangle
       @record_site = nil
       @observed = false
       result = super
-      @run.use_up_recovery unless result == AgentTool::ASK
+      right_click = checked.step["action"] == "click" && checked.step["button"] == "right"
+      @run.use_up_recovery unless result == AgentTool::ASK || right_click
       if result.zero?
         @run.terminal = checked.terminal&.after(checked.step)
         record_ran(guard, checked, record_site(checked))

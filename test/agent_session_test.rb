@@ -719,16 +719,18 @@ class AgentSessionTest < Minitest::Test
   # A stopped request is over once pi settles: the session's pi lives on for the next sentences.
   def test_a_stop_leaves_the_agent_running
     input, app = IO.pipe
-    session = Wrangle::AgentSession.new(binary: @fake, settle: 0.2, front: -> { %w[Notes com.apple.Notes] }, input:)
+    session = Wrangle::AgentSession.new(binary: @fake, settle: 5, front: -> { %w[Notes com.apple.Notes] }, input:)
     out, = capture_io do
       with_env(@env) do
         runner = Thread.new { session.run(["--session"]) }
         app.puts(%({"type":"request","text":"wait","app":"Notes"}))
+        # The agent has the request once its program has been started.
+        soon { File.exist?("#{@fake}.args") }
         sleep 0.5
         app.puts(%({"type":"stop"}))
-        sleep 0.6
+        soon { $stdout.string.include?("Stopped") }
         app.puts(%({"type":"request","text":"hello","app":"Notes"}))
-        sleep 0.5
+        soon { $stdout.string.include?("Did Spoken") }
         app.close
         assert_equal 0, runner.value
       end
@@ -737,6 +739,11 @@ class AgentSessionTest < Minitest::Test
                   { "type" => "done", "text" => "Did Spoken request: hello?" }],
                  out.lines.map { JSON.parse(_1) })
     assert_equal 1, File.readlines("#{@fake}.args").size
+  end
+
+  # As soon as it is so, however slow this computer is just now.
+  def soon
+    Timeout.timeout(15) { sleep 0.02 until yield }
   end
 
   def test_a_sentence_not_for_the_agent_is_silent

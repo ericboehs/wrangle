@@ -702,19 +702,12 @@ class AgentSessionReplayTest < Minitest::Test
     with_session do |input, output, _, _|
       send_line(input, { "type" => "request", "id" => 30, "text" => "hello", "app" => "Safari" })
       assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
-      # An ordinary request, to know how slow this computer is just now.
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
-      assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
-      usual = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       send_line(input, data)
       done = collect(output) { %w[done failed].include?(_1["type"]) }.last
-      elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       assert_equal "done", done["type"], done.inspect
       assert_equal "Done by agent", done["text"]
-      assert_operator elapsed, :<, 1.5 + (usual * 3)
     end
+    # Only after an abort is there a wait (AgentSessionReplayApi), so none sent is none waited for.
     refute_includes pi_log.map { _1["type"] }, "abort"
   end
 

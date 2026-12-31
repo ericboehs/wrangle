@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "stringio"
 require "timeout"
 
 class AgentPreparedTest < Minitest::Test
@@ -220,5 +221,67 @@ class AgentPreparedTest < Minitest::Test
     assert_equal "Clicked “Send”", session.send(:click_feedback, proof + report)
     assert_nil session.send(:click_feedback, proof + report.sub("true", "false"))
     assert_nil session.send(:click_feedback, "#{proof}{}\n#{report}")
+  end
+
+  def test_prepared_question_for_another_run_or_tool_is_ignored
+    session = broker
+    question = { "question" => "Send?", "detail" => "Mail", "digest" => "d" }
+    out, = capture_io { session.send(:prepared_question, Wrangle::AgentRun.new, @writer, question) }
+    assert_empty out
+    refute @input.wait_readable(0)
+    out, = capture_io { session.send(:prepared_question, @run, StringIO.new, question) }
+    assert_empty out
+    refute @input.wait_readable(0)
+  end
+
+  def test_prepared_question_while_held_is_declined
+    session = broker
+    session.instance_variable_set(:@held, true)
+    question = { "question" => "Send?", "detail" => "Mail", "digest" => "d" }
+    out, = capture_io { session.send(:prepared_question, @run, @writer, question) }
+    assert_empty out
+    assert_equal "no\n", @input.gets
+  end
+
+  def test_hold_retires_a_prepared_question_and_its_late_yes
+    session = broker
+    Dir.mktmpdir do |dir|
+      session.instance_variable_set(:@dir, dir)
+      id = ask(session, "step")
+      session.send(:app_event, "type" => "hold")
+      assert_equal "hold\n", @input.gets
+      assert_path_exists File.join(dir, "hold")
+      session.send(:answered, id, true)
+      refute @input.wait_readable(0)
+    end
+  end
+
+  def test_stale_prepared_answer_after_the_tool_was_replaced_is_ignored
+    session = broker
+    id = ask(session, "step")
+    session.instance_variable_set(:@tell_tool, nil)
+    session.send(:answered, id, true)
+    refute @input.wait_readable(0)
+    refute @run.refused?
+  end
+
+  def test_tool_end_retires_the_pending_prepared_question
+    session = broker
+    id = ask(session, "step")
+    session.send(:tool_done, "t", @run, "", "", "", 0, @writer)
+    session.send(:answered, id, true)
+    assert_nil @input.gets
+  end
+
+  def test_click_feedback_requires_a_plain_click_with_a_string_label
+    session = Wrangle::AgentSession.new
+    proof = "{\"observed_step\":true}\n"
+    [nil, { action: "open", says: "Blue" }, { action: "click", says: "Blue", number: 2 },
+     { action: "click", says: 123 }, { action: "click" }].each do |step|
+      report = JSON.generate(ran: { step:, changed: true })
+      assert_nil session.send(:click_feedback, proof + report), step.inspect
+    end
+    report = JSON.generate(ran: { step: { action: "click", says: "Blue" }, changed: true })
+    assert_equal "Clicked “Blue”", session.send(:click_feedback, proof + report)
   end
 end

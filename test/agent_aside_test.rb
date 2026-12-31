@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "stringio"
+require "timeout"
 
 class AgentAsideTest < Minitest::Test
   def setup
@@ -166,5 +168,158 @@ class AgentAsideTest < Minitest::Test
     assert_match(/perhaps not to you/, @sent.fetch(0)[:message])
     assert_equal "find roses", @run.said
     refute File.exist?(File.join(@dir, "corrections"))
+  end
+
+  def test_events_are_ignored_after_the_request_ended
+    @session.instance_variable_set(:@request, nil)
+    event("hold")
+    refute File.exist?(File.join(@dir, "hold"))
+    assert_empty @sent
+  end
+
+  def test_aside_needs_a_held_idle_request_with_an_integer_id
+    event("aside", id: 1)
+    assert_empty @sent
+    event("hold")
+    event("aside", id: "1")
+    assert_empty @sent
+    @session.instance_variable_set(:@asked, { id: 1 })
+    event("aside", id: 2)
+    assert_empty @sent
+    @session.instance_variable_set(:@asked, nil)
+    @session.instance_variable_set(:@replay, Object.new)
+    event("aside", id: 3)
+    assert_empty @sent
+    @session.instance_variable_set(:@replay, nil)
+    assert_equal "ready", JSON.parse(event("aside", id: 4))["type"]
+  end
+
+  def test_a_grant_is_sent_once_even_when_the_tool_ends_after_it
+    event("hold")
+    assert_equal "ready", JSON.parse(event("aside", id: 1))["type"]
+    out, = capture_io { @session.send(:tool_done, "old", @run, "", "", "", 0) }
+    refute_includes out, "\"ready\""
+  end
+
+  def test_withdrawal_for_another_request_is_ignored
+    event("hold")
+    event("aside", id: 1)
+    event("withdraw", id: 2)
+    event("withdraw")
+    event("changed", id: 1, action: "click")
+    assert_includes @sent.last[:message], "Observation only"
+  end
+
+  def test_settlement_waits_while_the_user_has_the_floor
+    event("hold")
+    event("aside", id: 1)
+    out, = capture_io { @session.send(:settle, { "aborted" => false }) }
+    assert_empty out
+    out = event("withdraw", id: 1)
+    assert_equal "done", JSON.parse(out)["type"]
+  end
+
+  def test_changed_after_settlement_finishes_without_steering
+    event("hold")
+    event("aside", id: 1)
+    out, = capture_io { @session.send(:settle, { "aborted" => false }) }
+    assert_empty out
+    @sent.clear
+    out = event("changed", id: 1, action: "open", text: "open secret")
+    assert_equal "done", JSON.parse(out)["type"]
+    assert_empty @sent
+  end
+
+  def test_changed_without_action_only_refreshes
+    event("hold")
+    event("aside", id: 1)
+    assert_empty event("changed", id: 1)
+    assert_empty @sent
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["act", "scroll down"]), "id" => "act" })
+    assert_match(/Screen changed/, JSON.parse(@sent.pop.fetch(:value))["stdout"])
+  end
+
+  def fake_look_tool
+    queue = Queue.new
+    @session.instance_variable_set(:@queue, queue)
+    status = Struct.new(:exitstatus).new(0)
+    tool = Struct.new(:value, :pid).new(status, nil)
+    @session.define_singleton_method(:start_tool) do |_args|
+      @tool = tool
+      [StringIO.new, StringIO.new, StringIO.new]
+    end
+    queue
+  end
+
+  def refresh_after_aside
+    event("hold")
+    event("aside", id: 1)
+    event("changed", id: 1, action: "click")
+    @sent.clear
+  end
+
+  def test_look_during_refresh_is_allowed_and_clears_it
+    refresh_after_aside
+    queue = fake_look_tool
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["look"]), "id" => "look" })
+    kind, args = Timeout.timeout(2) { queue.pop }
+    assert_equal :tool, kind
+    capture_io { @session.send(:tool_done, args[0], args[1], args[2], args[3], args[4], 0, args[6]) }
+    @sent.clear
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["act", "scroll down"]), "id" => "act" })
+    kind, args = Timeout.timeout(2) { queue.pop }
+    assert_equal :tool, kind
+    assert(@sent.none? { _1[:value].to_s.include?("Screen changed") })
+    capture_io { @session.send(:tool_done, args[0], args[1], args[2], args[3], args[4], 0, args[6]) }
+  end
+
+  def test_look_without_an_exit_status_leaves_the_refresh
+    refresh_after_aside
+    queue = fake_look_tool
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["look"]), "id" => "look" })
+    kind, args = Timeout.timeout(2) { queue.pop }
+    assert_equal :tool, kind
+    capture_io { @session.send(:tool_done, args[0], args[1], args[2], args[3], args[4], nil, args[6]) }
+    @sent.clear
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["act", "scroll down"]), "id" => "act" })
+    assert_match(/Screen changed/, JSON.parse(@sent.pop.fetch(:value))["stdout"])
+  end
+
+  def test_a_late_result_for_another_run_is_cancelled_and_does_not_grant
+    reader, writer = IO.pipe
+    @session.instance_variable_set(:@tell_tool, writer)
+    event("hold")
+    assert_empty event("aside", id: 4)
+    out, = capture_io do
+      @session.send(:tool_done, "old", Wrangle::AgentRun.new, "", "", "", 0, writer)
+    end
+    assert_empty out
+    assert @sent.last[:cancelled]
+  ensure
+    reader.close
+    writer.close
+  end
+
+  def test_remark_is_ignored_while_a_question_or_replay_is_active
+    @session.instance_variable_set(:@asked, { id: 1 })
+    event("remark", text: "also include daisies", directed: true)
+    assert_empty @sent
+    assert_equal "find roses", @run.said
+    refute File.exist?(File.join(@dir, "corrections"))
+    @session.instance_variable_set(:@asked, nil)
+    @session.instance_variable_set(:@replay, Object.new)
+    event("remark", text: "also include daisies", directed: true)
+    assert_empty @sent
+  end
+
+  def test_tool_requests_without_a_request_are_cancelled
+    @session.instance_variable_set(:@request, nil)
+    @session.send(:tool_request, { "placeholder" => JSON.generate(["look"]), "id" => "look" })
+    assert @sent.pop[:cancelled]
+  end
+
+  def test_a_tool_request_with_bad_arguments_is_cancelled
+    @session.send(:tool_request, { "placeholder" => "{", "id" => "bad" })
+    assert @sent.pop[:cancelled]
   end
 end

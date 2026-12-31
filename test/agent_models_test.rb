@@ -108,6 +108,13 @@ class AgentModelsTest < Minitest::Test
     assert_equal "sample/private", session.instance_variable_get(:@restricted)
   end
 
+  def test_route_for_refuses_an_empty_front
+    session = Wrangle::AgentSession.new
+    session.instance_variable_set(:@models, @rules)
+    error = assert_raises(Wrangle::DriverError) { session.send(:route_for, [], "") }
+    assert_includes error.message, "front app is unknown"
+  end
+
   def test_settings_fail_closed
     Dir.mktmpdir do |dir|
       path = File.join(dir, "voice.json")

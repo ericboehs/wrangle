@@ -18,7 +18,8 @@ export const SHARED_RULES =
   "Wrangle tips: when something needs regular upkeep (a timer, a pet or character that must be fed, a meter that drains, " +
   "a fire that spreads), check it every few actions, especially during long multi-step work, and tend to it before it runs out. " +
   "When something is time-critical (a countdown, a timer, something spreading, burning or being used up, a warning that work " +
-  "may be lost), handle it before anything else and in as few calls as you can. When one requirement has failed about five " +
+  "may be lost), handle it before anything else and in as few calls as you can: act straight from the latest list, without " +
+  "reading or deliberating first; a field the page keeps rewriting still takes a fill. When one requirement has failed about five " +
   "different tries, stop guessing: look up the general idea behind it before trying again.";
 
 // Pi may load this file once for each extension, so what the tools share stands outside it.

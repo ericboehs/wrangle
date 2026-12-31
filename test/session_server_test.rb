@@ -53,6 +53,21 @@ class SessionServerTest < Minitest::Test
     assert_equal 3, client.call("status")["value"]["actions_taken"]
   end
 
+  def test_steps_choose_one_of_several_options_of_the_same_menu
+    options = %w[Blue Green].map.with_index do |name, i|
+      { "id" => "s#{i}", "kind" => "select", "node" => 1, "role" => "combobox", "label" => "Colour → #{name}",
+        "value" => name, "current_value" => "Red" }
+    end
+    client = serving(extra_actions: options)
+    observed = client.call("observe").fetch("value")
+    ref = observed["actions"].find { _1["label"] == "Colour → Green" }.fetch("ref")
+
+    value = client.call("steps", steps: [{ ref: 1, text: "Rose" }, { ref: }], settle: 0).fetch("value")
+
+    assert_equal 2, value["completed"], value["stopped"]
+    assert_equal "Green", page_ops.reverse.find { _1["op"] == "act" }.dig("action", "value")
+  end
+
   def test_upload_result_is_reported_in_the_act_reply
     path = File.join(@tmpdir, "clip.mp4")
     File.binwrite(path, "data")

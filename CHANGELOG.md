@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+- In pi, Wrangle's tools take almost no room in a new chat: `tool_search` loads each when it is needed. Their safety rules
+  stand in each tool's description, and how-to rules come with its first answer.
+
+### Fixed
+- In Safari, choosing an option of a menu works in one `steps` call after another change to the page, and the list shows
+  what is chosen now. It stopped with “matches multiple actions”, or showed only the option itself.
+
 ## [0.12.0] - 2026-12-31
 
 ### Added

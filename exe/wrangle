@@ -1492,7 +1492,9 @@ module Wrangle
       shown = shown.select { |a| a["label"] =~ Regexp.new(options[:match], Regexp::IGNORECASE) } if options[:match]
       limit = options[:all] || options[:match] ? shown.size : 25
       shown.first(limit).each do |action|
-        value = action["value"] ? "  = #{action["value"][0, 30].inspect}" : ""
+        # For an option, what is chosen now: the option itself stands in the label.
+        held = action["kind"] == "select" ? action["current_value"] : action["value"]
+        value = held ? "  #{"now " if action["kind"] == "select"}= #{held[0, 30].inspect}" : ""
         puts format("  %3d  %-7s %-9s %s%s", action["ref"], action["kind"], action["role"],
                     clip_label(action["label"], 74), value)
       end

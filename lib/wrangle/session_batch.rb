@@ -30,7 +30,9 @@ module Wrangle
     def matching_action(target)
       key = target["node"] ? "node" : "label"
       matches = @page["actions"].select do |action|
-        action["kind"] == target["kind"] && action[key] == target[key]
+        # The options of one menu share its node, as do the keys of one field.
+        action["kind"] == target["kind"] && action[key] == target[key] &&
+          (!%w[select key].include?(target["kind"]) || %w[value key].all? { action[_1] == target[_1] })
       end
       raise ArgumentError, "#{label(target)} matches multiple actions" if matches.size > 1
 

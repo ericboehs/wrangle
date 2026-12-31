@@ -92,8 +92,8 @@ module Wrangle
     WHICH = /\A(?:the\s+)?(?<number>#{(SelectPhrase::NUMBERS.keys - ["only"]).join("|")}|[1-9]\d{0,2}(?:st|nd|rd|th))\s+
              (?<says>"[^"]+"|“[^”]+”)\z/ix
     # 'click "Edit" for "Rose"': the one of several that belongs to the card or row with those words.
-    NEAR = /\A(?:the\s+)?(?<says>"[^"]+"|“[^”]+”)\s+(?:button\s+|link\s+)?(?:for|next\s+to|beside|near|of|under|below|above|with|in)\s+
-            (?<near>"[^"]+"|“[^”]+”)\z/ix
+    NEAR = /\A(?:the\s+)?(?<says>"[^"]+"|“[^”]+”)\s+(?:button\s+|link\s+)?(?:for|next\s+to|beside|near|
+            of|under|below|above|with|in)\s+(?<near>"[^"]+"|“[^”]+”)\z/ix
     # A target told by what it is like or where it stands, which takes eyes: "the one with the M6 chip in the title",
     # "the second Add to cart", "the top result". Speech writes names with capitals, so "The Last Kingdom", "First
     # Name" and "The One Show" stay labels.
@@ -276,9 +276,9 @@ module Wrangle
       nil
     end
 
-    def placed(phrase)
-      [WindowWords.step(phrase)].compact.then { _1 if _1.any? } if @here && @mac
-    end
+    def placed(phrase) = @here && @mac ? [WindowWords.step(phrase)].compact.then { _1 if _1.any? } : nil
+
+    def mac_only? = @here && @mac
 
     # On this computer a scroll is a turn of the wheel over the window: Page Down does nothing until the page has the
     # keyboard, which a browser that has just opened often has not given it. A guest gets the key, which knows no
@@ -306,9 +306,7 @@ module Wrangle
       [{ "action" => "key", "key" => [*held, key].join("+"), "wait" => 0.2 }]
     end
 
-    def spoken_digit(word)
-      @here && @mac && DIGITS.key?(word) ? DIGITS[word].to_s : word
-    end
+    def spoken_digit(word) = @here && @mac && DIGITS.key?(word) ? DIGITS[word].to_s : word
 
     def modified(words)
       held = words.split.take_while { |word| MODIFIERS.key?(word) }
@@ -327,7 +325,7 @@ module Wrangle
       # Speech ends a sentence with a full stop; one inside quotes, or an ellipsis, belongs to the name.
       target = target.sub(/(?<!\.)\.\z/, "")
       which = target.match(WHICH) unless @here && @linux
-      near = target.match(NEAR) if @here && @mac && !which
+      near = target.match(NEAR) if mac_only? && !which
       label = unquote((which || near)&.[](:says) || target)
       return if label.empty?
 

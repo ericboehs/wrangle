@@ -273,10 +273,8 @@ module Wrangle
     end
 
     def clean_up(threads, traps, pipes)
-      if @pid
-        stop("Agent stopped")
-        Process.wait(@pid)
-      end
+      stop("Agent stopped") if @pid
+      Process.wait(@pid) if @pid
       end_steps
       [*threads, @terminal_reader].compact.each(&:kill)
       traps&.each { |sig, previous| Signal.trap(sig, previous) }

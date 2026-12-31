@@ -157,6 +157,22 @@ final class PressChoiceTests: XCTestCase {
         XCTAssertNil(world.read("Rose").tree.liveRow("Rose"))
     }
 
+    func testLiveWideButtonWithCombinedDescriptionAndExactInputLabel() async throws {
+        let item = Item("AXButton", ["Rose, Working, 3m", "Rose"], presses: true)
+        item.node.inputLabels = ["Rose"]
+        let other = Item("AXButton", ["Lily, Idle, 5m", "Lily"], in: at(10, 50), presses: true)
+        other.node.inputLabels = ["Lily"]
+        let world = World([Item("AXGroup", in: at(10, 10, 200, 200), holds: [item, other])])
+        XCTAssertNotNil(world.read("Rose").tree.liveRow("Rose"))
+        world.meanwhile = { item.node.value = "Sample 19" }
+        _ = try await press(world)
+        XCTAssertEqual(world.presses, 1)
+        XCTAssertTrue(world.pressed.first === item)
+        other.node.names = ["Rose, Working, 3m", "Rose"]
+        other.node.inputLabels = ["Rose"]
+        XCTAssertNil(world.read("Rose").tree.liveRow("Rose"))
+    }
+
     func testLiveButtonHasOneExactTitleAmongLongerNames() async throws {
         let item = Item("AXButton", ["Rose"], presses: true)
         let other = Item("AXButton", ["Rose garden"], in: at(10, 50), presses: true)

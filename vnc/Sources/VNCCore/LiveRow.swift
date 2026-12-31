@@ -2,11 +2,14 @@ import Foundation
 
 extension NamedNode {
     public func liveTitle(_ query: String, refused: NSRegularExpression?) -> Bool {
-        let labels = FocusGuard.nonBlank(names)
+        let titles = valueIsName && names.last == value ? Array(names.dropLast()) : names
+        let labels = FocusGuard.nonBlank(titles)
+        let exact = FocusGuard.nonBlank(inputLabels)
+        let wanted = exact.isEmpty ? labels : exact
         return (role == "AXButton" || role == "AXGenericElement" || (role == "AXStaticText" && scrollsByPage))
-            && enabled && presses && !hidden && !labels.isEmpty
-            && labels.allSatisfy { VNCSays.normalize($0) == VNCSays.normalize(query) }
-            && LookOnce.harmless(labels + [value, help, query], address: nil, refused: refused)
+            && enabled && presses && !hidden && !wanted.isEmpty
+            && wanted.allSatisfy { VNCSays.normalize($0) == VNCSays.normalize(query) }
+            && LookOnce.harmless(labels + exact + [value, help, query], address: nil, refused: refused)
     }
 }
 

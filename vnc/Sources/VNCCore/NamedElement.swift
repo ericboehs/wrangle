@@ -12,6 +12,10 @@ public struct NamedNode: Equatable, Sendable {
     public var names: [String]
     /// Any other value it has: read out, so judged, but no name. Never a field's, which is the user's own text.
     public var value: String
+    /// True when the reader also copied `value` into the last name, for roles where the value is shown.
+    public var valueIsName = false
+    /// Exact names the element accepts as input, when its spoken description adds status or a preview.
+    public var inputLabels: [String] = []
     public var help: String
     public var frame: CGRect
     public var hidden: Bool

@@ -101,7 +101,7 @@ class AgentCommandTest < Minitest::Test
   def test_protocol_draws_what_the_tool_placed
     locates_two_texts
     fake(<<~'RUBY')
-      File.write(__FILE__ + '.args', JSON.generate([ARGV, ENV['WRANGLE_AGENT_DRAWS']]))
+      File.write(__FILE__ + '.args', JSON.generate([ARGV.map { _1.dup.force_encoding('UTF-8') }, ENV['WRANGLE_AGENT_DRAWS']]))
       $stdin.gets
       puts JSON.generate(type: 'tool_execution_start', toolName: 'draw', args: {marks: []})
       # A file of pi's own is no drawing.
@@ -332,6 +332,19 @@ class AgentCommandTest < Minitest::Test
     assert_includes log[8]["message"], "no, the second one"
     assert_equal ["hold", false], log[9]
     assert_equal [0, true, nil], log[10]
+  end
+
+  def test_a_yes_that_comes_as_the_time_runs_out_is_too_late
+    { 0 => [nil, false], 30 => ["abc", true] }.each do |wait, (approved, confirmed)|
+      command, sent = bare_command(wait:)
+      run = command.instance_variable_get(:@run)
+      run.ask(from: 0, question: "q", detail: "d", digest: "abc")
+      capture_io do
+        command.send(:ui_request, { "id" => "x1", "method" => "confirm" })
+        command.send(:answered, 1, true)
+      end
+      assert_equal [approved, confirmed], [run.instance_variable_get(:@approved), sent.last[:confirmed]]
+    end
   end
 
   def test_an_unanswered_question_is_a_no_and_its_wait_does_not_count

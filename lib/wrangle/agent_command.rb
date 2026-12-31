@@ -405,6 +405,7 @@ module Wrangle
         data["method"] == "confirm" && pending && @asks && !@asked && !@held
 
       @asked = { id: (@asks_made = @asks_made.to_i + 1), pi: data["id"], digest: pending["digest"] }
+      @asked[:until] = clock + @wait
       Thread.new(@asked[:id]) { |id| sleep @wait and @queue << [:timeout, id] }
       put_question(pending["question"], pending["detail"])
     end
@@ -432,6 +433,8 @@ module Wrangle
 
       return answer_prepared(yes) if @asked[:tell]
 
+      # One that comes as the time runs out is too late, whichever of the two is read first.
+      yes &&= clock < @asked[:until] if @asked[:until]
       @run.no! unless yes
       @run.approved = yes ? @asked[:digest] : nil
       to_pi(type: "extension_ui_response", id: @asked[:pi], confirmed: yes)

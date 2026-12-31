@@ -26,12 +26,15 @@ public struct VNCBatchStep: Equatable, Sendable {
     public var expect: String?
     /// Which of several places that say a click's words, as `VNCSays.places` counts them; -1 is the last.
     public var number: Int?
+    /// Words of the card or row whose control a click means, when several say the same.
+    public var near: String?
 
-    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil) {
+    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil, near: String? = nil) {
         self.action = action
         self.wait = wait
         self.expect = expect
         self.number = number
+        self.near = near
     }
 
     /// Every ref this step would act on, in the order it would use them.
@@ -97,7 +100,7 @@ public enum VNCBatch {
         var allowed: Set<String>
         switch actionName {
         case "click":
-            allowed = ["action", "ref", "x", "y", "says", "button", "count", "number", "wait"]
+            allowed = ["action", "ref", "x", "y", "says", "button", "count", "number", "near", "wait"]
         case "type":
             allowed = ["action", "text", "wait"]
         case "key":
@@ -185,7 +188,14 @@ public enum VNCBatch {
                 throw VNCUsageError("step \(number): number goes with says, from 1, or -1 for the last")
             }
         }
-        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which)
+        let near = try optionalString(fields["near"], "near", step: number)
+        if let near {
+            guard which == nil, !near.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  case .click(.says, _, _) = action else {
+                throw VNCUsageError("step \(number): near goes with says, without a number")
+            }
+        }
+        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which, near: near)
     }
 
     /// Parses a ref, an x/y pair or a says text; `required` is true for actions that always need
@@ -395,7 +405,8 @@ public enum VNCBatchReport {
         switch step.action {
         case .click(let target, _, _):
             let which = step.number.map { $0 == -1 ? "the last " : "#\($0) " } ?? ""
-            return "click \(which)\(label(target, state: state))"
+            let card = step.near.map { " for \(quotedText($0))" } ?? ""
+            return "click \(which)\(label(target, state: state))\(card)"
         case .type(let text, _):
             return "type \(quoted(shorten(text)))"
         case .key(let combo, _):

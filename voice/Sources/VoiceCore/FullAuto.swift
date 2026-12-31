@@ -20,10 +20,14 @@ public struct FullAuto: Equatable, Sendable {
         switch words {
         case "full auto", "full auto on", "turn on full auto", "turn full auto on", "start full auto", "use full auto",
              "go full auto", "stop asking me", "stop asking me for permission", "don t ask me anymore": return true
-        case "full auto off", "turn off full auto", "turn full auto off", "stop full auto", "end full auto",
-             "no full auto", "ask me again", "start asking me again": return false
-        default: return nil
+        case "ask me again", "start asking me again": return false
+        // Off must never fail over a misheard word: "off" is often written "of".
+        default: return ends(words) ? false : nil
         }
+    }
+
+    private static func ends(_ words: String) -> Bool {
+        words.wholeMatch(of: /(?:(?:ok|okay|now|and) )?(?:(?:turn (?:off|of)|switch (?:off|of)|stop|end|exit|quit|disable|leave|no) (?:the )?(?:full|fool) ?auto|(?:turn |switch )?(?:the )?(?:full|fool) ?auto (?:off|of|stop|over))(?: now)?/) != nil
     }
 
     /// Forgetting everything saved, and saving a card he is to read first, are about Wrangle itself, not a step of a task.

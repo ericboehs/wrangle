@@ -362,6 +362,18 @@ extension ThisMac {
         guard let step = steps.first, case .click(.says(let query), _, _) = step.action else {
             return try await run(steps, first: first, previous: previous)
         }
+        if let near = step.near {
+            guard let number = try await partnerNumber(of: query, near: near, step: step, first: first) else { return false }
+            var steps = steps
+            steps[0].near = nil
+            steps[0].number = number
+            partner = (query, near)
+            defer { partner = nil }
+            // The steps after it are looked for anew, as after any click.
+            guard try await run([steps[0]], first: first, previous: previous) else { return false }
+            partner = nil
+            return steps.count == 1 ? true : try await carryOut(Array(steps.dropFirst()), first: first + 1, later: later)
+        }
         ThisMac.startStep()
         if let misheard { return try await pressMisheard(misheard, step, number: first) }
         if pressing, let risk = rowRisk, steps.count == 1, later.isEmpty, previous == nil, step.expect == nil,

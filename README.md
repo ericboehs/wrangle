@@ -627,6 +627,9 @@ to say “stop” than with the mouse; risky words still ask first. An app is ta
 differently for accessibility than on the screen gets it pressed by that name. `WRANGLE_DIRECT_PRESS=0`, or
 `wrangle voice --mouse`, makes every click go by the mouse, and reads the whole screen for each.
 
+**One of several alike.** `click "Edit" for "Blue Lamp"` clicks the Edit button of the card or row with those words. When
+that is not clear, nothing is clicked and the reply lists each place with the text close to it.
+
 **Look once and click.** For a single harmless named mouse click, including the voice agent’s, Wrangle can use the
 picture it just read without waiting for hover or reading it again. It checks the front window, pointer, menus and
 lock state and tries a short accessibility hit at the destination. If the hit times out, only a picture less than

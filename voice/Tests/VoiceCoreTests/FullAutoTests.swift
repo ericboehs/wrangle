@@ -16,8 +16,8 @@ private func agent() -> Session {
 
 @Test func onlyTheWholeSentenceSwitchesFullAuto() {
     for text in ["Full auto on.", "Turn on full auto mode, please", "Full auto", "Stop asking me"] { #expect(FullAuto.command(text) == true) }
-    for text in ["Full auto off", "Turn off full auto.", "Ask me again"] { #expect(FullAuto.command(text) == false) }
-    for text in ["Open the full auto page", "She said full auto on", "Search for full auto", "Stop", "Yes", "Auto", "Don't turn on full auto"] {
+    for text in ["Full auto off", "Turn off full auto.", "Ask me again", "Full auto of.", "Fullauto off", "Okay, stop full auto now", "Turn of full auto", "Disable full auto mode"] { #expect(FullAuto.command(text) == false) }
+    for text in ["Open the full auto page", "She said full auto on", "Search for full auto", "Stop", "Yes", "Auto", "Don't turn on full auto", "Search for full auto off", "Full auto office"] {
         #expect(FullAuto.command(text) == nil)
     }
 }

@@ -248,6 +248,14 @@ class InstantTest < Minitest::Test
     assert_equal [["click", "the second result"]], linux('click "the second result"')
   end
 
+  def test_a_card_picks_one_of_several_that_say_the_same
+    near = ->(text) { Wrangle::Instant.new(here: true).steps(text).first.values_at("says", "near", "number") }
+    assert_equal ["Edit", "Blue Lamp", nil], near.call('click "Edit" for "Blue Lamp"')
+    assert_equal ["Edit", "Tea and more", nil], near.call('click the "Edit" button next to "Tea and more"')
+    assert_equal ["Edit", nil, 5], near.call('click the fifth "Edit"')
+    assert_equal ["Edit for Blue Lamp", nil, nil], near.call("click Edit for Blue Lamp")
+  end
+
   def test_a_number_picks_one_of_several_that_say_the_same
     { "the second" => 2, "first" => 1, "the last" => -1, "the 12th" => 12 }.each do |which, number|
       assert_equal [["click", "Add to cart", number]], linux(%(click #{which} "Add to cart"))

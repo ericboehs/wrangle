@@ -124,7 +124,7 @@ module Wrangle
       if step.keys.intersect?(POSITION)
         raise Invalid, "Step #{number} clicks by position on the page, which can change."
       end
-      raise Invalid, "Step #{number} counts places on the page, which can change." if step["number"]
+      raise Invalid, "Step #{number} counts places on the page, which can change." if step["number"] || step["near"]
 
       return unless step["button"] == "right"
 
@@ -361,7 +361,7 @@ module Wrangle
 
         number = index + 1
         raise Invalid, "Step #{number} clicks by position on the page, which can change." if entry["_position"]
-        raise Invalid, "Step #{number} counts places on the page, which can change." if entry["step"]["number"]
+        raise Invalid, "Step #{number} counts places on the page, which can change." if entry["step"]["number"] || entry["step"]["near"]
         next unless entry["step"]["button"] == "right"
 
         following = kept[index + 1]&.fetch("step", nil)

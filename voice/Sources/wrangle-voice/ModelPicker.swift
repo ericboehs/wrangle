@@ -51,13 +51,13 @@ struct ModelList: Decodable {
     }
 
     func command(_ text: String) -> ModelChoice? {
-        let sentence = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).lowercased()
-        if sentence == "use the automatic model" { return .automatic }
-        let matches = choices.filter {
-            let name = $0.name.lowercased()
-            return sentence == "use \(name)" || sentence == "switch to \(name)" || sentence == "switch to \(name) model"
-        }
+        // A name may be heard as one word or two.
+        func joined(_ words: String) -> String { Heard.words(words).replacing(" ", with: "") }
+        let words = Heard.words(text)
+        if words == "use the automatic model" || words == "use automatic" { return .automatic }
+        guard let said = words.wholeMatch(of: /(?:use|switch to) (.+?)(?: model)?/) else { return nil }
+        let name = joined(String(said.1))
+        let matches = choices.filter { joined($0.name) == name || joined($0.name) == name + "model" }
         return matches.count == 1 ? .pick(matches[0].model) : nil
     }
 }

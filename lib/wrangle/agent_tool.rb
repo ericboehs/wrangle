@@ -355,9 +355,10 @@ module Wrangle
     end
 
     def how_to_choose(step)
-      puts "Nothing was clicked. If several places say it, give the number listed: click the second " \
-           "#{%("#{step["says"]}")} (or first, third, 4th, last). If none does, click fewer of its words, " \
-           "exactly as the picture shows them."
+      says = %("#{step["says"]}")
+      puts "Nothing was clicked. If several places say it, name the card or row: click #{says} for \"its own words\". " \
+           "Only when no words tell them apart, give the number listed: click the second #{says} (or first, third, 4th, " \
+           "last). If none does, click fewer of its words, exactly as the picture shows them."
     end
 
     # A question and its yes last for one call only: whatever happens, both are gone afterwards.

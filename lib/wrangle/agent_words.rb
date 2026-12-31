@@ -23,7 +23,8 @@ module Wrangle
 
     def click_words(step)
       verb = { "right" => "Right-click" }.fetch(step["button"]) { step["count"].to_i > 1 ? "Double-click" : "Click" }
-      "#{verb} “#{step["says"]}”#{SelectPhrase.which(step["number"])}"
+      card = " for “#{step["near"]}”" if step["near"]
+      "#{verb} “#{step["says"]}”#{card}#{SelectPhrase.which(step["number"])}"
     end
 
     def key_words(combo)

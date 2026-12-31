@@ -91,6 +91,9 @@ module Wrangle
     # 'click the second "Add to cart"': one of several places that say it, counted from the top.
     WHICH = /\A(?:the\s+)?(?<number>#{(SelectPhrase::NUMBERS.keys - ["only"]).join("|")}|[1-9]\d{0,2}(?:st|nd|rd|th))\s+
              (?<says>"[^"]+"|“[^”]+”)\z/ix
+    # 'click "Edit" for "Rose"': the one of several that belongs to the card or row with those words.
+    NEAR = /\A(?:the\s+)?(?<says>"[^"]+"|“[^”]+”)\s+(?:button\s+|link\s+)?(?:for|next\s+to|beside|near|of|under|below|above|with|in)\s+
+            (?<near>"[^"]+"|“[^”]+”)\z/ix
     # A target told by what it is like or where it stands, which takes eyes: "the one with the M6 chip in the title",
     # "the second Add to cart", "the top result". Speech writes names with capitals, so "The Last Kingdom", "First
     # Name" and "The One Show" stay labels.
@@ -324,12 +327,13 @@ module Wrangle
       # Speech ends a sentence with a full stop; one inside quotes, or an ellipsis, belongs to the name.
       target = target.sub(/(?<!\.)\.\z/, "")
       which = target.match(WHICH) unless @here && @linux
-      label = unquote(which ? which[:says] : target)
+      near = target.match(NEAR) if @here && @mac && !which
+      label = unquote((which || near)&.[](:says) || target)
       return if label.empty?
 
-      describes!(target) unless which
+      describes!(target) unless which || near
       { "action" => "click", "says" => label, "number" => (SelectPhrase.number(which[:number]) if which),
-        **CLICKS.fetch(verb.downcase), "wait" => 0.2 }.compact.then { [_1] }
+        "near" => (unquote(near[:near]) if near), **CLICKS.fetch(verb.downcase), "wait" => 0.2 }.compact.then { [_1] }
     end
 
     def describes!(target)

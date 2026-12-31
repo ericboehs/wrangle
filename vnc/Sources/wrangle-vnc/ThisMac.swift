@@ -59,8 +59,8 @@ enum ThisMac {
     private static var onScreen: [OCRLine] = []
     static var expected: pid_t = 0
     /// Where the last picture came from: pixels per point, and the display's top-left corner in points.
-    private static var scale = 2.0
-    private static var origin = CGPoint.zero
+    static var scale = 2.0
+    static var origin = CGPoint.zero
     private static var displaySize = CGSize.zero
     /// Kept here because the capture configuration does not hold on to its colour.
     private static let grey = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
@@ -1023,7 +1023,7 @@ enum ThisMac {
         return nil
     }
 
-    private static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
+    static func read(_ frame: Framebuffer) async throws -> [OCRLine] {
         let lines = try await readLines(frame)
         guard let rowQuery, picturedMenus.isEmpty, SystemDialogs.shown == nil else { return lines }
         let pairs = VNCSays.adjacent(rowQuery, in: lines) { left, right in
@@ -1764,7 +1764,7 @@ enum ThisMac {
     private static var woken: Set<pid_t> = []
 
     /// Chromium and Electron build their accessibility tree only when asked.
-    private static func wake(_ app: AXUIElement) {
+    static func wake(_ app: AXUIElement) {
         guard !woken.contains(expected) else { return }
         woken.insert(expected)
         AccessibilityWake.wake { name in
@@ -2005,6 +2005,7 @@ enum ThisMac {
         case .click:
             guard let target else { break }
             let point = CGPoint(x: origin.x + Double(target.x) / scale, y: origin.y + Double(target.y) / scale)
+            try checkPartner(at: point)
             if case .click(.says(let words), _, _) = step.action, close == nil, SystemDialogs.root == nil,
                 picturedMenus.isEmpty, Browsers.isKnown(NSRunningApplication(processIdentifier: expected)?.bundleIdentifier) {
                 ordinaryPage = try NamedElements.checkPage(words, at: point, in: AXUIElementCreateApplication(expected),
@@ -2657,7 +2658,7 @@ enum ThisMac {
         while !pointer.ready, Date() < deadline { try? await pause(0.02) }
     }
 
-    private static let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
+    static let changed = VNCTransportError("what is under the pointer changed; nothing was clicked")
 
     /// An agent may use the row's default action only at the point already approved by every
     /// ordinary input check. No relocation, prepared approval or inherited answer here.

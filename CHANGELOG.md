@@ -136,6 +136,7 @@
   Modal page dialogs restrict named clicks to dialogs, but a cookie banner need not block the page.
 - The Mac agent reads an open menu separately from the document behind it, so it can find short items like
   Delete in Notes even when the app reports no focused window. The item still needs a matching screen and menu name.
+- The Mac tool builds with older Swift compilers again.
 - When Safari's helper stops, the error always says why. The reason could be missing on a busy computer.
 - Changing the system clock no longer changes how long Wrangle waits for the screen to settle or a click to take effect.
 - A mouse click by accessibility name also checks what is drawn on the control, before and after the mouse arrives.

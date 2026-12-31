@@ -5,13 +5,15 @@ require "open3"
 require "timeout"
 
 class AgentSessionTest < Minitest::Test
+  include AsMac
+
   SAID = "step 1 click STOPPED: 2 places say that\n  1. \"Private\" at 1,2 3x4\nNothing was clicked."
   FAILED = JSON.generate(type: "tool_execution_end", toolName: "act", isError: true,
                          result: { content: [{ type: "text", text: SAID }] })
 
   def setup
     super
-    skip "macOS only" unless Wrangle::VoiceCommand.mac?
+    as_mac!
     @dir = Dir.mktmpdir
     @fake = File.join(@dir, "fake pi")
     # A stand-in for the Mac tool, which only names the app in front: nothing here touches the Mac.

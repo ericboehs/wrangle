@@ -639,7 +639,7 @@ enum ThisMac {
             // A minimized window is not the focused one: the app may have others, and Finder has its desktop.
             let minimized = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? [])
                 .filter { attribute($0, kAXMinimizedAttribute) as? Bool == true }
-            let placed = focused.map { frames[key(of: $0, in: program)] != nil } ?? false
+            let placed = focused.map { frames[Self.key(of: $0, in: program)] != nil } ?? false
             if let index = WindowFrames.toBringBack(minimized.map(frame(of:)), lastAway: frames[away], placed: placed) {
                 guard AXUIElementSetAttributeValue(minimized[index], kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
                 else { throw VNCTransportError("\(owner) would not bring its window back") }
@@ -649,7 +649,7 @@ enum ThisMac {
             }
         }
         guard let window = focused else { throw VNCTransportError("\(owner) has no window to move") }
-        let key = key(of: window, in: program)
+        let key = Self.key(of: window, in: program)
         func record(_ before: CGRect?, _ after: CGRect?, special: String? = nil) throws {
             guard remember, let before, let after, key != program, let number = key.split(separator: " ").last.flatMap({ Int($0) }) else { return }
             undo.moves.append(.init(pid: expected, number: number, before: before, after: after, special: special))
@@ -2431,7 +2431,7 @@ enum ThisMac {
         terminations = [SIGTERM, SIGINT].map { number in
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { MainActor.assumeIsolated { letGo(number) } }
+            source.setEventHandler { MainActor.assumeIsolated { () -> Void in letGo(number) } }
             source.resume()
             return source
         }

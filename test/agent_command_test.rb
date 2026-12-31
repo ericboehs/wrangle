@@ -5,9 +5,11 @@ require "open3"
 require "timeout"
 
 class AgentCommandTest < Minitest::Test
+  include AsMac
+
   def setup
     super
-    skip "macOS only" unless Wrangle::VoiceCommand.mac?
+    as_mac!
     @dir = Dir.mktmpdir
     @fake = File.join(@dir, "fake pi")
     # A stand-in for the Mac tool, which names the app in front and says each step went well: nothing here touches the

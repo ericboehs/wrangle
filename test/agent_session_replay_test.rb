@@ -5,9 +5,11 @@ require "open3"
 require "timeout"
 
 class AgentSessionReplayTest < Minitest::Test
+  include AsMac
+
   def setup
     super
-    skip "macOS only" unless Wrangle::VoiceCommand.mac?
+    as_mac!
     @dir = Dir.mktmpdir
     home = File.join(@dir, "home")
     @tool = Wrangle::VncTool.binary_path(cache: File.join(home, "bin"))

@@ -12,16 +12,18 @@
 # file instead of the standard library's, return false because it is already loading, and leave the
 # constant undefined.
 require "coverage"
+require "fileutils"
+require "tmpdir"
 
 Coverage.start(lines: true, branches: true)
+# Where the programs that tests start leave theirs (in_child.rb).
+ENV["WRANGLE_TEST_COVERAGE"] = Dir.mktmpdir("wrangle-coverage")
 
 module CoverageReport
   ROOT = File.expand_path("..", __dir__)
   # exe/wrangle is exercised by running it, in a subprocess, which is the only honest way to test a
-  # command-line tool's exit codes. That coverage lands in another process and cannot be seen here.
+  # command-line tool's exit codes. What the library did there is added; exe/wrangle itself is not reported.
   TARGET = "lib/"
-  # What only runs on a Mac: its tests skip elsewhere, so there it says nothing about them.
-  MAC_ONLY = %w[agent_command.rb agent_session.rb].map { File.join(ROOT, "lib/wrangle", _1) }.freeze
 
   # A line with no code on it is not a line anyone can miss.
   def self.lines(result)
@@ -48,12 +50,31 @@ module CoverageReport
 
   def self.report
     files = Coverage.result.select { |file, _| file.start_with?(File.join(ROOT, TARGET)) }
-    files = files.except(*MAC_ONLY) unless RbConfig::CONFIG["host_os"].include?("darwin")
+    children.each { |child| add(files, child) }
     return if files.empty?
 
     rows = files.map { |file, result| row(file, result) }.sort_by { |r| [r[:line_pct], r[:branch_pct]] }
     print_table(rows)
     totals(rows)
+  end
+
+  def self.children
+    dir = ENV.fetch("WRANGLE_TEST_COVERAGE")
+    # Written by our own test programs, into a folder only this user can open.
+    Dir.children(dir).map { |name| Marshal.load(File.binread(File.join(dir, name))) } # rubocop:disable Security/MarshalLoad
+  ensure
+    FileUtils.rm_rf(dir)
+  end
+
+  # The same file read by the same Ruby has the same lines and the same branches.
+  def self.add(files, child)
+    child.each do |file, more|
+      result = files[file] or next
+      result[:lines] = result[:lines].zip(more[:lines]).map { |here, there| here && (here + there.to_i) }
+      result[:branches].each do |branch, arms|
+        arms.each_key { |arm| arms[arm] += more[:branches].dig(branch, arm).to_i }
+      end
+    end
   end
 
   def self.row(file, result)

@@ -33,6 +33,27 @@ def needs_swift
   skip "needs Apple's Swift" unless File.executable?("/usr/bin/swift")
 end
 
+# The programs that tests start load this too.
+ENV["RUBYOPT"] = [ENV.fetch("RUBYOPT", nil), "-r#{File.expand_path("in_child.rb", __dir__)}"].compact.join(" ")
+
+# For tests with a stand-in for every Mac program they would start: the code under them asks only here whether it runs
+# on a Mac. Not for test classes that run in parallel.
+module AsMac
+  def as_mac!
+    ENV["WRANGLE_TEST_AS_MAC"] = "1"
+    @mac_was = Wrangle::VoiceCommand.method(:mac?).unbind
+    Wrangle::VoiceCommand.define_singleton_method(:mac?) { true }
+  end
+
+  def teardown
+    super
+    return unless @mac_was
+
+    ENV.delete("WRANGLE_TEST_AS_MAC")
+    Wrangle::VoiceCommand.define_singleton_method(:mac?, @mac_was)
+  end
+end
+
 # No test may reach the network. The session server builds a Jev client from the environment when it
 # is not given one, so a test that forgets to pass a fake quietly spends real money against the real
 # endpoint — which is exactly how this was found. Unsetting the keys turns that mistake into a

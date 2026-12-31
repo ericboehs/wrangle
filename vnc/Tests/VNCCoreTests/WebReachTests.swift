@@ -12,9 +12,8 @@ final class WebReachTests: XCTestCase {
 
     func page(_ items: [NamedNode], limit: Int = 100) -> NamedTree {
         let nodes = [NamedNode(role: "AXScrollArea", frame: view), NamedNode(role: "AXWebArea", frame: view)] + items
-        return NamedTree.walk([0], display: view, limit: limit, expired: { false }) { i in
-            (nodes[i], i == 0 ? [1] : i == 1 ? Array(2..<nodes.count) : [])
-        }.tree
+        let children: [[Int]] = [[1], Array(2..<nodes.count)] + items.map { _ in [] }
+        return NamedTree.walk([0], display: view, limit: limit, expired: { false }) { i in (nodes[i], children[i]) }.tree
     }
 
     func find(_ tree: NamedTree, loaded: Bool = true, collapsed: Bool = false) -> NamedTarget? {

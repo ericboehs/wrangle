@@ -362,7 +362,7 @@ class AgentTerminalTest < Minitest::Test
     assert_equal "it changes branches", Wrangle::ShellLine.reason("git branch topic")
     assert_equal "it may install or change something", Wrangle::ShellLine.reason("apt purge notes")
     assert_equal "it may install or change something", Wrangle::ShellLine.reason("dnf clean all")
-    assert_equal "it forces a change", Wrangle::ShellLine.reason("git switch -f main")
+    assert_equal "Wrangle doesn't know what -f does there", Wrangle::ShellLine.reason("git switch -f main")
     assert Wrangle::ShellLine.ordinary?("git remote -v")
     assert_equal "Wrangle doesn't know what -X does there", Wrangle::ShellLine.reason("gh pr list -X POST")
     assert_equal "it may install or change something", Wrangle::ShellLine.reason("npm exec foo")

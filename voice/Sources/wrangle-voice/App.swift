@@ -1126,6 +1126,8 @@ final class App: NSObject {
               let url = EarlyOpen.installed(destination.app), let id = Bundle(url: url)?.bundleIdentifier,
               ScreenNames.maySearch(destination.app, file: url.deletingPathExtension().lastPathComponent, bundle: id, rules: rules),
               let original = front.localizedName else { return false }
+        // "Go to" a site named to a browser is an address, not something on its page.
+        if rules.browsers.contains(id.lowercased()), rules.sites[Heard.words(destination.row)] != nil { return false }
         let opening = "open \(destination.app)"
         let (batch, status) = try await invoke(preview(opening, original))
         guard status == 0 else { return false }

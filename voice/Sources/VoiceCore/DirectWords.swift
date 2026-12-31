@@ -1,0 +1,39 @@
+import Foundation
+
+public enum DirectWords {
+    public static func otherWindow(_ text: String, app: String) -> Bool {
+        let words = Heard.words(text)
+        guard let match = words.wholeMatch(of: /(?:switch to )?(?:the )?(?:next|other) (?:(.+) )?window/) else { return false }
+        return match.1.map { String($0) == Heard.words(app) } ?? true
+    }
+
+    public static func pointer(_ text: String) -> String? {
+        guard let match = Heard.words(text).wholeMatch(of: /move (?:the )?(?:mouse|pointer|cursor) to (?:the )?(menu bar|top|bottom|left|right|middle|center|corner|(?:top|bottom) (?:left|right)(?: corner)?)/) else { return nil }
+        return String(match.1)
+    }
+
+    public static func destination(_ text: String) -> (app: String, row: String)? {
+        guard let match = clean(text).wholeMatch(of: /(?i)open ([\p{L}\p{N}][\p{L}\p{N} _-]{0,40}?)(?:,? and |, )go to ([\p{L}\p{N}][\p{L}\p{N} _’-]{0,79})/),
+              !Heard.words(text).contains(/\b(?:no|not|instead|but|actually|or|stop|cancel|wait|then|don t)\b/),
+              !match.1.contains(/(?i)\band\b/), !match.2.contains(/(?i)\band\b/) else { return nil }
+        return (String(match.1), String(match.2))
+    }
+
+    public static func row(_ row: String, in names: [String]) -> String? {
+        let short = row.replacing(/(?i) (?:tab|chat|window)$/, with: "")
+        let choices = [row, row.replacing(/(?i)^the\s/, with: ""), short, short.replacing(/(?i)^the\s/, with: "")]
+        for choice in choices {
+            let found = names.filter { $0.caseInsensitiveCompare(choice) == .orderedSame }
+            if !found.isEmpty { return found.count == 1 ? found[0] : nil }
+        }
+        return nil
+    }
+}
+
+extension Plan {
+    var lastScroll: String? {
+        guard let steps = try? JSONDecoder().decode([Step].self, from: Data(batch.utf8)),
+              let step = steps.last, step.action == "wheel", let direction = step.to, ["up", "down"].contains(direction) else { return nil }
+        return step.words.lowercased()
+    }
+}

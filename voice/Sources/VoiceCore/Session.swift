@@ -133,6 +133,26 @@ public struct Session: Equatable, Sendable {
     private var agentHeld = false
     private var following = 0
     private var switched = false
+    private var scroll: String?
+    private var scrollBundle = ""
+    private var scrollUntil = ContinuousClock.Instant.now
+    private var nameUntil: ContinuousClock.Instant?
+
+    public mutating func scrolled(_ plan: Plan, bundle: String) {
+        scroll = plan.lastScroll
+        scrollBundle = bundle
+        scrollUntil = .now + .seconds(10)
+    }
+
+    private func repeatedScroll(_ words: String, bundle: String, now: ContinuousClock.Instant) -> String? {
+        guard let scroll, now < scrollUntil, scrollBundle == bundle else { return nil }
+        let direction = scroll.hasPrefix("scroll up") ? "up" : "down"
+        switch words {
+        case "more", "some more", "scroll some more", "keep scrolling", "scroll \(direction) some more": return scroll
+        case "a bit more": return "scroll \(direction) a little"
+        default: return nil
+        }
+    }
     private(set) var lastHeard = ContinuousClock.now
 
     public init(echoFree: Bool = false) { self.echoFree = echoFree }
@@ -227,7 +247,15 @@ public struct Session: Equatable, Sendable {
         device.received(reply, for: sentence, agent: agentInvolved)
         // Not an answer, queued work or a correction. Release only the hold for this speech.
         if let reply, request == nil { return sync() + [.device(reply)] }
-        let text = clean(request ?? sentence.text)
+        var text = clean(request ?? sentence.text)
+        let suffix = nameUntil.map { now < $0 } == true && ["tab", "chat", "window"].contains(words)
+        nameUntil = words.contains(/\bgo to .+$/) ? now + .seconds(5) : nil
+        if suffix, !asked, phase == .working(.agent) || phase == .working(.local) { return sync() }
+        if phase == .listening, !asked,
+           let repeatText = repeatedScroll(words, bundle: sentence.route.origins.last?.bundle ?? "", now: now) {
+            text = repeatText
+        }
+        scroll = nil
         switch phase {
         case .idle: return []
         case let .question(ask, shown, until, work):
@@ -262,7 +290,7 @@ public struct Session: Equatable, Sendable {
             // Nothing should be running; if an agent is after all, it stops.
             if Session.isStop(words) { return [.stopAction] }
             // A stray word is more likely noise than a request, unless the agent just asked something.
-            guard !text.isEmpty, !Session.isWait(words), asked || Session.request(words) else { return [] }
+            guard !text.isEmpty, !Session.isWait(words), asked || Session.request(Heard.words(text)) else { return [] }
             return [act(text, answering: asked)]
         }
     }
@@ -496,7 +524,7 @@ public struct Session: Equatable, Sendable {
     }
 
     /// Whole requests of one word; any other single word is more likely noise.
-    static let single: Set<String> = ["copy", "cut", "paste", "maximize", "minimize", "play", "pause", "rewind", "mute", "unmute"]
+    static let single: Set<String> = ["refresh", "reload", "copy", "cut", "paste", "maximize", "minimize", "play", "pause", "rewind", "mute", "unmute"]
 
     /// Two words or more, or one of `single`, and not a leftover yes or a "hold on".
     private static func request(_ words: String) -> Bool {
@@ -505,7 +533,8 @@ public struct Session: Equatable, Sendable {
 
     /// "Stop" (or "cancel"), alone or with the small words people put around it, never "stop the music".
     public static func isStop(_ words: String) -> Bool {
-        words.wholeMatch(of: /(?:(?:no|wait|please|ok|okay|oh|hey|now|just|alright|all right|so|yeah|um|uh) )*(?:stop|cancel)(?: (?:stop|cancel|now|it|that|this|please|right now))*/) != nil
+        ["enough", "halt", "hold up", "scratch that", "ignore that"].contains(words) ||
+            words.wholeMatch(of: /(?:(?:no|wait|please|ok|okay|oh|hey|now|just|alright|all right|so|yeah|um|uh) )*(?:stop|cancel)(?: (?:stop|cancel|now|it|that|this|please|right now))*/) != nil
     }
 
     /// While something runs, a short sentence with "stop" in it is a stop ("stop typing", "I said stop"): stopping

@@ -52,6 +52,7 @@ module Wrangle
 
     # A step, or nil when it is not a scroll or its amount is not one of these. phrase: lower case.
     def step(phrase)
+      return wheel("down") if phrase.match?(/\Ascroll the (?:tab|page|window)\z/)
       if (found = phrase.match(ENDS))
         return wheel(found[:end] == "top" ? "top" : "bottom")
       end

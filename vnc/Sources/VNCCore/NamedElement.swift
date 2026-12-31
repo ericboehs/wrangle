@@ -140,8 +140,10 @@ public struct NamedTree: Sendable {
     struct Said {
         let words: [String]
         let whole: String
+        let folded: [String]?
         init(_ text: String) {
             words = NamedTree.words(text)
+            folded = LabelNumbers.possible(words) ? LabelNumbers.fold(words).tokens : nil
             whole = words.isEmpty ? VNCSays.normalize(text) : ""
         }
     }
@@ -150,13 +152,13 @@ public struct NamedTree: Sendable {
 
     static func match(_ query: Said, _ text: Said) -> Match? {
         if let literal = literalMatch(query, text) { return literal }
-        guard VNCSays.hasNumber(query.words) else { return nil }
+        guard query.folded != nil, text.folded != nil else { return nil }
         return literalMatch(query, text, fold: true)
     }
 
     private static func literalMatch(_ query: Said, _ text: Said, fold: Bool = false) -> Match? {
-        let wanted = fold ? query.words.map(VNCSays.digit) : query.words
-        let there = fold ? text.words.map(VNCSays.digit) : text.words
+        let wanted = fold ? query.folded ?? query.words : query.words
+        let there = fold ? text.folded ?? text.words : text.words
         // A name that is only a sign, such as "+".
         if wanted.isEmpty || there.isEmpty {
             return wanted.isEmpty && there.isEmpty && !query.whole.isEmpty && query.whole == text.whole ? .exact : nil
@@ -267,7 +269,7 @@ public struct NamedTree: Sendable {
     typealias Texts = (names: [Said], help: Said)
 
     func candidates(_ query: Said, said: [Texts], twice: Set<Int>) -> (found: [Int], byHelp: Bool, off: Bool) {
-        let numbered = VNCSays.hasNumber(query.words)
+        let numbered = query.folded != nil
         var tiers = Array(repeating: [Int](), count: numbered ? 8 : 4)
         var off = tiers.count
         for (index, node) in nodes.enumerated() where node.shown != nil && node.subrole != "AXSecureTextField" {

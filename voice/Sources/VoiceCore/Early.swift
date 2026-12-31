@@ -138,6 +138,7 @@ public enum Continuation {
     /// words into a bare confirmation, or repeat an already performed opening.
     public static func after(_ previous: String, _ text: String) -> String {
         let words = Heard.words(text)
+        if Session.isStop(words) { return text }
         let first = Heard.words(previous)
         let joined = previous.trimmingCharacters(in: CharacterSet(charactersIn: ".?! ")) + " " + text
         if first.hasPrefix("scroll ") {

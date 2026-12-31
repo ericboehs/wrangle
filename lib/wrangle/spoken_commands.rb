@@ -176,7 +176,7 @@ module Wrangle
       moves = parts.map do |part|
         name, position = part.match(/\A(?:(?:put|move|open) )?(.+?) (?:on|to|in|into|at) (?:the )?(.+)\z/i)&.captures
         return nil unless name && position && position_for(position)
-        return nil if name.match?(/\A(?:it|this|that|(?:this |that |the )?window)\z/i)
+        return nil if name.match?(/\A(?:it|this|that|(?:this |that |the )?window|(?:the )?(?:mouse|pointer|cursor))\z/i)
 
         place(name, position)
       end

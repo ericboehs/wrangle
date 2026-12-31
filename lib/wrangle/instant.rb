@@ -260,7 +260,7 @@ module Wrangle
 
     def named_key(phrase)
       [phrase, phrase.sub(FILLER, "")].each do |words|
-        words = ALSO.fetch(words, words)
+        words = @here && @mac ? TabPhrase.shortcut(words, @now) : ALSO.fetch(words, words)
         scroll = ScrollPhrase.step(words)
         return scrolled(scroll) if scroll
 

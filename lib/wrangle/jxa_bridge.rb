@@ -196,7 +196,7 @@ module Wrangle
         message = @lines.pop(timeout: waiting ? [remaining, WAIT].min : remaining)
         next waiting&.call if message.nil?
 
-        raise BridgeError, "The bridge exited#{" (#{@stderr.last})" if @stderr.any?}" if message == EOF
+        raise exited if message == EOF
         raise BridgeError, "The bridge returned an oversized line" if message == OVERSIZED
         raise BridgeError, "The bridge wrote invalid JSON" if message == INVALID
         raise BridgeError, "The bridge returned a non-object response" unless message.is_a?(Hash)
@@ -207,6 +207,12 @@ module Wrangle
 
         return message
       end
+    end
+
+    # Its last words come by another pipe, which may still be read when this one ends.
+    def exited
+      @readers.last.join(1)
+      BridgeError.new("The bridge exited#{" (#{@stderr.last})" if @stderr.any?}")
     end
 
     def ensure_running

@@ -33,7 +33,8 @@ final class PlaybackActivity: Sendable {
                 let when = at + .seconds(Double(last) / 16_000)
                 span.lastSound = max(when, span.lastSound ?? when)
             }
-            if let end = span.end, at <= end + .milliseconds(1) {
+            // Allow sub-sample clock rounding, not a missing 16 kHz sample.
+            if let end = span.end, at < end + .nanoseconds(62_500) {
                 guard until > end else { return }
             } else { span.first = at }
             span.end = until
@@ -41,6 +42,20 @@ final class PlaybackActivity: Sendable {
     }
 
     func reset() { span.withLock { $0.first = nil; $0.end = nil } }
+
+    /// The hint describes the present, not the high-water mark used for approval.
+    func audible(since start: Instant, now: Instant = .now) -> Bool {
+        span.withLock { $0.lastSound.map { $0 >= start && now - $0 < .milliseconds(250) } ?? false }
+    }
+
+    /// An open output is not proof of sound. Nor are zero buffers without permission proof of silence.
+    func decision(output: String?, since start: Instant, through end: Instant, authorized: Bool, now: Instant = .now) -> Sound {
+        let tap = evidence(since: start, through: end, now: now)
+        if tap.heard == true { return .playing(output ?? "Another app") }
+        guard output != nil else { return .quiet }
+        guard authorized, tap.covered, let peak = tap.peak, peak <= 0.0001 else { return .unknown }
+        return .quiet
+    }
 
     // A late callback can catch up. Require complete coverage at decision time, not on each poll.
     func poll(since start: Instant, now: Instant = .now) -> Bool {

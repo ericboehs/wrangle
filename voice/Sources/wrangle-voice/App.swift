@@ -121,6 +121,11 @@ final class App: NSObject {
     private var fullAuto = FullAuto()
     private var autoAnswer: Task<Void, Never>?
     private let autoItem = NSMenuItem(title: "Full auto: never ask me", action: #selector(switchFullAuto), keyEquivalent: "")
+    private let picker = ModelPicker()
+    private var modelStore: ModelStore { ModelStore(home: runner.seal.home) }
+    private var launchedChoice = ModelChoice.automatic
+    private var retireAgent = false
+    private var modelLabel = ""
     /// Questions to the user's named agent sessions (AgentDesk.swift).
     private let desk: AgentDesk
     /// Saved routines and button names, signed and kept in ~/.wrangle.
@@ -197,6 +202,11 @@ final class App: NSObject {
         menu.addItem(withTitle: "Say “stop” to stop an action, “stop listening” to end", action: nil, keyEquivalent: "")
         autoItem.target = self
         menu.addItem(autoItem)
+        if agent != nil {
+            menu.addItem(withTitle: "AI", action: nil, keyEquivalent: "").submenu = picker.menu
+            picker.picked = { [weak self] choice in self?.chooseModel(choice) }
+            if let warning = loadModels() { note(warning, as: .failure) }
+        }
         menu.addItem(withTitle: "End session", action: #selector(endSession), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q").target = self
         status.menu = menu
@@ -305,7 +315,7 @@ final class App: NSObject {
             refreshPanel()
         }
         soundWatch.changed = { [weak self] in
-            guard let self, session.question != nil, questionNote == nil else { return }
+            guard let self, session.question != nil else { return }
             showQuestion()
         }
         inputWatch.used = { [weak self] moved in
@@ -356,7 +366,7 @@ final class App: NSObject {
         ear.partial = { [weak self] text in
             guard let self, session.phase == .listening, !session.micBusy else { return }
             if !text.isEmpty { panel.show(.listening, text) }
-            guard let opening, opening.fast else { return }
+            guard let opening, opening.fast, !possiblePick(text) else { return }
             let request = session.request(in: text)
             let decline = earlyDecline
             guard decline == nil, case let .success(saved)? = kept,
@@ -433,6 +443,7 @@ final class App: NSObject {
         timer?.cancel()
         panel.unsay()
         appNote = ""
+        refreshModels()
         lastSaid = nil
         replayState.ended()
         keptSessionStarted()
@@ -543,6 +554,13 @@ final class App: NSObject {
             guard !Task.isCancelled, session.active, !session.micBusy else { return }
             apply(session.tookSetting())
             setFullAuto(on)
+            return
+        }
+        if agent != nil, reply == nil, !session.micBusy, let pick = picker.list.command(heard.text) {
+            await early?.restore()
+            guard !Task.isCancelled, session.active, !session.micBusy else { return }
+            apply(session.tookSetting())
+            chooseModel(pick)
             return
         }
         let before = session.phase
@@ -711,6 +729,8 @@ final class App: NSObject {
     /// The agent goes with the session: told to stop, its input closed, ended if it lingers.
     private func endAgent() {
         thinking = nil
+        retireAgent = false
+        modelLabel = ""
         tell(.stop)
         try? agentInput?.close()
         agentInput = nil
@@ -879,14 +899,18 @@ final class App: NSObject {
     }
 
     private func showQuestion() {
+        let sound = soundWatch.now
+        let permission = sound == .unknown && heard == nil && !session.echoFree
+            ? "Allow Screen & System Audio Recording to check for silence." : ""
+        let current = Hint.question(spoken: heard == nil, sound: sound)
         let usual = session.micBusy ? Hint.pausedQuestion
-            : questionNote ?? Hint.question(spoken: heard == nil, sound: soundWatch.now)
+            : [questionNote ?? "", current, permission].filter { !$0.isEmpty }.joined(separator: "\n")
         panel.show(.ask, questionShown.words, more: [questionShown.more, usual].filter { !$0.isEmpty }.joined(separator: "\n"),
                    yes: yesKey.map(keys))
     }
 
     /// The agent at work, or why it waits.
-    private func showAgent(_ heading: String? = nil) {
+    private func showAgent(_ heading: String? = nil, notice: String = "") {
         guard session.phase == .working(.agent) else { return }
         let why: String? = switch session.holding {
         case .call: callHeading
@@ -894,7 +918,8 @@ final class App: NSObject {
         case .speech: "Holding while you speak…"
         case nil: nil
         }
-        panel.show(why == nil ? .agent : .paused, why ?? heading ?? Talk.step(steps.last ?? ""), more: session.micBusy ? Hint.paused(chord, esc: true) : "")
+        let detail = [modelLabel, notice, session.micBusy ? Hint.paused(chord, esc: true) : ""].filter { !$0.isEmpty }
+        panel.show(why == nil ? .agent : .paused, why ?? heading ?? Talk.step(steps.last ?? ""), more: detail.joined(separator: " · "))
     }
 
     // MARK: Speech during an agent request
@@ -1285,6 +1310,7 @@ final class App: NSObject {
     /// In the pause after these words: works out the steps, as `act` would first if they were the whole sentence. It sends,
     /// shows and asks nothing. `act` takes them only for the same words in the same app.
     private func plan(ahead text: String, hint: Bool = false) {
+        guard !possiblePick(text) else { return }
         let complete = Plan.complete(text)
         let origin = utterances.last?.origin
         let candidate = opening
@@ -1618,6 +1644,59 @@ final class App: NSObject {
         }
     }
 
+    // MARK: The model for the next request
+
+    private func possiblePick(_ text: String) -> Bool { agent != nil && picker.list.possibleCommand(text) }
+
+    /// The settings may have changed since the last session. Reading them starts a program, so it never keeps the
+    /// microphone waiting; until it has ended the last list holds, and the agent checks every pick again.
+    private func refreshModels() {
+        guard agent != nil else { return }
+        let runner = runner
+        Task { [weak self] in
+            let read = await Task.detached { Result { try ModelList.current(runner) } }.value
+            guard let self, let warning = loadModels(read), session.active else { return }
+            note(warning, as: .failure)
+        }
+    }
+
+    private func loadModels(_ read: Result<ModelList, any Error>? = nil) -> String? {
+        do {
+            let list = try read?.get() ?? ModelList.current(runner)
+            do {
+                picker.update(list, choice: try modelStore.load(list))
+            } catch {
+                picker.update(list, choice: .automatic)
+                try? modelStore.save(.automatic)
+                return error.localizedDescription
+            }
+            return nil
+        } catch {
+            picker.update(ModelList(), choice: .automatic)
+            return error.localizedDescription
+        }
+    }
+
+    private func chooseModel(_ choice: ModelChoice) {
+        var message = "AI for the next request: \(picker.list.name(choice))"
+        do {
+            try modelStore.save(choice)
+            planned.drop()
+            hinted.drop()
+            if choice != picker.choice {
+                picker.update(picker.list, choice: choice)
+                // Never reuse pi history or a draft after a change, even if the user changes back.
+                if agentRequest == nil { endAgent() } else { retireAgent = true }
+            } else { discardThought() }
+        } catch { message = error.localizedDescription }
+        switch session.phase {
+        case .question: questionNote = message; showQuestion()
+        case .working(.agent): showAgent(notice: message)
+        case .working, .stopping: panel.show(.working, message)
+        case .idle, .listening: note(message, as: .done)
+        }
+    }
+
     // MARK: The agent
 
     /// `sounds`: names on the screen that sound like what was to be clicked.
@@ -1649,7 +1728,10 @@ final class App: NSObject {
 
     func launchAgent(_ model: String) throws {
         let output = Pipe(), input = Pipe()
-        let child = try runner.command(["agent", "--session"] + (model.isEmpty ? [] : ["--model", model]),
+        // A single retry after a crash still belongs to the running request.
+        if agentRequest == nil { launchedChoice = picker.choice }
+        modelLabel = ""
+        let child = try runner.command(["agent", "--session"] + launchedChoice.arguments(default: model),
                                        Plan.clicking(mouse: mouse, trace: false, careful: carefulClicks).merging(["WRANGLE_PI": runner.seal.pi]) { $1 })
         child.standardInput = input
         // The protocol is its stdout alone: pi's stderr, which it inherits, could forge a line.
@@ -1696,6 +1778,11 @@ final class App: NSObject {
 
     /// Only what is about the request at work counts; a question for an older one is a no.
     private func heard(_ line: (request: Int?, message: AgentMessage)) {
+        if case let .unavailable(id) = line.message, launchedChoice == .pick(id), picker.choice == launchedChoice {
+            picker.update(picker.list, choice: .automatic)
+            try? modelStore.save(.automatic)
+            retireAgent = true
+        }
         guard let request = line.request, request == agentRequest?.number else {
             // About no request at all: the agent could not start, and ends now. Shown once it has.
             if line.request == nil, case let .failed(text) = line.message, !text.isEmpty { agentProblem = text }
@@ -1722,6 +1809,8 @@ final class App: NSObject {
             followUps.removeAll()
         }
         agentRequest = nil
+        let label = modelLabel
+        if retireAgent { endAgent() }
         let text = ended.text, status = ended.status
         let asked = request?.click
         // What it drew stays for the user to look at while they read the answer that points to it.
@@ -1745,7 +1834,7 @@ final class App: NSObject {
             replayState.failed()
         }
         let said = text.replacingOccurrences(of: "this terminal", with: "Wrangle Voice")
-        let heading = notices.first ?? ""
+        let heading = notices.first ?? (label.isEmpty || said.isEmpty ? "" : "Agent · \(label)")
         let note = (notices.dropFirst() + [hint]).joined(separator: "\n")
         let answer = Said(agent: said, heading: heading, failed: status != 0, note: note) ?? Said(result: heading)
         done(answer, number: number, reply: status == 0 ? text : nil)
@@ -1756,6 +1845,10 @@ final class App: NSObject {
         // A stop can discard the answer before it reaches done().
         trace("agent says \(message.forTrace)")
         switch message {
+        case .model(let name):
+            modelLabel = brief(name, lines: 1, characters: 60)
+            showAgent()
+        case .unavailable: break
         case .step(let text), .other(let text):
             // Never up while the agent clicks: it could stand in the way of the click.
             if Drawing.clears(step: text) { overlay.clear(); panel.unsay() }

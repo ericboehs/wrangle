@@ -28,6 +28,24 @@ private func risky() throws -> Plan {
     try Plan(request: "click send", batch: #"[{"action":"click","says":"Send"}]"#, app: "Mail")
 }
 
+@Test func aModelChoiceIsNotACorrectionOrApproval() {
+    var session = working()
+    let hold = session.speechStarted()
+    #expect(hold == [.hold])
+    let release = session.tookSetting()
+    #expect(release == [.resume])
+    _ = session.userInput()
+    _ = session.speechStarted()
+    let stillHeld = session.tookSetting()
+    #expect(stillHeld.isEmpty)
+    #expect(session.holding == .user)
+    var asking = working()
+    _ = asking.ask(.agent(42))
+    _ = asking.speechStarted()
+    let effects = asking.tookSetting()
+    #expect(effects.isEmpty && asking.question != nil)
+}
+
 @Test func theHotKeyStartsAndEndsTheSession() {
     var session = Session()
     do { let r = session.toggle(now: t0); #expect(r == .start) }

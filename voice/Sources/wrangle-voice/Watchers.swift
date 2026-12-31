@@ -126,8 +126,8 @@ final class MicWatch {
 
 /// Whether the Mac plays sound while a question is up: every other process CoreAudio lists with its output running.
 /// This app's own voice is known without asking (AgentDesk.spoke), and its open microphone, on a device that also has
-/// an output, could look like sound. An app that holds an output open in silence counts too, as CoreAudio cannot tell the
-/// two apart; so does one that plays only into a virtual device, as that may pass it on to a speaker.
+/// an output, could look like sound. Borrow the live echo tap for the question only. Never open a second capture or
+/// ask for permission here. Without verified coverage an open output still vetoes a spoken approval.
 @MainActor
 final class SoundWatch {
     /// What plays is no longer the same.
@@ -138,8 +138,8 @@ final class SoundWatch {
     private final class Watch: Sendable {
         let log = Mutex(SoundLog())
         let ended = Mutex(false)
-        let call = Mutex<AudioSource?>(nil)
-        let firstPlaying = Mutex<AudioSource?>(nil)
+        let output = Mutex<String?>(nil)
+        let authorized = CGPreflightScreenCaptureAccess()
         let activity: PlaybackActivity
         let since: ContinuousClock.Instant
 
@@ -156,14 +156,14 @@ final class SoundWatch {
         let watch = Watch(activity, since: since)
         self.watch = watch
         let thread = Thread { [weak self] in
-            var last: String?
-            while !watch.ended.withLock({ $0 }) {
+            var last: Sound?
+            while !watch.ended.withLock({ $0 }), ContinuousClock.now - since < .seconds(35) {
                 let began = ContinuousClock.now
-                let playing = SoundWatch.playing(watch)
-                watch.log.withLock { $0.note(playing, began: began, ended: .now) }
-                let name: String? = if case let .playing(name) = playing { name } else { nil }
-                if name != last {
-                    last = name
+                let check = SoundWatch.playing(watch)
+                watch.log.withLock { $0.note(check, began: began, ended: .now) }
+                let current = SoundWatch.hint(watch)
+                if current != last {
+                    last = current
                     Task { @MainActor in
                         guard let self, self.watch === watch else { return }
                         self.changed()
@@ -185,26 +185,25 @@ final class SoundWatch {
     func during(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Sound {
         guard let watch else { return .unknown }
         let sound = watch.log.withLock { $0.during(from, to) }
-        // A tap callback may have arrived since the last poll.
-        guard sound == .quiet, watch.call.withLock({ $0 != nil }) else { return sound }
-        guard let heard = watch.activity.heard(since: from, through: to) else { return .unknown }
-        return heard ? .playing("a call") : .quiet
+        guard sound == .quiet, watch.since == from else { return sound == .quiet ? .unknown : sound }
+        let output = watch.output.withLock { $0 }
+        return watch.activity.decision(output: output, since: from, through: to,
+                                       authorized: watch.authorized && CGPreflightScreenCaptureAccess())
     }
 
     func diagnostics(through end: ContinuousClock.Instant) -> String {
         guard let watch else { return "" }
-        let source = watch.firstPlaying.withLock { $0 }
-        var detail = source.map { ", source: \($0)" } ?? ""
-        if let call = watch.call.withLock({ $0 }) {
-            let tap = watch.activity.evidence(since: watch.since, through: end)
-            if call != source { detail += ", call: \(call)" }
-            detail += ", peak: \(tap.peak.map { String($0) } ?? "unknown"), covered: \(tap.covered)"
-        }
-        return detail
+        let tap = watch.activity.evidence(since: watch.since, through: end)
+        return ", peak: \(tap.peak.map { String($0) } ?? "unknown"), covered: \(tap.covered)"
     }
 
-    /// The latest look.
-    var now: Sound { watch?.log.withLock { $0.last } ?? .unknown }
+    var now: Sound { watch.map(Self.hint) ?? .unknown }
+
+    nonisolated private static func hint(_ watch: Watch) -> Sound {
+        let output = watch.output.withLock { $0 }
+        if watch.activity.audible(since: watch.since) { return .playing(output ?? "Another app") }
+        return output != nil && !watch.authorized ? .unknown : .quiet
+    }
 
     nonisolated private static func playing(_ watch: Watch) -> Sound {
         guard let objects = MicWatch.processes() else { return .unknown }
@@ -218,7 +217,6 @@ final class SoundWatch {
             if pid == getpid() { continue }
             let bundle = MicWatch.bundleID(object)
             if Sound.passesOn(bundle) { continue }
-            let source = AudioSource(bundle: bundle, pid: pid)
             if let bundle, bundle == Sound.callBundle {
                 var buffer = [UInt8](repeating: 0, count: 4096)
                 let path = pid > 0 && proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0
@@ -230,18 +228,15 @@ final class SoundWatch {
                 // Screen Sharing window as a call would block quiet sessions too.
                 let apps = NSWorkspace.shared.runningApplications
                 let client = apps.isEmpty ? nil : apps.contains { Sound.callClient($0.bundleIdentifier) }
-                watch.call.withLock { $0 = source }
-                let call = Sound.call(bundle, path: path, input: recording, client: client,
-                                      heard: watch.activity.poll(since: watch.since))
-                if case .playing = call {
-                    watch.firstPlaying.withLock { $0 = $0 ?? source }
-                    return call
-                }
+                watch.output.withLock { $0 = "a call" }
+                let call = Sound.call(bundle, path: path, input: recording, client: client, heard: false)
+                // A live call remains an independent veto, not evidence of audible playback.
+                if case .playing = call { return .unknown }
                 if call == .unknown { sure = false }
                 continue
             }
-            watch.firstPlaying.withLock { $0 = $0 ?? source }
-            return .playing(Sound.displayName(NSRunningApplication(processIdentifier: pid)?.localizedName))
+            let name = Sound.displayName(NSRunningApplication(processIdentifier: pid)?.localizedName)
+            watch.output.withLock { $0 = name }
         }
         return sure ? .quiet : .unknown
     }

@@ -460,6 +460,7 @@ public enum AgentMessage: Equatable, Sendable {
     /// Why an act step did not work, for the trace alone.
     case problem(String)
     case ready(Int), received
+    case model(String), unavailable(String)
     /// Marks to show the user, drawn by the app below its panel; never a question, never text of the panel's.
     /// `avoid`: the lines of text on the screen, which no label covers.
     case draw([Mark], avoid: [CGRect] = [])
@@ -482,6 +483,8 @@ public enum AgentMessage: Equatable, Sendable {
         switch wire.type {
         case "ready": self = wire.id.map(Self.ready) ?? .other(line)
         case "received": self = .received
+        case "model": self = .model(wire.text ?? "")
+        case "unavailable": self = .unavailable(wire.text ?? "")
         case "step": self = .step(wire.text ?? "")
         case "ask":
             guard let id = wire.id, let question = wire.question else { self = .other(line); return }

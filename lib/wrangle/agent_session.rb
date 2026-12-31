@@ -20,6 +20,8 @@ module Wrangle
   # `failed` once per request, after everything it ran has exited; every line about a request carries its id as
   # `request`. A `done` with `silent: true` and no text means the sentence was not for the agent.
   class AgentSession < AgentCommand
+    include AgentMenu
+
     SILENT = "(silent)"
     PROMPT = <<~TEXT.freeze
       The attached picture is your first look. Do not call screen again for the same view. When no new information
@@ -47,10 +49,14 @@ module Wrangle
     def run(argv)
       @protocol = true
       @asks = true
-      model = session_model(argv) or return warn(USAGE) || 2
       return warn("wrangle agent requires macOS") || 5 unless VoiceCommand.mac?
 
       @models = AgentModels.load
+      return list_models if argv == %w[--session --choices]
+
+      model = session_model(argv) or return warn(USAGE) || 2
+      return unavailable if @pick && !@models.choices.key?(@pick)
+
       alias_name = choose_model(model == true ? nil : model)
       # Nothing of Wrangle is read again later, when it may have changed.
       Wrangle.eager_load if Sealed.on?
@@ -68,14 +74,6 @@ module Wrangle
     end
 
     private
-
-    # true without a model, the model with --model M, nil for anything else.
-    def session_model(argv)
-      rest = argv - ["--session"]
-      return true if rest.empty?
-
-      rest[1] if rest.size == 2 && rest[0] == "--model" && !rest[1].to_s.empty?
-    end
 
     def command(model)
       args = super

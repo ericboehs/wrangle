@@ -242,7 +242,7 @@ module Wrangle
 
     def choose_model(override)
       @override = override
-      return override unless @models.restricted? || @models.model
+      return override unless @models.restricted? || @models.model || @pick
 
       if override && !AgentModels::MODEL.match?(override)
         raise DriverError, "Cannot use #{override} with voice.json. Give the full provider/model name."

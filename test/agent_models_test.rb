@@ -15,6 +15,29 @@ class AgentModelsTest < Minitest::Test
                                       })
   end
 
+  def test_picker_keeps_explicit_names_and_adds_implicit_models_once
+    models = Wrangle::AgentModels.new("agent" => {
+                                        "models" => [{ "name" => "Swift Bird", "model" => "sample/quick" },
+                                                     { "model" => "sample/long" }],
+                                        "model" => "sample/quick", "unknown_site" => "sample/private",
+                                        "rules" => [{ "apps" => ["Editor"], "model" => "sample/private" }]
+                                      })
+    assert_equal({ "sample/quick" => "Swift Bird", "sample/long" => "long", "sample/private" => "private" },
+                 models.choices)
+    assert_empty Wrangle::AgentModels.new({}).choices
+  end
+
+  def test_picker_rejects_bad_entries_and_ambiguous_names
+    entry = { "name" => "Blue", "model" => "sample/one" }
+    [nil, {}, [nil], [entry.merge("name" => "")], [entry.merge("name" => "Automatic")],
+     [entry.merge("model" => "bad")], [entry.merge("extra" => true)],
+     [entry, { "name" => "BLUE", "model" => "sample/two" }],
+     Array.new(10) { |i| { "model" => "sample/#{i}" } }].each do |list|
+      error = assert_raises(Wrangle::DriverError) { Wrangle::AgentModels.new("agent" => { "models" => list }) }
+      assert_includes error.message, "agent.models"
+    end
+  end
+
   def test_order_and_boundaries
     assert_equal "sample/private", @rules.match(["example writer", ""], "read")
     assert_equal "sample/private", @rules.match(%w[Other com.example.Editor], "")

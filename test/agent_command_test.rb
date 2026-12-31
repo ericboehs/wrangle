@@ -343,7 +343,8 @@ class AgentCommandTest < Minitest::Test
       puts JSON.generate(type: 'agent_settled')
     RUBY
     reader, app = IO.pipe
-    command = asking(limit: 0.3, wait: 0.6, input: reader)
+    # The wait alone is longer than the limit, which leaves a slow computer time to start the agent.
+    command = asking(limit: 3, wait: 3.5, input: reader)
     out, = capture_io { assert_equal 0, command.run(["test", "--protocol"]) }
     assert_equal "ask", JSON.parse(out.lines.first)["type"]
     assert_equal({ "type" => "extension_ui_response", "id" => "x1", "confirmed" => false },

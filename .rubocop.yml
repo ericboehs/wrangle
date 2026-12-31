@@ -2,6 +2,10 @@ AllCops:
   TargetRubyVersion: 3.2
   NewCops: enable
   SuggestExtensions: false
+  # Measuring scripts, not part of the gem.
+  Exclude:
+    - "voice/Tests/EchoBench/**/*"
+    - "vendor/**/*"
 
 # Wrangle uses double quotes throughout, and prose-length comments explaining why a refusal exists.
 Style/StringLiterals:

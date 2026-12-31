@@ -68,10 +68,28 @@ module Wrangle
     end
   end
 
+  # How a run that settled ends: the model's last words, or why there are none. Part of AgentCommand.
+  module AgentAnswer
+    private
+
+    def answer
+      release_pointer
+      message = @message || {}
+      text = Array(message["content"]).filter_map { |part| part["text"] if part["type"] == "text" }.join("\n")
+      if text.strip.empty? || %w[error aborted length toolUse].include?(message["stopReason"])
+        return failed(message["errorMessage"] || "pi did not finish with an answer")
+      end
+
+      @protocol ? emit("done", text:) : puts(text)
+      0
+    end
+  end
+
   class AgentCommand
     include AgentGroups
     include AgentBroker
     include AgentToolEnds
+    include AgentAnswer
 
     EXE = File.expand_path("../../exe/wrangle", __dir__)
     EXTENSION = File.expand_path("../../agent/extension.ts", __dir__)
@@ -433,18 +451,6 @@ module Wrangle
       tell_tool("corrected")
       hold(false)
       to_pi(type: "steer", message: "The user corrects you (spoken, may be misheard): #{text}")
-    end
-
-    def answer
-      release_pointer
-      message = @message || {}
-      text = Array(message["content"]).filter_map { |part| part["text"] if part["type"] == "text" }.join("\n")
-      if text.strip.empty? || %w[error aborted length toolUse].include?(message["stopReason"])
-        return failed(message["errorMessage"] || "pi did not finish with an answer")
-      end
-
-      @protocol ? emit("done", text:) : puts(text)
-      0
     end
   end
 end

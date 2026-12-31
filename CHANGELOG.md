@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-31
+
 ### Added
 - The voice agent can work in terminals, and in vim, Neovim and nano there. Ordinary commands run at once; deleting,
   overwriting, `sudo`, installs, `git push`, code piped into a shell and programs it doesn't know ask first, with the
@@ -146,6 +148,8 @@
 - In Safari, a checkbox or radio button the page draws over a transparent native one is listed and can be pressed.
 
 ## [0.11.1] - 2026-12-24
+
+Not published on its own; these changes first came out with 0.12.0.
 
 ### Security
 - Wrangle Voice no longer lends its Accessibility and Screen Recording permissions to any program that starts it. In

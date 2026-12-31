@@ -46,7 +46,7 @@ class AgentSessionReplayTest < Minitest::Test
       exit 0
     end
     if args == ['this-mac', '--front-site']
-      sleep 1.5 if File.exist?(File.join(dir, 'slow_site'))
+      sleep 8 if File.exist?(File.join(dir, 'slow_site'))
       print File.exist?(File.join(dir, 'site')) ? File.read(File.join(dir, 'site')) : ''
       exit 0
     end
@@ -432,7 +432,8 @@ class AgentSessionReplayTest < Minitest::Test
       done = collect(output) { %w[done failed].include?(_1["type"]) }.last
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       assert_equal "done", done["type"]
-      assert_operator elapsed, :<, 2.2
+      # Far less than the address takes to come, with room for a slow computer.
+      assert_operator elapsed, :<, 6
       assert_equal "", done.dig("end", "site")
       assert_equal "Notes", done.dig("end", "app")
     end
@@ -697,15 +698,20 @@ class AgentSessionReplayTest < Minitest::Test
              "routine" => routine([entry({ "action" => "open", "url" => "https://github.com/settings/billing" },
                                          site: "")]) }
     with_session do |input, output, _, _|
+      send_line(input, { "type" => "request", "id" => 30, "text" => "hello", "app" => "Safari" })
+      assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
+      # An ordinary request, to know how slow this computer is just now.
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       send_line(input, { "type" => "request", "id" => 31, "text" => "hello", "app" => "Safari" })
       assert_equal "done", collect(output) { %w[done failed].include?(_1["type"]) }.last["type"]
+      usual = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       send_line(input, data)
       done = collect(output) { %w[done failed].include?(_1["type"]) }.last
       elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
       assert_equal "done", done["type"], done.inspect
       assert_equal "Done by agent", done["text"]
-      assert_operator elapsed, :<, 1.5
+      assert_operator elapsed, :<, 1.5 + (usual * 3)
     end
     refute_includes pi_log.map { _1["type"] }, "abort"
   end

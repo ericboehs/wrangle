@@ -9,7 +9,7 @@ export const TOOL_SEARCH_LINE = "Wrangle can drive Safari, Mac apps, VMs and You
 export const SAFETY_RULE =
   "Never type passwords or secrets; stop and ask before sending, buying, deleting, posting or changing settings; " +
   "never repeat an action whose delivery is uncertain.";
-export const SECRETS_RULE = "Secrets come only as placeholders and are handed over with copy_secret.";
+export const SECRETS_RULE = "Secrets come only as placeholders and are handed over with copy_secret; never try to read or reconstruct one.";
 export const APPROVE_RULE = "Use approve only after the user's explicit yes to that very question.";
 export const REF_RULE = "Act only on refs from the latest answer.";
 export const CLOSE_RULE = "Close when done.";

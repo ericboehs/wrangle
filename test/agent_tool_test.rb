@@ -31,9 +31,10 @@ class AgentToolTest < Minitest::Test
   # As `wrangle agent` hands it over after a question, with a yes to it.
   def say_yes(asked = pending) = @run = run_with(pending: asked, approved: asked["digest"])
 
-  def tool(front: %w[Mail com.apple.mail], spoken: "write to bob")
+  def tool(front: %w[Mail com.apple.mail], spoken: "write to bob", input: nil)
     guard = lambda {
-      Wrangle::AgentGuard.new(front:, spoken:, run: @run, browser: -> { %w[Safari com.apple.Safari] }, asks: true)
+      Wrangle::AgentGuard.new(front:, spoken:, input:, run: @run, asks: true,
+                              browser: -> { %w[Safari com.apple.Safari] })
     }
     Wrangle::AgentTool.new(run: @run, shot: "/run/screen.jpg", guard:, mac: lambda { |args|
       if args == ["this-mac", "--front-site"]
@@ -64,6 +65,30 @@ class AgentToolTest < Minitest::Test
     result = nil
     out, err = capture_io { result = tool(**).run(request, from) }
     [result, out, err]
+  end
+
+  def test_terminal_dispatch_binds_the_exact_line_and_one_return
+    front = %w[Terminal com.apple.Terminal]
+    @run = Wrangle::AgentRun.new(pins: [front], asks: true)
+    state = { "session" => "one", "pid" => "1", "program" => "zsh", "end" => "yes",
+              "row" => "guest@desk ~ % ", "token" => "before" }
+    options = { front:, spoken: "run pwd", input: -> { state.dup } }
+    assert_equal 0, run_tool("type pwd", **options).first
+    @run = Wrangle::AgentRun.new(**JSON.parse(@run.hand_over(held: false)).transform_keys(&:to_sym))
+    state.merge!("row" => "guest@desk ~ % pwd", "token" => "after")
+    assert_equal 0, run_tool("press return", **options).first
+    assert_includes @calls.last, "--require-input"
+    assert_includes @calls.last, "after"
+    state.merge!("row" => "desk % rm file", "token" => "third")
+    assert_equal 4, run_tool("press return", **options).first
+    assert_includes pending["detail"], "rm file"
+    @run.approved = pending["digest"]
+    state.merge!("row" => "desk % rm files", "token" => "fourth")
+    assert_equal 2, run_tool("press return", 0, **options).first
+    assert_equal 4, run_tool("press return", **options).first
+    @run.approved = pending["digest"]
+    assert_equal 0, run_tool("press return", 0, **options).first
+    assert_equal 4, run_tool("press return", **options).first
   end
 
   def test_scroll_must_not_run_back_in_the_original_pinned_app
@@ -547,7 +572,7 @@ class AgentToolTest < Minitest::Test
   end
 
   def test_never_means_never
-    ["open Terminal", "press cmd+space", "open file:///etc/passwd", 'click "To" then open 1Password'].each do |request|
+    ["open Xcode", "press cmd+space", "open file:///etc/passwd", 'click "To" then open 1Password'].each do |request|
       status, _, err = run_tool(request)
       assert_equal 2, status, request
       assert_includes err, "Blocked"

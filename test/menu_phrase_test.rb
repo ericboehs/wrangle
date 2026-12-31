@@ -12,7 +12,10 @@ class MenuPhraseTest < Minitest::Test
      "File > New > Note", "File > New Note then press Return"].each do |path|
       assert_raises(Wrangle::AgentGuard::Refused, path) { check("choose #{path}") }
     end
-    [["Other", "com.apple.Terminal"], ["Passwords", ""], ["Rex", ""], ["Code", ""]].each do |app, bundle|
+    [["Other", "com.apple.Terminal"], ["Rex", ""]].each do |app, bundle|
+      refute_empty check("choose File > New Note", app, bundle).asks
+    end
+    [["Passwords", ""], ["Code", ""]].each do |app, bundle|
       assert_raises(Wrangle::AgentGuard::Refused) { check("choose File > New Note", app, bundle) }
       assert_raises(Wrangle::Instant::Never) { Wrangle::MenuPhrase.pin(["--front"], front: [app, bundle]) }
     end

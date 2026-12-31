@@ -143,6 +143,7 @@ module Wrangle
     # A speech hold cancels an outstanding prepared click, even if speech turns out to be noise.
     def hold(held, notify: true)
       @held = held
+      @run&.invalidate_terminal if held
       # A hold is not a refusal. Retire the id before the shortcut answer can arrive.
       @asked = nil if held && @asked&.dig(:tell)
       tell_tool(held ? "hold" : "resume") if notify

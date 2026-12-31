@@ -242,6 +242,6 @@ class AgentMenusTest < Minitest::Test
   end
 
   def test_blocked_apps_stay_blocked
-    assert_raises(Wrangle::AgentGuard::Refused) { guard(ROSE, front: ["Terminal", "com.apple.Terminal"]).checked("right click x") }
+    assert_raises(Wrangle::AgentGuard::Refused) { guard(ROSE, front: ["Xcode", "com.apple.dt.Xcode"]).checked("right click x") }
   end
 end

@@ -361,7 +361,10 @@ module Wrangle
 
         number = index + 1
         raise Invalid, "Step #{number} clicks by position on the page, which can change." if entry["_position"]
-        raise Invalid, "Step #{number} counts places on the page, which can change." if entry["step"]["number"] || entry["step"]["near"]
+        if entry["step"]["number"] || entry["step"]["near"]
+          raise Invalid,
+                "Step #{number} counts places on the page, which can change."
+        end
         next unless entry["step"]["button"] == "right"
 
         following = kept[index + 1]&.fetch("step", nil)

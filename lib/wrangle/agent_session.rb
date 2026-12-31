@@ -292,7 +292,7 @@ module Wrangle
     # Nothing of the last request carries over: its apps, its words, its answers, its counts.
     def fresh(front, text)
       FileUtils.rm_f(LEFT_OVER.map { path(_1) })
-      @run = AgentRun.new(said: text, pins: [front], asks: true)
+      @run = AgentRun.for_request(front, text, true)
       @turn = @turn.to_i + 1
       File.write(path("turn"), @turn.to_s, perm: 0o600)
       @acts = 0

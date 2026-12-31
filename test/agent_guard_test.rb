@@ -155,15 +155,19 @@ class AgentGuardTest < Minitest::Test
 
   # The Mac tool matches app names without spaces and hyphens, so the lists must too.
   def test_blocked_apps_however_they_are_spaced
-    ["i term", "I-Term 2", "key chain access", "Key-Chain Access", "1 password", "system-settings",
-     "x code", "visual studio-code", "pass words", "ghos tty"].each { blocked("open #{_1}", "Notes") }
+    ["web storm", "X-code", "key chain access", "Key-Chain Access", "1 password", "system-settings",
+     "x code", "visual studio-code", "pass words", "mac vim"].each { blocked("open #{_1}", "Notes") }
     arguments("open text edit", "Notes")
     # Nothing is allowed by a loose match: Return is free only in the app's own name.
     blocked('open text edit then type "hi\n"', "Notes")
   end
 
   def test_blocked_apps_and_looks
-    ["Terminal", "iTerm", "iTerm2", "Ghostty", "kitty", "Alacritty", "WezTerm", "Warp", "Rex", "1Password",
+    %w[Terminal iTerm iTerm2 Ghostty kitty Alacritty WezTerm Warp Rex Hyper Tabby].each do |app|
+      arguments("open #{app} then click Edit then scroll up then type hello", "Notes")
+      blocked("press return", app)
+    end
+    ["Code", "MacVim", "Xcode", "1Password",
      "Passwords", "Keychain Access", "System Settings", "Script Editor", "Automator", "Shortcuts"].each do |app|
       blocked("type hello", app)
       blocked("click Edit", app.upcase)
@@ -204,15 +208,15 @@ class AgentGuardTest < Minitest::Test
 
   # Names change with the language; the bundle identifier does not.
   def test_apps_match_by_bundle_identifier_too
-    [%w[Systemeinstellungen com.apple.systempreferences], ["Terminal Pro", "com.apple.Terminal"],
-     ["Hyper", ""], ["Tabby", ""], ["Sublime Text", ""], %w[Sublime com.sublimetext.4], ["Raycast", ""],
+    [%w[Systemeinstellungen com.apple.systempreferences], ["IDE Pro", "com.apple.dt.Xcode"],
+     ["Nova", ""], ["Cursor", ""], ["Sublime Text", ""], %w[Sublime com.sublimetext.4], ["Raycast", ""],
      %w[X com.raycast.macos], %w[Alfred com.runningwithcrayons.Alfred], %w[IDE com.jetbrains.intellij],
      %w[Code-Insiders com.microsoft.VSCodeInsiders]].each { blocked("press tab", _1) }
     [%w[Bitwarden com.bitwarden.desktop], %w[Passwörter com.apple.Passwords], %w[X org.keepassxc.keepassxc],
      ["Authy Desktop", ""], ["KeePassXC", ""]].each do |front|
       blocked(nil, front)
     end
-    %w[Bitwarden KeePassXC Raycast Hyper].each { blocked("open #{_1}", "Notes") }
+    %w[Bitwarden KeePassXC Raycast Fleet].each { blocked("open #{_1}", "Notes") }
     assert_equal looking("Notizen"), arguments(nil, %w[Notizen com.apple.Notes])
   end
 
@@ -253,8 +257,8 @@ class AgentGuardTest < Minitest::Test
       arguments(request, "Google Chrome")
     end
     assert_equal [[], []], asks("go to the second tab in Safari", "Notes")
-    blocked("go to the second tab in Ghostty", "Safari")
-    blocked("go to the second tab", "Ghostty")
+    arguments("go to the second tab in Ghostty", "Safari")
+    arguments("go to the second tab", "Ghostty")
   end
 
   def test_drafts_are_not_sends
@@ -292,7 +296,7 @@ class AgentGuardTest < Minitest::Test
     ["type #{text}", "type #{text} and press tab"].each { arguments(_1, "Notes", spoken: text) }
     arguments("type #{text}", "Notes", spoken: "type hello")
     blocked("type hello, world\nand more", "Slack", spoken: text)
-    ["press cmd+q", "press return", "click Send", "double click Delete", "open Terminal", "open evil.tld",
+    ["press cmd+q", "press return", "click Send", "double click Delete", "open Xcode", "open evil.tld",
      "go to evil.tld", "hit cmd+space", "type 4111111111111111", "copy it"].each do |risky|
       [" and ", ", ", ", and ", " then ", " AND ", ","].each do |gap|
         blocked("type #{text}#{gap}#{risky}", "Safari", spoken: text)
@@ -321,7 +325,7 @@ class AgentGuardTest < Minitest::Test
         arguments(request, "Notes", spoken: "please #{verb} it")
         blocked(request, "Notes", spoken: "what does this page say")
         blocked(request, "Notes", spoken: "#{verb} it\nno, don’t #{verb} it")
-        %w[Terminal 1Password].each { blocked(request, _1, spoken: "#{verb} it") }
+        %w[Xcode 1Password].each { blocked(request, _1, spoken: "#{verb} it") }
       end
     end
     blocked("press ctrl+cmd+v", "Notes", spoken: "paste it")
@@ -342,7 +346,7 @@ class AgentGuardTest < Minitest::Test
 
   def test_select_steps
     arguments('select "the budget" then copy', "Notes", spoken: "copy the budget")
-    blocked('select "x"', "Terminal")
+    blocked('select "x"', "Xcode")
     result = asks('select "budget" then type "cost"', "Notes", spoken: "replace budget with cost")
     assert_match(/replaces the selected text/, result.last.join)
     assert_equal [[], []], asks('select "budget" then paste', "Notes", spoken: "paste over budget")
@@ -535,7 +539,7 @@ class AgentGuardTest < Minitest::Test
     end
     assert_equal [[], []], asks("press cmd+a then click Edit")
     assert_match(/select all/, asks("press cmd+a then press Delete").last.join)
-    ["open Terminal", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
+    ["open Xcode", "open 1Password", "press cmd+space", "press alt+space", "press ctrl+F2",
      "press cmd+alt+Escape", "open file:///etc", "open https://bob@github.com", "click Help",
      # A yes to these would not be informed: the dialog or the selection they act on is not shown.
      "press ctrl+cmd+v", "press cmd+l", "press cmd+t", "press cmd+n", "press cmd+d",

@@ -12,8 +12,22 @@ module Wrangle
       selection or right after select all, unless they asked for it. To clear all text use select all then press backspace.
     TEXT
 
+    # A Cut, Copy or Paste menu item or button is the key by another way.
+    def check_clipboard_label(label)
+      verb = label[/\A\W*(cut|copy|paste)\b/i, 1] or return
+      return if ClipboardWords.asked?(verb.downcase.to_sym, @spoken)
+
+      ask("you did not plainly say to #{verb.downcase}")
+    end
+
     def check_typing(text, app, bundle)
-      ask("a newline may send in #{app}") if newline?(text) && !return_ok?(app, bundle)
+      if @terminal
+        refuse("use a separate Return in a terminal") if newline?(text) && !@terminal.inserting?
+        refuse("a terminal control character") if text.delete("\n").match?(/[[:cntrl:]]/)
+        ask("these keys can run an editor command") if @terminal.normal_keys?(text)
+      elsif newline?(text) && !return_ok?(app, bundle)
+        ask("a newline may send in #{app}")
+      end
       ask("a tab may change focus or submit") if text.include?("\t")
       ask("this looks like a secret you did not say") if unsaid_secret?(text)
       ask("typing may pick in the menu a right click opened") if @run&.menu

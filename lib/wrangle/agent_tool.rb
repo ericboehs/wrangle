@@ -51,7 +51,8 @@ module Wrangle
     UNCONFIRMED = 9
 
     def initialize(run: AgentRun.received, shot: ENV.fetch("WRANGLE_AGENT_SHOT"),
-                   guard: -> { AgentGuard.new }, mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
+                   guard: -> { AgentGuard.new(input: TerminalLine.method(:read)) },
+                   mac: ->(args) { Open3.capture3(VncTool.binary, *args) })
       @run = run
       @shot = shot
       @guard = guard
@@ -336,6 +337,7 @@ module Wrangle
       said = said(guard, checked, waive)
       args = guard.look + guard.strict(checked) + waive + after_right_click(checked) + said + batch
       args += ["--require-site", @require_site] if @require_site
+      args += ["--require-input", checked.terminal.token] if checked.terminal&.token
       out, err, status = dispatch(checked, args)
       $stdout.print(out)
       # The names of icons are the page's own words: never taken for what the tool says of a step.

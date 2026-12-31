@@ -12,17 +12,23 @@ module Wrangle
     # Set for a tool that was started with both pipes.
     PIPES = "WRANGLE_AGENT_PIPES"
 
-    attr_reader :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven, :playback_pending, :searches,
-                :last_all, :cleared, :ran, :observed
+    attr_reader :recovery, :terminal, :said, :pins, :selected, :pending, :drawing, :asks, :menu, :unproven,
+                :playback_pending, :searches, :last_all, :cleared, :ran, :observed
     attr_writer :approved
     attr_accessor :granted
+
+    def self.for_request(front, said, asks)
+      new(said:, pins: [front], asks:, recovery: (AgentRecovery.capture(front, said) if asks))
+    end
 
     # pins: [name, bundle id] pairs. selected: "all", "text" or nil. asks: someone is there to say yes.
     # menu: the last click was a right click, so the next one may pick in a menu that a page draws.
     # unproven: the name last pressed without the mouse with nothing to show for it.
     def initialize(said: "", pins: [], selected: nil, pending: nil, approved: nil, asks: false, held: false,
                    menu: false, unproven: nil, playback_pending: false, searches: 0, last_all: nil, cleared: nil,
-                   input: nil, report: nil, granted: [], replay: false) # rubocop:disable Metrics/ParameterLists
+                   input: nil, report: nil, granted: [], terminal: nil, recovery: nil, replay: false) # rubocop:disable Metrics/ParameterLists
+      @recovery = recovery
+      @terminal = terminal
       @ran = []
       @observed = 0
       @refused = false
@@ -62,7 +68,8 @@ module Wrangle
     # For the tool about to start. A question and its yes are for one call only, so both are gone afterwards.
     def hand_over(held:)
       line = JSON.generate(said:, pins:, selected:, pending:, approved: @approved, asks:, held:, menu:, unproven:,
-                           playback_pending:, searches:, last_all:, cleared:, granted:, replay: @replay)
+                           playback_pending:, searches:, last_all:, cleared:, granted:, terminal:, recovery:,
+                           replay: @replay)
       @pending = @approved = nil
       line
     end
@@ -82,13 +89,29 @@ module Wrangle
     end
 
     def learn_fields(change)
-      %w[searches last_all cleared selected drawing menu unproven playback_pending].each do |key|
+      %w[searches last_all cleared selected drawing menu unproven playback_pending terminal recovery].each do |key|
         instance_variable_set("@#{key}", change[key]) if change.key?(key)
       end
     end
 
     # A correction counts as said.
-    def correct(text) = @said += "\n#{text}"
+    def correct(text)
+      use_up_recovery
+      invalidate_terminal
+      @said += "\n#{text}"
+    end
+
+    # A hold or correction means the user's own keyboard may have changed the terminal line.
+    def invalidate_terminal
+      self.terminal = nil
+    end
+
+    def use_up_recovery
+      return unless @recovery
+
+      @recovery = nil
+      tell(recovery: nil)
+    end
 
     def replay? = @replay
 
@@ -135,7 +158,9 @@ module Wrangle
       end
       while !@corrected && @input&.wait_readable(@held ? nil : 0)
         case @input.gets&.strip
-        when "hold" then @held = @waited = true
+        when "hold"
+          @held = @waited = true
+          invalidate_terminal
         when "resume" then @held = false
         when "corrected", nil then @corrected = true
         end
@@ -167,6 +192,13 @@ module Wrangle
 
       @last_all = app
       tell(last_all: app)
+    end
+
+    def terminal=(state)
+      return if @terminal == state
+
+      @terminal = state
+      tell(terminal: state)
     end
 
     def selected=(what)

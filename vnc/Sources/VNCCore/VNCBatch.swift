@@ -28,13 +28,17 @@ public struct VNCBatchStep: Equatable, Sendable {
     public var number: Int?
     /// Words of the card or row whose control a click means, when several say the same.
     public var near: String?
+    /// Wrap typed text in the terminal's bracketed paste sequence (Neovim inserts it literally).
+    public var bracket: Bool
 
-    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil, near: String? = nil) {
+    public init(action: VNCBatchAction, wait: Double? = nil, expect: String? = nil, number: Int? = nil, near: String? = nil,
+                bracket: Bool = false) {
         self.action = action
         self.wait = wait
         self.expect = expect
         self.number = number
         self.near = near
+        self.bracket = bracket
     }
 
     /// Every ref this step would act on, in the order it would use them.
@@ -102,7 +106,7 @@ public enum VNCBatch {
         case "click":
             allowed = ["action", "ref", "x", "y", "says", "button", "count", "number", "near", "wait"]
         case "type":
-            allowed = ["action", "text", "wait"]
+            allowed = ["action", "text", "wait", "bracket"]
         case "key":
             allowed = ["action", "key", "wait"]
         case "scroll":
@@ -195,7 +199,14 @@ public enum VNCBatch {
                 throw VNCUsageError("step \(number): near goes with says, without a number")
             }
         }
-        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which, near: near)
+        var bracket = false
+        if let raw = fields["bracket"] {
+            guard case .type = action, let value = raw as? Bool else {
+                throw VNCUsageError("step \(number): bracket goes with type and must be true or false")
+            }
+            bracket = value
+        }
+        return VNCBatchStep(action: action, wait: wait, expect: expect, number: which, near: near, bracket: bracket)
     }
 
     /// Parses a ref, an x/y pair or a says text; `required` is true for actions that always need

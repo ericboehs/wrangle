@@ -1974,7 +1974,8 @@ it from the list.
 drives Safari with shell commands and never writes Ruby. For [pi](https://github.com/badlogic/pi):
 
 ```bash
-pi package add git:github.com/ericboehs/wrangle
+pi install git:github.com/ericboehs/wrangle
+pi update git:github.com/ericboehs/wrangle   # later, for a newer version
 ```
 
 Or point any harness at `skills/wrangle/SKILL.md`.

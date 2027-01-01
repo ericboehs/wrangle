@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-31
+
 ### Changed
 - In pi, Wrangle's tools take almost no room in a new chat: `tool_search` loads each when it is needed. Their safety rules
   stand in each tool's description, and how-to rules come with its first answer.
